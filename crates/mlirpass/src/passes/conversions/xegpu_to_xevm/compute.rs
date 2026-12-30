@@ -2,16 +2,14 @@
 //! `DpasMxToXeVMPattern`、`ExtfToXeVMPattern`、`TruncfToXeVMPattern`）
 
 use mlirformat::Shaped;
-use alloc::format;
-use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::{arith, vector, xegpu, xevm};
 
 use crate::passes::conversions::Build;
 use crate::passes::dialects::xegpu_chip as chip;
-use super::{Conv, bits, ext, lanes, vec_of};
+use super::{Conv, bits, lanes, vec_of};
 
 /// 子组宽度与脉动阵列深度
 const EXEC: i64 = 16;
@@ -37,43 +35,37 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     false
 }
 
-/// `xegpu<memory_space global>` 一类属性的取值
-fn word(a: Attr) -> String {
-    a.inner().and_then(|s| s.split_whitespace().last()).map_or_else(String::new, String::from)
-}
-
 fn fence(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::FenceOp) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    let scope = if word(&r.fence_scope) == "gpu" { "device" } else { "workgroup" };
-    let space = if word(&r.memory_kind) == "slm" { "shared" } else { "global" };
-    let m = xevm::MemfenceOp { scope: ext(ctx, "xevm.mem_scope", &format!("<{scope}>")), addrspace: Some(ext(ctx, "xevm.addr_space", &format!("<{space}>"))), ..Default::default() };
+    let scope = if r.fence_scope == xegpu::FenceScope::gpu { xevm::MemScope::device } else { xevm::MemScope::workgroup };
+    let space = if r.memory_kind == xegpu::MemorySpace::slm { xevm::AddrSpace::shared } else { xevm::AddrSpace::global };
+    let m = xevm::MemfenceOp { scope, addrspace: Some(space), ..Default::default() };
     b.op(&m, At::Before(o));
     b.ssa.op_mut(o).erase();
     true
 }
 
 /// 元素类型的 xevm 编码（同上游 `encodePrecision`）
-fn precision(ctx: &Context, t: Ty) -> Option<&'static str> {
+fn precision(ctx: &Context, t: Ty) -> Option<xevm::ElemType> {
     use mlircontext::Signedness::{Signed, Signless, Unsigned};
     Some(match ctx.ty_data(t) {
-        &TypeData::Float(mlircontext::FloatKind::BF16) => "bf16",
-        &TypeData::Float(mlircontext::FloatKind::F16) => "f16",
-        TypeData::Float(FloatKind::TF32) => "tf32",
-        TypeData::Integer { signedness: Unsigned, width: 8 } => "u8",
-        TypeData::Integer { signedness: Signless | Signed, width: 8 } => "s8",
-        &TypeData::Float(mlircontext::FloatKind::F32) => "f32",
-        TypeData::Integer { signedness: Signless | Signed, width: 32 } => "s32",
+        &TypeData::Float(mlircontext::FloatKind::BF16) => xevm::ElemType::bf16,
+        &TypeData::Float(mlircontext::FloatKind::F16) => xevm::ElemType::f16,
+        TypeData::Float(FloatKind::TF32) => xevm::ElemType::tf32,
+        TypeData::Integer { signedness: Unsigned, width: 8 } => xevm::ElemType::u8,
+        TypeData::Integer { signedness: Signless | Signed, width: 8 } => xevm::ElemType::s8,
+        &TypeData::Float(mlircontext::FloatKind::F32) => xevm::ElemType::f32,
+        TypeData::Integer { signedness: Signless | Signed, width: 32 } => xevm::ElemType::s32,
         _ => return narrow(ctx, t),
     })
 }
 
 /// 一个 dword 装几个元素（同上游 `getNumOperandsPerDword`）
-fn per_dword(p: &str) -> Option<i64> {
+fn per_dword(p: xevm::ElemType) -> Option<i64> {
     Some(match p {
-        "tf32" => 1,
-        "bf16" | "f16" => 2,
-        "u8" | "s8" | "f8" | "bf8" => 4,
-        "e2m1" => 8,
+        xevm::ElemType::tf32 => 1,
+        xevm::ElemType::bf16 | xevm::ElemType::f16 => 2,
+        xevm::ElemType::u8 | xevm::ElemType::s8 | xevm::ElemType::f8 | xevm::ElemType::bf8 => 4,
+        xevm::ElemType::e2m1 => 8,
         _ => return None,
     })
 }
@@ -82,12 +74,12 @@ fn per_dword(p: &str) -> Option<i64> {
 fn zeros(b: &mut Build<'_, '_>, t: Ty, at: At) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
     let body = if matches!(ctx.ty_data(ctx.elem(t)), TypeData::Float(_)) { "<0.000000e+00>" } else { "<0>" };
-    b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: "dense".into(), body: body.into(), ty: Some(t.clone()) }), result: t, ..Default::default() }, at)
+    b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(body), ty: Some(t.clone()) }), result: t, ..Default::default() }, at)
 }
 
-fn mma_attrs(ctx: &Context, m: i64, pa: &str, pb: &str, pc: &str, pd: &str) -> Option<(Attr, Attr)> {
-    let k = DEPTH * per_dword(pa)?;
-    Some((ext(ctx, "xevm.mma_shape", &format!("<m = {m}, n = {EXEC}, k = {k}>")), ext(ctx, "xevm.mma_types", &format!("<d = {pd}, a = {pa}, b = {pb}, c = {pc}>"))))
+fn mma_attrs(m: i64, a: xevm::ElemType, b: xevm::ElemType, c: xevm::ElemType, d: xevm::ElemType) -> Option<(xevm::MMAShape, xevm::MMATypes)> {
+    let k = DEPTH * per_dword(a)?;
+    Some((xevm::MMAShape { m, n: EXEC, k }, xevm::MMATypes { d, a, b, c: Some(c) }))
 }
 
 fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
@@ -108,7 +100,7 @@ fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
     let flat = vec_of(ctx, lanes(ctx, ct), ctx.elem(ct).clone());
     let result_ty = flat;
     let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: result_ty, ..Default::default() }, at) } else { c };
-    let Some((shape, types)) = mma_attrs(ctx, lanes(ctx, ct), pa, pb, pc, pd) else { return false };
+    let Some((shape, types)) = mma_attrs(lanes(ctx, ct), pa, pb, pc, pd) else { return false };
     let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: flat, ..Default::default() }, at);
     if flat != ct {
         v = b.value(&vector::ShapeCastOp { source: v, result: res, ..Default::default() }, at);
@@ -150,28 +142,20 @@ fn dpas_mx(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) ->
     let bv = pack4(b, bv, at);
     let ct = b.ty(acc);
     let (Some(pc), Some(pd)) = (precision(ctx, ctx.elem(ct)), precision(ctx, ctx.elem(res))) else { return false };
-    let Some((shape, types)) = mma_attrs(ctx, lanes(ctx, ct), pa, pb, pc, pd) else { return false };
+    let Some((shape, types)) = mma_attrs(lanes(ctx, ct), pa, pb, pc, pd) else { return false };
     let v = b.value(&xevm::MMAMxOp { a, b: bv, scale_a: sa, scale_b: sb, c: Some(acc), shape, types, d: res, ..Default::default() }, at);
     Conv::replace(b, o, v);
     true
 }
 
 /// 微缩放窄浮点的名字（f8E5M2 / f8E4M3FN / f4E2M1FN）
-fn narrow(ctx: &Context, t: Ty) -> Option<&'static str> {
+fn narrow(ctx: &Context, t: Ty) -> Option<xevm::ElemType> {
     Some(match ctx.ty_data(t) {
-        TypeData::Float(FloatKind::F8E5M2) => "bf8",
-        TypeData::Float(FloatKind::F8E4M3FN) => "f8",
-        TypeData::Float(FloatKind::F4E2M1FN) => "e2m1",
+        TypeData::Float(FloatKind::F8E5M2) => xevm::ElemType::bf8,
+        TypeData::Float(FloatKind::F8E4M3FN) => xevm::ElemType::f8,
+        TypeData::Float(FloatKind::F4E2M1FN) => xevm::ElemType::e2m1,
         _ => return None,
     })
-}
-
-fn half(t: Ty) -> Option<&'static str> {
-    match t {
-        Ty::F16 => Some("f16"),
-        Ty::BF16 => Some("bf16"),
-        _ => None,
-    }
 }
 
 /// 一维、16 个元素的向量
@@ -186,12 +170,26 @@ fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
     if !rank1(ctx, st) || !rank1(ctx, dt) || lanes(ctx, dt) != 16 {
         return false;
     }
-    let (Some(se), Some(de)) = (narrow(ctx, ctx.elem(st)), half(ctx.elem(dt))) else { return false };
+    let src_etype = xevm::ExtfSrcElemType {
+        etype: match narrow(ctx, ctx.elem(st)) {
+            Some(xevm::ElemType::bf8) => xevm::ExtfSrcElemTypes::bf8,
+            Some(xevm::ElemType::f8) => xevm::ExtfSrcElemTypes::f8,
+            Some(xevm::ElemType::e2m1) => xevm::ExtfSrcElemTypes::e2m1,
+            _ => return false,
+        },
+    };
+    let dst_etype = xevm::ExtfDstElemType {
+        etype: match ctx.elem(dt) {
+            Ty::F16 => xevm::ExtfDstElemTypes::f16,
+            Ty::BF16 => xevm::ExtfDstElemTypes::bf16,
+            _ => return false,
+        },
+    };
     let at = At::Before(o);
     let src = c.operand(b, r.input);
     let src = pack4(b, src, at);
     let Some(res) = c.convert(ctx, dt) else { return false };
-    let v = b.value(&xevm::ExtfOp { src, src_etype: ext(ctx, "xevm", &format!("<ext_src_etype src_etype = {se}>")), dst_etype: ext(ctx, "xevm", &format!("<ext_dst_etype dst_etype = {de}>")), dst: res, ..Default::default() }, at);
+    let v = b.value(&xevm::ExtfOp { src, src_etype, dst_etype, dst: res, ..Default::default() }, at);
     Conv::replace(b, o, v);
     true
 }
@@ -203,11 +201,25 @@ fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bo
     if !rank1(ctx, st) || !rank1(ctx, dt) || lanes(ctx, st) != 16 {
         return false;
     }
-    let (Some(se), Some(de)) = (half(ctx.elem(st)), narrow(ctx, ctx.elem(dt))) else { return false };
+    let src_etype = xevm::TruncfSrcElemType {
+        etype: match ctx.elem(st) {
+            Ty::F16 => xevm::TruncfSrcElemTypes::f16,
+            Ty::BF16 => xevm::TruncfSrcElemTypes::bf16,
+            _ => return false,
+        },
+    };
+    let dst_etype = xevm::TruncfDstElemType {
+        etype: match narrow(ctx, ctx.elem(dt)) {
+            Some(xevm::ElemType::bf8) => xevm::TruncfDstElemTypes::bf8,
+            Some(xevm::ElemType::f8) => xevm::TruncfDstElemTypes::f8,
+            Some(xevm::ElemType::e2m1) => xevm::TruncfDstElemTypes::e2m1,
+            _ => return false,
+        },
+    };
     let at = At::Before(o);
     let src = c.operand(b, r.input);
     let packed = vec_of(ctx, lanes(ctx, dt) * bits(ctx, ctx.elem(dt)) / 8, Ty::I8);
-    let mut v = b.value(&xevm::TruncfOp { src, src_etype: ext(ctx, "xevm", &format!("<src_etype src_etype = {se}>")), dst_etype: ext(ctx, "xevm", &format!("<dst_etype dst_etype = {de}>")), dst: packed, ..Default::default() }, at);
+    let mut v = b.value(&xevm::TruncfOp { src, src_etype, dst_etype, dst: packed, ..Default::default() }, at);
     let Some(res) = c.convert(ctx, dt) else { return false };
     if res != packed {
         v = b.value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);

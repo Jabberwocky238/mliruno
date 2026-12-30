@@ -12,7 +12,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{AttrData, OpId, RegionId, Traits, Ty, ValueId, TypeTrait};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::{SymbolOp, Table};
@@ -49,7 +49,7 @@ impl Pass for TailCallElim {
         }
         let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return Ok(()) };
         let symbols: Table<dyn SymbolOp> = Table::symbols();
-        let Some(name) = symbols.symbol_name(ssa.op(op)) else { return Ok(()) };
+        let Some(name) = symbols.symbol_name(ssa, op) else { return Ok(()) };
         if matches!(ctx.attr_data(f.function_type), AttrData::Type(t) if LlvmFunc::of(*t, ctx).map(|f| f.variadic) == Some(true)) {
             return Ok(());
         }
@@ -224,7 +224,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
         (Some(k), Some(ty)) => {
             let w = ctx.scalar_int_width(*ty).unwrap_or(64);
             let id = k.identity(w);
-            let value = if w == 1 { AttrData::Bool(id & 1 == 1) } else { ctx.attr(AttrData::int(id as i128, Some(ty.clone()))) };
+            let value = if w == 1 { ctx.attr(AttrData::Bool(id & 1 == 1)) } else { ctx.attr(AttrData::int(id as i128, Some(ty.clone()))) };
             let h1 = ty;
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: *h1, ..Default::default() }, At::End(new_entry));
             init.push(c);
@@ -269,13 +269,14 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(TailCallElim::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

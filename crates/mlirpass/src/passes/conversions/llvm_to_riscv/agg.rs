@@ -10,7 +10,7 @@ use crate::consts::CtxBuild;
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};

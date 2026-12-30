@@ -15,8 +15,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, Sym, OpId, Ty, TypeData, ValueId, Context};
-use mlirformat::Shaped;
+use mlircontext::{Attr, AttrData, Dim, Sym, OpId, Ty, ValueId, Context};
+use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::{builtin, func, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Cursor;
@@ -82,8 +82,8 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
     let desc = FuncToLlvm::new(*t);
     for o in funcs {
         let g = ssa.op(o).get::<gpu::Func>().expect("上面筛过").clone();
-        let name = g.attrs.iter().find(|a| a.0 == ctx.sym("sym_name")).and_then(|a| match &a.1 {
-            Some(AttrData::Str { text: lit, .. }) => Some(String::from(ctx.sym_str(*lit))),
+        let name = g.attrs.iter().find(|a| a.0 == ctx.sym("sym_name")).and_then(|a| match ctx.attr_data(a.1) {
+            AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
             _ => None,
         });
         let Some(name) = name else { continue };
@@ -107,7 +107,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                 let elem = t.convert(ctx, ctx.elem(ty));
                 let ptr = if i - n_in < n_wg {
                     let idx = i - n_in;
-                    let arr = Cursor::fixed_type(ctx, &format!("!llvm.array<{n} x {elem}>"));
+                    let arr = Cursor::fixed_type(ctx, &format!("!llvm.array<{n} x {elem}>", elem = Printer::type_text(ctx, elem)));
                     let gname = format!("__wg_{name}_{idx}");
                     let align = attribution_align(ctx, &g.workgroup_attrib_attrs, idx);
                     b.op(
@@ -205,7 +205,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
 fn attribution_align(ctx: &Context, attrs: &Option<Attr>, idx: usize) -> Option<Attr> {
     let Some(AttrData::Array(ds)) = attrs.map(|x| ctx.attr_data(x)) else { return None };
     let Some(AttrData::Dict(d)) = ds.get(idx).map(|x| ctx.attr_data(*x)) else { return None };
-    let v = d.iter().find(|a| a.0 == ctx.sym("llvm.align"))?.1.as_ref()?.as_i64().map(i128::from)?;
+    let v = ctx.attr_data(d.iter().find(|a| a.0 == ctx.sym("llvm.align"))?.1).as_i64().map(i128::from)?;
     Some(ctx.attr(AttrData::int(v, Some(Ty::I64))))
 }
 
@@ -229,7 +229,7 @@ pub(super) fn fix_arg_attrs(ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &L
         if l.inputs.iter().all(|ty| expanded(ctx, t, *ty) == 1) {
             continue;
         }
-        let Some(&o) = funcs.iter().find(|&&o| matches!(ctx.attr_data(ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").sym_name), AttrData::Str { text: lit, .. } if *lit == *l.name)) else { continue };
+        let Some(&o) = funcs.iter().find(|&&o| matches!(ctx.attr_data(ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == l.name)) else { continue };
         let f = ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").clone();
         let mut out: Vec<Attr> = Vec::new();
         let mut pos = 0;
@@ -245,7 +245,7 @@ pub(super) fn fix_arg_attrs(ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &L
                 for k in 0..n {
                     // 有秩描述符前两项（分配、对齐）是指针，无秩的第二项是指针
                     let is_ptr = if t.is_unranked_memref(ctx, *ty) { k == 1 } else { k < 2 };
-                    let keep: Vec<(Sym, Attr)> = items.iter().filter(|a| ALL_ATTRS.contains(&&a.0) || (is_ptr && POINTER_ATTRS.contains(&&a.0))).cloned().collect();
+                    let keep: Vec<(Sym, Attr)> = items.iter().filter(|a| ALL_ATTRS.contains(&ctx.sym_str(a.0)) || (is_ptr && POINTER_ATTRS.contains(&ctx.sym_str(a.0)))).cloned().collect();
                     out.push(ctx.attr(AttrData::Dict(keep.into())));
                 }
             }

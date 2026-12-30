@@ -84,9 +84,9 @@ impl PassManager {
         let top = ssa.cfg().top();
         let module = builtin::ModuleOp::default();
         let name = alloc::format!("{}.{}", <builtin::ModuleOp as Op>::DIALECT, <builtin::ModuleOp as Op>::NAME);
-        let mut state = Op::state(&module, ssa.ctx());
-        state.kind = cx.dialects().kind_of(&name);
-        let m = ssa.create(name, state);
+        let mut state = module.to_op(ssa.ctx());
+        state.set_kind(cx.dialects().kind_of(&name));
+        let m = ssa.create(state);
         let body = ssa.region_mut(ssa.op(m).regions()[0]).add_block();
         ssa.block_mut(top).splice(At::End(body));
         ssa.op_mut(m).insert(At::End(top));
@@ -108,7 +108,7 @@ impl PassManager {
             if let Some(a) = p.anchor()
                 && ctx.sym_str(ssa.op(op).data().name()) != a
             {
-                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).data().name())).at(op));
+                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ctx.sym_str(ssa.op(op).data().name()))).at(op));
             }
             let n = if module { self.passes[i..].iter().take_while(|q| q.per_function() && q.anchor().is_none()).count() } else { 0 };
             if n == 0 {
@@ -235,7 +235,7 @@ fn matches_anchor(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, anc
     if anchor == ANY {
         return cx.ctx().has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE);
     }
-    op.name() == *anchor
+    cx.ctx().sym_str(op.name()) == anchor
 }
 
 /// 嵌套：对直接子 op 中名为 `anchor` 的每一个运行 `inner`
@@ -337,7 +337,7 @@ mod tests {
         }
 
         fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-            let dead: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<arith::Constant>() && !ssa.value(ssa.op(o).result(0)).has_uses()).collect();
+            let dead: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<arith::Constant>() && !ssa.value(ssa.op(o).results()[0]).has_uses()).collect();
             for o in dead {
                 ssa.op_mut(o).erase();
             }
@@ -395,7 +395,8 @@ func.func @h() -> i32 {
         let ds = dialects();
         let pm = PassManager::on("func.func").add(DeadConstants);
         for exec in &[MultiThreadExecutor::from(NonZeroUsize::MIN), MultiThreadExecutor::default()] {
-            let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+            let mut cfg = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+            let mut ssa = StaticSingleAssignment::new(&mut cfg);
             pm.run(PassCx::new(&ctx, &ds), &mut ssa, exec).unwrap();
             assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), WANT, "threads = {}", exec.threads());
         }
@@ -421,7 +422,8 @@ func.func @h() -> i32 {
         let ds = dialects();
         for threads in [1, 4] {
             let exec = MultiThreadExecutor::from(NonZeroUsize::new(threads).unwrap());
-            let mut ssa = ds.parse(&ctx, SRC, &exec).unwrap();
+            let mut cfg = ds.parse(&ctx, SRC, &exec).unwrap();
+            let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let ran = AtomicUsize::new(0);
             let ops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
             let run = core::panic::AssertUnwindSafe(|| run_each(&Trap(&ran), PassCx::new(&ctx, &ds), &mut ssa, ops, &exec));
@@ -429,7 +431,8 @@ func.func @h() -> i32 {
             assert_eq!(panic.downcast_ref::<&str>(), Some(&"在 @f 上出错"), "threads = {threads}");
             assert_eq!(ran.into_inner(), 2, "threads = {threads}");
             // 执行器还能接着用
-            let again = ds.parse(&ctx, SRC, &exec).unwrap();
+            let mut again_cfg = ds.parse(&ctx, SRC, &exec).unwrap();
+            let again = StaticSingleAssignment::new(&mut again_cfg);
             assert_eq!(ds.print(&ctx, &again, false, &exec), SRC, "threads = {threads}");
         }
     }
@@ -439,7 +442,8 @@ func.func @h() -> i32 {
     fn anchor_mismatch_is_an_error() {
         let ctx = Context::new();
         let ds = dialects();
-        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new()
             .add(DeadConstants)
             .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())

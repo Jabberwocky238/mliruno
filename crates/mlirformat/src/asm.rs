@@ -4,15 +4,18 @@
 //! （还没有值时，作为所在块的参数引入，即 live-in）；op 建好后，它的结果成为所写寄存器的新当前值。
 //! 寄存器单元的编号由方言决定（例如 aarch64 的 x0..x30 为 0..30）。
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use core::cell::RefCell;
 use core::num::ParseIntError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, BlockId, Context, OpId, RegionId, StaticSingleAssignment};
+use functable::{Executor, MultiThreadExecutor};
+use mlircontext::{At, BlockId, Context, ControlFlowGraph, Fork, OpId, RegionId, StaticSingleAssignment};
 
+use crate::cursor::BYTES_PER_OP;
+use crate::dialects::func::FuncOp;
 use crate::reg::Flow;
 use crate::{Dialects, ParseError, PrintError, Reg};
 
@@ -453,6 +456,119 @@ impl Dialects {
         let end = p.pos;
         p.flow.finish(ssa, end)?;
         Ok(ops)
+    }
+}
+
+/// 汇编文件里的一个函数：名字、函数体在文件里的起止
+struct AsmFunc<'s> {
+    name: &'s str,
+    from: usize,
+    to: usize,
+}
+
+/// 去掉行注释（`comments` 里任一个起头）和两头的空白
+fn code<'s>(line: &'s str, comments: &[&str]) -> &'s str {
+    comments.iter().fold(line, |l, c| l.find(c).map_or(l, |i| &l[..i])).trim()
+}
+
+/// 一行（已去注释）是伪指令时，去掉开头的 `.`；`.L` 一类标签不是
+fn directive(line: &str) -> Option<&str> {
+    line.strip_prefix('.').filter(|_| !line.ends_with(':'))
+}
+
+impl Dialects {
+    /// 读方言 `ns` 的一整个汇编文件：不以 `.L` 开头的标签开始一个函数，各成一个 `func.func`（`.globl` 的公开，其余 private），
+    /// 函数体照 [`parse_asm`](Self::parse_asm) 读。只认代码段的伪指令；`comments` 是行注释的各种起头。`ctx` 要先经
+    /// [`declare`](Self::declare) 登记。
+    ///
+    /// 函数之间互不相干：分成若干批，各批读进一个 fork 出的 IR，再按次序并回来
+    pub fn parse_asm_file(&self, ns: &str, comments: &[&str], ctx: &Context, src: &str, exec: &MultiThreadExecutor) -> Result<ControlFlowGraph, ParseError> {
+        let (funcs, globals) = Self::scan_asm(src, comments)?;
+        let mut cfg = ControlFlowGraph::new(ctx);
+        // 每批的字数差不多
+        let share = src.len() / (exec.threads() * 4) + 1;
+        let batches: Vec<&[AsmFunc<'_>]> = funcs.chunk_by(|a, b| a.from / share == b.from / share).collect();
+        let mut outs: Vec<Result<ControlFlowGraph, ParseError>> = batches.iter().map(|_| Ok(cfg.fork())).collect();
+        exec.scope(|s| {
+            for (funcs, out) in batches.into_iter().zip(&mut outs) {
+                let globals = &globals;
+                s.execute(
+                    move || {
+                        if let Ok(fork) = out
+                            && let Err(e) = self.read_funcs(ns, comments, ctx, src, funcs, globals, fork)
+                        {
+                            *out = Err(e);
+                        }
+                    },
+                    None,
+                );
+            }
+        });
+        let top = cfg.top();
+        for out in outs {
+            cfg.absorb(out?, top);
+        }
+        Ok(cfg)
+    }
+
+    /// 找出文件里的各个函数，与 `.globl` 的名字
+    fn scan_asm<'s>(src: &'s str, comments: &[&str]) -> Result<(Vec<AsmFunc<'s>>, BTreeSet<&'s str>), ParseError> {
+        let mut funcs: Vec<AsmFunc<'s>> = Vec::new();
+        let mut globals = BTreeSet::new();
+        let mut next = 0;
+        for line in src.split_inclusive('\n') {
+            let at = next;
+            next += line.len();
+            let inside = !funcs.is_empty();
+            // 函数里的普通指令占绝大多数，不必细看
+            if inside && !line.contains(':') && !line.trim_start().starts_with('.') {
+                continue;
+            }
+            let line = code(line, comments);
+            if let Some(d) = directive(line) {
+                let (name, arg) = d.split_once(char::is_whitespace).unwrap_or((d, ""));
+                match name {
+                    "globl" | "global" => globals.extend(arg.split(',').map(str::trim)),
+                    "text" | "type" | "size" | "p2align" | "align" | "balign" | "file" | "ident" | "option" | "attribute" | "cfi_startproc" | "cfi_endproc" | "addrsig" => {}
+                    "section" if arg.trim_start().starts_with(".text") => {}
+                    _ => return Err(ParseError::new(at, format!("暂不支持伪指令 `.{name}`（数据请写成 .mlir 的 memref.global）"))),
+                }
+            } else if let Some(name) = line.strip_suffix(':').filter(|l| !l.starts_with(".L") && !l.contains(char::is_whitespace)) {
+                if let Some(f) = funcs.last_mut() {
+                    f.to = at;
+                }
+                funcs.push(AsmFunc { name, from: next, to: src.len() });
+            } else if !line.is_empty() && !inside {
+                return Err(ParseError::new(at, "指令不在任何函数（标签）之下"));
+            }
+        }
+        Ok((funcs, globals))
+    }
+
+    /// 把 `funcs` 依次读进 `cfg` 的顶块
+    #[allow(clippy::too_many_arguments)]
+    fn read_funcs(&self, ns: &str, comments: &[&str], ctx: &Context, src: &str, funcs: &[AsmFunc<'_>], globals: &BTreeSet<&str>, cfg: &mut ControlFlowGraph) -> Result<(), ParseError> {
+        cfg.reserve(funcs.iter().map(|f| f.to - f.from).sum::<usize>() / BYTES_PER_OP);
+        let mut ssa = StaticSingleAssignment::new(cfg);
+        let top = ssa.cfg().top();
+        let mut body = String::new();
+        for f in funcs {
+            // 注释、伪指令换成一样长的空白，报错的位置仍是文件里的
+            body.clear();
+            for line in src[f.from..f.to].split_inclusive('\n') {
+                let text = code(line, comments);
+                let keep = if directive(text).is_some() { 0 } else { line.len() - line.trim_start().len() + text.len() };
+                let end = line.trim_end_matches(['\n', '\r']).len();
+                body.push_str(&line[..keep.min(end)]);
+                body.extend(core::iter::repeat_n(' ', end.saturating_sub(keep)));
+                body.push_str(&line[end..]);
+            }
+            let func = FuncOp { sym_name: f.name.into(), sym_visibility: (!globals.contains(f.name)).then(|| "private".into()), ..FuncOp::default() };
+            let op = self.create_op(&mut ssa, &func, At::End(top));
+            let region = ssa.op(op).regions()[0];
+            self.parse_asm(ns, ctx, &mut ssa, region, &body).map_err(|e| ParseError::new(f.from + e.offset(), format!("函数 {}：{}", f.name, e.message())))?;
+        }
+        Ok(())
     }
 }
 

@@ -3,12 +3,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, OpId, Ty, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Const};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::affine;
 
-use super::{Fold,  Folded};
+use super::{Fold, Folded};
 
 /// `AffineApplyOp::fold`：结果就是某个维 / 符号时取对应操作数；操作数都是常量时算出来
 impl<'a> Fold<'a> for affine::ApplyOp {
@@ -17,7 +17,7 @@ impl<'a> Fold<'a> for affine::ApplyOp {
         let map = AffineMap::of(self.map, ctx)?;
         let [expr] = &map.results[..] else { return None };
         match expr {
-            AffineExpr::Dim(d) => return self.map_operands.get(d as usize).map(|&v| vec![Folded::Value(v)]),
+            AffineExpr::Dim(d) => return self.map_operands.get(*d as usize).map(|&v| vec![Folded::Value(v)]),
             AffineExpr::Sym(s) => return self.map_operands.get((map.dims + s) as usize).map(|&v| vec![Folded::Value(v)]),
             _ => {}
         }

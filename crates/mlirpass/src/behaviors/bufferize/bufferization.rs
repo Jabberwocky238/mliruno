@@ -4,7 +4,7 @@ use mlirformat::Shaped;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::bufferization;
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, LayoutMap};
@@ -24,7 +24,7 @@ impl<'a> Bufferize<'a> for bufferization::AllocTensorOp {
     }
 
     /// 只有带 `copy` 时才写出内容
-    fn result_writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
+    fn result_writes(&self, _: &Context, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
         self.copy.is_some()
     }
 
@@ -100,7 +100,7 @@ impl<'a> Bufferize<'a> for bufferization::ToTensorOp {
         Vec::new()
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, _: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+    fn buffer_type(&self, _: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, _: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         Ok(a.ssa().value(self.buffer).ty())
     }
 
@@ -133,7 +133,7 @@ impl<'a> Bufferize<'a> for bufferization::MaterializeInDestinationOp {
         a.ssa().op(op).results().first().map(|&r| alloc::vec![Alias::equivalent(r)]).unwrap_or_default()
     }
 
-    fn must_in_place(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+    fn must_in_place(&self, _: &Context, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
         true
     }
 

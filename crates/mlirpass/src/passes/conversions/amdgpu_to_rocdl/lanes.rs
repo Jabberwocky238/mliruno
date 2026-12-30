@@ -5,7 +5,7 @@ use crate::consts::IrBuild;
 use mlircontext::At;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData};
+use mlircontext::{AttrData, OpId, Ty, TypeData};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, attr_bool, bitcast, compose, decompose, i1, i32_attr, int, make};
@@ -132,7 +132,7 @@ impl<'a> Rule<'a> for Dpp {
         let llvm_ty = if w < 32 {
             I32
         } else if float {
-            TypeData::Float(if w == 32 { mlircontext::FloatKind::F32 } else { mlircontext::FloatKind::F64 })
+            ctx.ty(TypeData::Float(if w == 32 { mlircontext::FloatKind::F32 } else { mlircontext::FloatKind::F64 }))
         } else {
             int(ctx, if w == 32 { 32 } else { 64 })
         };
@@ -156,25 +156,23 @@ impl<'a> Rule<'a> for Dpp {
         };
         let src = widen(rw, src);
         let old = widen(rw, old);
-        let kind = r.kind.enum_word().unwrap_or("");
         let arg = || r.perm_argument.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
-        let ctrl = match kind {
-            "quad_perm" => match r.perm_argument.map(|x| ctx.attr_data(x)) {
+        let ctrl = match r.kind {
+            amdgpu::DPPPerm::quad_perm => match r.perm_argument.map(|x| ctx.attr_data(x)) {
                 Some(AttrData::Array(xs)) => xs.iter().enumerate().fold(0, |c, (i, x)| c | (ctx.attr_data(*x).as_i64().unwrap_or(0) << (2 * i))),
                 _ => 0,
             },
-            "row_shl" => arg() + ROW_SHL0,
-            "row_shr" => arg() + ROW_SHR0,
-            "row_ror" => arg() + ROW_ROR0,
-            "wave_shl" => 0x130,
-            "wave_rol" => 0x134,
-            "wave_shr" => 0x138,
-            "wave_ror" => 0x13C,
-            "row_mirror" => 0x140,
-            "row_half_mirror" => 0x141,
-            "row_bcast_15" => 0x142,
-            "row_bcast_31" => 0x143,
-            _ => return false,
+            amdgpu::DPPPerm::row_shl => arg() + ROW_SHL0,
+            amdgpu::DPPPerm::row_shr => arg() + ROW_SHR0,
+            amdgpu::DPPPerm::row_ror => arg() + ROW_ROR0,
+            amdgpu::DPPPerm::wave_shl => 0x130,
+            amdgpu::DPPPerm::wave_rol => 0x134,
+            amdgpu::DPPPerm::wave_shr => 0x138,
+            amdgpu::DPPPerm::wave_ror => 0x13C,
+            amdgpu::DPPPerm::row_mirror => 0x140,
+            amdgpu::DPPPerm::row_half_mirror => 0x141,
+            amdgpu::DPPPerm::row_bcast_15 => 0x142,
+            amdgpu::DPPPerm::row_bcast_31 => 0x143,
         };
         let row_mask = r.row_mask.as_ref().map_or(0xf, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
         let bank_mask = r.bank_mask.as_ref().map_or(0xf, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));

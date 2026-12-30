@@ -10,7 +10,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, AttrTrait};
+use mlircontext::{AttrData, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::affine;
 use mlircontext::{At, StaticSingleAssignment};
@@ -56,14 +56,14 @@ impl AffineLoopNormalize {
         let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
         // 新上界：(上界 - 下界) 上取整除以步长
         let padded = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
-        let (mut diff, mut ub_operands) = composer.difference((&ub, &f.upper_bound_operands), (&padded, &f.lower_bound_operands));
+        let (mut diff, mut ub_operands) = composer.difference(ctx, (&ub, &f.upper_bound_operands), (&padded, &f.lower_bound_operands));
         composer.canonicalize(ctx, &mut diff, &mut ub_operands);
         let new_ub = AffineMap { dims: diff.dims, syms: diff.syms, results: diff.results.iter().map(|r| r.clone().ceil_div(AffineExpr::Const(step))).collect() }.simplified();
         // 原归纳变量 = 下界 - (-iv * 步长)
         let Some(&body) = ssa.region(f.region).blocks().first() else { return };
         let iv = ssa.block(body).args()[0];
         let scale = AffineMap { dims: 1, syms: 0, results: alloc::vec![AffineExpr::Dim(0).mul_const(step).neg()] };
-        let (mut old_iv, mut old_iv_operands) = composer.difference((&lb, &f.lower_bound_operands), (&scale, &[iv]));
+        let (mut old_iv, mut old_iv_operands) = composer.difference(ctx, (&lb, &f.lower_bound_operands), (&scale, &[iv]));
         composer.canonicalize(ctx, &mut old_iv, &mut old_iv_operands);
         let mut nf = f.clone();
         nf.upper_bound_map = new_ub.attr(ctx);
@@ -98,7 +98,7 @@ impl AffineLoopNormalize {
         let nl = (lb.dims + lb.syms) as usize;
         let (lb_ops, ub_ops) = p.map_operands.split_at(nl);
         let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
-        let (ranges, range_ops) = composer.difference((&ub, ub_ops), (&lb, lb_ops));
+        let (ranges, range_ops) = composer.difference(ctx, (&ub, ub_ops), (&lb, lb_ops));
         let Some(&body) = ssa.region(p.region).blocks().first() else { return };
         let ivs = ssa.block(body).args().to_vec();
         let mut ub_exprs = Vec::new();

@@ -31,7 +31,7 @@ pub(crate) use isel::X86;
 
 use mlirformat::Reg;
 use mlirformat::{Printer, Shaped};
-use mlircontext::{OpId, Ty, TypeData, AttrData};
+use mlircontext::{OpId, Ty, AttrData};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
@@ -108,7 +108,7 @@ impl SelectTarget for X86Select {
                     return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
                 }
                 // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
-                let g: Ty = XV.into();
+                let g: Ty = XV.ty(ctx);
                 let h_ty = g;
                 b.ssa.value_mut(a).set_ty(h_ty);
                 let h_ty = g;

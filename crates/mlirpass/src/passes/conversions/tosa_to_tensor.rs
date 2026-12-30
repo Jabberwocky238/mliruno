@@ -307,7 +307,7 @@ impl<'a> Rule<'a> for Reshape {
         let result_ty = signless(ctx, r.output);
         let in_ty = reshape_input_type(ctx, input_ty, &new_shape);
         let expanded_ty = reshape_expanded_type(ctx, in_ty, &new_shape);
-        let collapsed_ty = reshape_collapsed_type(ctx, &in_ty, &expanded_ty);
+        let collapsed_ty = reshape_collapsed_type(ctx, in_ty, expanded_ty);
         let cast_input = cast(rw, input, in_ty, op);
         let collapsed = collapse(rw, cast_input, collapsed_ty, op);
         let expanded = expand(rw, collapsed, expanded_ty, op);

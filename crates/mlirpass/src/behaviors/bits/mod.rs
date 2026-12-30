@@ -16,7 +16,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, Op, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{IdMap, Op, OpId, RegionId, Ty, TypeData, ValueId, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{Entry, Table, Typed};
 
@@ -188,9 +188,9 @@ impl BitsTable {
         self
     }
 
-    fn width_of(&self, ty: Ty) -> Option<u8> {
-        let TypeData::Extended(e) = ty else { return None };
-        self.narrow.iter().find(|(n, _)| **n == *e.name).map(|&(_, b)| b)
+    fn width_of(&self, ctx: &Context, ty: Ty) -> Option<u8> {
+        let TypeData::Extended { name, .. } = ctx.ty_data(ty) else { return None };
+        self.narrow.iter().find(|(n, _)| n == ctx.sym_str(*name)).map(|&(_, b)| b)
     }
 
     /// `op` 是不是扩展
@@ -205,6 +205,7 @@ impl BitsTable {
 
     /// 区域 `region` 里各值的已知位（前向；块参数取各前驱传来的值的交汇；没有前驱的块参数未知）
     pub(crate) fn known(&self, ssa: &StaticSingleAssignment<'_>, region: RegionId, branches: &BranchTable) -> KnownMap {
+        let ctx = ssa.ctx();
         let blocks = ssa.region(region).blocks().to_vec();
         let ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
         let mut k = KnownMap { map: IdMap::default(), default: Known::BOTTOM };
@@ -233,7 +234,7 @@ impl BitsTable {
                 let rs = ssa.op(o).results().to_vec();
                 if rs.len() != 1 {
                     for r in rs {
-                        let x = match self.width_of(ssa.value(r).ty()) {
+                        let x = match self.width_of(ctx, ssa.value(r).ty()) {
                             Some(w) if self.narrow_multi => Known::zext(w),
                             _ => Known::UNKNOWN,
                         };
@@ -244,7 +245,7 @@ impl BitsTable {
                 let mut x = self.table.handler(ssa, o).map_or(Known::UNKNOWN, |h| h.known(ssa, o, &k));
                 // 窄寄存器写入清高位。已知位一律按整个（64 位）寄存器看：高位清零后，op 在窄宽度里的符号扩展
                 // 在整个寄存器上就不成立了（如 `ldrsb w` 的负数），所以只留零扩展
-                if let Some(w) = self.width_of(ssa.value(rs[0]).ty()) {
+                if let Some(w) = self.width_of(ctx, ssa.value(rs[0]).ty()) {
                     x = Known::zext(x.zero.min(w));
                 }
                 set(&mut k, rs[0], x);

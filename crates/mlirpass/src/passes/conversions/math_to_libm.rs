@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, FloatKind, TypeData, Sym, OpId, Ty, ValueId};
+use mlircontext::{AttrData, Dim, FloatKind, TypeData, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -117,9 +117,9 @@ impl MathToLibm {
             let v = match &ty {
                 // VecOpToScalarOp：逐元素拆开
                 _ if let Some(sh) = Shaped::of(ty, ctx) && Shaped::vector(ty, ctx).is_some() => {
-                    let Some(shape) = sh.shape.as_ref().and_then(|d| d.iter().map(|x| if let Dim::Static(n) = x { Some(n) } else { None }).collect::<Option<Vec<i64>>>()) else { continue };
-                    let elem = (*sh.elem).clone();
-                    if !matches!(elem, TypeData::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) {
+                    let Some(shape) = sh.shape.as_ref().and_then(|d| d.iter().map(|x| if let Dim::Static(n) = x { Some(*n) } else { None }).collect::<Option<Vec<i64>>>()) else { continue };
+                    let elem = sh.elem;
+                    if !matches!(ctx.ty_data(elem), TypeData::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) {
                         continue;
                     }
                     let zero = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(ty.clone()) };
@@ -138,7 +138,7 @@ impl MathToLibm {
                             .iter()
                             .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: elem, ..Default::default() }, at))
                             .collect();
-                        let Some(x) = scalar(&mut b, base, &elem, &scalars, at, &mut need) else { break };
+                        let Some(x) = scalar(&mut b, base, elem, &scalars, at, &mut need) else { break };
                         let h1 = ty;
                         acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: h1, ..Default::default() }, at);
                     }

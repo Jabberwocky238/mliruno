@@ -39,7 +39,7 @@ use core::sync::atomic::AtomicPtr;
 use core::sync::atomic::Ordering::{AcqRel, Acquire};
 use std::collections::HashMap;
 
-use functable::{FnSet, FnSetOf, FnTable, Local};
+use functable::{Executor, FnSet, FnSetOf, FnTable, Local, MultiThreadExecutor};
 use mlircontext::{At, Context, IdMap, Op, OpId, Operation, Slot, StaticSingleAssignment, TraitNameType, Traits, Ty, TypeData, ValueId};
 use smallvec::SmallVec;
 
@@ -895,14 +895,32 @@ impl Dialects {
     }
 
     /// 校验 `root` 及其内部各 op 自己的约束（[`IRVerify`]，经记录按名字调到），报第一个不满足的 op 与消息；
-    /// 跨 op 的全局约束（支配、符号引用）不在这里
-    pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Result<(), (OpId, VerifyMsg)> {
-        for op in ssa.op(root).preorder() {
-            if let Some(r) = self.entry(ssa.ctx(), ssa.op(op).data()) {
-                r.verify(ctx, ssa, op).map_err(|m| (op, m))?;
+    /// 跨 op 的全局约束（支配、符号引用）不在这里。各 op 互不相干，分批并行
+    pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), (OpId, VerifyMsg)> {
+        let check = |op: OpId| self.entry(ssa.ctx(), ssa.op(op).data())?.verify(ctx, ssa, op).err().map(|m| (op, m));
+        // 按层展开到够分为止，其余由各任务自己往里走；每份是一个 op，与要不要连同里面的一起查。次序仍是先序
+        let batches = exec.threads() * 4;
+        let mut parts = vec![(root, true)];
+        while exec.threads() > 1 && parts.len() < batches && parts.iter().any(|&(op, whole)| whole && !ssa.op(op).regions().is_empty()) {
+            let mut next = Vec::new();
+            for (op, whole) in parts {
+                next.push((op, false));
+                if whole {
+                    let blocks = ssa.op(op).regions().iter().flat_map(|&r| ssa.region(r).blocks());
+                    next.extend(blocks.flat_map(|&b| ssa.block(b).ops()).map(|o| (o, true)));
+                }
             }
+            parts = next;
         }
-        Ok(())
+        let batch = parts.len().div_ceil(batches);
+        let mut firsts: Vec<Option<(OpId, VerifyMsg)>> = parts.chunks(batch).map(|_| None).collect();
+        exec.scope(|s| {
+            for (parts, first) in parts.chunks(batch).zip(&mut firsts) {
+                let run = move || *first = parts.iter().find_map(|&(op, whole)| if whole { ssa.op(op).preorder().find_map(check) } else { check(op) });
+                s.execute(run, None);
+            }
+        });
+        firsts.into_iter().flatten().next().map_or(Ok(()), Err)
     }
 
     /// `op` 的访存（SPEC 12.17.1）：`NoMemoryEffect` 为空；声明了访存事实的取声明的；`HasRecursiveMemoryEffects` 再并上

@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::sparse_tensor::{FieldKind, SparseEncoding};
 use mlirformat::dialects::{func, sparse_tensor};
 use mlircontext::{At, StaticSingleAssignment};
@@ -42,8 +42,8 @@ fn data_fields(ctx: &Context, enc: &SparseEncoding, t: Ty, tensor: bool) -> Vec<
     let shape = field_shape(ctx, enc, t);
     let elem = ctx.elem(t);
     let mk = |e: Ty| -> Ty {
-        let Some(s) = Shaped::of(ctx.tensor(&shape, e), ctx) else { unreachable!("tensor") };
-        if tensor { TypeData::Shaped(s) } else { TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlircontext::ShapedKind::MemRef, ..s })) }
+        let t = ctx.tensor(&shape, e);
+        if tensor { t } else { Shaped::of(t, ctx).map_or(t, |s| ctx.shaped(Shaped { kind: mlircontext::ShapedKind::MemRef, ..s })) }
     };
     enc.fields()
         .into_iter()
@@ -78,30 +78,31 @@ impl Pass for SparseAssembler {
 
 impl SparseAssembler {
     fn wrap(&self, b: &mut Build<'_, '_>, top: mlircontext::BlockId, f: OpId) {
+        let ctx = &b.ssa.ctx().clone();
         let Some(mut fo) = b.ssa.op(f).get::<func::FuncOp>() else { return };
         if SymbolVisibility::from_word(fo.sym_visibility.as_deref()) == SymbolVisibility::Private {
             return;
         }
-        let Some(ft) = Signature::of(ctx, fo.function_type).cloned() else { return };
+        let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
         // 新签名：参数里的稀疏张量换成各数组；结果同理，缺省时输出缓冲另作参数追加在末尾
         let mut inputs: Vec<Ty> = Vec::new();
         let mut outputs: Vec<Ty> = Vec::new();
         let mut extra: Vec<Ty> = Vec::new();
         let mut sparse = false;
         for t in &ft.inputs {
-            match encoding(ctx, t) {
+            match encoding(ctx, *t) {
                 Some(enc) => {
                     sparse = true;
-                    inputs.extend(data_fields(ctx, &enc, t, true).into_iter().map(|x| x.2));
+                    inputs.extend(data_fields(ctx, &enc, *t, true).into_iter().map(|x| x.2));
                 }
                 None => inputs.push(t.clone()),
             }
         }
         for t in &ft.results {
-            match encoding(ctx, t) {
+            match encoding(ctx, *t) {
                 Some(enc) => {
                     sparse = true;
-                    let fs = data_fields(ctx, &enc, t, !self.direct_out);
+                    let fs = data_fields(ctx, &enc, *t, !self.direct_out);
                     if !self.direct_out {
                         extra.extend(fs.iter().map(|x| x.2.clone()));
                     }
@@ -137,13 +138,13 @@ impl SparseAssembler {
         let mut k = 0;
         let mut call_args = Vec::new();
         for t in &ft.inputs {
-            match encoding(ctx, t) {
+            match encoding(ctx, *t) {
                 Some(enc) => {
-                    let n = data_fields(ctx, &enc, t, true).len();
+                    let n = data_fields(ctx, &enc, *t, true).len();
                     let fields = &args[k..k + n];
                     k += n;
                     let result = t;
-                    let a = sparse_tensor::AssembleOp { levels: fields[..n - 1].to_vec(), values: fields[n - 1], result, ..Default::default() };
+                    let a = sparse_tensor::AssembleOp { levels: fields[..n - 1].to_vec(), values: fields[n - 1], result: *result, ..Default::default() };
                     call_args.push(b.value(&a, At::End(blk)));
                 }
                 None => {
@@ -152,19 +153,19 @@ impl SparseAssembler {
                 }
             }
         }
-        let callee = AttrData::SymbolRef(alloc::vec![ctx.sym(&internal)]);
-        let results_ty: Vec<Ty> = (&ft.results).iter().map(|t| t).collect();
+        let callee = AttrData::SymbolRef((alloc::vec![ctx.sym(&internal)]).into());
+        let results_ty: Vec<Ty> = (&ft.results).iter().map(|t| t).copied().collect();
         let call = b.op(&func::Call { callee: ctx.attr(callee), operands: call_args, results: results_ty, ..Default::default() }, At::End(blk));
         let results = b.ssa.op(call).results().to_vec();
         // 出去：稀疏结果拆成各数组
         let mut out = Vec::new();
         let mut e = n_in;
         for (t, &r) in ft.results.iter().zip(&results) {
-            let Some(enc) = encoding(ctx, t) else {
+            let Some(enc) = encoding(ctx, *t) else {
                 out.push(r);
                 continue;
             };
-            let fs = data_fields(ctx, &enc, t, !self.direct_out);
+            let fs = data_fields(ctx, &enc, *t, !self.direct_out);
             if self.direct_out {
                 for (kind, lvl, ty) in fs {
                     let level = ctx.attr(AttrData::int((lvl.unwrap_or(0)) as i128, Some(Ty::INDEX)));
@@ -181,7 +182,6 @@ impl SparseAssembler {
             let n = fs.len();
             let bufs = &args[e..e + n];
             e += n;
-            let ctx = b.ssa.ctx();
             let d = sparse_tensor::DisassembleOp {
                 tensor: r,
                 out_levels: bufs[..n - 1].to_vec(),

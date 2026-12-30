@@ -13,12 +13,12 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{llvm, math};
 use mlircontext::StaticSingleAssignment;
 
-use super::{Cast, LlvmConst, Lowering, LlvmTypes, rename_flags, unroll};
+use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// math → llvm
@@ -82,10 +82,6 @@ fn direct(ctx: &Context, ty: Ty) -> bool {
     }
 }
 
-fn fm(ctx: &Context, a: &Option<Attr>) -> Option<Attr> {
-    rename_flags(ctx, a, "llvm.fastmath")
-}
-
 fn i1(ctx: &Context, v: bool) -> Attr {
     ctx.attr(AttrData::Bool(v))
 }
@@ -112,7 +108,7 @@ impl<'a> Rule<'a> for AbsF {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FAbsOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FAbsOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -147,7 +143,7 @@ impl<'a> Rule<'a> for Ceil {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FCeilOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FCeilOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -164,7 +160,7 @@ impl<'a> Rule<'a> for CopySign {
         let result = r.result.clone();
         let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::CopySignOp { a, b, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::CopySignOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -181,7 +177,7 @@ impl<'a> Rule<'a> for Cos {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::CosOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::CosOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -198,7 +194,7 @@ impl<'a> Rule<'a> for Sin {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SinOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SinOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -268,7 +264,7 @@ impl<'a> Rule<'a> for Exp {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ExpOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -285,7 +281,7 @@ impl<'a> Rule<'a> for Exp2 {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::Exp2Op { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::Exp2Op { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -304,11 +300,11 @@ impl<'a> Rule<'a> for ExpM1 {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         // 先建常量再算（同 MLIR `ExpM1OpLowering` 的建立顺序）
-        let one = LlvmConst::new(rw, op).float(ctx, &res, "1.000000e+00");
+        let one = LlvmConst::new(rw, op).float(ctx, res, "1.000000e+00");
         let h_res = res;
-        let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() });
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FSubOp { lhs: e, rhs: one, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FSubOp { lhs: e, rhs: one, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -325,7 +321,7 @@ impl<'a> Rule<'a> for Floor {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FFloorOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FFloorOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -346,7 +342,7 @@ impl<'a> Rule<'a> for Fma {
         let result = r.result.clone();
         let Some(([a, b, c], res)) = args(rw, &self.0, [r.a, r.b, r.c], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FMAOp { a, b, c, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FMAOp { a, b, c, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -363,7 +359,7 @@ impl<'a> Rule<'a> for Log {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::LogOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::LogOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -380,7 +376,7 @@ impl<'a> Rule<'a> for Log10 {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::Log10Op { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::Log10Op { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -397,7 +393,7 @@ impl<'a> Rule<'a> for Log2 {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::Log2Op { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::Log2Op { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -415,11 +411,11 @@ impl<'a> Rule<'a> for Log1p {
         }
         let result = r.result.clone();
         let Some(([x], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
-        let one = LlvmConst::new(rw, op).float(ctx, &res, "1.000000e+00");
+        let one = LlvmConst::new(rw, op).float(ctx, res, "1.000000e+00");
         let h_res = res;
-        let s = Cast::make(rw, op, &llvm::FAddOp { lhs: one, rhs: x, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let s = Cast::make(rw, op, &llvm::FAddOp { lhs: one, rhs: x, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() });
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::LogOp { in_: s, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::LogOp { in_: s, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -436,7 +432,7 @@ impl<'a> Rule<'a> for PowF {
         let result = r.result.clone();
         let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::PowOp { a, b, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::PowOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -453,7 +449,7 @@ impl<'a> Rule<'a> for FPowI {
         let result = r.result.clone();
         let Some(([val, power], res)) = args(rw, &self.0, [r.lhs, r.rhs], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::PowIOp { val, power, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::PowIOp { val, power, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -470,7 +466,7 @@ impl<'a> Rule<'a> for Round {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::RoundOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::RoundOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -487,7 +483,7 @@ impl<'a> Rule<'a> for RoundEven {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::RoundEvenOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::RoundEvenOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -504,7 +500,7 @@ impl<'a> Rule<'a> for Sqrt {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SqrtOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -523,11 +519,11 @@ impl<'a> Rule<'a> for Rsqrt {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         // 先建常量再算（同 MLIR `RsqrtOpLowering` 的建立顺序）
-        let one = LlvmConst::new(rw, op).float(ctx, &res, "1.000000e+00");
+        let one = LlvmConst::new(rw, op).float(ctx, res, "1.000000e+00");
         let h_res = res;
-        let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() });
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FDivOp { lhs: one, rhs: s, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FDivOp { lhs: one, rhs: s, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -544,7 +540,7 @@ impl<'a> Rule<'a> for Trunc {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FTruncOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FTruncOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -604,7 +600,7 @@ impl<'a> Rule<'a> for Cosh {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::CoshOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::CoshOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -621,7 +617,7 @@ impl<'a> Rule<'a> for Acos {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ACosOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ACosOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -638,7 +634,7 @@ impl<'a> Rule<'a> for Sinh {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SinhOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SinhOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -655,7 +651,7 @@ impl<'a> Rule<'a> for Asin {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ASinOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ASinOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -672,7 +668,7 @@ impl<'a> Rule<'a> for Tan {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::TanOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::TanOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -689,7 +685,7 @@ impl<'a> Rule<'a> for Tanh {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::TanhOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::TanhOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -706,7 +702,7 @@ impl<'a> Rule<'a> for Atan {
         let result = r.result.clone();
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ATanOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ATanOp { in_, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -723,7 +719,7 @@ impl<'a> Rule<'a> for Atan2 {
         let result = r.result.clone();
         let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ATan2Op { a, b, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ATan2Op { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -764,7 +760,7 @@ impl<'a> Rule<'a> for Sincos {
         let Some(([val], ty)) = args(rw, &self.0, [r.operand], sin_ty, op) else { return false };
         let res = super::arith_to_llvm::llvm_struct(ctx, &[ty.clone(), ty.clone()]);
         let h_res = res;
-        let s = Cast::make(rw, op, &llvm::SincosOp { val, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let s = Cast::make(rw, op, &llvm::SincosOp { val, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() });
         let h_res = ty;
         let sin = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::positions(ctx, &[0]), res: h_res, ..Default::default() });
         let h_res = ty;

@@ -1,6 +1,7 @@
 //! `llvm.getelementptr` 的折叠与它的预判（`Fold::may_fold`）：能折的折掉，折不动的原样留着。
 //! 测试构建里预判答否时照旧折一遍，折动了就断言（见 `FoldHandler::fold_or_in_place`）。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{Dialects, dialect};
 use mlirpass::{Canonicalize, PassCx, PassManager};
@@ -11,13 +12,14 @@ fn canon(index: &str) -> String {
     ds.add(dialect!(Builtin));
     ds.add(dialect!(Llvm));
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
     let ty = if index.starts_with('%') { "(!llvm.ptr, i64)" } else { "(!llvm.ptr)" };
     let ir = format!(
         "llvm.func @f(%p: !llvm.ptr, %i: i64) -> !llvm.ptr {{\n  %z = llvm.mlir.constant(0 : i64) : i64\n  %k = llvm.mlir.constant(3 : i64) : i64\n  %r = llvm.getelementptr %p[{index}] : {ty} -> !llvm.ptr, i32\n  llvm.return %r : !llvm.ptr\n}}\n"
     );
-    let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
 }

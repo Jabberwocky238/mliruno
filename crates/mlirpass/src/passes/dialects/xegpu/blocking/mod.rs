@@ -13,7 +13,7 @@ use crate::analysis::{LayoutOps, XeGpuLayouts, fixed_vector_dims, is_layout_anch
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, Traits, Ty, TypeData, ValueId, Attr, TypeTrait};
+use mlircontext::{BlockId, OpId, Traits, Ty, ValueId, Attr, TypeTrait};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -326,8 +326,9 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
 /// 剩下的 op 上布局去掉 `inst_data`（MLIR `dropInstDataOnAttrs`）
 #[inline(never)]
 fn drop_inst_data(rw: &mut Rewriter<'_, '_>, root: OpId) {
+    let ctx = rw.ctx();
     let ops: Vec<OpId> = rw.ssa().op(root).preorder().skip(1).collect();
-    let drop = |a: &Option<Attr>| a.as_ref().and_then(Layout::of).and_then(|l| l.drop_inst_data()).map(|l| l.attr());
+    let drop = |a: &Option<Attr>| a.as_ref().and_then(|a| Layout::of(*a, ctx)).and_then(|l| l.drop_inst_data()).map(|l| l.attr(ctx));
     for o in ops {
         let r = rw.ssa().op(o);
         if let Some(x) = r.get::<xegpu::LoadNdOp>() {

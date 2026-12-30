@@ -19,9 +19,9 @@ use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use clap::{ArgAction, Parser};
-use mliruno::context::Context;
+use mliruno::context::{Context, ControlFlowGraph, StaticSingleAssignment};
 use mliruno::format::dialects::func::FuncDialect;
-use mliruno::format::{Dialects, SsaCfg, Target};
+use mliruno::format::{Dialects, Target};
 use functable::MultiThreadExecutor;
 use mliruno::target::{ElfObject, Memory, Module, ObjectBuilder, Target as _};
 
@@ -105,7 +105,8 @@ impl Arch {
 
     /// 汇编一条语句：输出打印回的汇编（可能多行）与编码
     fn assemble(&self, ctx: &Context, stmt: &str, show: bool, out: &mut String) -> Result<(), (usize, String)> {
-        let mut ssa = SsaCfg::new(&ctx);
+        let mut cfg = ControlFlowGraph::new(ctx);
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let r = ssa.create_region();
         self.dialects.parse_asm(self.ns, ctx, &mut ssa, r, stmt).map_err(|e| (e.offset(), e.message().to_string()))?;
         let asm = self.dialects.print_asm(ctx, &ssa, r).map_err(|e| (0, e.to_string()))?;
@@ -131,7 +132,8 @@ impl Arch {
 
     /// 反汇编一行字节；`show` 时附上这行的编码（同 llvm-mc 的 `--disassemble --show-encoding`）
     fn disassemble(&self, ctx: &Context, bytes: &[u8], show: bool, out: &mut String) -> Result<(), (usize, String)> {
-        let mut ssa = SsaCfg::new(&ctx);
+        let mut cfg = ControlFlowGraph::new(ctx);
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let r = ssa.create_region();
         self.dialects.parse_mc(self.ns, ctx, &mut ssa, r, bytes).map_err(|e| (e.offset(), e.message().to_string()))?;
         let asm = self.dialects.print_asm(ctx, &ssa, r).map_err(|e| (0, e.to_string()))?;
@@ -171,15 +173,19 @@ fn run(cli: &Cli) -> Result<bool, String> {
     };
     let name = if cli.input == "-" { "<stdin>" } else { cli.input.as_str() };
     let arch = Arch::new(&cli.triple, &cli.mattr, cli.target_abi.as_deref())?;
-    let ctx = Context::new();
+    let mut ctx = Context::new();
+    arch.dialects.declare(&mut ctx);
     if cli.filetype == "obj" {
         if cli.disassemble {
             return Err("-filetype=obj 不能与 --disassemble 同用".to_string());
         }
         let exec = MultiThreadExecutor::default();
-        let ssa = arch.machine.read_asm(&arch.dialects, &ctx, &exec, &src).map_err(|e| format!("{name}:{e}"))?;
+        // aarch64 的 `;` 也是注释（同 llvm-mc 的 Darwin 风格）
+        let comments = if arch.ns == "aarch64" { &[arch.comment, ";"][..] } else { &[arch.comment] };
+        let mut cfg = arch.dialects.parse_asm_file(arch.ns, comments, &ctx, &src, &exec).map_err(|e| format!("{name}:{}: {}", src[..e.offset().min(src.len())].matches('\n').count() + 1, e.message()))?;
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         let mut obj = Memory::new();
-        ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module::new(&arch.dialects, &ctx, &ssa, ssa.top()))
+        ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module::new(&arch.dialects, &ctx, &ssa, ssa.cfg().top()))
             .emit(&mut obj, &exec)
             .map_err(|e| format!("{name}: {e}"))?;
         write_out(&cli.output, obj.bytes())?;

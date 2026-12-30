@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, BlockId, IdMap, OpId, Ty, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::ConstQuery;
@@ -141,7 +141,7 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
                     && g.base == p
                 {
                     work.push(ssa.op(u.op).results()[0]);
-                } else if !ssa.op(u.op).is::<llvm::LoadOp>() && !ssa.op(u.op).is::<llvm::CallOp>() && ssa.op(u.op).results().iter().any(|&r| is_llvm_ptr(ssa.value(r).ty())) {
+                } else if !ssa.op(u.op).is::<llvm::LoadOp>() && !ssa.op(u.op).is::<llvm::CallOp>() && ssa.op(u.op).results().iter().any(|&r| is_llvm_ptr(ctx, ssa.value(r).ty())) {
                     // 结果可能还是这块内存的地址（select 等）：不追，不合
                     ok[i] = false;
                 }
@@ -214,13 +214,14 @@ mod tests {
     use super::*;
     use crate::{PassCx, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(StackColoring::<P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

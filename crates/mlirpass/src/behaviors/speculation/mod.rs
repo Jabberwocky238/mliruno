@@ -10,7 +10,7 @@ mod upstream;
 
 use alloc::boxed::Box;
 
-use mlircontext::{Attr, AttrData, Context, Op, OpId, Traits, ValueId};
+use mlircontext::{Attr, Context, Op, OpId, Traits, ValueId};
 use mlirformat::{Const, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Dialects;

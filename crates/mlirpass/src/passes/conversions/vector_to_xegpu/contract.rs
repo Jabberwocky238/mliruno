@@ -5,7 +5,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, AttrTrait, Context};
+use mlircontext::{Attr, AttrData, OpId, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Const};
 use mlirformat::dialects::{arith, vector, xegpu};
 
@@ -34,19 +34,15 @@ fn iterator_names(ctx: &Context, a: Attr) -> Option<Vec<alloc::string::String>> 
     let AttrData::Array(xs) = ctx.attr_data(a) else { return None };
     xs.iter()
         .map(|x| match ctx.attr_data(*x) {
-            AttrData::Extended { ext, .. } => ext.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>')).map(alloc::string::String::from),
+            AttrData::Extended { .. } => vector::IteratorType::of(*x, ctx).map(|t| alloc::string::String::from(mlirformat::Cases::word(t))),
             AttrData::Str { text: lit, .. } => Some(alloc::string::String::from(ctx.sym_str(*lit))),
             _ => None,
         })
         .collect()
 }
 
-fn kind_is_add(ctx: &Context, k: &Option<Attr>) -> bool {
-    match k.map(|x| ctx.attr_data(x)) {
-        None => true,
-        Some(AttrData::Extended { ext, .. }) => ext.body.as_deref().map(str::trim) == Some("<add>"),
-        _ => false,
-    }
+fn kind_is_add(k: Option<vector::CombiningKind>) -> bool {
+    k.unwrap_or(vector::CombiningKind::add) == vector::CombiningKind::add
 }
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<ValueId> {
@@ -65,7 +61,7 @@ impl<'a> Rule<'a> for ContractionLowering {
 
     fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if !kind_is_add(&c.kind) {
+        if !kind_is_add(c.kind) {
             return false;
         }
         let rank = |v: ValueId| Shaped::dims_of(rw.ty_of(v), ctx).map(|d| d.len());
@@ -161,7 +157,7 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         }
         let Some(r) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Some(read_map) = AffineMap::of(r.permutation_map, ctx) else { return false };
-        if read_map.results.is_empty() || !r.mask.is_empty() || read_map.has_out_of_bounds_dim(&r.in_bounds) {
+        if read_map.results.is_empty() || !r.mask.is_empty() || read_map.has_out_of_bounds_dim(ctx, r.in_bounds) {
             return false;
         }
         let Some(perm) = Const::ints_of(ctx, t.permutation).and_then(|vs| vs.iter().map(|&i| u32::try_from(i).ok()).collect::<Option<Vec<u32>>>()) else { return false };

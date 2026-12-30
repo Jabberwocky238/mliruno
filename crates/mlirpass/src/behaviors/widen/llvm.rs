@@ -46,8 +46,7 @@ fn float_res(ssa: &StaticSingleAssignment<'_>, at: OpId, op: VecOp) -> Option<La
 /// 在 `at` 处插入 op `x`，给出它的结果
 fn put<'a, T: Op>(ssa: &mut StaticSingleAssignment<'_>, x: &T, at: At) -> ValueId {
     let ctx = &ssa.ctx().clone();
-    let name: alloc::string::String = [T::DIALECT, ".", T::NAME].concat();
-    let o = ssa.create(ctx.sym(&name), x.state(ssa.ctx()));
+    let o = ssa.create(x.to_op(ctx));
     ssa.op_mut(o).insert(at);
     ssa.op(o).results()[0]
 }

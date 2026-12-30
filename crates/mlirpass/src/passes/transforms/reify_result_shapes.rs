@@ -6,7 +6,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Ty, TypeData};
+use mlircontext::OpId;
 use mlirformat::dialects::tensor;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
@@ -44,8 +44,8 @@ impl Pass for ReifyResultShapes {
                 continue;
             }
             let Some(s) = Shaped::of(old, ctx) else { continue };
-            let Some(t) = Shaped::of(ctx.tensor(&new_dims, (*s.elem).clone()), ctx) else { continue };
-            let new_ty = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { extras: s.extras.clone(), ..t }));
+            let Some(t) = Shaped::of(ctx.tensor(&new_dims, s.elem), ctx) else { continue };
+            let new_ty = ctx.shaped(Shaped { extras: s.extras, ..t });
             let n = rw.clone(o, &mut Mapping::default(), At::Before(o));
             let nr = rw.ssa().op(n).results()[0];
             let h_ty = new_ty;

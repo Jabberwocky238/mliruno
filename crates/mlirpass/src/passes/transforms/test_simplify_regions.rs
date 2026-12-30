@@ -1,13 +1,14 @@
 //! 区域化简：各用例跑 canonicalize（不带改写规则），期望输出逐字取自
 //! `mlir-opt --canonicalize="enable-patterns=none region-simplify=<级别>"`（LLVM 23.1.5）。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::dialects::{arith, cf, func};
 use mlirformat::{Dialect, Dialects};
 
 use crate::{Canonicalize, PassCx, PassManager, RegionSimplify, RuleTable};
 
-fn setup(ctx: &Context) -> (Context, Dialects) {
+fn setup() -> (Context, Dialects) {
     let mut f = func::FuncDialect::default();
     f.register_op::<func::FuncOp>();
     f.register_op::<func::Return>();
@@ -25,13 +26,14 @@ fn setup(ctx: &Context) -> (Context, Dialects) {
     d.add(a);
     d.add(c);
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     (ctx, d)
 }
 
-fn check(ctx: &Context, level: RegionSimplify, src: &str, want: &str) {
+fn check(level: RegionSimplify, src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let mut c = Canonicalize::new().region_simplify(level);
     *c.rules_mut() = RuleTable::new();
     PassManager::on("func.func").add(c).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();

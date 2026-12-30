@@ -41,7 +41,7 @@ pub(crate) struct Table(Slab<ValueId, ValueData>);
 
 impl Table {
     /// 走一遍图建成；借出去的 op 不看
-    fn build(cfg: &ControlFlowGraph) -> Self {
+    pub(crate) fn build(cfg: &ControlFlowGraph) -> Self {
         let mut defs: Vec<(ValueId, Def)> = Vec::new();
         for o in cfg.all_ops() {
             defs.extend((0..).zip(cfg.op(o).results()).map(|(i, &v)| (v, Def::Result(o, i))));
@@ -54,6 +54,15 @@ impl Table {
             table.add_uses(cfg, op);
         }
         table
+    }
+
+    /// 并入另一张图的表。同一个值两边都有：一边定义，另一边在用
+    pub(crate) fn absorb(&mut self, other: Self) {
+        self.0.absorb_with(other.0, |a, b| {
+            a.def = a.def.or(b.def);
+            a.uses.extend(b.uses);
+            a.uses.sort_unstable();
+        });
     }
 
     fn entry(&mut self, v: ValueId) -> &mut ValueData {
@@ -1261,6 +1270,43 @@ mod tests {
         assert_eq!((ssa.undefined().count(), ssa.all_values().count()), (0, fs.len() * 4));
         assert!(ssa.block(ssa.cfg().top()).ops().eq(fs.iter().map(|f| f.0)));
         assert!(fs.iter().all(|f| ssa.block(f.1).len() == 2 && !ssa.op(f.3).exists()));
+    }
+
+    /// 并进来的图带着表时直接并表；归还时本图没有表就不建，否则分批借还时每批都要走一遍全图
+    #[test]
+    fn tables_follow_merges() {
+        let (mut cfg, _) = setup();
+        let forks: Vec<ControlFlowGraph> = (0..4)
+            .map(|i| {
+                let mut fork = cfg.fork();
+                let mut f = Ssa::new(&mut fork);
+                function(&mut f);
+                // 有的查过、有的没查过
+                if i % 2 == 0 {
+                    f.all_values().for_each(drop);
+                }
+                fork
+            })
+            .collect();
+        let top = cfg.top();
+        for fork in forks {
+            cfg.absorb(fork, top);
+            assert!(cfg.table.is_some());
+            check(&Ssa::new(&mut cfg));
+        }
+        let mut ssa = Ssa::new(&mut cfg);
+        let op = ssa.block(top).first_op().unwrap();
+        let mut kid = lend(&mut ssa, op);
+        check(&Ssa::new(&mut kid));
+        ssa.unlend(kid).unwrap();
+        assert!(!ssa.cfg.table.is_some(), "没有为归还重建");
+        check(&ssa);
+        // 借出期间本图查过，归还的就并进来
+        let kid = lend(&mut ssa, op);
+        check(&ssa);
+        ssa.unlend(kid).unwrap();
+        assert!(ssa.cfg.table.is_some());
+        check(&ssa);
     }
 
     /// 能在线程间传、能同时读

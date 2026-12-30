@@ -16,7 +16,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, RegionId, Traits, ValueId, Context};
+use mlircontext::{AttrData, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
@@ -33,7 +33,7 @@ const HOIST_LIMIT: usize = 8;
 fn reg_int(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let ctx = ssa.ctx();
     let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
-    matches!(ctx.attr_data(c.value), AttrData::Int { .. })
+    matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. })
         && ctx.scalar_int_width(c.res).is_some_and(|w| w <= 64)
 }
 
@@ -63,7 +63,7 @@ impl Default for RematerializeConstants {
 fn cheap(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let ctx = ssa.ctx();
     let op = ssa.op(o);
-    op.is::<llvm::ZeroOp>() || op.is::<llvm::AddressOfOp>() || op.get::<llvm::ConstantOp>().is_some_and(|c| matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::Float { .. } | AttrData::Bool(_))) || pool_load(ssa, o)
+    op.is::<llvm::ZeroOp>() || op.is::<llvm::AddressOfOp>() || op.get::<llvm::ConstantOp>().is_some_and(|c| matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. } | AttrData::Float { .. } | AttrData::Bool(_))) || pool_load(ssa, o)
 }
 
 /// `llvm.switch` 带常量实参的边拆开：新块里只有一条 `llvm.br ^去向(实参..)`，switch 改去新块、不带实参；去向与实参都相同的边
@@ -132,7 +132,7 @@ fn pool_load(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     }
     let Some(g) = ssa.value(addr).defining::<llvm::GEPOp>().filter(|g| g.dynamic_indices.is_empty()) else { return false };
     let Some(a) = ssa.value(g.base).defining::<llvm::AddressOfOp>() else { return false };
-    matches!(ctx.attr_data(a.global_name), AttrData::SymbolRef(p) if p.len() == 1 && p[0].starts_with("__fp_pool."))
+    matches!(ctx.attr_data(a.global_name), AttrData::SymbolRef(p) if p.len() == 1 && ctx.sym_str(p[0]).starts_with("__fp_pool."))
 }
 
 /// `users` 里在块 `blk` 中（直接在块里，不看嵌套 region）的、最靠前的那个
@@ -244,7 +244,7 @@ impl Pass for RematerializeConstants {
                 }
                 // 保持 by_block 原来的次序（开关关着时产物逐字节不变）
                 let mut groups: Vec<(usize, Vec<(OpId, usize)>)> = by_block.into_iter().collect();
-                let dear = ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(ctx.attr_data(k.value), AttrData::Int { .. })) && !stay_in;
+                let dear = ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(ctx.attr_data(k.value), AttrData::Int { .. } | AttrData::WideInt { .. })) && !stay_in;
                 if dear && groups.len() >= 2 {
                     // 各用处块（与 home 里剩下的用处）的最近公共支配者
                     let left_home = ssa.value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();
@@ -304,13 +304,14 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(RematerializeConstants::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

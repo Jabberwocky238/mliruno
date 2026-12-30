@@ -7,7 +7,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, Context, Attr, TypeTrait};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context, Attr, TypeTrait};
 use mlirformat::{Shaped, Const};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -20,8 +20,8 @@ mod snapshot;
 pub(crate) use ops::{tile_offsets, LayoutOps};
 pub(crate) use snapshot::LayoutSnapshot;
 
-fn of(a: Option<Attr>) -> Option<Layout> {
-    a.and_then(Layout::of)
+fn of(ctx: &Context, a: Option<Attr>) -> Option<Layout> {
+    a.and_then(|a| Layout::of(a, ctx))
 }
 
 /// 锚点 op 的结果布局；不是锚点时为 `None`
@@ -29,22 +29,22 @@ fn anchor_result(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Option<La
     let ctx = ssa.ctx();
     let r = ssa.op(op);
     if let Some(l) = r.get::<xegpu::LoadNdOp>() {
-        return Some(of(l.layout));
+        return Some(of(ctx, l.layout));
     }
     if let Some(d) = r.get::<xegpu::DpasOp>() {
-        return Some(of(d.layout_cd));
+        return Some(of(ctx, d.layout_cd));
     }
     if let Some(d) = r.get::<xegpu::DpasMxOp>() {
-        return Some(of(d.layout_cd));
+        return Some(of(ctx, d.layout_cd));
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
         return Some(Layout::of(c.target_layout, ctx));
     }
     if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
-        return Some(of(l.layout));
+        return Some(of(ctx, l.layout));
     }
     if let Some(l) = r.get::<xegpu::LoadMatrixOp>() {
-        return Some(of(l.layout));
+        return Some(of(ctx, l.layout));
     }
     if r.is::<xegpu::StoreNdOp>() || r.is::<xegpu::PrefetchNdOp>() || anchor_name(r.name()) {
         return Some(None);
@@ -71,9 +71,9 @@ fn anchor_operand(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize) -> Opt
     let r = ssa.op(op);
     if let Some(d) = r.get::<xegpu::DpasOp>() {
         return Some(match idx {
-            0 => of(d.layout_a),
-            1 => of(d.layout_b),
-            2 => of(d.layout_cd),
+            0 => of(ctx, d.layout_a),
+            1 => of(ctx, d.layout_b),
+            2 => of(ctx, d.layout_cd),
             _ => None,
         });
     }
@@ -89,33 +89,33 @@ fn anchor_operand(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize) -> Opt
         if d.scale_b.is_some() {
             ls.push(d.layout_b_scale.as_ref());
         }
-        return Some(ls.get(idx).copied().flatten().and_then(Layout::of));
+        return Some(ls.get(idx).copied().flatten().and_then(|a| Layout::of(*a, ctx)));
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
         return Some(Layout::of(c.input_layout, ctx));
     }
     if let Some(l) = r.get::<xegpu::LoadNdOp>() {
-        return Some(if idx == 0 { of(l.layout) } else { None });
+        return Some(if idx == 0 { of(ctx, l.layout) } else { None });
     }
     if let Some(p) = r.get::<xegpu::PrefetchNdOp>() {
-        return Some(if idx == 0 { of(p.layout) } else { None });
+        return Some(if idx == 0 { of(ctx, p.layout) } else { None });
     }
     if let Some(s) = r.get::<xegpu::StoreNdOp>() {
-        return Some(if idx < 2 { of(s.layout) } else { None });
+        return Some(if idx < 2 { of(ctx, s.layout) } else { None });
     }
     if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
-        let layout = of(l.layout);
+        let layout = of(ctx, l.layout);
         return Some(if idx >= 1 && chunk_size(ctx, l.chunk_size) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
     }
     if let Some(s) = r.get::<xegpu::StoreScatterOp>() {
-        let layout = of(s.layout);
+        let layout = of(ctx, s.layout);
         return Some(if idx >= 2 && chunk_size(ctx, s.chunk_size) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
     }
     if let Some(l) = r.get::<xegpu::LoadMatrixOp>() {
-        return Some(if idx == 0 { of(l.layout) } else { None });
+        return Some(if idx == 0 { of(ctx, l.layout) } else { None });
     }
     if let Some(s) = r.get::<xegpu::StoreMatrixOp>() {
-        return Some(if idx < 2 { of(s.layout) } else { None });
+        return Some(if idx < 2 { of(ctx, s.layout) } else { None });
     }
     anchor_name(r.name()).then_some(None)
 }
@@ -334,10 +334,10 @@ fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Lay
 
 /// 定长向量的各维；有可伸缩维时为 `None`
 pub(crate) fn fixed_vector_dims(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
-    let s = Shaped::of(Shaped::vector(ty, ctx)?, ctx);
+    let s = Shaped::vector(ty, ctx)?;
     let dims = s.shape.as_ref()?;
     if dims.iter().any(|d| matches!(d, Dim::Scalable(_))) {
         return None;
     }
-    Some(dims.iter().map(i64::from).collect())
+    Some(dims.iter().map(Shaped::dim_len).collect())
 }

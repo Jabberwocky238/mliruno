@@ -2,46 +2,46 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, ValueId};
+use mlircontext::{Attr, ValueId, Context};
 use mlirformat::dialects::aarch64;
 
 use super::Branch;
 
 impl<'a> Branch<'a> for aarch64::B {
-    fn successor_operands(&self, _: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, _: usize) -> &[ValueId] {
         &self.dest_args
     }
 
-    fn set_successor_operands(&mut self, _: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, _: usize, vs: Vec<ValueId>) {
         self.dest_args = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+    fn taken_successor(&self, _: &Context, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }
 
 impl<'a> Branch<'a> for aarch64::Fallthrough {
-    fn successor_operands(&self, _: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, _: usize) -> &[ValueId] {
         &self.dest_args
     }
 
-    fn set_successor_operands(&mut self, _: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, _: usize, vs: Vec<ValueId>) {
         self.dest_args = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+    fn taken_successor(&self, _: &Context, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }
 
 /// 后继：0 是正常返回（落空），1 是落地块
 impl<'a> Branch<'a> for aarch64::Invoke {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.dest_args } else { &self.unwind_args }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.dest_args = vs;
         } else {
@@ -52,12 +52,12 @@ impl<'a> Branch<'a> for aarch64::Invoke {
 
 /// 跳转表：各项都不传实参（选指令只给不带块参数的去向查表）
 impl<'a> Branch<'a> for aarch64::BrTable {
-    fn successor_operands(&self, _: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, _: usize) -> &[ValueId] {
         &[]
     }
 
     /// 只会被设成空（[`Branch::accepts`] 拒绝非空）
-    fn set_successor_operands(&mut self, _: usize, _: Vec<ValueId>) {}
+    fn set_successor_operands(&mut self, _: &Context, _: usize, _: Vec<ValueId>) {}
 
     fn accepts(&self, _: usize, n: usize) -> bool {
         n == 0
@@ -66,11 +66,11 @@ impl<'a> Branch<'a> for aarch64::BrTable {
 
 /// 后继：0 是跳转目标，1 是落空目标
 impl<'a> Branch<'a> for aarch64::BCond {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.dest_args } else { &self.fall_args }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.dest_args = vs;
         } else {
@@ -81,11 +81,11 @@ impl<'a> Branch<'a> for aarch64::BCond {
 
 /// 后继：0 是跳转目标，1 是落空目标
 impl<'a> Branch<'a> for aarch64::Cbz {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.dest_args } else { &self.fall_args }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.dest_args = vs;
         } else {
@@ -96,11 +96,11 @@ impl<'a> Branch<'a> for aarch64::Cbz {
 
 /// 后继：0 是跳转目标，1 是落空目标
 impl<'a> Branch<'a> for aarch64::Tbz {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.dest_args } else { &self.fall_args }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.dest_args = vs;
         } else {
@@ -111,11 +111,11 @@ impl<'a> Branch<'a> for aarch64::Tbz {
 
 /// 后继：0 是跳转目标，1 是落空目标
 impl<'a> Branch<'a> for aarch64::Tbnz {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.dest_args } else { &self.fall_args }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.dest_args = vs;
         } else {
@@ -126,11 +126,11 @@ impl<'a> Branch<'a> for aarch64::Tbnz {
 
 /// 后继：0 是跳转目标，1 是落空目标
 impl<'a> Branch<'a> for aarch64::Cbnz {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.dest_args } else { &self.fall_args }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.dest_args = vs;
         } else {

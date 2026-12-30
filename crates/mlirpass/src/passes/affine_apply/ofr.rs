@@ -3,7 +3,7 @@
 use mlirformat::{Shaped, Const};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, Ty, ValueId, Context};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ofr {

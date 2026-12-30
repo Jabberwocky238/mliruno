@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Traits, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Traits, Ty, ValueId, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -490,7 +490,7 @@ impl<'a> Rule<'a> for UnrollLoad {
         let ctx = rw.ctx();
         let Some((shape, tile)) = native(ctx, l.result) else { return false };
         let elem = ctx.elem(l.result);
-        let Some(zero) = mlirformat::Scalar::zero(ctx, &elem) else { return false };
+        let Some(zero) = mlirformat::Scalar::zero(ctx, elem) else { return false };
         let value = Const::splat(zero, l.result.clone()).into_attr(ctx);
         let h_result = l.result;
         let mut res = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, op);
@@ -557,7 +557,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         let base_ty = rw.ty_of(g.base);
         let Some(mem) = Shaped::memref(base_ty, ctx) else { return false };
         // 最内维步长须为 1
-        if mem.strides_and_offset().is_some_and(|(s, _)| s.last().is_some_and(|&x| x != 1)) && shape[0] != 1 {
+        if mem.strides_and_offset(ctx).is_some_and(|(s, _)| s.last().is_some_and(|&x| x != 1)) && shape[0] != 1 {
             return false;
         }
         let Some(base_shape) = Shaped::dims_of(base_ty, ctx) else { return false };

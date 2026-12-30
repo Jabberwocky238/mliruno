@@ -3,7 +3,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId};
+use mlircontext::{AttrData, OpId};
 use mlirformat::{ApInt, Const};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::arith::{self, CmpIPredicate};
@@ -69,8 +69,8 @@ impl<'a> InferIntRange<'a> for arith::Constant {
         }
         let r = match ctx.attr_data(self.value) {
             AttrData::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
-            AttrData::Int { .. } => ApInt::of_attr(ctx, self.value, ctx.int(w)).map(ConstantIntRanges::constant),
-            a => Const::elements(ctx, a).and_then(|c| {
+            AttrData::Int { .. } | AttrData::WideInt { .. } => ApInt::of_attr(ctx, self.value, ctx.int(w)).map(ConstantIntRanges::constant),
+            _ => Const::elements(ctx, self.value).and_then(|c| {
                 let n = if c.is_splat() { 1 } else { c.values.len() };
                 let mut out: Option<ConstantIntRanges> = None;
                 for i in 0..n {

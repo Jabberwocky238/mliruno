@@ -1,29 +1,29 @@
 //! 行为"折叠"（Fold）、"物化常量"（Materialize）与 trait 位 ConstantLike / IsIdempotent / IsCommutative。
 //! 经 canonicalize 检验。每个用例一个检验点。
 
-use mlircontext::{Attr, AttrData, OpId, Ty};
-use StaticSingleAssignment;
+use mlircontext::{Attr, Context, OpId, Ty};
+use mlircontext::StaticSingleAssignment;
 use mlirpass::{Canonicalize, Fold, Folded, Materialize};
 
 use crate::run;
 use crate::test_dialect::{Absorb, Add, Constant};
 
 /// 第 `i` 个操作数是整数 0
-fn zero(c: &[Option<Attr>], i: usize) -> bool {
-    c.get(i).copied().flatten().is_some_and(|a| a.as_i64() == Some(0))
+fn zero(ctx: &Context, c: &[Option<Attr>], i: usize) -> bool {
+    c.get(i).copied().flatten().is_some_and(|a| ctx.attr_data(a).as_i64() == Some(0))
 }
 
 /// test.add：`x + 0 → x`
 impl<'a> Fold<'a> for Add {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        zero(c, 1).then(|| vec![Folded::Value(self.lhs)])
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        zero(ssa.ctx(), c, 1).then(|| vec![Folded::Value(self.lhs)])
     }
 }
 
 /// test.absorb：右操作数是常量时结果就是它
 impl<'a> Fold<'a> for Absorb {
     fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(c.get(1).copied().flatten()?.clone().into_static())])
+        Some(vec![Folded::Attr(c.get(1).copied().flatten()?)])
     }
 }
 

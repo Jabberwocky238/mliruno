@@ -10,13 +10,12 @@
 //! 结果再 `arith.truncf`（`fastmath<contract>`）回原类型。带 region 的 op 不动。
 
 use mlirformat::Shaped;
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId, Context};
+use mlircontext::{TypeData, FloatKind, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
@@ -40,7 +39,7 @@ struct Widening {
 }
 
 fn parse_kind(s: &str) -> Result<FloatKind, String> {
-    FloatKind::try_from(s).map_err(|()| alloc::format!("could not map type '{s}' to a known floating-point type"))
+    s.parse::<FloatKind>().map_err(|()| alloc::format!("could not map type '{s}' to a known floating-point type"))
 }
 
 impl Widening {
@@ -112,8 +111,8 @@ impl Pass for MathExtendToSupportedTypes {
     }
 }
 
-fn contract(ctx: &Context) -> Option<Attr> {
-    Some(crate::consts::raw_attr(ctx, "arith.fastmath", "<contract>"))
+fn contract() -> Option<arith::FastMathFlags> {
+    Some(arith::FastMathFlags::contract)
 }
 
 impl Pass for ArithEmulateUnsupportedFloats {
@@ -152,7 +151,7 @@ impl Widening {
                             Def::Forward(_) => continue,
                         };
                         let out_ty = to;
-                        let e = rw.create_at(&arith::ExtF { input: v, out: out_ty, fastmath: contract(ctx), ..Default::default() }, at);
+                        let e = rw.create_at(&arith::ExtF { input: v, out: out_ty, fastmath: contract(), ..Default::default() }, at);
                         let w = rw.ssa().op(e).results()[0];
                         widened.insert(v, w);
                         w
@@ -173,7 +172,7 @@ impl Widening {
                 };
                 let h_ty = to;
                 rw.set_result_type(new, n, h_ty);
-                let t = rw.create_at(&arith::TruncF { input: n, out: old_ty_id, fastmath: contract(ctx), ..Default::default() }, at);
+                let t = rw.create_at(&arith::TruncF { input: n, out: old_ty_id, fastmath: contract(), ..Default::default() }, at);
                 at = At::After(t);
                 repl.push(rw.ssa().op(t).results()[0]);
             }

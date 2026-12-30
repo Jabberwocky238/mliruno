@@ -1,5 +1,6 @@
 //! 驱动共用的支配关系（[`DomFacts`](super::DomFacts)、[`DomMemo`](super::DomMemo)）：不可达的块，与控制流改过之后。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::{BlockId, Context};
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::Dialects;
@@ -29,7 +30,8 @@ fn unreachable_blocks_and_changed_control_flow() {
     ds.add(builtin::BuiltinDialect::all());
     ds.add(llvm::LlvmDialect::all());
     let ctx = Context::new();
-    let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let r = ssa.op(f).regions()[0];
     let b: Vec<BlockId> = ssa.region(r).blocks().to_vec();

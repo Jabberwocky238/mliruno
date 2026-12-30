@@ -17,7 +17,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId, TypeData, Ty, Context};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Ty, Context};
 use mlirformat::{ABI, AbiCall, AbiClass, AbiLoc, Const};
 use mlirformat::dialects::aarch64::{self, Aapcs64, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
 use mlirformat::dialects::llvm;
@@ -344,7 +344,7 @@ impl<A: ABI + 'static> CallShape<A> {
         }
         let fixed = match var_callee_type.map(|x| ctx.attr_data(x)) {
             None => None,
-            Some(AttrData::Type(TypeData::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
+            Some(AttrData::Type(t)) => Some(var_fixed(ctx, *t)?),
             Some(_) => return None,
         };
         let leaves: Vec<LeafParts> = match result.first() {

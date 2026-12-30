@@ -29,7 +29,6 @@ pub(super) struct Branches {
 /// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）；只在规则开头、改 IR 之前调用，
 /// 同一次 `RuleTable::apply` 里重复的查询直接取上次的结果
 fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op: OpId) -> Option<BranchMap> {
-    let ctx = rw.ctx();
     if let Some((o, m)) = &rw.branch_map
         && *o == op
     {
@@ -309,7 +308,6 @@ impl<T> InlineRegionBranch<T> {
 
 /// 从 op 出发、回到 op 的唯一无环路径（按操作数的常量缩小去向）；没有或不止一条时为 `None`
 fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op: OpId) -> Option<SmallVec<[Successor; 4]>> {
-    let ctx = rw.ctx();
     let table = rw.behaviors().region();
     let ssa = rw.ssa();
     let (fold, ctx) = (rw.behaviors().fold(), rw.ctx());

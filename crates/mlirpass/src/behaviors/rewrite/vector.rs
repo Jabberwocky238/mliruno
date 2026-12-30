@@ -1,9 +1,10 @@
 //! vector 方言的规范化规则（MLIR `VectorOps.cpp` 的各 `getCanonicalizationPatterns`）。
 
+use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped, Scalar};
 use mlirformat::dialects::{arith, ub, vector};
 
@@ -1250,40 +1251,35 @@ fn extract_first(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
     rw.ssa().op(e).results()[0]
 }
 
-/// 按合并方式 `kind`（`#vector.kind<..>` 的名字）建 `lhs ⊕ rhs`；有遮罩时再 `select(mask, 结果, rhs)`（MLIR `makeArithReduction`）
-pub(crate) fn combine(rw: &mut Rewriter<'_, '_>, kind: &str, lhs: ValueId, rhs: ValueId, fastmath: Option<Attr>, mask: Option<ValueId>, before: OpId) -> Option<ValueId> {
+/// 按合并方式 `kind` 建 `lhs ⊕ rhs`；有遮罩时再 `select(mask, 结果, rhs)`（MLIR `makeArithReduction`）
+pub(crate) fn combine(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, lhs: ValueId, rhs: ValueId, fastmath: Option<arith::FastMathFlags>, mask: Option<ValueId>, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty_id = rw.ssa().value(lhs).ty();
     let ty = rw.ssa().value(lhs).ty().clone();
     let float = matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Float(_));
     let result = ty.clone();
     let o = match (kind, float) {
-        ("add", false) => rw.create(&arith::AddI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("add", true) => rw.create(&arith::AddF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        ("mul", false) => rw.create(&arith::MulI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("mul", true) => rw.create(&arith::MulF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        ("and", false) => rw.create(&arith::AndI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("or", false) => rw.create(&arith::OrI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("xor", false) => rw.create(&arith::XOrI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("maxsi", false) => rw.create(&arith::MaxSI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("minsi", false) => rw.create(&arith::MinSI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("maxui", false) => rw.create(&arith::MaxUI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("minui", false) => rw.create(&arith::MinUI { lhs, rhs, result: result, ..Default::default() }, before),
-        ("maxnumf", true) => rw.create(&arith::MaxNumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        ("minnumf", true) => rw.create(&arith::MinNumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        ("maximumf", true) => rw.create(&arith::MaximumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
-        ("minimumf", true) => rw.create(&arith::MinimumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
+        (CombiningKind::add, false) => rw.create(&arith::AddI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::add, true) => rw.create(&arith::AddF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
+        (CombiningKind::mul, false) => rw.create(&arith::MulI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::mul, true) => rw.create(&arith::MulF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
+        (CombiningKind::and, false) => rw.create(&arith::AndI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::or, false) => rw.create(&arith::OrI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::xor, false) => rw.create(&arith::XOrI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::maxsi, false) => rw.create(&arith::MaxSI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::minsi, false) => rw.create(&arith::MinSI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::maxui, false) => rw.create(&arith::MaxUI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::minui, false) => rw.create(&arith::MinUI { lhs, rhs, result: result, ..Default::default() }, before),
+        (CombiningKind::maxnumf, true) => rw.create(&arith::MaxNumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
+        (CombiningKind::minnumf, true) => rw.create(&arith::MinNumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
+        (CombiningKind::maximumf, true) => rw.create(&arith::MaximumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
+        (CombiningKind::minimumf, true) => rw.create(&arith::MinimumF { lhs, rhs, fastmath, result: result, ..Default::default() }, before),
         _ => return None,
     };
     let v = rw.ssa().op(o).results()[0];
     let Some(mask) = mask else { return Some(v) };
     let s = rw.create(&arith::Select { condition: mask, true_value: v, false_value: rhs, result: ty_id, ..Default::default() }, before);
     Some(rw.ssa().op(s).results()[0])
-}
-
-/// 合并方式的名字（`#vector.kind<add>` 的 `add`）
-fn kind_name(k: Attr) -> Option<alloc::string::String> {
-    k.case_of("vector.kind").map(alloc::string::String::from)
 }
 
 /// 只有一个元素的 `reduction` → 取出那个元素（再与 acc 合并）；被遮罩时整个 `vector.mask` 换掉。MLIR `ElideSingleElementReduction`
@@ -1298,12 +1294,12 @@ impl<'a> Rule<'a> for ElideSingleElementReduction {
         if dims.first().is_some_and(|&d| d != 1) || Shaped::vector(rw.ssa().value(r.vector).ty(), ctx).is_some_and(|v| v.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_))))) {
             return false;
         }
-        let Some(kind) = kind_name(&r.kind) else { return false };
+        let kind = r.kind;
         let (root, mask) = masking(rw, op).map_or((op, None), |(m, v)| (m, Some(v)));
         let mask = mask.map(|m| extract_first(rw, m, root));
         let mut result = extract_first(rw, r.vector, root);
         if let Some(&acc) = r.acc.first() {
-            let Some(v) = combine(rw, &kind, result, acc, r.fastmath.clone(), mask, root) else { return false };
+            let Some(v) = combine(rw, kind, result, acc, r.fastmath, mask, root) else { return false };
             result = v;
         }
         rw.replace(root, &[result]);
@@ -1323,14 +1319,14 @@ impl<'a> Rule<'a> for ElideUnitDimsInMultiDimReduction {
         if red.iter().any(|&d| shape.get(d as usize) != Some(&Dim::Static(1))) {
             return false;
         }
-        let Some(kind) = kind_name(&r.kind) else { return false };
+        let kind = r.kind;
         let (root, mut mask) = masking(rw, op).map_or((op, None), |(m, v)| (m, Some(v)));
         let cast = if let Some(dst) = Shaped::of(r.dest, ctx).and_then(|s| s.shape) {
             if let Some(m) = mask {
                 let dims: Vec<i64> = dst.iter().map(|d| match d {
                     Dim::Static(n) | Dim::Scalable(n) => n,
                     Dim::Dynamic => &Shaped::DYNAMIC,
-                }).collect();
+                }).copied().collect();
                 let scal: Vec<bool> = dst.iter().map(|d| matches!(d, Dim::Scalable(_))).collect();
                 let result_ty = ctx.scalable_vector(&dims, &scal, Ty::I1);
                 let c = rw.create(&vector::ShapeCastOp { source: m, result: result_ty, ..Default::default() }, root);
@@ -1343,7 +1339,7 @@ impl<'a> Rule<'a> for ElideUnitDimsInMultiDimReduction {
             mask = mask.map(|m| extract_first(rw, m, root));
             extract_first(rw, r.source, root)
         };
-        let Some(v) = combine(rw, &kind, r.acc, cast, None, mask, root) else { return false };
+        let Some(v) = combine(rw, kind, r.acc, cast, None, mask, root) else { return false };
         rw.replace(root, &[v]);
         true
     }

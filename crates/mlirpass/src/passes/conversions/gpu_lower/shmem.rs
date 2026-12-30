@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty, TypeTrait};
+use mlircontext::{AttrData, OpId, Ty, TypeTrait};
 use mlirformat::dialects::{builtin, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::{Cursor, Printer};
@@ -91,7 +91,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         let zero = ctx.dense_array(32, &[0]);
         let h_res = pty;
         let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(elem)), res: h_res, ..Default::default() }, at);
-        let ty0 = Cursor::fixed_type(ctx, &ty.to_string().replacen("?x", "0x", 1));
+        let ty0 = Cursor::fixed_type(ctx, &Printer::type_text(ctx, ty).replacen("?x", "0x", 1));
         let d = desc.from_static_shape(&mut b, ty0, p, at);
         let h_outputs = alloc::vec![ty];
         let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: h_outputs, ..Default::default() }, at);

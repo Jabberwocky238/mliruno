@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use core::cmp::Ordering;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Signedness, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::tosa;
@@ -44,8 +44,8 @@ impl FoldTable {
 const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 /// `!tosa.shape<N>` 类型
-fn is_shape_type(ty: Ty) -> bool {
-    matches!(ty, TypeData::Extended(e) if &*e.name == "tosa.shape")
+fn is_shape_type(ctx: &Context, ty: Ty) -> bool {
+    tosa::ShapeType::of(ty, ctx).is_some()
 }
 
 /// 有秩类型的各维
@@ -472,21 +472,21 @@ impl<'a> Fold<'a> for tosa::CastOp {
             return None;
         }
         let (ie, oe) = (ctx.elem(in_ty), ctx.elem(self.output));
-        let v = match (ie, oe, k.at(0)) {
-            (TypeData::Float(_), TypeData::Float(kind), Scalar::Float(f)) => Scalar::Float(f.convert(kind)?),
+        let v = match (ctx.ty_data(ie), ctx.ty_data(oe), k.at(0)) {
+            (TypeData::Float(_), TypeData::Float(kind), Scalar::Float(f)) => Scalar::Float(f.convert(*kind)?),
             (TypeData::Integer { signedness, .. }, TypeData::Float(kind), Scalar::Int(i)) => {
-                let x = if signedness == Signedness::Unsigned { i.unsigned() as f64 } else { i.signed() as f64 };
-                Scalar::Float(ApFloat::from_f64(kind, x)?)
+                let x = if *signedness == Signedness::Unsigned { i.unsigned() as f64 } else { i.signed() as f64 };
+                Scalar::Float(ApFloat::from_f64(*kind, x)?)
             }
-            (TypeData::Float(_), TypeData::Integer { signedness, width }, Scalar::Float(f)) => Scalar::Int(float_to_int(f, width, signedness == Signedness::Unsigned)),
-            (TypeData::Integer { signedness, width: iw }, TypeData::Integer { width: ow, .. }, Scalar::Int(i)) => Scalar::Int(if ow == 1 {
+            (TypeData::Float(_), TypeData::Integer { signedness, width }, Scalar::Float(f)) => Scalar::Int(float_to_int(f, *width, *signedness == Signedness::Unsigned)),
+            (TypeData::Integer { signedness, width: iw }, TypeData::Integer { width: ow, .. }, Scalar::Int(i)) => Scalar::Int(if *ow == 1 {
                 ApInt::new(1, i128::from(!i.is_zero()))
             } else if iw > ow {
-                i.trunc(ow)
-            } else if signedness == Signedness::Unsigned || iw == 1 {
-                i.zext(ow)
+                i.trunc(*ow)
+            } else if *signedness == Signedness::Unsigned || *iw == 1 {
+                i.zext(*ow)
             } else {
-                i.sext(ow)
+                i.sext(*ow)
             }),
             _ => return None,
         };
@@ -934,7 +934,7 @@ impl<'a> Materialize<'a> for tosa::ConstShapeOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
         let ty = h;
-        if !is_shape_type(ty) || !is_elements(ctx, value) {
+        if !is_shape_type(ctx, ty) || !is_elements(ctx, value) {
             return None;
         }
         Some(Self { values: value.clone(), output: h, ..Default::default() })
@@ -945,7 +945,7 @@ impl<'a> Materialize<'a> for tosa::ConstOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
         let ty = h;
-        if is_shape_type(ty) || !is_elements(ctx, value) {
+        if is_shape_type(ctx, ty) || !is_elements(ctx, value) {
             return None;
         }
         Some(Self { values: value.clone(), output: h, ..Default::default() })

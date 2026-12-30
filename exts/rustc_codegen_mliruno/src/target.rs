@@ -19,7 +19,8 @@ use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::format::dialects::riscv::{FloatAbi as RiscvFloatAbi, Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
-use mliruno::format::{Dialects, SsaCfg};
+use mliruno::context::StaticSingleAssignment;
+use mliruno::format::{Dialects, SymbolOp, Table};
 use functable::MultiThreadExecutor;
 use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
@@ -323,7 +324,7 @@ impl Machine {
     /// 时只写含这个子串（如函数名）的模块；`MLIRUNO_DUMP_PASSES=<序号,..>` 时只写这几步（大模块逐步全打很慢）。`MLIRUNO_SKIP_PASS=<a,b,..>` 跳过这些 pass（二分查错用）：一项是 pass 名
     /// （`llvm-sroa`，跳过它的每一次）或带序号的 `<序号>-<pass 名>`（`19-llvm-sroa`，序号同 dump 的文件名，只跳这一次）。
     /// 都没设时整条管线一起跑（按函数的 pass 成组并行）
-    fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, path: &Path, exec: &MultiThreadExecutor, optimize: bool) -> Result<(), mliruno::pass::PassError> {
+    fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, path: &Path, exec: &MultiThreadExecutor, optimize: bool) -> Result<(), mliruno::pass::PassError> {
         let cx = PassCx::new(ctx, dialects);
         let dir = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from);
         let skip: Vec<String> = std::env::var("MLIRUNO_SKIP_PASS").map(|s| s.split(',').map(|x| String::from(x.trim())).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
@@ -336,7 +337,7 @@ impl Machine {
         if let Some(d) = &dir {
             let _ = std::fs::create_dir_all(d);
         }
-        let dump = |ssa: &SsaCfg<'_>, n: usize, name: &str| {
+        let dump = |ssa: &StaticSingleAssignment<'_>, n: usize, name: &str| {
             let Some(d) = &dir else { return };
             if only.as_ref().is_some_and(|o| !o.contains(&n)) {
                 return;
@@ -366,10 +367,11 @@ impl Machine {
     /// `pic`：位置无关（`-Crelocation-model` 不是 static），带地址的只读数据放 `.data.rel.ro`；
     /// `optimize`：`-Copt-level` 不是 0（是 0 时走短流水线，见 [`Self::passes_debug`]）
     /// `dialects`：[`Self::dialects`]，整个后端共用一份
-    pub(crate) fn object(&self, dialects: &Dialects, m: ModuleIr<'_>, path: &Path, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
-        let ModuleIr { mut ctx, mut ssa, module, .. } = m;
-        // 建模块时 op 没记注册编号（宿主 `create` 的）：按本目标的方言表登记 trait、补上编号，pass 才查得到 trait
-        dialects.declare_traits(&mut ctx);
+    pub(crate) fn object(&self, dialects: &Dialects, m: ModuleIr, path: &Path, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
+        let ModuleIr { mut cfg, module, .. } = m;
+        let ctx = cfg.ctx().clone();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        // 建模块时 op 没记注册编号（宿主 `create` 的）：按本目标的方言表补上编号，pass 才查得到 trait
         dialects.stamp_kinds(&mut ssa, module);
         self.run_passes(dialects, &ctx, &mut ssa, path, exec, optimize).map_err(|e| {
             // 出错那一刻的 IR（各 pass 已做到的地方）写到目标文件旁的 `.failed.mlir`，查错时静态读
@@ -378,19 +380,18 @@ impl Machine {
                 Ok(()) => format!("；出错时的 IR 已写到 {}", failed.display()),
                 Err(_) => String::new(),
             };
-            // 出错的 op 所在的函数（沿父 op 找带 `sym_name` 的）
+            // 出错的 op 所在的函数
+            let symbols = Table::<dyn SymbolOp>::symbols();
             let mut at = e.op();
             while let Some(o) = at {
-                if let Some(mliruno::context::Attribute::Str { lit, .. }) = ssa.op(o).data().prop_or_attr(ssa.interners(), "sym_name") {
-                    return format!("{e}（在函数 `{lit}` 里{dumped}）");
+                if let Some(f) = symbols.symbol_name(&ssa, o) {
+                    return format!("{e}（在函数 `{f}` 里{dumped}）");
                 }
                 at = ssa.op(o).parent_op();
             }
             format!("{e}（{}）", dumped.trim_start_matches('；'))
         })?;
-        // 函数与全局量在顶层的 `builtin.module` 里
-        let top = ssa.top();
-        let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;
+        // 函数与全局量在 `builtin.module` 里
         let body = *ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()).ok_or("builtin.module 没有函数体")?;
         // 最内层环头对齐由各架构照 LLVM 给出（mlirtarget ElfArch::loop_align）
         let builder = ObjectBuilder::new().function_sections(own_sections).position_independent(pic);
@@ -401,21 +402,21 @@ impl Machine {
 }
 
 /// 模块里有符号（函数名、符号引用、字符串属性）含子串 `f`：`MLIRUNO_DUMP_FILTER` 用，打印前判断
-fn mentions(ssa: &SsaCfg<'_>, f: &str) -> bool {
-    use mliruno::context::Attribute;
-    fn hit(a: &Attribute<'_>, f: &str) -> bool {
-        match a {
-            Attribute::SymbolRef(p) => p.iter().any(|s| s.contains(f)),
-            Attribute::Str { lit, .. } => lit.contains(f),
-            Attribute::Array(xs) => xs.iter().any(|x| hit(x, f)),
-            Attribute::Dict(ds) => ds.iter().any(|d| d.value.as_ref().is_some_and(|v| hit(v, f))),
+fn mentions(ssa: &StaticSingleAssignment<'_>, f: &str) -> bool {
+    use mliruno::context::{Attr, AttrData, Context};
+    fn hit(ctx: &Context, a: Attr, f: &str) -> bool {
+        match ctx.attr_data(a) {
+            AttrData::SymbolRef(p) => p.iter().any(|&s| ctx.sym_str(s).contains(f)),
+            AttrData::Str { text, .. } => ctx.sym_str(*text).contains(f),
+            AttrData::Array(xs) => xs.iter().any(|&x| hit(ctx, x, f)),
+            AttrData::Dict(ds) => ds.iter().any(|d| hit(ctx, d.1, f)),
             _ => false,
         }
     }
-    ssa.block(ssa.top()).ops().any(|top| {
+    ssa.block(ssa.cfg().top()).ops().any(|top| {
         ssa.op(top).preorder().any(|o| {
             let d = ssa.op(o).data();
-            d.prop_list(ssa.interners()).chain(d.attr_list(ssa.interners())).any(|(_, v)| hit(v, f))
+            d.prop_list(ssa.ctx()).chain(d.attr_list(ssa.ctx())).any(|(_, v)| hit(ssa.ctx(), v, f))
         })
     })
 }

@@ -7,13 +7,13 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, AttrTrait, Context};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, ValueId, AttrTrait, Context};
 use mlirformat::{ApInt, Const, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::memref;
 
 use super::arith::konst;
-use super::{Fold,  Folded};
+use super::{Fold, Folded};
 
 fn index_attr(ctx: &Context, n: i64) -> Folded {
     Folded::Attr(Const::int(ApInt::new(64, i128::from(n)), Ty::INDEX).into_attr(ctx))
@@ -129,7 +129,7 @@ impl<'a> Fold<'a> for memref::DimOp {
         let shape = Shaped::of(ty, ctx).and_then(|s| s.shape)?;
         let i = usize::try_from(index).ok().filter(|&i| i < shape.len())?;
         if let Dim::Static(n) = shape[i] {
-            return Some(alloc::vec![index_attr(n)]);
+            return Some(alloc::vec![index_attr(ctx, n)]);
         }
         let k = shape[..i].iter().filter(|d| !matches!(d, Dim::Static(_))).count();
         let def = ssa.value(self.source).defining_op()?;
@@ -175,7 +175,7 @@ impl<'a> Fold<'a> for memref::ExtractStridedMetadataOp {
         let c = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::CastOp>()?;
         let ty = ssa.value(self.source).ty();
         let rank = self.sizes.len();
-        let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &Shaped::DYNAMIC }).collect();
+        let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &Shaped::DYNAMIC }).copied().collect();
         let (strides, offset) = strides_and_offset(ctx, ty)?;
         let statics: Vec<i64> = core::iter::once(offset).chain(shape).chain(strides).collect();
         let results = ssa.op(op).results();
@@ -264,7 +264,7 @@ impl<'a> Fold<'a> for memref::LoadOp {
         let AttrData::SymbolRef(path) = ctx.attr_data(gg.name) else { return None };
         let name = path.last()?;
         let global = ssa.op(op).ancestors().find_map(|p| {
-            ssa.op(p).regions().iter().flat_map(|&r| ssa.region(r).blocks().to_vec()).flat_map(|b| ssa.block(b).ops().collect::<Vec<_>>()).find_map(|o| ssa.op(o).get::<memref::GlobalOp>().filter(|g| &*g.sym_name == &*name))
+            ssa.op(p).regions().iter().flat_map(|&r| ssa.region(r).blocks().to_vec()).flat_map(|b| ssa.block(b).ops().collect::<Vec<_>>()).find_map(|o| ssa.op(o).get::<memref::GlobalOp>().filter(|g| g.sym_name == ctx.sym_str(*name)))
         })?;
         if !global.constant {
             return None;
@@ -311,7 +311,7 @@ impl<'a> Fold<'a> for memref::RankOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
         let n = Shaped::of(ssa.value(self.memref).ty(), ctx).and_then(|s| s.shape)?.len();
-        Some(alloc::vec![index_attr(n as i64)])
+        Some(alloc::vec![index_attr(ctx, n as i64)])
     }
 }
 
@@ -371,7 +371,8 @@ impl<'a> Fold<'a> for memref::StoreOp {
 impl<'a> Fold<'a> for memref::TransposeOp {
     /// 恒等置换且类型不变 → 输入
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let map = mlirformat::AffineMap::try_from(&self.permutation).ok()?;
+        let ctx = ssa.ctx();
+        let map = mlirformat::AffineMap::of(self.permutation, ctx)?;
         (map.is_identity() && ssa.value(self.in_).ty() == ssa.value(ssa.op(op).results()[0]).ty()).then(|| alloc::vec![Folded::Value(self.in_)])
     }
 
@@ -379,7 +380,7 @@ impl<'a> Fold<'a> for memref::TransposeOp {
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let ctx = ssa.ctx();
         let inner = ssa.value(self.in_).defining::<memref::TransposeOp>()?;
-        let (outer_map, inner_map) = (mlirformat::AffineMap::try_from(&self.permutation).ok()?, mlirformat::AffineMap::try_from(&inner.permutation).ok()?);
+        let (outer_map, inner_map) = (mlirformat::AffineMap::of(self.permutation, ctx)?, mlirformat::AffineMap::of(inner.permutation, ctx)?);
         Some(Self { in_: inner.in_, permutation: outer_map.compose(&inner_map).attr(ctx), ..self.clone() })
     }
 }

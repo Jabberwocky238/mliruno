@@ -2,9 +2,10 @@
 //! 基址加偏移字节数后 `llvm.inttoptr`；读写按掩码包进 `scf.if`，`llvm.load` / `llvm.store` 带 `cache_control`
 //! （由 convert-xevm-to-llvm 换成指针注解）
 
+use mlircontext::AttrTrait;
 use alloc::vec;
 
-use mlircontext::{Attr, AttrData, Sym, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{Shaped, Const, Scalar};
 use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, scf, xegpu, xevm};
@@ -53,10 +54,6 @@ fn elem_bits(ctx: &Context, t: Ty) -> i64 {
     bits(ctx, if Shaped::of(t, ctx).and_then(|s| s.shape).is_some() { ctx.elem(t) } else { t })
 }
 
-fn with_cc(ctx: &Context, name: &str, cc: Attr) -> alloc::vec::Vec<(Sym, Attr)> {
-    vec![(ctx.sym(&alloc::string::String::from(name)), cc)]
-}
-
 fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -> bool {
     let ctx = &b.ssa.ctx().clone();
     let src = c.operand(b, r.source);
@@ -79,12 +76,12 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let else_b = b.ssa.region_mut(regions[1]).add_block();
     let h_res = res;
     let l = b.op(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, At::End(then_b));
-    b.ssa.op_mut(l).edit(|o, ctx| o.extend_attrs(ctx, with_cc(ctx, "cache_control", load_cc(&r.l1_hint, &r.l3_hint))));
+    b.ssa.op_mut(l).edit(|o, ctx| o.set_attr(ctx.sym("cache_control"), load_cc(r.l1_hint, r.l3_hint).attr(ctx)));
     let lv = b.ssa.op(l).results()[0];
     b.op(&scf::YieldOp { results: vec![lv], ..Default::default() }, At::End(then_b));
     let e = Shaped::of(res, ctx).and_then(|s| s.shape).map_or(res.clone(), |_| ctx.elem(res).clone());
-    let zero = if let TypeData::Float(kind) = ctx.ty_data(e) { Const::scalar(Scalar::Float(mlirformat::ApFloat { *kind, bits: 0 }), e.clone()).into_attr(ctx) } else { ctx.attr(AttrData::int(i128::from(0), Some(ctx.int(bits(ctx, e) as u32)))) };
-    let zero = if Shaped::of(res, ctx).and_then(|s| s.shape).is_some() { AttrData::Builtin { name: "dense".into(), body: alloc::format!("<{}>", if matches!(ctx.ty_data(e), TypeData::Float(_)) { "0.000000e+00" } else { "0" }).into(), ty: Some(res.clone()) } } else { zero };
+    let zero = if let TypeData::Float(kind) = ctx.ty_data(e) { Const::scalar(Scalar::Float(mlirformat::ApFloat { kind: *kind, bits: 0 }), e.clone()).into_attr(ctx) } else { ctx.attr(AttrData::int(i128::from(0), Some(ctx.int(bits(ctx, e) as u32)))) };
+    let zero = if Shaped::of(res, ctx).and_then(|s| s.shape).is_some() { ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{}>", if matches!(ctx.ty_data(e), TypeData::Float(_)) { "0.000000e+00" } else { "0" })), ty: Some(res.clone()) }) } else { zero };
     let h_result = res;
     let z = b.value(&arith::Constant { value: zero, result: h_result, ..Default::default() }, At::End(else_b));
     b.op(&scf::YieldOp { results: vec![z], ..Default::default() }, At::End(else_b));
@@ -94,6 +91,7 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
 }
 
 fn store(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::StoreScatterOp) -> bool {
+    let ctx = &b.ssa.ctx().clone();
     let val = c.operand(b, r.value);
     let dst = c.operand(b, r.dest);
     let off = c.operand(b, r.offsets);
@@ -111,7 +109,7 @@ fn store(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::StoreScatterOp
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let s = b.op(&llvm::StoreOp { value: val, addr: ptr, ..Default::default() }, At::End(then_b));
-    b.ssa.op_mut(s).edit(|o, ctx| o.extend_attrs(ctx, with_cc(ctx, "cache_control", store_cc(&r.l1_hint, &r.l3_hint))));
+    b.ssa.op_mut(s).edit(|o, ctx| o.set_attr(ctx.sym("cache_control"), store_cc(r.l1_hint, r.l3_hint).attr(ctx)));
     b.op(&scf::YieldOp { results: vec![], ..Default::default() }, At::End(then_b));
     b.ssa.op_mut(o).erase();
     true
@@ -128,7 +126,7 @@ fn prefetch(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::PrefetchOp)
     }
     let st = b.ty(r.source);
     let bytes = match Shaped::memref(st, ctx) {
-        Some(m) => bits(ctx, m.elem()) / 8,
+        Some(m) => bits(ctx, m.elem) / 8,
         None => match r.offset_align_byte.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()) {
             Some(n) => n as i64,
             None => return false,
@@ -137,7 +135,7 @@ fn prefetch(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::PrefetchOp)
     base = add_offset(b, base, off, bytes, at);
     let h_res = ptr_ty(ctx, st);
     let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: h_res, ..Default::default() }, at);
-    b.op(&xevm::PrefetchOp { ptr, cache_control: Some(load_cc(&r.l1_hint, &r.l3_hint)), ..Default::default() }, at);
+    b.op(&xevm::PrefetchOp { ptr, cache_control: Some(load_cc(r.l1_hint, r.l3_hint)), ..Default::default() }, at);
     b.ssa.op_mut(o).erase();
     true
 }

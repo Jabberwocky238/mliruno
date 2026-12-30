@@ -9,7 +9,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, FloatKind, TypeData, OpId, Sym, Ty};
+use mlircontext::{AttrData, TypeData, OpId, Ty};
 use mlirformat::dialects::{complex, func};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -75,8 +75,8 @@ impl Pass for ComplexToLibm {
             let res_id = ssa.value(ssa.op(o).results()[0]).ty();
             let res = ssa.value(ssa.op(o).results()[0]).ty();
             let elem = match ctx.ty_data(res) {
-                TypeData::Complex(e) => &*e,
-                t => t,
+                TypeData::Complex(e) => *e,
+                _ => res,
             };
             let name = match elem {
                 Ty::F32 => f,

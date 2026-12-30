@@ -5,11 +5,10 @@
 //! - 张量输入在函数体里 `tensor.extract`，下标是 map 的常量结果（`arith.constant .. : index`）；标量输入直接替换块参数。
 //! - 之后同上游的贪心驱动：常量去重并提到入口块等（没有规则的 [`Canonicalize`]）。
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Op as _, Operation, OpId, Ty, TypeData, AttrTrait};
+use mlircontext::{Attr, AttrData, Op as _, Operation, OpId, Ty, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlircontext::{At, StaticSingleAssignment};
@@ -54,10 +53,10 @@ fn constant_results(m: &AffineMap) -> Option<Vec<i64>> {
     m.results.iter().map(|r| if let AffineExpr::Const(c) = r { Some(*c) } else { None }).collect()
 }
 
-/// 在 `at` 建 op `name`，返回它
-fn put<'a>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, name: &str, mut st: Operation, loc_of: OpId, at: At) -> OpId {
-    st.loc = ssa.op(loc_of).data().loc();
-    cx.dialects().create_state(ssa, String::from(name), st, at)
+/// 在 `at` 建 op `st`，返回它
+fn put<'a>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, mut st: Operation, loc_of: OpId, at: At) -> OpId {
+    st.set_loc(ssa.op(loc_of).data().loc());
+    cx.dialects().create_state(ssa, st, at)
 }
 
 fn inline_scalars(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
@@ -66,7 +65,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId
     if g.inputs.iter().chain(&g.outputs).any(|&v| Shaped::memref(ssa.value(v).ty(), ctx).is_some()) {
         return;
     }
-    let Some(maps) = linalg::NamedParts::maps_of(ctx, &g.indexing_maps) else { return };
+    let Some(maps) = linalg::NamedParts::maps_of(ctx, g.indexing_maps) else { return };
     let n = g.inputs.len();
     // （输入序号, 常量下标）
     let scalars: Vec<(usize, Vec<i64>)> = (0..n).filter_map(|i| constant_results(&maps[i]).map(|c| (i, c))).collect();
@@ -77,7 +76,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId
     let inputs: Vec<_> = (0..n).filter(|i| !scalars.iter().any(|(s, _)| s == i)).map(|i| g.inputs[i]).collect();
     let new_maps: Vec<Attr> = maps.iter().enumerate().filter(|(i, _)| !scalars.iter().any(|(s, _)| s == i)).map(|(_, m)| m.attr(ctx)).collect();
     let new = linalg::Generic { inputs, outputs: g.outputs.clone(), indexing_maps: ctx.attr(AttrData::Array(new_maps.into())), iterator_types: g.iterator_types.clone(), result_tensors: g.result_tensors.clone(), ..Default::default() };
-    let new = put(cx, ssa, "linalg.generic", new.state(ssa.ctx()), op, At::Before(op));
+    let new = put(cx, ssa, new.to_op(ssa.ctx()), op, At::Before(op));
     let r = ssa.op(new).regions()[0];
     ssa.region_mut(g.region).splice(r, 0);
     // 新建的 op 都放在函数体原来的第一个 op 前（同上游：插入点设在块首）
@@ -91,11 +90,11 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId
             let mut indices = Vec::new();
             for &c in idx {
                 let value = ctx.attr(AttrData::int(c as i128, Some(Ty::INDEX)));
-                let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Ty::INDEX, ..Default::default() }.state(ssa.ctx()), op, at);
+                let k = put(cx, ssa, arith::Constant { value, result: Ty::INDEX, ..Default::default() }.to_op(ssa.ctx()), op, at);
                 indices.push(ssa.op(k).results()[0]);
             }
             let elem = ctx.elem(ssa.value(value).ty());
-            let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: elem, ..Default::default() }.state(ssa.ctx()), op, at);
+            let e = put(cx, ssa, tensor::ExtractOp { tensor: value, indices, result: elem, ..Default::default() }.to_op(ssa.ctx()), op, at);
             ssa.op(e).results()[0]
         } else {
             value

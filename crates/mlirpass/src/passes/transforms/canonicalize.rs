@@ -20,7 +20,7 @@
 use core::hash::{BuildHasher, BuildHasherDefault};
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Ty, TypeData};
+use mlircontext::{Attr, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Ty};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Dialects;
 
@@ -213,25 +213,25 @@ impl Worklist {
 
 /// 本轮登记的常量：按所在入口块与值、类型的散列分桶（只按块分时，常量上万就是平方级地逐个比），另记全部已登记的常量 op
 #[derive(Default)]
-struct Known<'a> {
+struct Known {
     by_value: IdMap<(BlockId, u64), Vec<(Attr, Ty, OpId)>>,
     ops: IdSet<OpId>,
 }
 
-impl Known<'_> {
+impl Known {
     fn clear(&mut self) {
         self.by_value.clear();
         self.ops.clear();
     }
 }
 
-struct Driver<'p, 'a> {
+struct Driver<'p> {
     pass: &'p Canonicalize,
     ctx: &'p Context,
     dialects: &'p Dialects,
     root: OpId,
     work: Worklist,
-    known: Known<'a>,
+    known: Known,
     /// 已经各自规范化过的隔离子 op：不进入它们
     skip: IdSet<OpId>,
     /// 不可达块已经删干净（上一轮的区域化简之后没改过 IR）
@@ -248,7 +248,7 @@ struct Driver<'p, 'a> {
     simplify_clean: bool,
 }
 
-impl<'a> Driver<'_, 'a> {
+impl Driver<'_> {
     /// 一轮；有改动返回 `true`。一轮里改动的次数超过 [`REWRITE_BUDGET`] 倍于开始时的 op 数（再加一个常数）时报错：
     /// 多半是两条规则互相改回去，任它跑会无限涨内存（变更日志、工作表）
     fn iteration(&mut self, ssa: &mut StaticSingleAssignment<'_>) -> Result<bool, alloc::string::String> {
@@ -270,7 +270,15 @@ impl<'a> Driver<'_, 'a> {
                 }
             }
         } else {
-            ops.extend(ssa.op(self.root).postorder_skipping(|o| self.skip.contains(&o)));
+            // 外层在前、里面的倒着走，整个翻过来就是后序
+            let mut work = alloc::vec![self.root];
+            while let Some(o) = work.pop() {
+                ops.push(o);
+                if !self.skip.contains(&o) {
+                    work.extend(ssa.op(o).regions().iter().flat_map(|&r| ssa.region(r).blocks()).flat_map(|&b| ssa.block(b).ops()));
+                }
+            }
+            ops.reverse();
             ops.pop();
         }
         // 工作表一次给足容量：不必从空表一次次翻倍、重哈希
@@ -370,9 +378,9 @@ impl<'a> Driver<'_, 'a> {
                 return true;
             };
             let ty = ssa.value(ssa.op(o).results()[0]).ty();
-            let key = (block, BuildHasherDefault::<IdHasher>::default().hash_one((&*a, ty)));
-            let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == ty)).map(|c| c.2);
-            (key, found.ok_or_else(|| (a.into_owned(), ty.clone())))
+            let key = (block, BuildHasherDefault::<IdHasher>::default().hash_one((&a, ty)));
+            let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == a && c.1 == ty)).map(|c| c.2);
+            (key, found.ok_or_else(|| (a, ty.clone())))
         };
         let (a, ty) = match found {
             Ok(keep) => {
@@ -385,7 +393,7 @@ impl<'a> Driver<'_, 'a> {
                     _ => false,
                 };
                 if !same {
-                    ssa.op_mut(keep).set_loc(Some(ctx.sym("unknown")));
+                    ssa.op_mut(keep).edit(|o, _| o.set_loc(Some(ctx.sym("unknown"))));
                 }
                 self.replace_uses(ssa, o, &[ssa.op(keep).results()[0]]);
                 self.erase(ssa, o);
@@ -541,7 +549,7 @@ impl<'a> Driver<'_, 'a> {
                     // 只有要物化常量时才取方言名
                     let dialect = rw.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
                     let ty = rw.ssa().op(o).data().result_types()[i];
-                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, a, ty).map(|(name, st)| rw.create_state(name, st, mlircontext::At::Before(o)));
+                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, a, ty).map(|st| rw.create_state(st, mlircontext::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
                     let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {
@@ -584,7 +592,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn setup(ctx: &Context) -> (Context, Dialects) {
+    fn setup() -> (Context, Dialects) {
         let mut f = func::FuncDialect::default();
         f.register_op::<func::FuncOp>();
         f.register_op::<func::Return>();
@@ -598,13 +606,14 @@ mod tests {
         d.add(f);
         d.add(a);
         let mut ctx = Context::new();
-        d.declare_traits(&mut ctx);
+        d.declare(&mut ctx);
         (ctx, d)
     }
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

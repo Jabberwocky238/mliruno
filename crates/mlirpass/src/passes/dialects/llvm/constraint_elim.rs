@@ -13,7 +13,7 @@
 
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Traits, Context};
+use mlircontext::{AttrData, OpId, Traits};
 use mlirformat::dialects::llvm::self;
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -113,13 +113,14 @@ llvm.func @f(%len: i64) {
         run_with(src, ConstraintElimination::new())
     }
 
-    fn run_with(ctx: &Context, src: &str, pass: ConstraintElimination) -> String {
+    fn run_with(src: &str, pass: ConstraintElimination) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

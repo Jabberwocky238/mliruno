@@ -10,12 +10,14 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
+use mlirformat::dialects::vector::CombiningKind;
+use mlirformat::dialects::arith;
 use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Sym, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::{llvm, vector};
 use mlirformat::dialects::llvm::{IntegerOverflowFlags, LlvmArray};
@@ -24,7 +26,7 @@ use mlircontext::StaticSingleAssignment;
 use super::positions;
 use super::memref_to_llvm::Layout;
 use super::vector_lower::{LlvmIntr, TransferReadToLoad, TransferWriteToStore, prelowering};
-use super::{Cast, LlvmConst, Lowering, LlvmTypes, rename_flags};
+use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// `convert-vector-to-llvm` 的选项
@@ -171,7 +173,9 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
             call(&mut b, name, &[v], at);
         }
         if let Some(AttrData::Str { text: lit, .. }) = x.string_literal.map(|x| ctx.attr_data(x)) {
-            let mut bytes = unescape(ctx.sym_str(*lit));
+            // 经转义写法取字节：不是合法 UTF-8 的字节在属性里另有存法
+            let quoted = Printer::quoted(ctx.sym_str(*lit));
+            let mut bytes = unescape(&quoted[1..quoted.len() - 1]);
             bytes.push(0);
             let gname = unique_symbol(b.ssa, top, "vector_print_str");
             let arr = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{} x i8>", bytes.len()));
@@ -207,16 +211,12 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
             declare(&mut b, t, top, "printString", &[t.ptr(ctx)]);
             call(&mut b, "printString", &[g], at);
         } else {
-            let punct = match &x.punctuation {
-                Some(AttrData::Extended { ext, .. }) => String::from(ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').trim()),
-                _ => String::from("newline"),
-            };
-            let name = match punct.as_str() {
-                "close" => Some("printClose"),
-                "open" => Some("printOpen"),
-                "comma" => Some("printComma"),
-                "newline" => Some("printNewline"),
-                _ => None,
+            let name = match x.punctuation.unwrap_or(vector::PrintPunctuation::newline) {
+                vector::PrintPunctuation::close => Some("printClose"),
+                vector::PrintPunctuation::open => Some("printOpen"),
+                vector::PrintPunctuation::comma => Some("printComma"),
+                vector::PrintPunctuation::newline => Some("printNewline"),
+                vector::PrintPunctuation::no_punctuation => None,
             };
             if let Some(name) = name {
                 declare(&mut b, t, top, name, &[]);
@@ -309,17 +309,17 @@ fn unescape(s: &str) -> Vec<u8> {
 
 /// 向量类型的形状（全部维大小，可伸缩维取基数）与是否可伸缩；不是向量为 `None`
 fn vshape(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, bool)> {
-    let s = Shaped::of(Shaped::vector(ty, ctx)?, ctx);
+    let s = Shaped::vector(ty, ctx)?;
     let mut scalable = false;
     let dims = s
         .shape
         .as_ref()?
         .iter()
         .map(|d| match d {
-            Dim::Static(n) => Some(n),
+            Dim::Static(n) => Some(*n),
             Dim::Scalable(n) => {
                 scalable = true;
-                Some(n)
+                Some(*n)
             }
             Dim::Dynamic => None,
         })
@@ -369,7 +369,7 @@ fn is_array(ctx: &Context, ty: Ty) -> bool {
 /// 标量类型的字节数与首选对齐（同 LLVM 缺省数据布局：整数、浮点按大小向上取 2 的幂；向量按整个向量的大小）
 fn pref_align(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<u64> {
     let bits: u64 = match ctx.ty_data(ty) {
-        TypeData::Integer { width, .. } => u64::from(width),
+        TypeData::Integer { width, .. } => u64::from(*width),
         &TypeData::Index => u64::from(t.index_bits()),
         TypeData::Float(k) => {
             use mlircontext::FloatKind as F;
@@ -385,12 +385,12 @@ fn pref_align(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<u64> {
             let (dims, _) = vshape(ctx, ty)?;
             let n: i64 = dims.iter().product();
             let eb = match ctx.ty_data(s.elem) {
-                TypeData::Integer { width, .. } => u64::from(width),
-                e => pref_align(ctx, t, ctx.ty(*e))? * 8,
+                TypeData::Integer { width, .. } => u64::from(*width),
+                _ => pref_align(ctx, t, s.elem)? * 8,
             };
             return Some(((n as u64 * eb).div_ceil(8)).next_power_of_two().max(1));
         }
-        TypeData::Extended(e) if e.name == "llvm.ptr" => u64::from(t.pointer_bytes() as u32) * 8,
+        _ if llvm::LlvmPtr::of(ty, ctx).is_some() => u64::from(t.pointer_bytes() as u32) * 8,
         _ => return None,
     };
     Some(bits.div_ceil(8).next_power_of_two().max(1))
@@ -437,10 +437,10 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
                 Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(ctx, &[2]), res: h_res, ..Default::default() })
             }
         };
-        base = gep(rw, base, off, &elem, &ptr, 0, op);
+        base = gep(rw, base, off, elem, ptr, 0, op);
     }
     // nusw → nsw、nuw → nuw
-    let flags = ((IntegerOverflowFlags::none | (if nw & 2 != 0 { IntegerOverflowFlags::nsw } else { IntegerOverflowFlags::none })) | (if nw & 4 != 0 { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::none }));
+    let flags = (IntegerOverflowFlags::none | (if nw & 2 != 0 { IntegerOverflowFlags::nsw } else { IntegerOverflowFlags::none })) | (if nw & 4 != 0 { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::none });
     let mut acc: Option<ValueId> = None;
     for (i, &x) in indices.iter().enumerate() {
         let term = if lay.strides[i] == Some(1) {
@@ -465,7 +465,7 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
         });
     }
     match acc {
-        Some(idx) => gep(rw, base, idx, &elem, &ptr, nw, op),
+        Some(idx) => gep(rw, base, idx, elem, ptr, nw, op),
         None => base,
     }
 }
@@ -611,7 +611,7 @@ impl<'a> Rule<'a> for Extract {
 /// 0 维补的下标：`getZeroAttr(index 转换后的类型)`，即 `0 : i64` 常量
 fn index_const_typed(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: i64, op: OpId) -> ValueId {
     let ctx = rw.ctx();
-    LlvmConst::new(rw, op).int(ctx, &t.index(ctx), v)
+    LlvmConst::new(rw, op).int(ctx, t.index(ctx), v)
 }
 
 /// 向量类型去掉前 `n` 维后转换的类型（n 维向量的嵌套数组剥 `n` 层）；剩 0 维时是元素类型
@@ -624,9 +624,8 @@ fn sub_type(ctx: &Context, t: &LlvmTypes, vty: Ty, n: usize) -> Option<Ty> {
     if n == shape.len() {
         return Some(t.convert(ctx, s.elem));
     }
-    let mut sub = s.clone();
-    sub.shape = Some(shape[n..].iter().cloned().collect());
-    Some(t.convert(ctx, &TypeData::Shaped(alloc::boxed::Box::new(sub))))
+    let sub = ctx.shaped(Shaped { shape: Some(&shape[n..]), ..s });
+    Some(t.convert(ctx, sub))
 }
 
 struct Insert(LlvmTypes);
@@ -869,7 +868,7 @@ impl<'a> Rule<'a> for FromElements {
         let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ty, ..Default::default() });
         for (i, &e) in elems.iter().enumerate() {
             // 同 MLIR：`LLVM::ConstantOp::create(.., llvmIndexType, idx)` 是 `iN` 类型的整数属性
-            let c = LlvmConst::new(rw, op).int(ctx, &t.index(ctx), i as i64);
+            let c = LlvmConst::new(rw, op).int(ctx, t.index(ctx), i as i64);
             let h_res = ty;
             v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: c, res: h_res, ..Default::default() });
         }
@@ -892,7 +891,7 @@ impl<'a> Rule<'a> for ToElements {
                 out.push(source);
                 continue;
             }
-            let c = LlvmConst::new(rw, op).int(ctx, &t.index(ctx), i as i64);
+            let c = LlvmConst::new(rw, op).int(ctx, t.index(ctx), i as i64);
             let ty = t.convert(ctx, r.elements[i]);
             let h_res = ty;
             out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: source, position: c, res: h_res, ..Default::default() }));
@@ -1106,7 +1105,7 @@ fn indexed_ptrs(rw: &mut Rewriter<'_, '_>, lay: &Layout, base: ValueId, index: V
     }
     let n = if scalable { alloc::format!("[{}]", dims[0]) } else { alloc::format!("{}", dims[0]) };
     let ptrs = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<{n}x{}>", Printer::type_text(ctx, lay.ptr)));
-    Some(gep(rw, base, index, &lay.elem, &ptrs, 0, op))
+    Some(gep(rw, base, index, lay.elem, ptrs, 0, op))
 }
 
 struct Gather(LlvmTypes, VectorToLlvmOptions);
@@ -1228,31 +1227,15 @@ fn explicit_align(ctx: &Context, a: &Option<Attr>) -> Option<i64> {
 
 // ---------------------------------------------------------------- 归约
 
-/// `#vector.kind<add>` 的名字
-fn kind_name(ctx: &Context, a: Attr) -> String {
-    match ctx.attr_data(a) {
-        AttrData::Extended { ext, .. } => String::from(ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').trim()),
-        _ => String::new(),
-    }
-}
-
-/// 快速数学标志转成 llvm 的（规范顺序由 `rename_flags` 定），`reassoc` 为真时再加上 `reassoc`
-fn fmf(ctx: &Context, a: &Option<Attr>, reassoc: bool) -> Option<Attr> {
-    if !reassoc {
-        return rename_flags(ctx, a, "llvm.fastmath");
-    }
-    let body = match a.map(|x| ctx.attr_data(x)) {
-        Some(AttrData::Extended { ext, .. }) => ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').to_owned(),
-        _ => String::new(),
-    };
-    let with = crate::consts::raw_attr(ctx, "arith.fastmath", &alloc::format!("<{body},reassoc>"));
-    rename_flags(ctx, &Some(with), "llvm.fastmath")
+/// 快速数学标志转成 llvm 的，`reassoc` 为真时再加上 `reassoc`
+fn fmf(a: Option<arith::FastMathFlags>, reassoc: bool) -> Option<llvm::FastmathFlags> {
+    llvm_fastmath(if reassoc { Some(a.unwrap_or_default() | arith::FastMathFlags::reassoc) } else { a })
 }
 
 /// 安静 NaN（正 / 负）的位模式
-fn qnan(ty: Ty, neg: bool) -> &'static str {
+fn qnan(ctx: &Context, ty: Ty, neg: bool) -> &'static str {
     use mlircontext::FloatKind as F;
-    match (ty, neg) {
+    match (ctx.ty_data(ty), neg) {
         (TypeData::Float(F::F16), false) => "0x7E00",
         (TypeData::Float(F::F16), true) => "0xFE00",
         (TypeData::Float(F::BF16), false) => "0x7FC0",
@@ -1295,8 +1278,8 @@ fn neutral(rw: &mut Rewriter<'_, '_>, ty: Ty, n: Neutral, op: OpId) -> ValueId {
         Neutral::SIntMin => int(rw, -(1i128 << (bits - 1))),
         Neutral::UIntMin => int(rw, 0),
         Neutral::SIntMax => int(rw, (1i128 << (bits - 1)) - 1),
-        Neutral::FpMin => LlvmConst::new(rw, op).float(ctx, ty, qnan(ty, false)),
-        Neutral::FpMax => LlvmConst::new(rw, op).float(ctx, ty, qnan(ty, true)),
+        Neutral::FpMin => LlvmConst::new(rw, op).float(ctx, ty, qnan(ctx, ty, false)),
+        Neutral::FpMax => LlvmConst::new(rw, op).float(ctx, ty, qnan(ctx, ty, true)),
     }
 }
 
@@ -1313,7 +1296,7 @@ impl<'a> Rule<'a> for Reduction {
         let ctx = rw.ctx();
         use llvm::ICmpPredicate as P;
         let t = &self.0;
-        let kind = kind_name(ctx, &r.kind);
+        let kind = r.kind;
         let res = t.convert(ctx, r.dest);
         let v = Cast::operand(rw, t, r.vector, op);
         let acc = r.acc.first().map(|&a| Cast::operand(rw, t, a, op));
@@ -1331,52 +1314,52 @@ impl<'a> Rule<'a> for Reduction {
                 None => red,
             };
             let rt = res.clone();
-            let out = match kind.as_str() {
-                "add" => {
+            let out = match kind {
+                CombiningKind::add => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceAddOp { in_: v, res: h_res, ..Default::default() });
                     let h_res = rt;
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
-                "mul" => {
+                CombiningKind::mul => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceMulOp { in_: v, res: h_res, ..Default::default() });
                     let h_res = rt;
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::MulOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
-                "minui" => {
+                CombiningKind::minui => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceUMinOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Ule)
                 }
-                "minsi" => {
+                CombiningKind::minsi => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceSMinOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Sle)
                 }
-                "maxui" => {
+                CombiningKind::maxui => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceUMaxOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Uge)
                 }
-                "maxsi" => {
+                CombiningKind::maxsi => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceSMaxOp { in_: v, res: h_res, ..Default::default() });
                     cmp(rw, red, P::Sge)
                 }
-                "and" => {
+                CombiningKind::and => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceAndOp { in_: v, res: h_res, ..Default::default() });
                     let h_res = rt;
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AndOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
-                "or" => {
+                CombiningKind::or => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceOrOp { in_: v, res: h_res, ..Default::default() });
                     let h_res = rt;
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::OrOp { lhs: a, rhs: b, res: h_res, ..Default::default() }))
                 }
-                "xor" => {
+                CombiningKind::xor => {
                     let h_res = rt;
                     let red = Cast::make(rw, op, &llvm::VectorReduceXorOp { in_: v, res: h_res, ..Default::default() });
                     let h_res = rt;
@@ -1390,37 +1373,37 @@ impl<'a> Rule<'a> for Reduction {
         if !matches!(ctx.ty_data(r.dest), TypeData::Float(_)) {
             return false;
         }
-        let fm = fmf(&r.fastmath, self.1);
-        let out = match kind.as_str() {
-            "add" => {
+        let fm = fmf(r.fastmath, self.1);
+        let out = match kind {
+            CombiningKind::add => {
                 let start = acc.unwrap_or_else(|| neutral(rw, res, Neutral::Zero, op));
                 let h_res = res;
                 Cast::make(rw, op, &llvm::VectorReduceFAddOp { start_value: start, input: v, fastmath_flags: fm, res: h_res, ..Default::default() })
             }
-            "mul" => {
+            CombiningKind::mul => {
                 let start = acc.unwrap_or_else(|| neutral(rw, res, Neutral::FpOne, op));
                 let h_res = res;
                 Cast::make(rw, op, &llvm::VectorReduceFMulOp { start_value: start, input: v, fastmath_flags: fm, res: h_res, ..Default::default() })
             }
-            "minimumf" => {
+            CombiningKind::minimumf => {
                 let h_res = res;
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
-                fp_cmp_acc(rw, &kind, red, acc, res, op)
+                fp_cmp_acc(rw, kind, red, acc, res, op)
             }
-            "maximumf" => {
+            CombiningKind::maximumf => {
                 let h_res = res;
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
-                fp_cmp_acc(rw, &kind, red, acc, res, op)
+                fp_cmp_acc(rw, kind, red, acc, res, op)
             }
-            "minnumf" => {
+            CombiningKind::minnumf => {
                 let h_res = res;
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMinOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
-                fp_cmp_acc(rw, &kind, red, acc, res, op)
+                fp_cmp_acc(rw, kind, red, acc, res, op)
             }
-            "maxnumf" => {
+            CombiningKind::maxnumf => {
                 let h_res = res;
                 let red = Cast::make(rw, op, &llvm::VectorReduceFMaxOp { in_: v, fastmath_flags: fm, res: h_res, ..Default::default() });
-                fp_cmp_acc(rw, &kind, red, acc, res, op)
+                fp_cmp_acc(rw, kind, red, acc, res, op)
             }
             _ => return false,
         };
@@ -1430,19 +1413,19 @@ impl<'a> Rule<'a> for Reduction {
 }
 
 /// 有累加值时与归约结果再比一次（同 MLIR `VectorToScalarMapper`：maximum / minimum / maxnum / minnum，不带快速数学标志）
-fn fp_cmp_acc(rw: &mut Rewriter<'_, '_>, kind: &str, red: ValueId, acc: Option<ValueId>, res: Ty, op: OpId) -> ValueId {
+fn fp_cmp_acc(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, red: ValueId, acc: Option<ValueId>, res: Ty, op: OpId) -> ValueId {
     let Some(a) = acc else { return red };
     let res = res.clone();
     match kind {
-        "minimumf" => {
+        CombiningKind::minimumf => {
             let h_res = res;
             Cast::make(rw, op, &llvm::MinimumOp { a: red, b: a, res: h_res, ..Default::default() })
         }
-        "maximumf" => {
+        CombiningKind::maximumf => {
             let h_res = res;
             Cast::make(rw, op, &llvm::MaximumOp { a: red, b: a, res: h_res, ..Default::default() })
         }
-        "minnumf" => {
+        CombiningKind::minnumf => {
             let h_res = res;
             Cast::make(rw, op, &llvm::MinNumOp { a: red, b: a, res: h_res, ..Default::default() })
         }
@@ -1463,7 +1446,7 @@ impl<'a> Rule<'a> for MaskedReduction {
         let Some(&blk) = rw.ssa().region(r.mask_region).blocks().first() else { return false };
         let Some(inner) = rw.ssa().block(blk).ops().next() else { return false };
         let Some(red) = rw.ssa().op(inner).get::<vector::ReductionOp>() else { return false };
-        let kind = kind_name(ctx, &red.kind);
+        let kind = red.kind;
         let res = t.convert(ctx, red.dest);
         // 同 MLIR：用被包的 op 原来的操作数（不经适配器）
         let v = red.vector;
@@ -1472,14 +1455,14 @@ impl<'a> Rule<'a> for MaskedReduction {
         let vty_id = rw.ssa().value(v).ty();
         let vty = rw.ssa().value(v).ty().clone();
         let int = Shaped::int_width_of(red.dest, ctx).is_some();
-        let fm = fmf(&red.fastmath, false);
-        let out = match kind.as_str() {
-            "maximumf" | "minimumf" => {
+        let fm = fmf(red.fastmath, false);
+        let out = match kind {
+            CombiningKind::maximumf | CombiningKind::minimumf => {
                 // 被掩掉的位置换成中性值：maximum 用最小的负数（-次正规最小值），minimum 用最大的有限值；写法同上游打印（6 位有效数字）
-                let lit = match (kind.as_str(), ctx.bit_width(red.dest).unwrap_or(32)) {
-                    ("maximumf", 64) => "-4.940660e-324",
-                    ("maximumf", 16) => "-5.960460e-08",
-                    ("maximumf", _) => "-1.401300e-45",
+                let lit = match (kind, ctx.bit_width(red.dest).unwrap_or(32)) {
+                    (CombiningKind::maximumf, 64) => "-4.940660e-324",
+                    (CombiningKind::maximumf, 16) => "-5.960460e-08",
+                    (CombiningKind::maximumf, _) => "-1.401300e-45",
                     (_, 64) => "1.7976931348623157E+308",
                     (_, 16) => "6.550400e+04",
                     _ => "3.40282347E+38",
@@ -1487,28 +1470,28 @@ impl<'a> Rule<'a> for MaskedReduction {
                 let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{lit}>")), ty: Some(vty.clone()) };
                 let n = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(value), res: vty_id, ..Default::default() });
                 let sel = Cast::make(rw, op, &llvm::SelectOp { condition: mask, true_value: v, false_value: n, res: vty_id, ..Default::default() });
-                let red_v = if kind == "maximumf" {
+                let red_v = if kind == CombiningKind::maximumf {
                     let h_res = res;
                     Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: sel, fastmath_flags: fm, res: h_res, ..Default::default() })
                 } else {
                     let h_res = res;
                     Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: sel, fastmath_flags: fm, res: h_res, ..Default::default() })
                 };
-                fp_cmp_acc(rw, &kind, red_v, acc, res, op)
+                fp_cmp_acc(rw, kind, red_v, acc, res, op)
             }
             _ => {
-                let n = match (kind.as_str(), int) {
-                    ("add", _) => Neutral::Zero,
-                    ("mul", true) => Neutral::IntOne,
-                    ("mul", false) => Neutral::FpOne,
-                    ("minui", _) => Neutral::UIntMax,
-                    ("minsi", _) => Neutral::SIntMax,
-                    ("maxui", _) => Neutral::UIntMin,
-                    ("maxsi", _) => Neutral::SIntMin,
-                    ("and", _) => Neutral::AllOnes,
-                    ("or" | "xor", _) => Neutral::Zero,
-                    ("minnumf", _) => Neutral::FpMax,
-                    ("maxnumf", _) => Neutral::FpMin,
+                let n = match (kind, int) {
+                    (CombiningKind::add, _) => Neutral::Zero,
+                    (CombiningKind::mul, true) => Neutral::IntOne,
+                    (CombiningKind::mul, false) => Neutral::FpOne,
+                    (CombiningKind::minui, _) => Neutral::UIntMax,
+                    (CombiningKind::minsi, _) => Neutral::SIntMax,
+                    (CombiningKind::maxui, _) => Neutral::UIntMin,
+                    (CombiningKind::maxsi, _) => Neutral::SIntMin,
+                    (CombiningKind::and, _) => Neutral::AllOnes,
+                    (CombiningKind::or | CombiningKind::xor, _) => Neutral::Zero,
+                    (CombiningKind::minnumf, _) => Neutral::FpMax,
+                    (CombiningKind::maxnumf, _) => Neutral::FpMin,
                     _ => return false,
                 };
                 let start = match acc {
@@ -1522,10 +1505,10 @@ impl<'a> Rule<'a> for MaskedReduction {
                     use mlirformat::dialects::arith;
                     let vs = Cast::make(rw, op, &vector::VectorScaleOp { res: Ty::INDEX, ..Default::default() });
                     let vs = Cast::make(rw, op, &arith::IndexCast { input: vs, out: Ty::I32, ..Default::default() });
-                    evl = Cast::make(rw, op, &arith::MulI { lhs: evl, rhs: vs, overflow_flags: IntegerOverflowFlags::none, result: Ty::I32, ..Default::default() });
+                    evl = Cast::make(rw, op, &arith::MulI { lhs: evl, rhs: vs, overflow_flags: arith::IntegerOverflowFlags::none, result: Ty::I32, ..Default::default() });
                 }
                 let res = res.clone();
-                vp_reduce(rw, &kind, int, start, v, mask, evl, res, op)
+                vp_reduce(rw, kind, int, start, v, mask, evl, res, op)
             }
         };
         Cast::replace(rw, op, &[out]);
@@ -1535,53 +1518,53 @@ impl<'a> Rule<'a> for MaskedReduction {
 
 /// 按归约种类建 `llvm.intr.vp.reduce.*`
 #[allow(clippy::too_many_arguments)]
-fn vp_reduce(rw: &mut Rewriter<'_, '_>, kind: &str, int: bool, s: ValueId, val: ValueId, mask: ValueId, evl: ValueId, res: Ty, op: OpId) -> ValueId {
+fn vp_reduce(rw: &mut Rewriter<'_, '_>, kind: CombiningKind, int: bool, s: ValueId, val: ValueId, mask: ValueId, evl: ValueId, res: Ty, op: OpId) -> ValueId {
     match (kind, int) {
-        ("add", true) => {
+        (CombiningKind::add, true) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceAddOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("add", false) => {
+        (CombiningKind::add, false) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceFAddOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("mul", true) => {
+        (CombiningKind::mul, true) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceMulOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("mul", false) => {
+        (CombiningKind::mul, false) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceFMulOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("minui", _) => {
+        (CombiningKind::minui, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceUMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("minsi", _) => {
+        (CombiningKind::minsi, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceSMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("maxui", _) => {
+        (CombiningKind::maxui, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceUMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("maxsi", _) => {
+        (CombiningKind::maxsi, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceSMaxOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("and", _) => {
+        (CombiningKind::and, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceAndOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("or", _) => {
+        (CombiningKind::or, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceOrOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("xor", _) => {
+        (CombiningKind::xor, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceXorOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }
-        ("minnumf", _) => {
+        (CombiningKind::minnumf, _) => {
             let h_res = res;
             Cast::make(rw, op, &llvm::VPReduceFMinOp { satrt_value: s, val, mask, evl, res: h_res, ..Default::default() })
         }

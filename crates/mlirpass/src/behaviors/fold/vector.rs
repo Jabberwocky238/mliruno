@@ -3,13 +3,13 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Const, Shaped};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::dialects::{arith,  vector};
+use mlirformat::dialects::{arith, vector};
 
 use super::arith::{attr, bool_scalar, def, filled, konst, poisoned, value};
-use super::{Fold,  Folded};
+use super::{Fold, Folded};
 
 /// `BroadcastOp::fold`：同类型时就是源；源是 poison 则结果是 poison；源是与结果元素同类型的标量常量、
 /// 或 splat 常量时，结果是 splat 常量
@@ -1006,7 +1006,7 @@ impl<'a> Fold<'a> for vector::TransferReadOp {
 
     /// 见 `fold_transfer`；再把 `memref.cast` / 可并入的 `tensor.cast` 的源直接当基址（MLIR `foldMemRefCast`、`foldTensorCast`）
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
-        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, self.vector) {
+        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, self.permutation_map, self.in_bounds, self.vector) {
             return Some(Self { in_bounds, mask, permutation_map, ..self.clone() });
         }
         let base = super::memref::cast_source(ssa, self.base).or_else(|| super::tensor::foldable_cast_source(ssa, self.base))?;
@@ -1053,7 +1053,7 @@ impl<'a> Fold<'a> for vector::TransferWriteOp {
 
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let vty = ssa.value(self.value_to_store).ty();
-        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, vty) {
+        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, self.permutation_map, self.in_bounds, vty) {
             return Some(Self { in_bounds, mask, permutation_map, ..self.clone() });
         }
         let base = super::memref::cast_source(ssa, self.base)?;

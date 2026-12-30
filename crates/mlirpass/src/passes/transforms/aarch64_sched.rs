@@ -8,7 +8,7 @@
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::aarch64;
 use mlircontext::{StaticSingleAssignment, Context};
-use mlircontext::{OpId, Ty, TypeData};
+use mlircontext::{OpId, Ty};
 use unoalloc::RegClass;
 
 use super::sched::{self, Kind, Model, Sched, SchedOp, Target};

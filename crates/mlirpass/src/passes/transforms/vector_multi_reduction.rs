@@ -6,7 +6,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::{Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -71,9 +71,9 @@ impl Pass for LowerVectorMultiReduction {
 
 /// 向量的（各维长度，各维是否可伸缩）
 fn shape(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, Vec<bool>)> {
-    let s = Shaped::of(Shaped::vector(ty, ctx)?, ctx);
+    let s = Shaped::vector(ty, ctx)?;
     let dims = s.shape.as_ref()?;
-    Some((dims.iter().map(i64::from).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
+    Some((dims.iter().map(Shaped::dim_len).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
 }
 
 /// 改写的根（被遮罩时是外面的 `vector.mask`）与遮罩
@@ -238,13 +238,12 @@ impl<'a> Rule<'a> for TwoDimToElementWise {
         if d.len() != 2 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[0]) {
             return false;
         }
-        let Some(kind) = r.kind.case_of("vector.kind").map(alloc::string::String::from) else { return false };
         let (root, mask) = root(rw, op);
         let mut result = r.acc;
         for i in 0..d[0] {
             let v = extract(rw, r.source, i, root);
             let m = mask.map(|m| extract(rw, m, i, root));
-            let Some(x) = vector_combine(rw, &kind, v, result, None, m, root) else { return false };
+            let Some(x) = vector_combine(rw, r.kind, v, result, None, m, root) else { return false };
             result = x;
         }
         rw.replace(root, &[result]);

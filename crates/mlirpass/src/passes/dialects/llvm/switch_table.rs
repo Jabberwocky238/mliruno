@@ -22,8 +22,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Sym, Ty, ValueId, Context, TypeTrait};
-use mlirformat::{ApInt, Scalar, Const, Printer};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
+use mlirformat::{ApFloat, ApInt, Const, Printer, Scalar};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
@@ -54,8 +54,13 @@ fn literal(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<String> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
     let ty = &c.res;
     match ctx.attr_data(c.value) {
-        a @ AttrData::Int { .. } => Some(Scalar::Int(ApInt::of_attr(ctx, *a, ty)?).print(ty)),
-        a @ AttrData::Float { .. } => Some(Scalar::Float(a.float_at(ty)?).print(ty)),
+        // 按类型的位宽规整成有符号数（`255 : i8` 与 `-1 : i8` 是同一个值）
+        AttrData::Int { .. } | AttrData::WideInt { .. } => Some(ApInt::of_attr(ctx, c.value, *ty)?.signed().to_string()),
+        // 写法同属性本身的打印，去掉类型
+        AttrData::Float { .. } => {
+            let a = Const::scalar(Scalar::Float(ApFloat::of_attr(ctx, c.value, *ty)?), *ty).into_attr(ctx);
+            Printer::attr_text(ctx, a).split(" : ").next().map(String::from)
+        }
         AttrData::Bool(b) => Some(String::from(if *b { "1" } else { "0" })),
         _ => None,
     }
@@ -93,7 +98,7 @@ fn cell(ssa: &StaticSingleAssignment<'_>, v: ValueId, tls: &[String]) -> Option<
     let a = d.defining::<llvm::AddressOfOp>()?;
     let AttrData::SymbolRef(path) = ctx.attr_data(a.global_name) else { return None };
     let name = path.last()?;
-    let name = name.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(name);
+    let name = ctx.sym_str(*name).trim_matches('"');
     (!tls.iter().any(|t| t == name)).then(|| Cell::Addr(a.global_name.clone()))
 }
 
@@ -274,7 +279,7 @@ impl Pass for SwitchToTable {
             let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() else { continue };
             if g.thread_local_ {
                 tls.push(g.sym_name.clone());
-            } else if matches!(&g.linkage, AttrData::Extended { ext, .. } if matches!(ext.body.as_deref(), Some("<private>" | "<internal>")))
+            } else if matches!(g.linkage, mlirformat::Linkage::Private | mlirformat::Linkage::Internal)
                 && (g.value.is_some() || !ssa.region(g.initializer).blocks().is_empty())
             {
                 local.push(g.sym_name.clone());
@@ -419,10 +424,7 @@ impl Pass for SwitchToTable {
                     let has_null = table.contains(&Cell::Null);
                     let rel = lits.is_none()
                         && table.iter().all(|c| match c {
-                            Cell::Addr(AttrData::SymbolRef(path)) => path.last().is_some_and(|n| {
-                                let n = n.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(n);
-                                local.iter().any(|l| l == n)
-                            }),
+                            Cell::Addr(a) => matches!(ctx.attr_data(*a), AttrData::SymbolRef(path) if path.last().is_some_and(|n| local.iter().any(|l| l == ctx.sym_str(*n).trim_matches('"')))),
                             Cell::Null => true,
                             _ => false,
                         });
@@ -443,7 +445,7 @@ impl Pass for SwitchToTable {
                             constant: true,
                             sym_name: name.clone(),
                             linkage: mlirformat::Linkage::Private,
-                            value,
+                            value: value.map(|a| ctx.attr(a)),
                             alignment: Some(ctx.attr(AttrData::int(align.into(), Some(Ty::I64)))),
                             ..Default::default()
                         },
@@ -565,13 +567,14 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(SwitchToTable::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
@@ -791,7 +794,7 @@ mod tests {
 }
 "#;
         let got = run(src);
-        assert!(!got.contains("llvm.switch") && got.contains(": !llvm.array<4 x !llvm.ptr> {") && got.contains("alignment = 8 : i64"), "{got}");
+        assert!(!got.contains("llvm.switch") && got.contains(": !llvm.array<4 x ptr> {") && got.contains("alignment = 8 : i64"), "{got}");
         assert!(!got.contains("llvm.trunc") && !got.contains("llvm.ptrtoint"), "{got}");
     }
 

@@ -3,7 +3,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Const};
 use mlirformat::dialects::{arith, vector};
 
@@ -156,7 +156,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         }
         let Some(read) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Some(map) = perm_map(ctx, read.permutation_map) else { return false };
-        if map.results.is_empty() || !read.mask.is_empty() || map.has_out_of_bounds_dim(ctx, &read.in_bounds) {
+        if map.results.is_empty() || !read.mask.is_empty() || map.has_out_of_bounds_dim(ctx, read.in_bounds) {
             return false;
         }
         let Some(perm) = Const::ints_of(ctx, t.permutation) else { return false };

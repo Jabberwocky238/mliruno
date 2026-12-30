@@ -4,7 +4,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{AttrData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, vector, xegpu};
 
@@ -23,7 +23,7 @@ fn preconditions(ctx: &Context, base_ty: Ty, vec_ty: Ty, mask: &[ValueId], map: 
         return false;
     }
     let Some(m) = Shaped::memref(base_ty, ctx) else { return false };
-    let Some((strides, _)) = m.strides_and_offset() else { return false };
+    let Some((strides, _)) = m.strides_and_offset(ctx) else { return false };
     if strides.last() != Some(&1) {
         return false;
     }
@@ -119,7 +119,7 @@ fn zero_constant(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let Some(c) = rw.ssa().value(v).defining::<arith::Constant>() else { return false };
     match ctx.attr_data(c.value) {
         AttrData::Int { .. } => ctx.attr_data(c.value).as_i64() == Some(0),
-        AttrData::Float { .. } => c.value.float_at(c.result).is_some_and(|f| f.is_zero()),
+        AttrData::Float { .. } => mlirformat::ApFloat::of_attr(ctx, c.value, c.result).is_some_and(|f| f.is_zero()),
         _ => false,
     }
 }
@@ -132,7 +132,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(map) = AffineMap::of(r.permutation_map, ctx) else { return false };
-        let oob = map.has_out_of_bounds_dim(&r.in_bounds);
+        let oob = map.has_out_of_bounds_dim(ctx, r.in_bounds);
         let mem_ty = rw.ty_of(r.base);
         if !preconditions(ctx, mem_ty, r.vector, &r.mask, &map, oob) {
             return false;
@@ -215,10 +215,10 @@ impl<'a> Rule<'a> for TransferWriteLowering {
             return false;
         }
         let Some(map) = AffineMap::of(w.permutation_map, ctx) else { return false };
-        let oob = map.has_out_of_bounds_dim(&w.in_bounds);
+        let oob = map.has_out_of_bounds_dim(ctx, w.in_bounds);
         let mem_ty = rw.ty_of(w.base);
         let vec_ty = rw.ty_of(w.value_to_store);
-        if !preconditions(&mem_ty, &vec_ty, &w.mask, &map, oob) {
+        if !preconditions(ctx, mem_ty, vec_ty, &w.mask, &map, oob) {
             return false;
         }
         let Some(vshape) = Shaped::dims_of(vec_ty, ctx) else { return false };
@@ -248,7 +248,7 @@ impl<'a> Rule<'a> for TransferWriteLowering {
             rw.erase(op);
             return true;
         }
-        if !store_load_ok(ctx, &vec_ty, &mem_ty) || !minor_identity(&map) {
+        if !store_load_ok(ctx, vec_ty, mem_ty) || !minor_identity(&map) {
             return false;
         }
         let offs: Vec<_> = w.indices.iter().map(|&v| as_ofr(rw, v)).collect();

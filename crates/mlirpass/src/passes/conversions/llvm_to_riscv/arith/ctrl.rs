@@ -10,7 +10,7 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData};
+use mlircontext::{AttrData, OpId, Ty};
 use mlircontext::At;
 use mlirformat::dialects::{cf, func, riscv};
 

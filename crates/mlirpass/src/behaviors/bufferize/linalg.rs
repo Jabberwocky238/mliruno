@@ -5,12 +5,13 @@
 //! `linalg.generic` 直接实现 [`Bufferize`]；命名 op（matmul、fill、逐元素 ..）经 [`Structured`] 表项，
 //! 用 `#[mlir::linalg_named]` 给出的 [`NamedStructured`] 部件，在 [`BufferizeTable::structured`] 登记。
 
+use mlircontext::Part;
+use mlircontext::AttrTrait;
 use crate::BufferizeError;
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Op, OpId, Operation, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, Op, OpId, Operation, RegionId, Ty, ValueId, Context};
 use mlirformat::{AffineMap, Shaped};
 use mlircontext::At;
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
@@ -41,10 +42,10 @@ impl DstOp {
 
     fn generic(ctx: &Context, g: &linalg::Generic) -> Self {
         let parallel = match ctx.attr_data(g.iterator_types) {
-            AttrData::Array(xs) => xs.iter().all(|x| matches!(ctx.attr_data(*x), AttrData::Extended { ext, .. } if ext.inner() == Some("parallel"))),
+            AttrData::Array(xs) => xs.iter().all(|x| linalg::IteratorType::of(*x, ctx) == Some(linalg::IteratorType::parallel)),
             _ => false,
         };
-        Self { inputs: g.inputs.clone(), outputs: g.outputs.clone(), maps: NamedParts::maps_of(ctx, &g.indexing_maps), region: g.region, parallel }
+        Self { inputs: g.inputs.clone(), outputs: g.outputs.clone(), maps: NamedParts::maps_of(ctx, g.indexing_maps), region: g.region, parallel }
     }
 
     /// `linalg.reduce`：操作数前一半是输入、后一半是 init
@@ -92,15 +93,12 @@ impl DstOp {
             outputs.push(b.buffer(ctx, v)?);
         }
         operands.extend(&outputs);
-        st.operands = operands.into_iter().collect();
-        st.results.clear();
-        for g in st.result_groups.iter_mut() {
-            *g = 0;
-        }
-        st.attrs = b.ssa().op(op).attrs().to_vec();
-        st.loc = b.ssa().op(op).data().loc();
-        let name = String::from(b.ssa().op(op).name());
-        let new = b.rw().create_state(name, st, At::Before(op));
+        *st.operands_mut() = operands.into_iter().collect();
+        st.result_types_mut().clear();
+        st.group_sizes_mut(Part::Results).fill(0);
+        *st.attrs_mut() = b.ssa().op(op).data().attrs().to_vec();
+        st.set_loc(b.ssa().op(op).data().loc());
+        let new = b.rw().create_state(st, At::Before(op));
         let dst = b.ssa().op(new).regions()[0];
         b.rw().inline_region(self.region, dst);
         b.replace(ctx, op, &outputs);
@@ -114,8 +112,8 @@ impl<'a> Bufferize<'a> for linalg::Generic {
         DstOp::generic(ctx, self).reads(a, i)
     }
 
-    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
-        let ctx = _.ssa().ctx();
+    fn writes(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        let ctx = a.ssa().ctx();
         DstOp::generic(ctx, self).writes(i)
     }
 
@@ -131,7 +129,7 @@ impl<'a> Bufferize<'a> for linalg::Generic {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ctx = b.rw().ctx();
-        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state(b.ssa().ctx());
+        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.to_op(ctx);
         DstOp::generic(ctx, self).bufferize(ctx, op, st, b)
     }
 }
@@ -152,7 +150,7 @@ impl<'a> Bufferize<'a> for linalg::Reduce {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ctx = b.rw().ctx();
-        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state(b.ssa().ctx());
+        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.to_op(ctx);
         DstOp::reduce(self).bufferize(ctx, op, st, b)
     }
 }
@@ -197,8 +195,7 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
         let ctx = b.rw().ctx();
         let Some(t) = b.ssa().op(op).get::<T>() else { return Err(BufferizeError::from("op 结构体与登记的类型不符")) };
         let d = DstOp::named(t.parts(b.ssa()));
-        let mut st = t.state(b.ssa().ctx());
-        st.results.clear();
+        let st = t.to_op(ctx);
         d.bufferize(ctx, op, st, b)
     }
 

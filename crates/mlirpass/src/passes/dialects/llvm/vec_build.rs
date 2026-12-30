@@ -1,6 +1,6 @@
 //! 建向量值的公用小件：循环 / SLP 向量化与常量除法改写都用。
 
-use mlircontext::{Attr, AttrData, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, Ty, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm;
 

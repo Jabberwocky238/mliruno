@@ -1,6 +1,7 @@
 //! 常量重做（分配前）：同一块里多次使用的常量，每过一次调用重装一次，两次调用之间的各处用处共用一份；没有调用时只有原来那一份。
 #![cfg(feature = "dialect-aarch64")]
 
+use mlircontext::StaticSingleAssignment;
 use std::num::NonZeroUsize;
 
 use functable::MultiThreadExecutor;
@@ -22,7 +23,7 @@ fn loads(body: &[&str]) -> usize {
     ds.add(dialect!(Func));
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let mut text = String::from("module {\n  func.func private @f(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<30>) {\n    %s0 = aarch64.add_imm %arg0, 0 : !aarch64.x<0> -> !aarch64.x\n    %k = aarch64.movz [imm16 = 4660, hw = 0] : -> !aarch64.x\n");
     let mut n = 0;
     for part in body {
@@ -34,7 +35,8 @@ fn loads(body: &[&str]) -> usize {
         }
     }
     text += &format!("    %r = aarch64.add_imm %s{n}, 0 : !aarch64.x -> !aarch64.x<0>\n    aarch64.ret %arg1 implicit(%r) : !aarch64.x<30>, !aarch64.x<0>\n  }}\n}}\n");
-    let mut ssa = ds.parse(&ctx, &text, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let mut cfg = ds.parse(&ctx, &text, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let out = ds.print(&ctx, &ssa, false, &one_thread());
     out.matches("aarch64.movz").count()

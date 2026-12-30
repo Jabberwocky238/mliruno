@@ -18,7 +18,7 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{memref, riscv};
 use mlirformat::dialects::riscv::Lo12;
 
@@ -150,7 +150,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
             let (rs1, lo, hi) = pair_offsets(ctx, &mut e, rs1, off);
             let a = e.v(&riscv::Lw { rs1, offset: lo, ..Default::default() });
             let b = e.v(&riscv::Lw { rs1, offset: hi, ..Default::default() });
-            e.replace_pair(op, a, b);
+            e.replace_pair(ctx, op, a, b);
             return true;
         }
         let offset = Lo12::Imm(off);

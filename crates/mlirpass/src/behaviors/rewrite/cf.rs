@@ -9,7 +9,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashSet;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Signedness, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Signedness, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, cf, ub};
@@ -428,7 +428,7 @@ pub(crate) struct Case {
 /// `case_values` 里各个值的写法（`dense<42>` 是 `n` 个 42）
 fn case_values(ctx: &Context, a: Option<Attr>, n: usize) -> Vec<String> {
     let Some(AttrData::Builtin { body, .. }) = a.map(|x| ctx.attr_data(x)) else { return Vec::new() };
-    let inner = body.trim_start_matches('<').trim_end_matches('>').trim();
+    let inner = ctx.sym_str(*body).trim_start_matches('<').trim_end_matches('>').trim();
     match inner.strip_prefix('[') {
         Some(list) => list.trim_end_matches(']').split(',').map(|v| v.trim().to_string()).collect(),
         None => alloc::vec![inner.to_string(); n],
@@ -476,8 +476,8 @@ pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, defau
             alloc::format!("<[{}]>", vs.join(", "))
         };
         AttrData::Builtin {
-            name: "dense".into(),
-            body: body.into(),
+            name: ctx.sym("dense"),
+            body: ctx.sym(&body),
             ty: Some(mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<{}x{}>", vs.len(), Printer::type_text(ctx, flag_ty)))),
         }
     });
@@ -486,7 +486,7 @@ pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, defau
         flag,
         default_operands,
         default_destination,
-        case_values,
+        case_values: case_values.map(|a| ctx.attr(a)),
         case_operand_segments: ctx.dense_array(32, &sizes),
         ..Default::default()
     };

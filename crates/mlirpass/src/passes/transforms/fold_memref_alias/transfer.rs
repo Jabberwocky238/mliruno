@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, AttrTrait, Context};
+use mlircontext::{Attr, Dim, OpId, Ty, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
 
@@ -42,7 +42,7 @@ impl Transfer for vector::TransferReadOp {
     fn masked(&self) -> bool {
         !self.mask.is_empty()
     }
-    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Ty {
+    fn vector_type(&self, _: &Rewriter<'_, '_>) -> Ty {
         self.vector.clone()
     }
     fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attr) -> Self {
@@ -89,7 +89,7 @@ fn minor_identity(rank: usize, n: usize) -> AffineMap {
 
 fn rank_of(ctx: &Context, t: Ty) -> Option<usize> {
     if let Some(m) = Shaped::memref(t, ctx) {
-        return m.shape().map(<[Dim]>::len);
+        return m.shape.map(<[Dim]>::len);
     }
     Shaped::vector(t, ctx)?.shape.map(<[Dim]>::len)
 }
@@ -138,7 +138,7 @@ where
             let mut results = Vec::with_capacity(perm.results.len());
             for e in &perm.results {
                 let AffineExpr::Dim(dim) = e else { return false };
-                let Some(s) = g.groups().iter().position(|grp| grp.last() == Some(&(dim as usize))) else { return false };
+                let Some(s) = g.groups().iter().position(|grp| grp.last() == Some(&(*dim as usize))) else { return false };
                 results.push(AffineExpr::Dim(s as u32));
             }
             let map = AffineMap { dims: src_rank as u32, syms: 0, results };

@@ -7,10 +7,9 @@
 
 use crate::consts::Signature;
 use crate::BufferizeError;
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
+use mlircontext::{AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{bufferization, func};
 use mlircontext::{At, Def};
 
@@ -31,12 +30,12 @@ impl<'a> Bufferize<'a> for func::FuncOp {
 
     /// 签名或块参数里有张量
     fn tensor_semantics(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, op: OpId) -> bool {
-        let sig = Signature::of(ctx, self.function_type).is_some_and(|t| t.inputs.iter().chain(&t.results).any(BufferAnalysis::is_tensor));
+        let sig = Signature::of(ctx, self.function_type).is_some_and(|t| t.inputs.iter().chain(&t.results).any(|&t| BufferAnalysis::is_tensor(ctx, t)));
         sig || a.default_tensor_semantics(ctx, op)
     }
 
     /// 入口块参数没有别名操作数；非入口块的块参数与前驱分支传来的操作数可能等价
-    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
+    fn aliasing_operands(&self, _: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
         if unstructured::non_entry_arg(a.ssa(), v) { unstructured::arg_aliasing_operands(a, v) } else { Vec::new() }
     }
 

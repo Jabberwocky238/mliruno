@@ -31,8 +31,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId, Context};
-use mlirformat::{Shaped, Scalar, Const, Printer};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Ty, ValueId, Context, TypeTrait, AttrTrait};
+use mlirformat::{Shaped, Scalar, Const, Printer, AffineMap};
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlircontext::{At, StaticSingleAssignment};
@@ -130,12 +130,12 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn of(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<Self> {
-        let s = Shaped::of(Shaped::memref(ty, ctx)?, ctx);
+        let s = Shaped::memref(ty, ctx)?;
         let known = |n: i64| (n != Shaped::DYNAMIC).then_some(n);
-        let sizes: Vec<Option<i64>> = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(n) } else { None }).collect();
-        let (strides, offset, identity) = match s.layout() {
-            Some(l) if !l.is_identity_map() => {
-                let sl = s.strided()?;
+        let sizes: Vec<Option<i64>> = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect();
+        let (strides, offset, identity) = match s.layout(ctx) {
+            Some(l) if !AffineMap::of(l, ctx).is_some_and(|m| m.is_identity()) => {
+                let sl = s.strided(ctx)?;
                 (sl.strides.iter().map(|&n| known(n)).collect(), known(sl.offset), false)
             }
             _ => {
@@ -153,11 +153,11 @@ impl Layout {
             }
         };
         // 元素是 memref / vector 时用转换后的类型（同上游类型转换）；tensor 元素不支持
-        if Shaped::tensor(&*s.elem, ctx).is_some() {
+        if Shaped::tensor(s.elem, ctx).is_some() {
             return None;
         }
         let space = t.memref_space(ctx, ty)?;
-        Some(Self { sizes, strides, offset, elem: t.convert(ctx, &s.elem), identity, space, ptr: t.ptr_in(ctx, space) })
+        Some(Self { sizes, strides, offset, elem: t.convert(ctx, s.elem), identity, space, ptr: t.ptr_in(ctx, space) })
     }
 }
 
@@ -240,7 +240,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
             return None;
         }
         let space = self.t.memref_space(ctx, ty)?;
-        let to = self.t.unranked_descriptor();
+        let to = self.t.unranked_descriptor(ctx);
         Some((self.b.cast_to(m, to, self.at), space))
     }
 
@@ -341,7 +341,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 无秩描述符 `{rank, p}`
     fn pack_unranked(&mut self, ctx: &Context, rank: ValueId, p: ValueId) -> ValueId {
-        let ty = self.t.unranked_descriptor();
+        let ty = self.t.unranked_descriptor(ctx);
         let h_res = ty;
         let mut u = self.b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, self.at);
         u = self.set(ctx, u, &[0], rank);
@@ -421,7 +421,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 同 [`Self::address`]，下标的乘加按 `nw` 带溢出标志（nusw → nsw、nuw → nuw），最后的 gep 带 `nw`
     fn address_nw(&mut self, ctx: &Context, d: ValueId, lay: &Layout, indices: &[ValueId], nw: u32) -> ValueId {
-        let flags = ((IntegerOverflowFlags::none | (if nw & 2 != 0 { IntegerOverflowFlags::nsw } else { IntegerOverflowFlags::none })) | (if nw & 4 != 0 { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::none }));
+        let flags = (IntegerOverflowFlags::none | (if nw & 2 != 0 { IntegerOverflowFlags::nsw } else { IntegerOverflowFlags::none })) | (if nw & 4 != 0 { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::none });
         let elem = lay.elem.clone();
         let mut base = self.get(ctx, d, &[1], lay.ptr.clone());
         if lay.offset != Some(0) {
@@ -1055,7 +1055,7 @@ impl MemRefToLlvm {
         // 同 MLIR `TransposeOpLowering`：大小、步长按置换重排
         if let Some(x) = d.b.ssa.op(o).get::<memref::TransposeOp>() {
             let (m, lay) = d.desc(ctx, x.in_)?;
-            let map = mlirformat::AffineMap::try_from(&x.permutation).ok()?;
+            let map = mlirformat::AffineMap::of(x.permutation, ctx)?;
             let perm: Vec<usize> = map.results.iter().map(|e| if let mlirformat::AffineExpr::Dim(p) = e { Some(*p as usize) } else { None }).collect::<Option<_>>()?;
             if perm.iter().enumerate().all(|(i, &p)| i == p) {
                 self.finish(d, o, m);
@@ -1225,14 +1225,14 @@ impl MemRefToLlvm {
             let lay = Layout::of(ctx, &t, x.type_)?;
             let global_type = global_type(ctx, &lay)?;
             let uninitialized = matches!(x.initial_value.map(|x| ctx.attr_data(x)), Some(AttrData::Unit));
-            let linkage = if x.sym_visibility.as_deref() == Some("private") { "private" } else { "external" };
+            let linkage = if x.sym_visibility.as_deref() == Some("private") { mlirformat::Linkage::Private } else { mlirformat::Linkage::External };
             let value = match x.initial_value.map(|x| ctx.attr_data(x)) {
                 None | Some(AttrData::Unit) => None,
                 // 0 维：全局是元素类型，取出唯一（splat）的值（同上游 `getSplatValue`）
                 Some(AttrData::Builtin { name, body, .. }) if lay.sizes.is_empty() && ctx.sym_str(*name) == "dense" => {
-                    let lit = body.trim().trim_start_matches('<').trim_end_matches('>').trim();
+                    let lit = ctx.sym_str(*body).trim().trim_start_matches('<').trim_end_matches('>').trim();
                     // 按元素类型读出再写回（i1 为 true / false）
-                    Some(Scalar::parse(ctx, lit, &lay.elem)?.into_attr(ctx, lay.elem.clone()))
+                    Some(Scalar::parse(ctx, lit, lay.elem)?.into_attr(ctx, lay.elem.clone()))
                 }
                 Some(AttrData::Builtin { name, body, ty }) => Some(ctx.attr(AttrData::Builtin {
                     name: name.clone(),
@@ -1242,14 +1242,14 @@ impl MemRefToLlvm {
                         _ => t.convert(ctx, *ty),
                     }),
                 })),
-                Some(a) => Some(a.clone()),
+                Some(a) => Some(ctx.attr(a.clone())),
             };
             let g = d.b.op(
                 &llvm::GlobalOp {
                     global_type: global_type.clone(),
                     constant: x.constant,
                     sym_name: x.sym_name.clone(),
-                    linkage: crate::consts::raw_attr(ctx, "llvm.linkage", &alloc::format!("<{linkage}>")),
+                    linkage,
                     value,
                     alignment: x.alignment.clone(),
                     addr_space: (lay.space != 0).then(|| ctx.attr(AttrData::int((lay.space) as i128, Some(Ty::I32)))),
@@ -1493,7 +1493,7 @@ impl MemRefToLlvm {
         let (u, from_space) = d.udesc(ctx, x.source)?;
         let rank = d.get(ctx, u, &[0], t.index(ctx));
         let src = d.get(ctx, u, &[1], t.ptr(ctx));
-        let ty = t.unranked_descriptor();
+        let ty = t.unranked_descriptor(ctx);
         let mut result = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
         result = d.set(ctx, result, &[0], rank);
         let size = d.descriptor_bytes(ctx, result);
@@ -1528,7 +1528,7 @@ impl MemRefToLlvm {
         }
         let space = t.memref_space(ctx, x.result)?;
         let rank = d.get(ctx, sh, &[3, 0], t.index(ctx));
-        let ty = t.unranked_descriptor();
+        let ty = t.unranked_descriptor(ctx);
         let mut target = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
         target = d.set(ctx, target, &[0], rank);
         let size = d.descriptor_bytes(ctx, target);
@@ -1597,14 +1597,14 @@ fn type_bytes(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<u64> {
         _ if let Some(s) = Shaped::of(ty, ctx) && Shaped::vector(ty, ctx).is_some() => {
             let sh = s.shape.as_ref()?;
             let dims: Vec<u64> = sh.iter().map(|d| match d {
-                Dim::Static(n) | Dim::Scalable(n) => Some(n as u64),
+                Dim::Static(n) | Dim::Scalable(n) => Some(*n as u64),
                 Dim::Dynamic => None,
             }).collect::<Option<_>>()?;
             let last = *dims.last()?;
             let n = dims.iter().product::<u64>() / last.max(1) * last.next_power_of_two();
             Some((n * type_bits(ctx, t, s.elem)?).div_ceil(8))
         }
-        TypeData::Extended(e) if e.name == "llvm.ptr" => Some(ptr),
+        _ if llvm::LlvmPtr::of(ty, ctx).is_some() => Some(ptr),
         // 实部虚部同类型，按元素对齐后挨着放
         TypeData::Complex(e) => Some(2 * type_bytes(ctx, t, *e)?),
         _ => Some(type_bits(ctx, t, ty)?.div_ceil(8)),
@@ -1615,7 +1615,7 @@ fn type_bytes(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<u64> {
 fn type_bits(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Option<u64> {
     use mlircontext::FloatKind as F;
     Some(match ctx.ty_data(ty) {
-        TypeData::Integer { width, .. } => u64::from(width),
+        TypeData::Integer { width, .. } => u64::from(*width),
         &TypeData::Index => u64::from(t.index_bits()),
         TypeData::Float(k) => match k {
             F::F4E2M1FN => 4,

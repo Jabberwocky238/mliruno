@@ -18,7 +18,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, Context, AttrData, Ty};
+use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, AttrData, Ty};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -155,7 +155,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
         let at = At::Before(user);
         let mut b = Build::new(ssa, cx.dialects());
         let prev = if let Some(g) = b.ssa.value(q).defining::<llvm::GEPOp>() {
-            let AttrData::DenseArray { ty, values } = ctx.attr_data(g.raw_constant_indices) else { continue };
+            let AttrData::DenseArray { elem: ty, values } = ctx.attr_data(g.raw_constant_indices) else { continue };
             let neg: Option<Vec<i64>> = values.iter().map(|&k| k.checked_neg()).collect();
             let Some(neg) = neg else { continue };
             // 负偏移：去掉 nuw，只留 inbounds
@@ -962,19 +962,20 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(LoopRotate::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     #[test]
-    fn count_down_remainder(ctx: &Context) {
+    fn count_down_remainder() {
         let src = r#"llvm.func @g(i64) -> i64
 llvm.func @f(%r0: i64) -> i64 {
   %k = llvm.mlir.constant(64 : i64) : i64
@@ -998,8 +999,9 @@ llvm.func @f(%r0: i64) -> i64 {
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(got.contains("llvm.lshr %arg0") && got.contains("llvm.and %arg0") && got.contains(r#"llvm.icmp "ne""#), "{got}");
@@ -1008,7 +1010,7 @@ llvm.func @f(%r0: i64) -> i64 {
     /// sort 的 collect 形状：src[i]、dst[i + len₀] 换成指针归纳变量，与 i 同步的长度计数删掉（终值 len₀ + n），
     /// i 改成向下数（判 == 0）
     #[test]
-    fn pointer_iv_lsr(ctx: &Context) {
+    fn pointer_iv_lsr() {
         let src = r#"llvm.func @f(%src: !llvm.ptr, %dst: !llvm.ptr, %len0: i64, %n: i64) -> i64 {
   %z = llvm.mlir.constant(0 : i64) : i64
   %one = llvm.mlir.constant(1 : i64) : i64
@@ -1031,8 +1033,9 @@ llvm.func @f(%r0: i64) -> i64 {
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         // 头参数：向下数的 c 与两个指针（长度计数没了）
@@ -1043,7 +1046,7 @@ llvm.func @f(%r0: i64) -> i64 {
     }
 
     #[test]
-    fn exit_use_via_next(ctx: &Context) {
+    fn exit_use_via_next() {
         let src = r#"llvm.func @g(i64) -> i1
 llvm.func @h(!llvm.ptr)
 llvm.func @f(%p0: !llvm.ptr) {
@@ -1062,8 +1065,9 @@ llvm.func @f(%p0: !llvm.ptr) {
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(got.contains("[-8]"), "出口用 q - 8：{got}");

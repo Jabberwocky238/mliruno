@@ -2,13 +2,14 @@
 //! 通用寄存器的调 C 库。
 #![cfg(all(feature = "dialect-aarch64", feature = "dialect-x86", feature = "dialect-riscv"))]
 
+use mlircontext::StaticSingleAssignment;
 use std::num::NonZeroUsize;
 
 use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::dialects::{aarch64::Aarch64, func::FuncOp, riscv, x86::X86};
 use mlirformat::{Dialect, Dialects, dialect};
-use mlirpass::{Aarch64Sched, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, RiscvSched, X86ExtElim, X86RegAlloc, X86Sched};
+use mlirpass::{Aarch64RegAlloc, Aarch64Sched, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, RiscvSched, X86ExtElim, X86RegAlloc, X86Sched};
 
 /// 只用调用线程的执行器
 fn one_thread() -> MultiThreadExecutor {
@@ -22,9 +23,10 @@ fn select(target: impl Dialect + 'static, pass: impl Pass + 'static, sched: impl
     ds.add(dialect!(Llvm));
     ds.add(target);
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = one_thread();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(pass).add(sched).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
 }
@@ -111,12 +113,13 @@ fn x86_asm(ir: &str) -> String {
     ds.add(dialect!(Llvm));
     ds.add(<X86>::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = one_thread();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
-    ds.print_asm(&ctx, &ssa, ssa.op(f).region(0)).unwrap()
+    ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }
 
 fn to_float(op: &str, from: &str, to: &str) -> String {
@@ -133,4 +136,36 @@ fn x86_u32_converts_as_64_bits() {
         assert!(!out.contains("movsxd"), "{out}");
         assert!(x86_asm(&to_float("sitofp", "i32", to)).contains("movsxd"));
     }
+}
+
+/// 经寄存器分配后的 aarch64 汇编
+fn aarch64_asm(ir: &str) -> String {
+    let mut ds = Dialects::new();
+    ds.add(dialect!(Builtin));
+    ds.add(dialect!(Func));
+    ds.add(dialect!(Llvm));
+    ds.add(Aarch64::default());
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
+    let exec = one_thread();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
+    PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
+    ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
+}
+
+fn fmul(ty: &str) -> String {
+    format!("module {{\n  llvm.func @f(%a: {ty}, %b: {ty}) -> {ty} {{\n  %r = llvm.fmul %a, %b : {ty}\n  llvm.return %r : {ty}\n  }}\n}}\n")
+}
+
+/// 分配只填编号，不改寄存器的种类。正例：标量在 `d` / `s` 里算；反例：向量才写成 `v<n>.<排列>`
+#[test]
+fn aarch64_regalloc_keeps_the_register_kind() {
+    for (ty, reg) in [("f64", 'd'), ("f32", 's')] {
+        let out = aarch64_asm(&fmul(ty));
+        assert!(out.contains(&format!("fmul {reg}")) && !out.contains("fmul v"), "{ty}：{out}");
+    }
+    let out = aarch64_asm(&fmul("vector<2xf64>"));
+    assert!(out.contains("fmul v") && out.contains(".2d"), "{out}");
 }

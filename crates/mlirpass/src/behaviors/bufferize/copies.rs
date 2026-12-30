@@ -32,7 +32,7 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
                 if a.in_place(op, i) {
                     continue;
                 }
-                if !t.has_rank() {
+                if !t.rank().is_some() {
                     return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
                 }
                 let aliases = a.aliases(ctx, op, i);

@@ -16,7 +16,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, OpId, Traits, Ty, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};

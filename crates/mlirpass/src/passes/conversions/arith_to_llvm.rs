@@ -5,15 +5,14 @@
 //! 不转：`ceildiv*` / `floordivsi` 等需先展开的 op、带舍入方式的浮点运算、`scaling_*`、`flush_denormals`。
 
 use mlirformat::dialects::llvm::IntegerOverflowFlags;
-use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData, ValueId, Context};
-use mlirformat::{Shaped, Printer};
+use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, llvm};
 use mlircontext::StaticSingleAssignment;
 
-use super::{Cast, Lowering, LlvmTypes, nd_lead, positions, rename_flags, unroll};
+use super::{Cast, Lowering, LlvmTypes, nd_lead, positions, llvm_fastmath, llvm_overflow, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// arith → llvm
@@ -105,10 +104,6 @@ fn unary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: 
     Some((v, t.convert(ctx, in_ty), t.convert(ctx, out)))
 }
 
-fn fastmath(ctx: &Context, a: &Option<Attr>) -> Option<Attr> {
-    rename_flags(ctx, a, "llvm.fastmath")
-}
-
 
 // ---- 常量 ----
 
@@ -145,7 +140,7 @@ impl<'a> Rule<'a> for AddI {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::AddOp { lhs, rhs, overflow_flags: r.overflow_flags, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::AddOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
     }
 }
 
@@ -162,7 +157,7 @@ impl<'a> Rule<'a> for SubI {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::SubOp { lhs, rhs, overflow_flags: r.overflow_flags, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SubOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
     }
 }
 
@@ -179,7 +174,7 @@ impl<'a> Rule<'a> for MulI {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MulOp { lhs, rhs, overflow_flags: r.overflow_flags, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MulOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
     }
 }
 
@@ -315,7 +310,7 @@ impl<'a> Rule<'a> for ShLI {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::ShlOp { lhs, rhs, overflow_flags: r.overflow_flags, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ShlOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
     }
 }
 
@@ -442,7 +437,7 @@ impl<'a> Rule<'a> for AddF {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FAddOp { lhs, rhs, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FAddOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -465,7 +460,7 @@ impl<'a> Rule<'a> for SubF {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FSubOp { lhs, rhs, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FSubOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -488,7 +483,7 @@ impl<'a> Rule<'a> for MulF {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FMulOp { lhs, rhs, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FMulOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -511,7 +506,7 @@ impl<'a> Rule<'a> for DivF {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FDivOp { lhs, rhs, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FDivOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -531,7 +526,7 @@ impl<'a> Rule<'a> for RemF {
         let result = r.result.clone();
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FRemOp { lhs, rhs, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FRemOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -551,7 +546,7 @@ impl<'a> Rule<'a> for NegF {
         let result = r.result.clone();
         let Some((operand, _, res)) = unary(rw, &self.0, r.operand, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FNegOp { operand, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FNegOp { operand, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -571,7 +566,7 @@ impl<'a> Rule<'a> for MaximumF {
         let result = r.result.clone();
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MaximumOp { a, b, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaximumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -591,7 +586,7 @@ impl<'a> Rule<'a> for MinimumF {
         let result = r.result.clone();
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MinimumOp { a, b, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MinimumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -611,7 +606,7 @@ impl<'a> Rule<'a> for MaxNumF {
         let result = r.result.clone();
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MaxNumOp { a, b, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaxNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -631,7 +626,7 @@ impl<'a> Rule<'a> for MinNumF {
         let result = r.result.clone();
         let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::MinNumOp { a, b, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MinNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -684,7 +679,7 @@ impl<'a> Rule<'a> for TruncI {
         let out = r.out.clone();
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: r.overflow_flags, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: llvm_overflow(r.overflow_flags), res: h_res, ..Default::default() })
     }
 }
 
@@ -704,7 +699,7 @@ impl<'a> Rule<'a> for ExtF {
         let out = r.out.clone();
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FPExtOp { arg, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPExtOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -727,7 +722,7 @@ impl<'a> Rule<'a> for TruncF {
         let out = r.out.clone();
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
         let h_res = res;
-        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg, fastmath_flags: fastmath(&r.fastmath), res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -967,7 +962,7 @@ impl<'a> Rule<'a> for CmpF {
             A::uno => L::Uno,
             A::AlwaysTrue => L::True,
         };
-        Cast::replace_with(rw, op, &llvm::FCmpOp { lhs, rhs, predicate, fastmath_flags: fastmath(&r.fastmath), res: self.0.convert(ctx, r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FCmpOp { lhs, rhs, predicate, fastmath_flags: llvm_fastmath(r.fastmath), res: self.0.convert(ctx, r.result), ..Default::default() })
     }
 }
 
@@ -1048,7 +1043,7 @@ impl Expand<'_, '_, '_> {
     fn constant(&mut self, v: i64) -> ValueId {
         let ctx = self.rw.ctx();
         let value = match &self.ty {
-            _ if let Some(_s) = Shaped::of(self.ty, ctx) => AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(self.ty.clone()) },
+            _ if let Some(_s) = Shaped::of(self.ty, ctx) => ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{v}>")), ty: Some(self.ty.clone()) }),
             _ => ctx.attr(AttrData::int(v as i128, Some(self.ty.clone()))),
         };
         Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: self.ty, ..Default::default() })
@@ -1184,8 +1179,8 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
         _ if let Some(s) = Shaped::of(ty, ctx) => {
             let Some(w) = ctx.bit_width(s.elem) else { return false };
             let wide = Shaped::with_elem(ty, ctx.int(w * 2), ctx);
-            let splat = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{w}>")), ty: Some(wide.clone()) };
-            (wide, splat)
+            let splat = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{w}>")), ty: Some(wide) };
+            (wide, ctx.attr(splat))
         }
         _ => {
             let Some(w) = ctx.bit_width(ty) else { return false };
@@ -1242,8 +1237,7 @@ impl<'a> Rule<'a> for MulUIExtended {
 
 /// `!llvm.struct<(a, b, ..)>`
 pub(super) fn llvm_struct(ctx: &Context, fields: &[Ty]) -> Ty {
-    let body: Vec<alloc::string::String> = fields.iter().map(|&t| Printer::type_text(ctx, t)).collect();
-    crate::consts::raw_type(ctx, "llvm.struct", &alloc::format!("<({})>", body.join(", ")))
+    llvm::LlvmStruct { fields: Some(fields.to_vec()), ..Default::default() }.ty(ctx)
 }
 
 // ---- 带舍入模式的浮点运算（同 MLIR 的 Constrained*OpLowering）----

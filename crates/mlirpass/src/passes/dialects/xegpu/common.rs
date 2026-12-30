@@ -4,7 +4,7 @@ use mlirformat::Shaped;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 
 use crate::Rewriter;

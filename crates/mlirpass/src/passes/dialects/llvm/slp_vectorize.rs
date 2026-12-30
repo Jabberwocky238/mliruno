@@ -16,7 +16,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Traits, Ty, TypeData, ValueId, Context, AttrData};
+use mlircontext::{OpId, Traits, Ty, TypeData, ValueId, AttrData};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -816,13 +816,14 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(SlpVectorize::aarch64()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
@@ -914,13 +915,14 @@ mod tests {
     /// SLP 把两组 4 路 i32 块参数换成向量块参数后，旧的标量块参数只是原样传回自己（死的环）；后端管线里 SLP 之后的
     /// instcombine 由规范化驱动做区域 DCE（同 MLIR runRegionDCE，按活性反推，环上只供自己的算死），连同跳转实参一起删掉
     #[test]
-    fn dead_scalar_args_cleaned_by_instcombine(ctx: &Context) {
+    fn dead_scalar_args_cleaned_by_instcombine() {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, ADLER, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, ADLER, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(SlpVectorize::aarch64()).add(crate::InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         let header = got.lines().find(|l| l.starts_with("^bb1(")).expect("循环头");

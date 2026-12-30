@@ -11,13 +11,13 @@ use rustc_middle::mir::interpret::{AllocId, ConstAllocation, GlobalAlloc, read_t
 use rustc_middle::ty::{self, Instance, TypingEnv};
 use rustc_span::def_id::DefId;
 
-use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
-use mliruno::context::OpId;
+use mliruno::context::{At, Attr, AttrData, Op as _, OpId, StaticSingleAssignment, Ty as IrTy, ValueId};
+use mliruno::format::Linkage;
 use mliruno::format::dialects::llvm::{AddressOfOp, ConstantOp, GEPOp, GlobalOp, InsertValueOp, IntToPtrOp, LLVMFuncOp, ReturnOp, UndefOp};
 
 use rustc_data_structures::marker::IntoDynSyncSend;
 
-use crate::build::{self, Built};
+use crate::build::Built;
 
 use crate::cx::Cx;
 
@@ -31,20 +31,20 @@ pub(crate) enum Target {
 
 /// 外部函数的声明：形参与返回类型（`void` 为 `None`）
 pub(crate) struct FnDecl {
-    pub(crate) params: Vec<Type<'static>>,
-    pub(crate) ret: Option<Type<'static>>,
+    pub(crate) params: Vec<IrTy>,
+    pub(crate) ret: Option<IrTy>,
 }
 
-/// `'tcx`：rustc 的数据（`Cx`、常量内存）；`'s`：生成的 IR（[`Built`]），与 `'tcx` 无关（IR 不借 `TyCtxt`）
+/// `'tcx`：rustc 的数据（`Cx`、常量内存）；`'s`：生成的 IR用的上下文，与 `'tcx` 无关（IR 不借 `TyCtxt`）
 pub(crate) struct Unit<'tcx, 's> {
-    cx: Cx<'tcx>,
+    cx: Cx<'tcx, 's>,
     /// 外部函数声明：符号 → 形参与返回类型
-    /// （`IntoDynSyncSend`：`Type` 不是 `DynSend`；包上它，各函数的局部 Unit 才能从并行翻译里交回，见 `codegen_cgu`）
+    /// （`IntoDynSyncSend`：`IrTy` 不是 `DynSend`；包上它，各函数的局部 Unit 才能从并行翻译里交回，见 `codegen_cgu`）
     pub(crate) decls: IntoDynSyncSend<BTreeMap<String, FnDecl>>,
     /// 外部静态量声明：符号 → （字节数, 是否线程局部）
     static_decls: BTreeMap<String, (u64, bool)>,
     /// 全局量定义（CGU 的 Unit 才有：从模块派生的一部分，见 [`Built`]）
-    built: IntoDynSyncSend<Option<Built<'s>>>,
+    built: IntoDynSyncSend<Option<Built>>,
     /// 匿名内存（含虚表）→ 符号
     names: HashMap<AllocId, String>,
     /// 本 CGU 定义的符号（函数与静态量），组装时剔除同名声明
@@ -66,7 +66,7 @@ fn placeholder(s: &str) -> Option<usize> {
 const PLACEHOLDER: &str = "__mliruno_ph";
 
 impl<'tcx, 's> Unit<'tcx, 's> {
-    pub(crate) fn new(cx: Cx<'tcx>, cgu: &str, globals: Built<'s>) -> Self {
+    pub(crate) fn new(cx: Cx<'tcx, 's>, cgu: &str, globals: Built) -> Self {
         let prefix = Some(cgu.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect());
         Unit {
             cx,
@@ -82,7 +82,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
     }
 
     /// 翻译单个函数用的局部 Unit：可与同一 CGU 的其他函数并行翻译，之后按原顺序 [`absorb`](Unit::absorb) 进 CGU 的 Unit
-    pub(crate) fn local(cx: Cx<'tcx>) -> Self {
+    pub(crate) fn local(cx: Cx<'tcx, 's>) -> Self {
         Unit {
             cx,
             decls: IntoDynSyncSend(BTreeMap::new()),
@@ -98,7 +98,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
 
     /// 并入一个函数的局部 Unit，并把函数 `f` 里引用的匿名内存的占位名换成 CGU 里的名字。按函数在 CGU 里的顺序调用：
     /// 匿名内存按函数里首次引用的先后在这里重新命名，与整个 CGU 串行翻译时的名字、顺序都相同
-    pub(crate) fn absorb(&mut self, local: Unit<'tcx, 's>, f: &mut Built<'s>) {
+    pub(crate) fn absorb(&mut self, local: Unit<'tcx, 's>, f: &mut Built) {
         debug_assert!(local.prefix.is_none());
         let names: Vec<String> = local.pending.into_iter().map(|(_, id, alloc)| self.anon(id, alloc)).collect();
         for (sym, d) in local.decls.0 {
@@ -112,19 +112,19 @@ impl<'tcx, 's> Unit<'tcx, 's> {
             return;
         }
         // 引用匿名内存的只有 addressof：在原处换成用正式名字的新 op（属性不能就地改），结果的使用者跟着换
-        let ssa = &mut f.ssa;
-        let tops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let mut ssa = StaticSingleAssignment::new(&mut f.cfg);
+        let tops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let ops: Vec<OpId> = tops.into_iter().flat_map(|t| ssa.op(t).preorder().collect::<Vec<_>>()).collect();
         for o in ops {
             let Some(a) = ssa.op(o).get::<AddressOfOp>() else { continue };
-            let Attribute::SymbolRef(path) = &a.global_name else { continue };
-            let Some(k) = path.first().and_then(|p| placeholder(p)) else { continue };
+            let ctx = self.cx.ctx();
+            let AttrData::SymbolRef(path) = ctx.attr_data(a.global_name) else { continue };
+            let Some(k) = path.first().and_then(|&p| placeholder(ctx.sym_str(p))) else { continue };
             let Some(name) = names.get(k) else { continue };
-            let new = ssa.create(format!("{}.{}", AddressOfOp::DIALECT, AddressOfOp::NAME), AddressOfOp { global_name: sym_attr(name), res: a.res, ..Default::default() }.state(ssa.interners()));
-            ssa.op_mut(new).insert(mliruno::format::At::Before(o));
-            let (old, now) = (ssa.op(o).result(0), ssa.op(new).result(0));
-            ssa.value_mut(old).replace_all_uses(now);
-            ssa.op_mut(o).erase();
+            let new = ssa.create(AddressOfOp { global_name: self.cx.sym_attr(name), ..a }.to_op(ctx));
+            ssa.op_mut(new).insert(At::Before(o));
+            let now = ssa.op(new).results()[0];
+            ssa.op_mut(o).replace(&[now]);
         }
     }
 
@@ -238,24 +238,25 @@ impl<'tcx, 's> Unit<'tcx, 's> {
         let bytes = a.inspect_with_uninit_and_ptr_outside_interpreter(0..len).to_vec();
         let ptr_size = self.cx.tcx.data_layout.pointer_size().bytes() as usize;
         let ptrs: Vec<(usize, AllocId)> = a.provenance().ptrs().iter().map(|&(o, p)| (o.bytes() as usize, p.alloc_id())).collect();
-        // 字符串属性存原文（打印时才转义）；符号名存转义后的（同读入时）
-        let section = self.section.as_ref().map(|s| Attribute::Str { lit: Str::from(s.clone()), ty: None });
-        let global = |global_type: Type<'static>, value: Option<Attribute<'static>>| GlobalOp {
+        // 字符串属性、符号名都存原文（打印时才转义）
+        let section = self.section.as_ref().map(|s| self.cx.str_attr(s));
+        let cx = self.cx;
+        let global = |global_type: IrTy, value: Option<Attr>| GlobalOp {
             global_type,
             constant,
-            sym_name: escape(sym),
-            linkage: build::dialect_attr("llvm.linkage", if internal { "internal" } else { "external" }),
+            sym_name: sym.to_string(),
+            linkage: if internal { Linkage::Internal } else { Linkage::External },
             thread_local_: tls,
             value,
-            alignment: Some(build::int_attr(i128::from(a.align.bytes()), 64)),
-            section: section.clone(),
+            alignment: Some(cx.int_attr(i128::from(a.align.bytes()), 64)),
+            section: section,
             ..Default::default()
         };
         if ptrs.is_empty() {
-            let op = if len == 0 { global(build::bytes(1), Some(build::dense_bytes(&[0]))) } else { global(build::bytes(len), Some(build::dense_bytes(&bytes))) };
+            let op = if len == 0 { global(self.cx.bytes(1), Some(self.cx.dense_bytes(&[0]))) } else { global(self.cx.bytes(len), Some(self.cx.dense_bytes(&bytes))) };
             let built = self.built.as_mut().expect("CGU 的 Unit 才生成全局量");
-            let st = op.state(built.ssa.interners());
-            built.top(GlobalOp::DIALECT, GlobalOp::NAME, st);
+            let st = op;
+            built.top(&st);
             return Ok(());
         }
         // 带指针：切成字节段与指针交替的 packed 结构体
@@ -277,14 +278,14 @@ impl<'tcx, 's> Unit<'tcx, 's> {
         if at < len {
             pieces.push(Piece::Bytes(at, len));
         }
-        let elems: Vec<Type<'static>> = pieces
+        let elems: Vec<IrTy> = pieces
             .iter()
             .map(|p| match p {
-                Piece::Bytes(s, e) => build::bytes(e - s),
-                Piece::Ptr(..) => build::ptr(),
+                Piece::Bytes(s, e) => self.cx.bytes(e - s),
+                Piece::Ptr(..) => self.cx.ptr(),
             })
             .collect();
-        let ty = build::packed(&elems);
+        let ty = self.cx.packed(&elems);
         // 指针的去向先求好（会记下要生成的匿名内存、声明），再建初值区域
         let mut targets = Vec::new();
         for p in &pieces {
@@ -293,50 +294,50 @@ impl<'tcx, 's> Unit<'tcx, 's> {
             }
         }
         let built = self.built.as_mut().expect("CGU 的 Unit 才生成全局量");
-        let g = built.top(GlobalOp::DIALECT, GlobalOp::NAME, global(ty.clone(), None).state(built.ssa.interners()));
+        let g = built.top(&global(ty, None));
         let b = built.add_block(g, 0);
         let res = |v: Option<ValueId>| v.expect("op 有结果");
-        let mut acc = res(built.push(b, UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: built.ssa.interners().legacy_ty(&ty), ..Default::default() }.state(built.ssa.interners())));
+        let mut acc = res(built.push(b, &UndefOp { res: ty, ..Default::default() }));
         let mut targets = targets.into_iter();
         for (i, p) in pieces.iter().enumerate() {
             let v = match *p {
                 Piece::Bytes(s, e) => {
-                    let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: built.ssa.interners().legacy_ty(&elems[i]), ..Default::default() };
-                    res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state(built.ssa.interners())))
+                    let c = ConstantOp { value: self.cx.dense_bytes(&bytes[s..e]), res: elems[i], ..Default::default() };
+                    res(built.push(b, &c))
                 }
                 Piece::Ptr(..) => match targets.next().expect("每个指针一个去向") {
                     (Target::Symbol(name), addend) => {
-                        let global_name = Attribute::SymbolRef(vec![Str::from(symbol_ref(&name)[1..].to_string())]);
-                        let base = res(built.push(b, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(built.ssa.interners())));
+                        let global_name = self.cx.sym_attr(&name);
+                        let base = res(built.push(b, &AddressOfOp { global_name, res: self.cx.ptr(), ..Default::default() }));
                         if addend == 0 {
                             base
                         } else {
                             let gep = GEPOp {
                                 base,
-                                raw_constant_indices: build::dense_array(32, &[i128::from(addend)]),
-                                elem_type: Attribute::Type(Type::int(8)),
-                                res: built.ssa.interners().legacy_ty(&build::ptr()),
+                                raw_constant_indices: self.cx.dense_array(32, &[i128::from(addend)]),
+                                elem_type: self.cx.type_attr(IrTy::I8),
+                                res: self.cx.ptr(),
                                 ..Default::default()
                             };
-                            res(built.push(b, GEPOp::DIALECT, GEPOp::NAME, gep.state(built.ssa.interners())))
+                            res(built.push(b, &gep))
                         }
                     }
                     (Target::Dangling(align), addend) => {
-                        let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: built.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() };
-                        let c = res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state(built.ssa.interners())));
-                        res(built.push(b, IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(built.ssa.interners())))
+                        let c = ConstantOp { value: self.cx.int_attr(i128::from(align.max(1) + addend), 64), res: IrTy::I64, ..Default::default() };
+                        let c = res(built.push(b, &c));
+                        res(built.push(b, &IntToPtrOp { arg: c, res: self.cx.ptr(), ..Default::default() }))
                     }
                 },
             };
-            let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: built.ssa.interners().legacy_ty(&ty), ..Default::default() };
-            acc = res(built.push(b, InsertValueOp::DIALECT, InsertValueOp::NAME, ins.state(built.ssa.interners())));
+            let ins = InsertValueOp { container: acc, value: v, position: self.cx.dense_array(64, &[i as i128]), res: ty, ..Default::default() };
+            acc = res(built.push(b, &ins));
         }
-        built.push(b, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![acc], ..Default::default() }.state(built.ssa.interners()));
+        built.push(b, &ReturnOp { arg: vec![acc], ..Default::default() });
         Ok(())
     }
 
     /// 生成所有待生成的匿名内存（生成过程中可能又引出新的），返回全部全局量与声明的文本
-    pub(crate) fn finish(mut self, mut decls: Built<'s>) -> Result<(Built<'s>, Built<'s>, HashSet<String>), String> {
+    pub(crate) fn finish(mut self, mut decls: Built) -> Result<(Built, Built, HashSet<String>), String> {
         while let Some((name, _, alloc)) = self.pending.pop() {
             let constant = alloc.inner().mutability.is_not();
             self.global(&name, alloc, constant, true, false)?;
@@ -346,52 +347,29 @@ impl<'tcx, 's> Unit<'tcx, 's> {
         for (sym, d) in self.decls.iter() {
             if !self.defined.contains(sym) {
                 let f = LLVMFuncOp {
-                    sym_name: Attribute::Str { lit: Str::from(sym.clone()), ty: None },
-                    function_type: Attribute::Type(build::func_type(&d.params, d.ret.as_ref())),
+                    sym_name: self.cx.str_attr(sym),
+                    function_type: self.cx.type_attr(self.cx.func_type(&d.params, d.ret)),
                     ..Default::default()
                 };
-                decls.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state(decls.ssa.interners()));
+                decls.top(&f);
                 declared.insert(sym.clone());
             }
         }
         for (sym, &(size, tls)) in &self.static_decls {
             if !self.defined.contains(sym) {
                 let g = GlobalOp {
-                    global_type: build::bytes(size as usize),
-                    sym_name: escape(sym),
-                    linkage: build::dialect_attr("llvm.linkage", "external"),
+                    global_type: self.cx.bytes(size as usize),
+                    sym_name: sym.to_string(),
+                    linkage: Linkage::External,
                     thread_local_: tls,
                     ..Default::default()
                 };
-                decls.top(GlobalOp::DIALECT, GlobalOp::NAME, g.state(decls.ssa.interners()));
+                decls.top(&g);
                 declared.insert(sym.clone());
             }
         }
         let globals = self.built.0.take().expect("CGU 的 Unit 有全局量那一部分");
         Ok((globals, decls, declared))
     }
-}
-
-
-/// 字符串属性
-pub(crate) fn quote(s: &str) -> String {
-    format!("\"{}\"", escape(s))
-}
-
-/// 字符串里的 `\` 与 `"` 转义（[`quote`] 去掉两边的引号；建 op 时字符串属性、符号名按这个存）
-fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// 符号引用属性（`@sym`，不是裸标识符时带引号）
-pub(crate) fn sym_attr(sym: &str) -> Attribute<'static> {
-    Attribute::SymbolRef(vec![Str::from(symbol_ref(sym)[1..].to_string())])
-}
-
-/// 符号引用：合法的裸标识符直接用，否则加引号
-pub(crate) fn symbol_ref(sym: &str) -> String {
-    let bare = sym.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && sym.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'));
-    if bare { format!("@{sym}") } else { format!("@{}", quote(sym)) }
 }
 

@@ -9,10 +9,10 @@
 //! 不支持：模板读了约束没给的寄存器、引用段外符号、`i128` / 向量以外放不进一个寄存器的操作数。
 
 use mlirformat::Reg;
-use crate::behaviors::{AsmTemplate};
+use crate::behaviors::AsmTemplate;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr, Nzcv};
 use mlirformat::dialects::llvm;
 
@@ -54,6 +54,7 @@ impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
 
     fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(AsmTemplate { src, outs, ins }) = AsmTemplate::of(ctx, r, reg_key) else { return false };
         let Some(classes) = r.res.iter().map(|&t| Class::of(ctx, t)).collect::<Option<Vec<_>>>() else { return false };
         // 整段编码：读不通、引用段外符号就不转换（留给"没能转换"报错）
@@ -81,7 +82,7 @@ impl<'a> Rule<'a> for InlineAsm {
         // 写：约束给的输出在前（按结果的值类），段内另外写到的寄存器、标志在后
         let mut defs: Vec<Ty> = Vec::with_capacity(outs.len() + written.len() + 1);
         for (&(f, n), c) in outs.iter().zip(&classes) {
-            defs.push(if f { Fpr { size: c.fp_reg().unwrap_or(FpSize::Q), num: Some(n) }.into() } else { Gpr { wide: true, num: Some(n) }.into() });
+            defs.push(if f { Fpr { size: c.fp_reg().unwrap_or(FpSize::Q), num: Some(n) }.ty(ctx) } else { Gpr { wide: true, num: Some(n) }.ty(ctx) });
         }
         let mut seen: Vec<(bool, u8)> = outs.clone();
         for t in &written {
@@ -91,12 +92,11 @@ impl<'a> Rule<'a> for InlineAsm {
                 continue;
             }
             seen.push(k);
-            defs.push(if k.0 { Fpr { size: FpSize::Q, num: Some(k.1) }.into() } else { Gpr { wide: true, num: Some(k.1) }.into() });
+            defs.push(if k.0 { Fpr { size: FpSize::Q, num: Some(k.1) }.ty(ctx) } else { Gpr { wide: true, num: Some(k.1) }.ty(ctx) });
         }
-        defs.push(Nzcv.into());
+        defs.push(Nzcv.ty(ctx));
         // 结果类型存驻留句柄（T45 S3b）
         let defs: Vec<mlircontext::Ty> = {
-            let ctx = e.rw.ssa().ctx();
             defs.iter().map(|t| t).copied().collect()
         };
         let blob = aarch64::AsmBlob { code: aarch64::AsmBlob::code_attr(ctx, &code), implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };

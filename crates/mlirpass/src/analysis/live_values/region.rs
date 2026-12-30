@@ -62,7 +62,8 @@ impl RegionLive {
         while let Some(r) = regions_todo.pop() {
             let Some(&entry) = ssa.region(r).blocks().first() else { continue };
             for b in post_order(ssa, entry) {
-                for (o, d) in ssa.block(b).op_data() {
+                for o in ssa.block(b).ops() {
+            let d = ssa.op(o).data();
                     if !skip.contains(&o) {
                         regions_todo.extend(d.regions().iter().copied());
                     }

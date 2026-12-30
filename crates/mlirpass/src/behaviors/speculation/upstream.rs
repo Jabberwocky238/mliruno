@@ -97,8 +97,8 @@ impl Speculate<'_> for arith::RemSI {
 
 /// 步长为 1 的循环一定会结束：可递归推测
 impl Speculate<'_> for affine::ForOp {
-    fn speculatability(&self, _: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        let ctx = _.ssa().ctx();
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
+        let ctx = cx.ssa().ctx();
         Speculatability::recursive_when(self.step_value(ctx) == 1)
     }
 }
@@ -164,6 +164,6 @@ impl Speculate<'_> for linalg::UnPackOp {
 /// first_active_lane 依赖活跃 lane，跨控制流挪动会变；specific_lane 可推测
 impl Speculate<'_> for gpu::SubgroupBroadcastOp {
     fn speculatability(&self, _: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        Speculatability::when(self.broadcast_type.enum_word() == Some("specific_lane"))
+        Speculatability::when(self.broadcast_type == mlirformat::dialects::gpu::BroadcastType::specific_lane)
     }
 }

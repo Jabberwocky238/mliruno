@@ -14,7 +14,6 @@
 //! linalg 方言级的规范化（`EraseDeadLinalgOp`、`FoldTensorCast*`、`InferStaticShapeOfOperands`）。
 
 use crate::consts::CtxBuild;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -87,9 +86,9 @@ struct Gen {
 impl Gen {
     fn of(ssa: &StaticSingleAssignment<'_>, op: OpId, g: &linalg::Generic) -> Option<Self> {
         let ctx = ssa.ctx();
-        let maps = linalg::NamedParts::maps_of(ctx, &g.indexing_maps)?;
+        let maps = linalg::NamedParts::maps_of(ctx, g.indexing_maps)?;
         let AttrData::Array(iters) = ctx.attr_data(g.iterator_types) else { return None };
-        let parallel = iters.iter().map(|i| matches!(ctx.attr_data(*i), AttrData::Extended { ext, .. } if ext.body.as_deref() == Some("<parallel>"))).collect();
+        let parallel = iters.iter().map(|i| linalg::IteratorType::of(*i, ctx) == Some(linalg::IteratorType::parallel)).collect();
         let &[block] = ssa.region(g.region).blocks() else { return None };
         Some(Gen {
             op,
@@ -490,7 +489,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             }
             let ty_id = rw.ssa().value(v).ty();
             let ty = rw.ty_of(v);
-            let Some(s) = Shaped::tensor(ty, ctx).filter(|t| t.has_rank()).map(|t| Shaped::of(t, ctx)) else { continue };
+            let Some(s) = Shaped::tensor(ty, ctx).filter(|t| t.rank().is_some()) else { continue };
             // 稀疏张量留给稀疏化
             if !s.extras.is_empty() {
                 continue;
@@ -498,7 +497,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             if rw.ssa().value(v).defining::<tensor::EmptyOp>().is_some() {
                 continue;
             }
-            let shape = s.shape.clone().unwrap_or_default();
+            let shape = s.shape.unwrap_or_default();
             let mut dynamic = Vec::new();
             for (d, dim) in shape.iter().enumerate() {
                 if matches!(dim, Dim::Dynamic) {
@@ -617,16 +616,16 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         if new_inputs.len() + new_outputs.len() == all.len() {
             return false;
         }
-        let attrs = ssa.op(op).attrs().to_vec();
+        let attrs = ssa.op(op).data().attrs().to_vec();
         let lib = g.library_call.clone();
         let doc = g.doc.clone();
         let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).map(|t| t).collect();
         let (nin, nout) = (new_inputs.len(), new_outputs.len());
         let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(ctx, &new_maps), iterator_types: ge.iterators.clone(), doc, library_call: lib, result_tensors, ..Default::default() };
-        let mut st = ng.state(rw.ctx());
-        st.attrs = attrs;
-        st.loc = rw.ssa().op(op).data().loc();
-        let new = rw.create_state(String::from("linalg.generic"), st, At::Before(op));
+        let mut st = ng.to_op(ctx);
+        *st.attrs_mut() = attrs;
+        st.set_loc(rw.ssa().op(op).data().loc());
+        let new = rw.create_state(st, At::Before(op));
         let region = body_region(rw, new);
         let block = rw.add_block(region);
         // 新块参数：按新序号建，类型取第一个落到该序号的原参数的

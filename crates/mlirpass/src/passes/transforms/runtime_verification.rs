@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::index::{self as idx, IndexCmpPredicate};
@@ -78,13 +78,12 @@ struct Gen<'r, 's, 'a> {
 }
 
 impl Gen<'_, '_, '_> {
-    /// 出错信息（字符串属性存的是源码写法，换行、引号写成转义）
+    /// 出错信息
     fn msg(&self, m: &str) -> String {
-        let loc = self.rw.ssa().op(self.op).data().loc().map_or_else(|| String::from("loc(unknown)"), |l| alloc::format!("loc({l})"));
+        let loc = self.rw.ssa().op(self.op).data().loc().map_or_else(|| String::from("loc(unknown)"), |l| alloc::format!("loc({})", self.rw.ctx().sym_str(l)));
         // 1 级时写出 op 本身（region 只写 `{...}`）
         let op = if self.verbose > 0 { alloc::format!("{}\n", self.dialects.op_text(self.rw.ctx(), self.rw.ssa(), self.op, self.exec)) } else { String::new() };
-        let text = alloc::format!("ERROR: Runtime op verification failed\n{op}^ {m}\nLocation: {loc}");
-        text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+        alloc::format!("ERROR: Runtime op verification failed\n{op}^ {m}\nLocation: {loc}")
     }
 
     fn index(&mut self, k: i64) -> ValueId {
@@ -106,15 +105,15 @@ impl Gen<'_, '_, '_> {
         let v = self.rw.ssa().op(o).results()[0];
         let fold = self.behaviors.fold();
         let consts: Vec<Option<Attr>> = self.rw.ssa().op(o).operands().iter().map(|&x| fold.constant_attr(self.rw.ctx(), self.rw.ssa(), x)).collect();
-        let refs: Vec<Option<Attr>> = consts.iter().map(Option::as_ref).collect();
+        let refs: Vec<Option<Attr>> = consts.iter().copied().collect();
         let Some(folded) = fold.fold_with(self.rw.ctx(), self.rw.ssa(), o, &refs) else { return v };
         let ty = self.rw.ssa().op(o).data().result_types()[0];
         let dialect = String::from(self.rw.ssa().op(o).name().split('.').next().unwrap_or(""));
         let new = match folded.first() {
             Some(Folded::Value(x)) => *x,
             Some(Folded::Attr(a)) => {
-                let Some((name, st)) = fold.materialize(self.rw.ssa(), &dialect, *a, ty) else { return v };
-                let c = self.rw.create_state(name, st, At::Before(o));
+                let Some(st) = fold.materialize(self.rw.ssa(), &dialect, *a, ty) else { return v };
+                let c = self.rw.create_state(st, At::Before(o));
                 self.rw.ssa().op(c).results()[0]
             }
             None => return v,
@@ -477,7 +476,7 @@ impl Gen<'_, '_, '_> {
 fn structured(table: &GeneralizeTable, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
     let ctx = ssa.ctx();
     if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
-        let maps = linalg::NamedParts::maps_of(ctx, &g.indexing_maps)?;
+        let maps = linalg::NamedParts::maps_of(ctx, g.indexing_maps)?;
         return Some((g.inputs, g.outputs, maps));
     }
     table.operand_maps(ssa, op)

@@ -1,19 +1,21 @@
 //! `xevm.mma`、`xevm.prefetch`、`xevm.memfence` → OpenCL 内建函数调用（上游 `MMAToOCLPattern`、`PrefetchToOCLPattern`、
 //! `MemfenceToOCLPattern`）
 
+use super::cache::Levels;
+use mlirformat::Cases;
 use mlirformat::Shaped;
 use crate::consts::IrBuild;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use crate::passes::conversions::Build;
 use super::cache::Annotator;
-use super::{FuncAttrs, device_call, ext, mangle, no_mem_effects};
+use super::{FuncAttrs, device_call, mangle};
 
 /// 换掉了就返回 `true`
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
@@ -29,18 +31,13 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     true
 }
 
-/// `#xevm.mma_types<d=.., a=.., b=.., c=..>` 里 `key` 的元素类型名
-pub(super) fn mma_type<'s>(a: Attr, key: &str) -> Option<&'s str> {
-    a.inner()?.split(',').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim())
-}
-
 /// 一个 dword 装几个元素（同上游 `getNumOperandsPerDword`）
-fn per_dword(t: &str) -> Option<i64> {
+fn per_dword(t: xevm::ElemType) -> Option<i64> {
     Some(match t {
-        "f32" | "tf32" => 1,
-        "bf16" | "f16" => 2,
-        "u8" | "s8" | "bf8" | "f8" => 4,
-        "e2m1" | "u4" | "s4" => 8,
+        xevm::ElemType::f32 | xevm::ElemType::tf32 => 1,
+        xevm::ElemType::bf16 | xevm::ElemType::f16 => 2,
+        xevm::ElemType::u8 | xevm::ElemType::s8 | xevm::ElemType::bf8 | xevm::ElemType::f8 => 4,
+        xevm::ElemType::e2m1 | xevm::ElemType::u4 | xevm::ElemType::s4 => 8,
         _ => return None,
     })
 }
@@ -61,24 +58,25 @@ pub(super) fn repack(b: &mut Build<'_, '_>, v: ValueId, elem: Ty, at: At) -> Val
 fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
     let ctx = &b.ssa.ctx().clone();
     let Some(c) = r.c else { return };
-    let (Some(ta), Some(tb), Some(tc), Some(td)) = (mma_type(&r.types, "a"), mma_type(&r.types, "b"), mma_type(&r.types, "c"), mma_type(&r.types, "d")) else { return };
-    if tc != td || !matches!(tc, "s32" | "f32" | "f16" | "bf16") || matches!(ta, "s32" | "f32") || matches!(tb, "s32" | "f32") {
+    let (ta, tb, td) = (r.types.a, r.types.b, r.types.d);
+    let Some(tc) = r.types.c else { return };
+    if tc != td || !matches!(tc, xevm::ElemType::s32 | xevm::ElemType::f32 | xevm::ElemType::f16 | xevm::ElemType::bf16) || matches!(ta, xevm::ElemType::s32 | xevm::ElemType::f32) || matches!(tb, xevm::ElemType::s32 | xevm::ElemType::f32) {
         return;
     }
     let Some(k) = per_dword(ta) else { return };
     let at = At::Before(o);
-    let pa = if ta == "tf32" { TypeData::Float(mlircontext::FloatKind::F32) } else { TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 16 } };
-    let pb = if tb == "tf32" { TypeData::Float(mlircontext::FloatKind::F32) } else { TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 32 } };
-    let a = repack(b, r.a, pa, at);
-    let bv = repack(b, r.b, pb, at);
+    let pa = if ta == xevm::ElemType::tf32 { TypeData::Float(mlircontext::FloatKind::F32) } else { TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 16 } };
+    let pb = if tb == xevm::ElemType::tf32 { TypeData::Float(mlircontext::FloatKind::F32) } else { TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 32 } };
+    let a = repack(b, r.a, ctx.ty(pa), at);
+    let bv = repack(b, r.b, ctx.ty(pb), at);
     let c_orig = b.ty(c);
     let bf16 = matches!(ctx.ty_data(ctx.elem(c_orig)), TypeData::Float(mlircontext::FloatKind::BF16));
     let c_ty = if bf16 { ctx.vector(&[lanes(ctx, c_orig)], Ty::I16) } else { c_orig.clone() };
     let h_res = c_ty;
     let cv = if bf16 { b.value(&llvm::BitcastOp { arg: c, res: h_res, ..Default::default() }, at) } else { c };
     let arg_tys = vec![b.ty(a), b.ty(bv), c_ty.clone()];
-    let name = mangle(&format!("intel_sub_group_{ta}_{tb}_matrix_mad_k{}", 8 * k), &arg_tys, &[]);
-    let fa = FuncAttrs { convergent: true, no_unwind: true, will_return: true, mem: Some(no_mem_effects(ctx)), ..Default::default() };
+    let name = mangle(ctx, &format!("intel_sub_group_{}_{}_matrix_mad_k{}", ta.word(), tb.word(), 8 * k), &arg_tys, &[]);
+    let fa = FuncAttrs { convergent: true, no_unwind: true, will_return: true, mem: Some(llvm::MemoryEffects::default()), ..Default::default() };
     let Some(call) = device_call(b, o, &name, Some(c_ty), &arg_tys, vec![a, bv, cv], &[], fa, false) else { return };
     let mut v = b.ssa.op(call).results()[0];
     if bf16 {
@@ -92,10 +90,10 @@ fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Anno
     let at = At::Before(o);
     let h_res = mlircontext::Ty::I64;
     let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1.into(), Some(Ty::I64))), res: h_res, ..Default::default() }, at);
-    let ptr = ann.annotate(b, o, r.ptr, r.cache_control.as_ref(), true, at);
+    let ptr = ann.annotate(b, o, r.ptr, r.cache_control.map_or_else(Levels::default, Levels::load), true, at);
     let args = vec![ptr, one];
     let tys: Vec<Ty> = args.iter().map(|&a| b.ty(a)).collect();
-    let fa = FuncAttrs { no_unwind: true, mem: Some(ext(ctx, "llvm.memory_effects", "<other = none, argMem = read, inaccessibleMem = none, errnoMem = none, targetMem0 = none, targetMem1 = none>")), ..Default::default() };
+    let fa = FuncAttrs { no_unwind: true, mem: Some(llvm::MemoryEffects { argMem: llvm::ModRefInfo::read, ..Default::default() }), ..Default::default() };
     if device_call(b, o, "_Z8prefetchPU3AS1Kcm", None, &tys, args, &[], fa, false).is_some() {
         b.ssa.op_mut(o).erase();
     }
@@ -103,15 +101,14 @@ fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Anno
 
 fn memfence(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MemfenceOp) {
     let ctx = &b.ssa.ctx().clone();
-    let word = |a: Option<Attr>| a.and_then(|a| a.inner()).map(|s| s.trim().to_ascii_lowercase());
-    let space = match word(r.addrspace.as_ref()).as_deref() {
-        Some("shared") => 1,
-        Some("global") => 2,
+    let space = match r.addrspace {
+        Some(xevm::AddrSpace::shared) => 1,
+        Some(xevm::AddrSpace::global) => 2,
         _ => return,
     };
-    let scope = match word(Some(&r.scope)).as_deref() {
-        Some("workgroup") => 1,
-        Some("device") => 2,
+    let scope = match r.scope {
+        xevm::MemScope::workgroup => 1,
+        xevm::MemScope::device => 2,
         _ => return,
     };
     let at = At::Before(o);

@@ -10,9 +10,10 @@
 //! - `dealloc`：要释放的去重（条件取或）、保留的去重、没有要释放的换成 `false`、条件恒假的去掉、
 //!   `extract_strided_metadata` 的源是分配时直接释放源、只被它用的分配连同这一项删掉。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, AttrData};
+use mlircontext::{Dim, OpId, Ty, ValueId, AttrData};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 
@@ -144,9 +145,8 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
         if r.copy.is_some() {
             return false;
         }
-        let mut ty = r.result.clone();
-        let Some(s) = Shaped::of(mut ty, ctx) else { return false };
-        let Some(shape) = s.shape.as_mut() else { return false };
+        let Some(s) = Shaped::of(r.result, ctx) else { return false };
+        let Some(mut shape) = s.shape.map(<[Dim]>::to_vec) else { return false };
         let mut sizes = r.dynamic_sizes.iter();
         let mut dynamic = Vec::new();
         for d in shape.iter_mut() {
@@ -155,14 +155,14 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
             }
             let Some(&v) = sizes.next() else { return false };
             match bound_int(rw, Bound::Value(v)) {
-                Some(n) if n >= 0 => d = Dim::Static(n),
+                Some(n) if n >= 0 => *d = Dim::Static(n),
                 _ => dynamic.push(v),
             }
         }
-        if &ty == r.result {
+        let result_ty = ctx.shaped(Shaped { shape: Some(&shape), ..s });
+        if result_ty == r.result {
             return false;
         }
-        let result_ty = ty;
         let n = rw.create_value(&bufferization::AllocTensorOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() }, op);
         let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
@@ -311,11 +311,8 @@ impl<'a> Rule<'a> for ToBufferOfCast {
             return false;
         }
         // 上游 `cloneWith(形状, 元素)`：无秩的 memref 也变成有秩，布局与内存空间保留
-        let mut ty = buffer;
-        let Some(s) = Shaped::of(mut ty, ctx) else { return false };
-        s.shape = Some(shape);
-        s.elem = alloc::boxed::Box::new(ctx.elem(src));
-        let buffer_ty = ty;
+        let Some(s) = Shaped::of(buffer, ctx) else { return false };
+        let buffer_ty = ctx.shaped(Shaped { shape: Some(&shape), elem: ctx.elem(src), ..s });
         let m = rw.create_value(&bufferization::ToBufferOp { tensor: c.source, read_only: r.read_only, buffer: buffer_ty, ..Default::default() }, op);
         let dest_ty = r.buffer;
         let v = rw.create_value(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, op);

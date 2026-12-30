@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, ShapedKind, Signedness, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, ShapedKind, Signedness, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{builtin, func, memref, vector};
@@ -151,7 +151,7 @@ impl Emu<'_, '_, '_> {
             TypeData::Integer { width, .. } => {
                 if width <= &self.w {
                     Some(t)
-                } else if width == 2 * self.w {
+                } else if *width == 2 * self.w {
                     Some(ctx.vector(&[2], int_ty(ctx, self.w)))
                 } else {
                     None
@@ -170,7 +170,7 @@ impl Emu<'_, '_, '_> {
                 if width <= &self.w {
                     return Some(t);
                 }
-                if width != 2 * self.w {
+                if *width != 2 * self.w {
                     return None;
                 }
                 let mut shape = Shaped::dims_of(t, ctx)?;
@@ -178,7 +178,7 @@ impl Emu<'_, '_, '_> {
                 Some(ctx.vector(&shape, int_ty(ctx, self.w)))
             }
             _ if let Some(f) = Signature::of(ctx, t) => {
-                let mut g = (*f).clone();
+                let mut g = f.clone();
                 g.inputs = f.inputs.iter().map(|x| self.conv(*x)).collect::<Option<_>>()?;
                 g.results = f.results.iter().map(|x| self.conv(*x)).collect::<Option<_>>()?;
                 Some(g.ty(ctx))
@@ -844,9 +844,9 @@ impl Emu<'_, '_, '_> {
                 return None;
             }
         } else if op.is::<arith::SIToFP>() {
-            self.sitofp(a[0], &old_in?, &res)?
+            self.sitofp(a[0], old_in?, res)?
         } else if op.is::<arith::UIToFP>() {
-            self.uitofp(a[0], &old_in?, &res)?
+            self.uitofp(a[0], old_in?, res)?
         } else if op.is::<arith::FPToSI>() {
             self.fptosi(a[0], res)?
         } else if op.is::<arith::FPToUI>() {

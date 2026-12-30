@@ -67,25 +67,25 @@ struct Ongoing {
 }
 
 /// 一个要出目标文件 / `.ll` 的模块：CGU 或分配器垫片直接建好的 IR 与输出路径（不含 `TyCtxt` 的东西，可交给别的线程）
-struct Job<'s> {
+struct Job {
     name: String,
     kind: ModuleKind,
     /// 建好的模块；发射时取走
-    module: Option<ModuleIr<'s>>,
+    module: Option<ModuleIr>,
     ir: Option<PathBuf>,
     obj: Option<PathBuf>,
 }
 
-impl Job<'_> {
+impl Job {
     /// pass → 发射；`--emit=llvm-ir` 时先按 custom 形式打印
-    /// `machine`：目标机器与它的方言（整个后端建一次）；只出 `.ll` 时为 `None`
-    fn run(&mut self, machine: Option<(&target::Machine, &Dialects)>, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
+    /// `machine`：目标机器；只出 `.ll` 时为 `None`。`dialects`：建模块时登记的方言（整个后端建一次）
+    fn run(&mut self, machine: Option<&target::Machine>, dialects: &Dialects, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let Some(mut m) = self.module.take() else { return Ok(()) };
         if let Some(path) = &self.ir {
-            let printed = m.print(exec);
+            let printed = m.print(dialects, exec);
             std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         }
-        if let (Some((machine, dialects)), Some(path)) = (machine, &self.obj) {
+        if let (Some(machine), Some(path)) = (machine, &self.obj) {
             machine.object(dialects, m, path, exec, own_sections, pic, optimize)?;
         }
         Ok(())
@@ -152,8 +152,8 @@ impl CodegenBackend for MlirunoBackend {
         } else {
             None
         };
-        // 目标机器的方言：整个后端建一次，各 CGU 共用
-        let dialects = machine.as_ref().map(target::Machine::dialects);
+        // 方言：整个后端建一次，各 CGU 共用
+        let dialects = machine.as_ref().map_or_else(ModuleIr::dialects, target::Machine::dialects);
         // 每个函数、每个全局量各自成节（同 rustc 的 `function_sections`：-Zfunction-sections，缺省按目标）
         let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
         // 位置无关（同 rustc 的 `-Crelocation-model`，缺省按目标）：带地址的只读数据放 `.data.rel.ro`
@@ -162,7 +162,7 @@ impl CodegenBackend for MlirunoBackend {
         let optimize = tcx.sess.opts.optimize != rustc_session::config::OptLevel::No;
         // 整个后端共用的线程池：缺省按 CPU 数；`MLIRUNO_THREADS=n` 指定线程数（对比单 / 多线程的产物与编译时间用）
         let exec = std::env::var("MLIRUNO_THREADS").ok().and_then(|s| s.parse::<usize>().ok()).and_then(core::num::NonZeroUsize::new).map_or_else(MultiThreadExecutor::default, MultiThreadExecutor::from);
-        let job = |name: String, kind: ModuleKind, module: ModuleIr<'static>| Job {
+        let job = |name: String, kind: ModuleKind, module: ModuleIr| Job {
             ir: (want_ir && kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, &name)),
             obj: machine.is_some().then(|| outputs.temp_path_for_cgu(OutputType::Object, &name)),
             name,
@@ -174,14 +174,14 @@ impl CodegenBackend for MlirunoBackend {
         // 最后一个 CGU 由生成它的线程就地做：在 scope 里等的线程不领别的 scope 的任务，全交给池的话，剩下的 CGU 内部再拆，本线程也只能
         // 干等（只有一个 CGU、两个线程时就成了单线程，编译慢四成）
         let allocator_kind = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx).filter(|_| machine.is_some());
-        let on = machine.as_ref().zip(dialects.as_ref());
+        let (machine, dialects) = (machine.as_ref(), IntoDynSyncSend(&dialects));
         // 每个 CGU 一格，最后一格是分配器垫片的；没有东西要出的空着
-        let mut done: Vec<Option<(Job<'static>, Result<(), String>)>> = (0..=codegen_units.len()).map(|_| None).collect();
+        let mut done: Vec<Option<(Job, Result<(), String>)>> = (0..=codegen_units.len()).map(|_| None).collect();
         exec.scope(|s| {
             let exec = &exec;
-            let put = IntoDynSyncSend(|out, mut job: Job<'static>, here: bool| {
+            let put = IntoDynSyncSend(|out, mut job: Job, here: bool| {
                 let task = move || {
-                    let result = job.run(on, exec, own_sections, pic, optimize);
+                    let result = job.run(machine, dialects.0, exec, own_sections, pic, optimize);
                     _ = Option::insert(out, (job, result));
                 };
                 if here {
@@ -195,17 +195,17 @@ impl CodegenBackend for MlirunoBackend {
                 // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
                 let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
                 let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-                (put.0)(shim, job(name, ModuleKind::Allocator, allocator::module_ir(tcx, &methods)), false);
+                (put.0)(shim, job(name, ModuleKind::Allocator, allocator::module_ir(tcx, dialects.0, &methods)), false);
             }
             // `par_for_each_in` 只给共享借用，各格子经原子指针交出去：谁换到非空的，格子就归谁
             let units: Vec<_> = codegen_units.iter().zip(outs).enumerate().map(|(i, (cgu, out))| (i + 1 == codegen_units.len(), cgu, IntoDynSyncSend(AtomicPtr::new(out)))).collect();
             // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
-            let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
+            let unwind = machine.is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
             // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
             par_for_each_in(&units[..], |(last, cgu, out)| {
-                // 整个捕获：只捕获 `.0` 就丢了包装上的 DynSync
-                let put = &put;
-                if let Some(m) = module::codegen_cgu(tcx, cgu.name(), unwind) {
+                // 整个捕获：只捕获 `.0` 就丢了包装上的 DynSync（`dialects` 同）
+                let (put, dialects) = (&put, &dialects);
+                if let Some(m) = module::codegen_cgu(tcx, dialects.0, cgu.name(), unwind) {
                     // SAFETY: 指针由 `done` 里这一格的独占借用得来，`done` 比 scope 活得长；swap 换成空指针，只有这一次拿得到它
                     let out = unsafe { out.0.swap(core::ptr::null_mut(), Ordering::Relaxed).as_mut() };
                     (put.0)(out.expect("一个 CGU 只生成一次"), job(cgu.name().to_string(), ModuleKind::Regular, m), *last);

@@ -16,7 +16,7 @@ use alloc::format;
 use alloc::string::String;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Sym};
+use mlircontext::{OpId, AttrData};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Location;
@@ -91,20 +91,22 @@ fn compile_unit_file(cu: &str) -> Option<&str> {
 }
 
 fn loc_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Location {
-    ssa.op(op).data().loc().map_or(Location::Unknown, |l| Location::parse(l))
+    let ctx = ssa.ctx();
+    ssa.op(op).data().loc().map_or(Location::Unknown, |l| Location::parse(ctx.sym_str(l)))
 }
 
 fn set_loc(ssa: &mut StaticSingleAssignment<'_>, op: OpId, loc: &Location) {
     let ctx = &ssa.ctx().clone();
-    ssa.op_mut(op).set_loc(Some(ctx.sym(&loc.to_string())));
+    ssa.op_mut(op).edit(|o, _| o.set_loc(Some(ctx.sym(&loc.to_string()))));
 }
 
 /// IR 里已用到的 `distinct[N]` 编号的下一个
 fn next_distinct(ssa: &StaticSingleAssignment<'_>, root: OpId) -> u64 {
+    let ctx = ssa.ctx();
     let mut next = 0;
     for o in ssa.op(root).preorder() {
         let Some(l) = ssa.op(o).data().loc() else { continue };
-        let mut rest: &str = l;
+        let mut rest: &str = ctx.sym_str(l);
         while let Some(i) = rest.find("distinct[") {
             rest = &rest[i + "distinct[".len()..];
             if let Some(n) = rest.split(']').next().and_then(|d| d.parse::<u64>().ok()) {
@@ -132,6 +134,7 @@ impl Pass for DiScopeForLlvmFunc {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = _cx.ctx();
         let module_loc = loc_of(ssa, op);
         let mut distinct = next_distinct(ssa, op);
         let cu = match module_loc.fused_with("#llvm.di_compile_unit<") {
@@ -155,7 +158,10 @@ impl Pass for DiScopeForLlvmFunc {
                     Some((path, line)) => (di_file(path), line),
                     None => (cu_file.clone(), 1),
                 };
-                let name = f.sym_name.text().unwrap_or_default();
+                let name = match ctx.attr_data(f.sym_name) {
+                    AttrData::Str { text, .. } => ctx.sym_str(*text),
+                    _ => "",
+                };
                 let external = ssa.region(f.body).blocks().is_empty();
                 let head = if external {
                     String::new()

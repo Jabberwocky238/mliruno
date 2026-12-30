@@ -183,7 +183,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             } else {
                 return None;
             };
-            let w = value_width(e, x)?;
+            let w = value_width(ctx, e, x)?;
             let v = e.get(x)?;
             (w == 32 || w == 64 || (w < 32 && e.known_bits(v).zero_extended(w))).then_some((v, eq, w == 32 && E::HighBits::anyext(w)))
         });
@@ -192,7 +192,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         // hashbrown reserve_rehash 的控制字节 `ldrb; and #0x80; sxtb; cmp #0; b.ne` → `ldrb; tbnz w, #7`。给出（值，位，位为 1 时走真去向）
         let bit_test = if E::FEATURES.bit_test && zero_test.is_none() && near(e.rw()) {
             ic.as_ref().and_then(|c| {
-                let w = value_width(e, c.lhs)?;
+                let w = value_width(ctx, e, c.lhs)?;
                 match c.predicate {
                     ICmpPredicate::Eq | ICmpPredicate::Ne => {
                         let (x, z) = if e.const_int(ctx, c.rhs) == Some(0) { (c.lhs, true) } else { (c.rhs, e.const_int(ctx, c.lhs) == Some(0)) };
@@ -318,7 +318,7 @@ impl Switch {
 pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::SwitchOp) -> Result<Switch, bool> {
         let ty = e.rw().ssa().value(r.value).ty();
         let wide = wide_of::<E>(ctx, ty);
-        let Some(w) = (if wide { Some(2 * E::XLEN) } else { E::width_of(ty) }) else { return Err(false) };
+        let Some(w) = (if wide { Some(2 * E::XLEN) } else { E::width_of(ctx, ty) }) else { return Err(false) };
         let Some(ks) = (if wide { case_values_wide(ctx, &r.case_values) } else { case_values(ctx, &r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
             return Err(false);
         };

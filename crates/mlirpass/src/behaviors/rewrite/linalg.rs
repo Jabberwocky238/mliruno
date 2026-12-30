@@ -21,7 +21,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::{ConstQuery, Shaped};
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, Dim, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineExpr, AffineMap, Const};
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
@@ -422,7 +422,7 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
 
     fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(maps) = NamedParts::maps_of(ctx, &r.indexing_maps) else { return false };
+        let Some(maps) = NamedParts::maps_of(ctx, r.indexing_maps) else { return false };
         if maps.windows(2).any(|w| w[0] != w[1]) {
             return false;
         }
@@ -465,7 +465,7 @@ fn static_loop_ranges(ssa: &StaticSingleAssignment<'_>, operands: &[ValueId], ma
                 if d < n && !seen[d] {
                     seen[d] = true;
                     out[d] = match shape.get(k) {
-                        Some(Dim::Static(s)) => Some(s),
+                        Some(Dim::Static(s)) => Some(*s),
                         _ => None,
                     };
                 }
@@ -486,7 +486,7 @@ impl<'a> Rule<'a> for FoldUnitIndex {
         let Some(dim) = ctx.attr_data(r.dim).as_i64() else { return false };
         let Some(parent) = rw.ssa().op(op).parent_op() else { return false };
         let Some(g) = rw.ssa().op(parent).get::<linalg::Generic>() else { return false };
-        let Some(maps) = NamedParts::maps_of(ctx, &g.indexing_maps) else { return false };
+        let Some(maps) = NamedParts::maps_of(ctx, g.indexing_maps) else { return false };
         let operands: Vec<ValueId> = g.inputs.iter().chain(&g.outputs).copied().collect();
         if static_loop_ranges(rw.ssa(), &operands, &maps).get(dim as usize).copied().flatten() != Some(1) {
             return false;
@@ -531,7 +531,7 @@ pub(super) fn dps_init(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
 fn structured(table: &GeneralizeTable, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
     let ctx = ssa.ctx();
     if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
-        let maps = NamedParts::maps_of(ctx, &g.indexing_maps)?;
+        let maps = NamedParts::maps_of(ctx, g.indexing_maps)?;
         return Some((g.inputs, g.outputs, maps));
     }
     table.operand_maps(ssa, op)
@@ -579,7 +579,7 @@ impl<'a> Rule<'a> for InferStaticShapeOfOperands {
 
     fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(maps) = NamedParts::maps_of(ctx, &r.indexing_maps) else { return false };
+        let Some(maps) = NamedParts::maps_of(ctx, r.indexing_maps) else { return false };
         let operands: Vec<ValueId> = r.inputs.iter().chain(&r.outputs).copied().collect();
         infer_static_shape(rw, op, &operands, &maps, r.inputs.len())
     }

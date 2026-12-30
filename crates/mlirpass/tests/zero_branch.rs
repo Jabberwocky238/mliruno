@@ -1,6 +1,7 @@
 //! `icmp eq x, 0` 合进跳转：判的位数是 `x` 的位宽，不是寄存器的。
 #![cfg(all(feature = "dialect-aarch64", feature = "dialect-x86"))]
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{LlvmToAarch64, LlvmToX86, Pass, PassCx, PassManager};
@@ -29,9 +30,10 @@ fn select(pass: impl Pass + 'static, trunc: bool) -> String {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let out = ds.print(&ctx, &ssa, false, &exec);
     out.lines().filter(|l| ["aarch64.cb", "x86.test", "x86.cmp"].iter().any(|op| l.contains(op))).map(str::trim).collect::<Vec<_>>().join("\n")

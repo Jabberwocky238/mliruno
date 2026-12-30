@@ -1,14 +1,10 @@
 //! 矩阵乘：`amdgpu.mfma`、`scaled_mfma`、`sparse_mfma` → `rocdl.mfma.*` / `mfma.scale.*` / `smfmac.*`
 
-use mlirformat::Shaped;
+use mlirformat::{Cases, Shaped};
 use crate::consts::IrBuild;
 use mlircontext::{At, Context};
-use alloc::boxed::Box;
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId};
+use mlircontext::{Attr, TypeData, FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, bitcast, i32_attr, int, make};
@@ -30,7 +26,7 @@ fn elem(ctx: &Context, t: Ty) -> Ty {
 }
 
 fn is(ctx: &Context, t: Ty, k: FloatKind) -> bool {
-    matches!(ctx.ty_data(t), TypeData::Float(x) if x == k)
+    matches!(ctx.ty_data(t), TypeData::Float(x) if *x == k)
 }
 
 fn ocp_fp8(c: Chipset) -> bool {
@@ -46,25 +42,6 @@ fn bf8(ctx: &Context, c: Chipset, t: Ty) -> bool {
 fn fp8(ctx: &Context, c: Chipset, t: Ty) -> bool {
     (c == GFX942 && is(ctx, t, FloatKind::F8E4M3FNUZ)) || (ocp_fp8(c) && is(ctx, t, FloatKind::F8E4M3FN))
 }
-
-/// `#rocdl<mnemonic value>` 形式的枚举属性
-fn rocdl_enum(ctx: &Context, mnemonic: &str, value: &str) -> Attr {
-    let ext = crate::consts::raw_attr(ctx, "rocdl", &format!("<{mnemonic} {value}>"));
-    ext
-}
-
-/// 方言枚举属性的取值名（`#rocdl<mfma_perm_b none>` → `none`）
-fn enum_case(ctx: &Context, a: &Option<Attr>) -> String {
-    match a.map(|x| ctx.attr_data(x)) {
-        Some(AttrData::Extended { ext, .. }) => {
-            let b = ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>');
-            String::from(b.rsplit(' ').next().unwrap_or("none"))
-        }
-        _ => String::from("none"),
-    }
-}
-
-const PERM_B: [&str; 8] = ["none", "bcast_first_32", "bcast_second_32", "rotate_16_right", "bcast_first_16", "bcast_second_16", "bcast_third_16", "bcast_fourth_16"];
 
 /// MFMA 内建名（MLIR `mfmaOpToIntrinsic`）
 #[allow(clippy::too_many_arguments)]
@@ -151,20 +128,20 @@ fn mfma_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, b
 }
 
 /// 小浮点的矩阵格式名（MLIR `smallFloatTypeToMatrixFormat`）
-fn matrix_format(ctx: &Context, t: Ty) -> Option<&'static str> {
+fn matrix_format(ctx: &Context, t: Ty) -> Option<rocdl::MatrixFormat> {
     match ctx.ty_data(t) {
-        TypeData::Float(FloatKind::F8E4M3FN) => Some("fp8_e4m3"),
-        TypeData::Float(FloatKind::F8E5M2) => Some("fp8_e5m2"),
-        TypeData::Float(FloatKind::F6E2M3FN) => Some("fp6_e2m3"),
-        TypeData::Float(FloatKind::F6E3M2FN) => Some("fp6_e3m2"),
-        TypeData::Float(FloatKind::F4E2M1FN) => Some("fp4_e2m1"),
+        TypeData::Float(FloatKind::F8E4M3FN) => Some(rocdl::MatrixFormat::fp8_e4m3),
+        TypeData::Float(FloatKind::F8E5M2) => Some(rocdl::MatrixFormat::fp8_e5m2),
+        TypeData::Float(FloatKind::F6E2M3FN) => Some(rocdl::MatrixFormat::fp6_e2m3),
+        TypeData::Float(FloatKind::F6E3M2FN) => Some(rocdl::MatrixFormat::fp6_e3m2),
+        TypeData::Float(FloatKind::F4E2M1FN) => Some(rocdl::MatrixFormat::fp4_e2m1),
         _ => None,
     }
 }
 
 /// 带缩放的 MFMA：内建名与 A、B 的矩阵格式（MLIR `mfmaOpToScaledIntrinsic`）
 #[allow(clippy::too_many_arguments)]
-fn scaled_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty) -> Option<(&'static str, &'static str, &'static str)> {
+fn scaled_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty) -> Option<(&'static str, rocdl::MatrixFormat, rocdl::MatrixFormat)> {
     if c < GFX950 || !is(ctx, d, FloatKind::F32) {
         return None;
     }
@@ -195,7 +172,7 @@ fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool)
     if let TypeData::Integer { width, .. } = ctx.ty_data(e)
         && width <= &8
     {
-        let words = (n * i64::from(width) + 31) / 32;
+        let words = (n * i64::from(*width) + 31) / 32;
         return bitcast(rw, op, v, ctx.vector(&[words], I32));
     }
     v
@@ -203,7 +180,10 @@ fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool)
 
 /// 按名字建 `rocdl.mfma.*`
 #[allow(clippy::too_many_arguments)]
-fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: Attr, abid: Attr, blgp: Attr, res: Ty) -> Option<ValueId> {
+fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: Attr, abid: Attr, blgp_bits: i64, res: Ty) -> Option<ValueId> {
+    // `blgp`：f64 的是取负标志，其余是 B 的置换
+    let blgp = rocdl::MFMAPermB::from_index(blgp_bits).unwrap_or(rocdl::MFMAPermB::none);
+    let neg = rocdl::MFMANegModifier::from_index(blgp_bits).unwrap_or(rocdl::MFMANegModifier::none);
     Some(match name {
         "rocdl.mfma.f32.16x16x16bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x16bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
         "rocdl.mfma.f32.16x16x16f16" => make(rw, op, &rocdl::MfmaF3216x16x16f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
@@ -239,8 +219,8 @@ fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: Va
         "rocdl.mfma.f32.4x4x2bf16" => make(rw, op, &rocdl::MfmaF324x4x2bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
         "rocdl.mfma.f32.4x4x4bf16.1k" => make(rw, op, &rocdl::MfmaF324x4x4bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
         "rocdl.mfma.f32.4x4x4f16" => make(rw, op, &rocdl::MfmaF324x4x4f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f64.16x16x4f64" => make(rw, op, &rocdl::MfmaF6416x16x4f64Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
-        "rocdl.mfma.f64.4x4x4f64" => make(rw, op, &rocdl::MfmaF644x4x4f64Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f64.16x16x4f64" => make(rw, op, &rocdl::MfmaF6416x16x4f64Op { a, b, c, cbsz, abid, blgp: neg, res: res, ..Default::default() }),
+        "rocdl.mfma.f64.4x4x4f64" => make(rw, op, &rocdl::MfmaF644x4x4f64Op { a, b, c, cbsz, abid, blgp: neg, res: res, ..Default::default() }),
         "rocdl.mfma.i32.16x16x16i8" => make(rw, op, &rocdl::MfmaI3216x16x16i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
         "rocdl.mfma.i32.16x16x32.i8" => make(rw, op, &rocdl::MfmaI3216x16x32I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
         "rocdl.mfma.i32.16x16x4i8" => make(rw, op, &rocdl::MfmaI3216x16x4i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
@@ -292,9 +272,8 @@ fn build_smfmac(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: 
 
 /// 按名字建 `rocdl.mfma.scale.*`
 #[allow(clippy::too_many_arguments)]
-fn build_scaled(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, fa: &str, fb: &str, scale: [(ValueId, i64); 2], res: Ty) -> ValueId {
+fn build_scaled(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: rocdl::MatrixFormat, blgp: rocdl::MatrixFormat, scale: [(ValueId, i64); 2], res: Ty) -> ValueId {
     let ctx = rw.ctx();
-    let (cbsz, blgp) = (rocdl_enum(ctx, "matrix_format", fa), rocdl_enum(ctx, "matrix_format", fb));
     let (sa, sb) = (scale[0].0, scale[1].0);
     let (opsel_a, opsel_b) = (i32_attr(ctx, scale[0].1), i32_attr(ctx, scale[1].1));
     if name == "rocdl.mfma.scale.f32.32x32x64.f8f6f4" {
@@ -324,7 +303,7 @@ impl<'a> Rule<'a> for Mfma {
         } else {
             out.clone()
         };
-        let mut blgp_bits = PERM_B.iter().position(|&p| p == enum_case(&r.blgp)).unwrap_or(0) as i64;
+        let mut blgp_bits = r.blgp.map_or(0, mlirformat::Cases::index);
         if r.negate_a || r.negate_b || r.negate_c {
             if c < GFX942 {
                 return false;
@@ -335,8 +314,8 @@ impl<'a> Rule<'a> for Mfma {
         let b = r.blocks.as_ref().map_or(1, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
         let cbsz = r.cbsz.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
         let abid = r.abid.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
-        let plain = mfma_name(ctx, c, m, n, k, b, &at, &bt, &dt, r.reduce_precision);
-        let scaled = scaled_name(ctx, c, m, n, k, b, &at, &bt, &dt);
+        let plain = mfma_name(ctx, c, m, n, k, b, at, bt, dt, r.reduce_precision);
+        let scaled = scaled_name(ctx, c, m, n, k, b, at, bt, dt);
         let name = match (plain, scaled) {
             (Some(p), _) => p,
             (None, Some((s, ..))) => {
@@ -358,18 +337,7 @@ impl<'a> Rule<'a> for Mfma {
             let zero = rw.llvm_const_bits(ctx, 32, (0) as u64, At::Before(op));
             build_scaled(rw, op, name, a, bv, cv, fa, fb, [(zero, 0), (zero, 0)], out_i.clone())
         } else {
-            let blgp = if is(ctx, dt, FloatKind::F64) {
-                let mut names = Vec::new();
-                for (bit, s) in [(1, "neg_a"), (2, "neg_b"), (4, "neg_c")] {
-                    if blgp_bits & bit != 0 {
-                        names.push(s);
-                    }
-                }
-                rocdl_enum(ctx, "mfma_neg_modifier", &if names.is_empty() { String::from("none") } else { names.join("|") })
-            } else {
-                rocdl_enum(ctx, "mfma_perm_b", PERM_B.get(blgp_bits as usize).copied().unwrap_or("none"))
-            };
-            let Some(v) = build_mfma(rw, op, name, a, bv, cv, i32_attr(ctx, cbsz), i32_attr(ctx, abid), blgp, out_i.clone()) else { return false };
+            let Some(v) = build_mfma(rw, op, name, a, bv, cv, i32_attr(ctx, cbsz), i32_attr(ctx, abid), blgp_bits, out_i.clone()) else { return false };
             v
         };
         let v = if out != out_i { bitcast(rw, op, v, out) } else { v };
@@ -404,7 +372,7 @@ impl<'a> Rule<'a> for ScaledMfma {
         }
         let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
         let dt = elem(ctx, r.dest_d);
-        let Some((name, fa, fb)) = scaled_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), 1, &at, &bt, &dt) else { return false };
+        let Some((name, fa, fb)) = scaled_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), 1, at, bt, dt) else { return false };
         let out = t.convert(ctx, r.dest_d);
         let a = Cast::operand(rw, t, r.source_a, op);
         let a = pack_small(rw, op, a, true);
@@ -473,7 +441,7 @@ fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool
     if let TypeData::Integer { width, .. } = ctx.ty_data(e)
         && width <= &8
     {
-        let words = (n * i64::from(width) + 31) / 32;
+        let words = (n * i64::from(*width) + 31) / 32;
         let to = if words > 1 { ctx.vector(&[words], I32) } else { I32 };
         return bitcast(rw, op, v, to);
     }
@@ -494,7 +462,7 @@ impl<'a> Rule<'a> for SparseMfma {
         }
         let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
         let dc = rw.ty_of(r.dest_c);
-        let Some(name) = smfmac_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), &at, &bt, &elem(ctx, dc)) else { return false };
+        let Some(name) = smfmac_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), at, bt, elem(ctx, dc)) else { return false };
         let out = t.convert(ctx, dc);
         let bf16_942 = name == "rocdl.smfmac.f32.16x16x32.bf16" || name == "rocdl.smfmac.f32.32x32x16.bf16";
         let g950 = c >= GFX950 && !bf16_942;

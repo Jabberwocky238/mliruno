@@ -75,14 +75,14 @@ fn buffer_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId
         Some(o) => LlvmConst::new(rw, op).index(ctx, t, o),
         None => extract(rw, op, d, &[2], t.index(ctx)),
     };
-    gep(rw, ptr, off, &lay.elem, &lay.ptr, 0, op)
+    gep(rw, ptr, off, lay.elem, lay.ptr, 0, op)
 }
 
 /// 缓冲区记录数：最大合法下标后一个元素的字节偏移（MLIR `getNumRecords`）
 fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, bytes: i64, c: Chipset, bc: bool, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     if c >= GFX1250 && !bc {
-        return LlvmConst::new(rw, op).int(ctx, &I64, (1i64 << 45) - 1);
+        return LlvmConst::new(rw, op).int(ctx, I64, (1i64 << 45) - 1);
     }
     let rank = lay.sizes.len();
     if lay.sizes.iter().chain(&lay.strides).all(Option::is_some) {
@@ -90,7 +90,7 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
         for (n, s) in lay.sizes.iter().zip(&lay.strides) {
             size = size.max(n.unwrap_or(0) * s.unwrap_or(0));
         }
-        return LlvmConst::new(rw, op).int(ctx, &I64, size * bytes);
+        return LlvmConst::new(rw, op).int(ctx, I64, size * bytes);
     }
     let mut max: Option<ValueId> = None;
     for i in 0..rank {
@@ -105,9 +105,9 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
             None => m,
         });
     }
-    let mut max = max.unwrap_or_else(|| LlvmConst::new(rw, op).int(ctx, &I64, 0));
+    let mut max = max.unwrap_or_else(|| LlvmConst::new(rw, op).int(ctx, I64, 0));
     max = unsigned_to(rw, op, max, 64);
-    let b = LlvmConst::new(rw, op).int(ctx, &I64, bytes);
+    let b = LlvmConst::new(rw, op).int(ctx, I64, bytes);
     mul(rw, op, max, b, I64)
 }
 
@@ -135,11 +135,11 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
         Some(s) if c.major == 9 && c >= GFX942 => {
             let h_res = i16;
             let z = make(rw, op, &llvm::ZExtOp { arg: s, res: h_res, ..Default::default() });
-            let bit = LlvmConst::new(rw, op).int(ctx, &i16, 1 << 14);
+            let bit = LlvmConst::new(rw, op).int(ctx, i16, 1 << 14);
             let h_res = i16;
             make(rw, op, &llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: h_res, ..Default::default() })
         }
-        _ => LlvmConst::new(rw, op).int(ctx, &i16, 0),
+        _ => LlvmConst::new(rw, op).int(ctx, i16, 0),
     };
     let mut flags: i64 = 0;
     if c < GFX1250 {
@@ -150,7 +150,7 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
             flags |= (if bc { 3 } else { 2 }) << 28;
         }
     }
-    let flags = LlvmConst::new(rw, op).int(ctx, &I32, i64::from(flags as i32));
+    let flags = LlvmConst::new(rw, op).int(ctx, I32, i64::from(flags as i32));
     make(rw, op, &rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, res: t.ptr_in(ctx, space), ..Default::default() })
 }
 
@@ -229,7 +229,7 @@ enum Kind {
 /// 每种 raw buffer op 拆成 [`Parts`]
 trait RawBufferOp {
     const KIND: Kind;
-    fn parts(&self) -> Parts;
+    fn parts(&self, ctx: &Context) -> Parts;
 }
 
 fn index_offset(ctx: &Context, a: &Option<Attr>) -> i64 {
@@ -309,7 +309,7 @@ where
         if c.major < 9 {
             return false;
         }
-        let p = r.parts();
+        let p = r.parts(ctx);
         let wanted = match (p.store, &p.result) {
             (Some(s), _) => rw.ty_of(s),
             (None, Some(r)) => *r,
@@ -319,7 +319,7 @@ where
         let mty = rw.ty_of(p.memref);
         let Some(lay) = Layout::of(ctx, t, mty) else { return false };
         let bytes = elem_bytes(ctx, t, &lay);
-        let byte_width = LlvmConst::new(rw, op).int(ctx, &I32, bytes);
+        let byte_width = LlvmConst::new(rw, op).int(ctx, I32, bytes);
 
         // 总宽 ≤ 32 位的向量按标量整数读写；元素不到 32 位而总宽更大的按 i32 向量；cmpswap 的浮点换成整数
         let mut val_ty = llvm_wanted.clone();
@@ -369,7 +369,7 @@ where
             let stride = lay.strides.get(i).copied().flatten();
             if stride != Some(1) {
                 let s = match stride {
-                    Some(n) => LlvmConst::new(rw, op).int(ctx, &I32, n),
+                    Some(n) => LlvmConst::new(rw, op).int(ctx, I32, n),
                     None => {
                         let s = extract(rw, op, d, &[4, i as i64], t.index(ctx));
                         unsigned_to(rw, op, s, 32)
@@ -384,16 +384,16 @@ where
         }
         let mut voffset = match index {
             Some(v) => v,
-            None => LlvmConst::new(rw, op).int(ctx, &I32, 0),
+            None => LlvmConst::new(rw, op).int(ctx, I32, 0),
         };
         if p.index_offset > 0 {
-            let k = LlvmConst::new(rw, op).int(ctx, &I32, p.index_offset);
+            let k = LlvmConst::new(rw, op).int(ctx, I32, p.index_offset);
             voffset = add(rw, op, voffset, k, I32);
         }
         let voffset = mul(rw, op, voffset, byte_width, I32);
         let sgpr = match p.sgpr_offset {
             Some(s) => Cast::operand(rw, t, s, op),
-            None => LlvmConst::new(rw, op).int(ctx, &I32, 0),
+            None => LlvmConst::new(rw, op).int(ctx, I32, 0),
         };
         let soffset = mul(rw, op, sgpr, byte_width, I32);
 

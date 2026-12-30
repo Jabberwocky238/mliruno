@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Sym, Context};
+use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::{ml_program, tosa};
 use mlircontext::StaticSingleAssignment;
 

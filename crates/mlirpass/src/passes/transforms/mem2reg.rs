@@ -18,7 +18,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::Frontiers;
@@ -637,7 +637,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(func::FuncDialect::all());
         ds.add(arith::ArithDialect::all());
@@ -645,8 +645,9 @@ mod tests {
         ds.add(memref::MemrefDialect::all());
         ds.add(ub::UbDialect::all());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::on("func.func").add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
@@ -671,14 +672,15 @@ mod tests {
     /// 槽的地址经两万个下标为 0 的 `getelementptr` 一个接一个地传：都没有别的用处，在小栈的线程上也全删掉，槽照样提升
     #[test]
     #[cfg_attr(miri, ignore = "两万个 op，Miri 太慢")]
-    fn long_alias_chain_on_a_small_stack(ctx: &Context) {
+    fn long_alias_chain_on_a_small_stack() {
         let body: alloc::string::String = (1..=20_000).map(|i| alloc::format!("  %p{i} = llvm.getelementptr %p{}[0] : (!llvm.ptr) -> !llvm.ptr, i8\n", i - 1)).collect();
         let src = alloc::format!("llvm.func @f(%x: i64, %n: i64) -> i64 {{\n  %p0 = llvm.alloca %n x i64 : (i64) -> !llvm.ptr\n  llvm.store %x, %p0 : i64, !llvm.ptr\n{body}  %y = llvm.load %p0 : !llvm.ptr -> i64\n  llvm.return %y : i64\n}}\n").replace("%n x", "%c1 x").replace("-> i64 {\n", "-> i64 {\n  %c1 = llvm.mlir.constant(1 : i64) : i64\n");
         let mut ds = Dialects::new();
         ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::one_thread()).unwrap();
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
         let out = ds.print(&ctx, &ssa, false, &crate::test_exec());

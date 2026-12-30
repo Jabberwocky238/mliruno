@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, TypeData, FloatKind, OpId, Sym, Ty, ValueId};
+use mlircontext::{AttrData, BlockId, TypeData, FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -75,9 +75,10 @@ fn cast_bound(ssa: &StaticSingleAssignment<'_>, c: ValueId) -> bool {
 
 /// 常量 op 的（位型, 宽度）；不是 `f32` / `f64` 常量为 `None`
 fn float_const(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(u64, FpWidth)> {
+    let ctx = ssa.ctx();
     let c = ssa.op(op).get::<llvm::ConstantOp>()?;
     let fw = FpWidth::of(c.res)?;
-    let bits = fw.const_bits(c.value)?.cast_unsigned();
+    let bits = fw.const_bits(ctx, c.value)?.cast_unsigned();
     Some((if fw == FpWidth::F64 { bits } else { bits & 0xffff_ffff }, fw))
 }
 

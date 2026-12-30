@@ -116,13 +116,13 @@ pub(crate) trait Choose<'a>: Op {
 }
 
 impl Choose<'_> for llvm::SelectOp {
-    fn choice(&self, ctx: &Context) -> Choice {
+    fn choice(&self, _: &Context) -> Choice {
         Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.res.clone() }
     }
 }
 
 impl Choose<'_> for arith::Select {
-    fn choice(&self, ctx: &Context) -> Choice {
+    fn choice(&self, _: &Context) -> Choice {
         Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.result.clone() }
     }
 }

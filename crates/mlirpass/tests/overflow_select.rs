@@ -2,6 +2,7 @@
 //! "在 64 位里做 32 位加减、再看放不放得回去"的写法认成它。
 #![cfg(all(feature = "dialect-aarch64", feature = "dialect-x86"))]
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{Canonicalize, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassError, PassManager, X86Sched};
@@ -18,9 +19,10 @@ fn pipeline(passes: PassManager, ir: &str) -> Result<String, PassError> {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     passes.run(PassCx::new(&ctx, &ds), &mut ssa, &exec)?;
     Ok(ds.print(&ctx, &ssa, false, &exec))
 }

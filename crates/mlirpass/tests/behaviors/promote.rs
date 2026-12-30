@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, Op, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects::ub;
 use mlircontext::{At, StaticSingleAssignment};
 use mlirpass::{Access, Allocation, Mem2Reg, PromotableRegion, PromoteTable, SlotAccess};
@@ -14,20 +14,20 @@ use crate::test_dialect::{Alloca, Exec, Load, Store};
 /// test.alloca：槽就是结果，元素类型是结果类型；没写过时读到 poison
 impl<'a> Allocation<'a> for Alloca {
     fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)> {
-        Some((ssa.op(op).result(0), ssa.cfg().interners().legacy_type(self.slot).clone()))
+        Some((ssa.op(op).results()[0], self.slot))
     }
 
     fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, _: Ty) -> Option<ValueId> {
-        let p = ub::PoisonOp { result: self.slot, ..Default::default() };
-        let op = ssa.create("ub.poison", mlircontext::Op::state(&p, ssa.cfg().interners()));
+        let p = ub::PoisonOp { result: self.slot, ..Default::default() }.to_op(ssa.ctx());
+        let op = ssa.create(p);
         ssa.op_mut(op).insert(at);
-        Some(ssa.op(op).result(0))
+        Some(ssa.op(op).results()[0])
     }
 }
 
 impl<'a> SlotAccess<'a> for Load {
     fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access> {
-        (self.slot == slot).then(|| Access::Load(ssa.op(op).result(0)))
+        (self.slot == slot).then(|| Access::Load(ssa.op(op).results()[0]))
     }
 }
 

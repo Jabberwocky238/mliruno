@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId, Context};
+use mlircontext::{AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm;
 
 use super::{ISel, ISelTarget, Select, SelectRule};
@@ -24,8 +24,8 @@ impl<'a> Select<'a> for llvm::GEPOp {
         let ctx = &e.ir().ctx().clone();
         let r = self;
         let AttrData::Type(t) = ctx.attr_data(r.elem_type) else { return false };
-        let Some(elem) = E::layout_ty(*t) else { return false };
-        let Some(raw) = r.raw_constant_indices.dense_ints().and_then(|xs| xs.into_iter().map(|x| x.as_i64()).collect::<Option<Vec<i64>>>()) else { return false };
+        let Some(elem) = E::layout_ty(ctx, *t) else { return false };
+        let AttrData::DenseArray { values: raw, .. } = ctx.attr_data(r.raw_constant_indices) else { return false };
 
         // 常量偏移，以及（动态下标，元素大小）
         let mut off: i64 = 0;
@@ -86,7 +86,7 @@ impl<'a> Select<'a> for llvm::LoadOp {
         if super::wide::wide_load(ctx, e, op, r) {
             return true;
         }
-        let Some(k) = E::mem_kind(r.res, true) else { return false };
+        let Some(k) = E::mem_kind(ctx, r.res, true) else { return false };
         let sext = e.load_sext_only(op);
         let Some(p) = e.get(r.addr) else { return false };
         if let Some(v) = e.load_ordered(k, p, r.ordering, sext) {
@@ -113,7 +113,7 @@ impl<'a> Select<'a> for llvm::StoreOp {
         if super::wide::wide_store(ctx, e, op, r) {
             return true;
         }
-        let Some(k) = E::mem_kind(e.rw().ssa().value(r.value).ty(), false) else { return false };
+        let Some(k) = E::mem_kind(ctx, e.rw().ssa().value(r.value).ty(), false) else { return false };
         let (Some(d), Some(p)) = (e.get(r.value), e.get(r.addr)) else { return false };
         if e.store_ordered(k, p, r.ordering, d) {
             e.rw().erase(op);
@@ -153,7 +153,7 @@ impl<'a> Select<'a> for llvm::FenceOp {
         'a: 's,
     {
         let ctx = &e.ir().ctx().clone();
-        let single = matches!(self.syncscope.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if &*lit == "singlethread");
+        let single = matches!(self.syncscope.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if ctx.sym_str(*lit) == "singlethread");
         if !single {
             e.atomic_fence(self.ordering);
         }

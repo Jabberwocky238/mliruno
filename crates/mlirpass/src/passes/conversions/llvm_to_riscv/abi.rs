@@ -12,6 +12,8 @@
 //! - 变参函数：进入时把没被固定参数用掉的 `a<k>`–`a7` 存到紧挨着传进来的栈上实参的下面（帧的最顶上），
 //!   `va_start` 得到第一个变参的地址（[`va_start_offset`]）。
 
+use mlircontext::TypeTrait;
+use mlircontext::Ty;
 use mlirformat::Reg;
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
@@ -50,56 +52,15 @@ pub(in crate::passes::conversions) fn ret_fits<X: RvXlen>(cc: RiscvPsabi<X>, t: 
     parts.is_some_and(|p| cc.rets(&abi_classes(&p)).is_some())
 }
 
-/// llvm 函数类型的文字（`!llvm.func<R (P, ...)>` 尖括号里的部分）：（结果，各固定参数，是否变参）。结果 `void` 为 `None`
-pub(in crate::passes::conversions) fn llvm_sig<X: RvXlen>(body: &str) -> Option<(Option<LlvmTy>, Vec<LlvmTy>, bool)> {
-    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
-    // 结果与参数表之间：顶层的第一个 `(`
-    let mut depth = 0i32;
-    let mut open = None;
-    for (i, ch) in inner.char_indices() {
-        match ch {
-            '<' | '[' | '{' => depth += 1,
-            '>' | ']' | '}' => depth -= 1,
-            '(' if depth == 0 => {
-                open = Some(i);
-                break;
-            }
-            _ => {}
-        }
-    }
-    let open = open?;
-    let ret = inner[..open].trim();
-    let ret = if ret == "void" { None } else { Some(of_text::<X>(ret)?) };
-    let params = inner[open + 1..].trim().strip_suffix(')')?;
-    let mut out = Vec::new();
-    let mut variadic = false;
-    let mut cur = alloc::string::String::new();
-    depth = 0;
-    for ch in params.chars().chain(core::iter::once(',')) {
-        match ch {
-            '<' | '(' | '[' | '{' => depth += 1,
-            '>' | ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                let p = cur.trim();
-                if p == "..." {
-                    variadic = true;
-                } else if !p.is_empty() {
-                    out.push(of_text::<X>(p)?);
-                }
-                cur.clear();
-                continue;
-            }
-            _ => {}
-        }
-        cur.push(ch);
-    }
-    Some((ret, out, variadic))
-}
-
-/// 类型文字（`i32`、`ptr`、`struct<(..)>`、`!llvm.array<..>`）按寄存器宽 `xlen` 的布局
-fn of_text<X: RvXlen>(t: &str) -> Option<LlvmTy> {
-    let ty = LlvmTy::parse(t.trim())?;
-    Some(ty.with_ptr_bits(X::BITS))
+/// llvm 函数类型 `t` 的（结果，各固定参数，是否变参）；没有结果（`void`）为 `None`
+pub(in crate::passes::conversions) fn llvm_sig<X: RvXlen>(ctx: &Context, t: Ty) -> Option<(Option<LlvmTy>, Vec<LlvmTy>, bool)> {
+    let f = mlirformat::dialects::llvm::LlvmFunc::of(t, ctx)?;
+    let of = |t: Ty| LlvmTy::of(ctx, t).map(|t| t.with_ptr_bits(X::BITS));
+    let ret = match f.result {
+        Some(r) => Some(of(r)?),
+        None => None,
+    };
+    Some((ret, f.inputs.iter().map(|&t| of(t)).collect::<Option<_>>()?, f.variadic))
 }
 
 /// 变参函数（固定参数的各部分 `fixed`，含隐藏的结果地址）里第一个变参相对进入时 sp 的偏移：固定参数没用完整数

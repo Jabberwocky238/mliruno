@@ -8,12 +8,12 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{complex, llvm};
 use mlircontext::StaticSingleAssignment;
 
 use super::positions;
-use super::{Cast, Lowering, LlvmTypes, rename_flags};
+use super::{Cast, Lowering, LlvmTypes, llvm_fastmath};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// 复数除法的算法（MLIR 选项 `complex-range`）
@@ -69,48 +69,47 @@ struct Emit<'r, 's, 'a> {
     rw: &'r mut Rewriter<'s, 'a>,
     op: OpId,
     ty: Ty,
-    fm: Option<Attr>,
+    fm: Option<llvm::FastmathFlags>,
 }
 
 impl Emit<'_, '_, '_> {
-    fn new<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, op: OpId, ty: Ty, fm: &Option<Attr>) -> Emit<'r, 's, 'a> {
-        let ctx = rw.ctx();
-        Emit { rw, op, ty, fm: rename_flags(ctx, fm, "llvm.fastmath") }
+    fn new<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, op: OpId, ty: Ty, fm: Option<mlirformat::dialects::arith::FastMathFlags>) -> Emit<'r, 's, 'a> {
+        Emit { rw, op, ty, fm: llvm_fastmath(fm) }
     }
 
     fn fadd(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FAddOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FAddOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
     }
 
     fn fsub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FSubOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FSubOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
     }
 
     fn fmul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FMulOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FMulOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
     }
 
     fn fdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FDivOp { lhs, rhs, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FDivOp { lhs, rhs, fastmath_flags: self.fm, res: h_res, ..Default::default() })
     }
 
     fn fneg(&mut self, operand: ValueId) -> ValueId {
         let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FNegOp { operand, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FNegOp { operand, fastmath_flags: self.fm, res: h_res, ..Default::default() })
     }
 
     fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FMAOp { a, b, c, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FMAOp { a, b, c, fastmath_flags: self.fm, res: h_res, ..Default::default() })
     }
 
     fn fabs(&mut self, in_: ValueId) -> ValueId {
         let h_res = self.ty;
-        Cast::make(self.rw, self.op, &llvm::FAbsOp { in_, fastmath_flags: self.fm.clone(), res: h_res, ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::FAbsOp { in_, fastmath_flags: self.fm, res: h_res, ..Default::default() })
     }
 
     /// `copysign` 不带快速数学标志（同 MLIR）
@@ -192,7 +191,7 @@ impl<'a> Rule<'a> for Abs {
             return false;
         };
         let (re, im) = unpack(rw, &self.0, r.complex, elem, op);
-        let mut e = Emit::new(rw, op, elem.clone(), &r.fastmath);
+        let mut e = Emit::new(rw, op, elem.clone(), r.fastmath);
         let rr = e.fmul(re, re);
         let ii = e.fmul(im, im);
         let sq = e.fadd(rr, ii);
@@ -268,7 +267,7 @@ impl<'a> Rule<'a> for Add {
         let result = r.result.clone();
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
-        let mut e = Emit::new(rw, op, elem, &r.fastmath);
+        let mut e = Emit::new(rw, op, elem, r.fastmath);
         let re = e.fadd(a, c);
         let im = e.fadd(b, d);
         finish(rw, st, p, re, im, op)
@@ -282,17 +281,11 @@ impl<'a> Rule<'a> for Sub {
         let result = r.result.clone();
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
-        let mut e = Emit::new(rw, op, elem, &r.fastmath);
+        let mut e = Emit::new(rw, op, elem, r.fastmath);
         let re = e.fsub(a, c);
         let im = e.fsub(b, d);
         finish(rw, st, p, re, im, op)
     }
-}
-
-/// 快速数学标志里含 `contract`（`fast` 含全部标志）
-fn contract(ctx: &Context, fm: &Option<Attr>) -> bool {
-    let Some(AttrData::Extended { ext, .. }) = fm.map(|x| ctx.attr_data(x)) else { return false };
-    ext.body.as_deref().is_some_and(|b| b.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "contract" || w == "fast"))
 }
 
 struct Mul(LlvmTypes);
@@ -302,8 +295,8 @@ impl<'a> Rule<'a> for Mul {
         let result = r.result.clone();
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
-        let mut e = Emit::new(rw, op, elem, &r.fastmath);
-        let (re, im) = if contract(&r.fastmath) {
+        let mut e = Emit::new(rw, op, elem, r.fastmath);
+        let (re, im) = if r.fastmath.is_some_and(|f| f.contains(mlirformat::dialects::arith::FastMathFlags::contract)) {
             let ii = e.fmul(lim, rim);
             let nii = e.fneg(ii);
             let re = e.fma(lre, rre, nii);
@@ -331,7 +324,7 @@ impl<'a> Rule<'a> for Div {
         let result = r.result.clone();
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
         let p = Cast::make(rw, op, &llvm::PoisonOp { res: st, ..Default::default() });
-        let mut e = Emit::new(rw, op, elem, &r.fastmath);
+        let mut e = Emit::new(rw, op, elem, r.fastmath);
         let (re, im) = match self.1 {
             ComplexRange::Basic | ComplexRange::None => algebraic(&mut e, lre, lim, rre, rim),
             ComplexRange::Improved => range_reduction(ctx, &mut e, lre, lim, rre, rim),

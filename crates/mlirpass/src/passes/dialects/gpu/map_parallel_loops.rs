@@ -2,13 +2,13 @@
 //! 内一层映射到 thread，再往里为 sequential；每层最多 3 维用硬件编号，其余 sequential。
 //! 选项 `mapping-policy`：`outermost-first`（缺省，外维给 x）或 `innermost-first`（内维给 x）。
 
-use alloc::boxed::Box;
-use alloc::format;
-use alloc::string::String;
+use mlircontext::AttrTrait;
+use mlirformat::AffineMap;
+use mlirformat::dialects::gpu;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Context};
+use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::scf;
 use mlircontext::StaticSingleAssignment;
 
@@ -45,21 +45,21 @@ impl GpuMapParallelLoops {
 }
 
 /// 第 `level` 层（0 grid、1 block、2 起 sequential）第 `dim` 个硬件编号的处理器名
-fn processor(level: usize, dim: usize) -> &'static str {
+fn processor(level: usize, dim: usize) -> gpu::Processor {
+    use gpu::Processor as P;
     match (level, dim) {
-        (0, 0) => "block_x",
-        (0, 1) => "block_y",
-        (0, 2) => "block_z",
-        (1, 0) => "thread_x",
-        (1, 1) => "thread_y",
-        (1, 2) => "thread_z",
-        _ => "sequential",
+        (0, 0) => P::block_x,
+        (0, 1) => P::block_y,
+        (0, 2) => P::block_z,
+        (1, 0) => P::thread_x,
+        (1, 1) => P::thread_y,
+        (1, 2) => P::thread_z,
+        _ => P::sequential,
     }
 }
 
-fn dim_map(ctx: &Context, p: &str) -> Attr {
-    let body = format!("<processor = {p}, map = (d0) -> (d0), bound = (d0) -> (d0)>");
-    crate::consts::raw_attr(ctx, "gpu.loop_dim_map", &body)
+fn dim_map(ctx: &Context, processor: gpu::Processor) -> Attr {
+    gpu::ParallelLoopDimMapping { processor, map: AffineMap::identity(1), bound: AffineMap::identity(1) }.attr(ctx)
 }
 
 fn has_mapping(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
@@ -89,7 +89,7 @@ fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: Mapp
             dim_map(ctx, processor(level, hw))
         })
         .collect();
-    ssa.op_mut(o).edit(|op, ctx| op.push_attr(ctx.sym("mapping"), AttrData::Array(attrs.into())));
+    ssa.op_mut(o).edit(|op, ctx| op.push_attr(ctx.sym("mapping"), ctx.attr(AttrData::Array(attrs.into()))));
     let next = (level + 1).min(2);
     let body: Vec<OpId> = ssa.region(p.region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
     for c in body {

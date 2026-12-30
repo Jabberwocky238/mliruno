@@ -2,7 +2,7 @@
 //! 每个用例一个检验点。
 
 use mlircontext::OpId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirpass::{Canonicalize, Rewriter, Rule, RuleTable};
 
 use crate::run;

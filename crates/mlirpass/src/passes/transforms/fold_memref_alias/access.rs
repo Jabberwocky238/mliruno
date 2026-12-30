@@ -5,7 +5,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, Op, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, Op, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{amdgpu, gpu, memref, nvgpu, vector};
 
@@ -280,7 +280,7 @@ impl<'a> IndexedAccess<'a> for amdgpu::MakeGatherDmaDescriptorOp {
 /// （上游 `getAccessedVectorShape`）
 fn vector_accessed_rank(ctx: &Context, t: Ty, rank_zero: bool) -> usize {
     let Some(v) = Shaped::vector(t, ctx) else { return 0 };
-    let shape = v.shape().unwrap_or(&[]);
+    let shape = v.shape.unwrap_or(&[]);
     let mut lead = shape.iter().take_while(|d| matches!(d, Dim::Static(1))).count();
     if !rank_zero && lead == shape.len() && lead > 0 {
         lead -= 1;
@@ -298,8 +298,8 @@ fn drop_leading(ctx: &Context, t: Ty, n: usize) -> Option<Ty> {
     let (dims, scal): (Vec<i64>, Vec<bool>) = v.shape?[n..]
         .iter()
         .map(|d| match d {
-            Dim::Scalable(k) => (k, true),
-            Dim::Static(k) => (k, false),
+            Dim::Scalable(k) => (*k, true),
+            Dim::Static(k) => (*k, false),
             _ => (0, false),
         })
         .unzip();

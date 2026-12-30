@@ -1,13 +1,14 @@
 //! math 方言的折叠：用例取自上游 `test/Dialect/Math/canonicalize.mlir`，期望输出逐字取自
 //! mlir-opt --canonicalize（LLVM 23.1.5）。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::Dialects;
 use mlirformat::dialects::{arith, builtin, func, math, ub};
 
 use crate::{Canonicalize, PassCx, PassManager};
 
-fn setup(ctx: &Context) -> (Context, Dialects) {
+fn setup() -> (Context, Dialects) {
     let mut d = Dialects::new();
     d.add(builtin::BuiltinDialect::all());
     d.add(func::FuncDialect::all());
@@ -15,13 +16,14 @@ fn setup(ctx: &Context) -> (Context, Dialects) {
     d.add(math::MathDialect::all());
     d.add(ub::UbDialect::all());
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     (ctx, d)
 }
 
-fn check(ctx: &Context, src: &str, want: &str) {
+fn check(src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::on("builtin.module").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
     assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
 }

@@ -2,6 +2,7 @@
 //! 相对 sp 的偏移、可重做的常量、加常量。由具体 op 结构体实现 [`MachineOp`]，各目标把自己的 op 登记进 [`Roles`]；
 //! 寄存器分配、调度与分配前后的机器层 pass 都查这一张表。
 
+use mlircontext::Context;
 use mlirformat::Reg;
 use alloc::boxed::Box;
 
@@ -261,9 +262,9 @@ pub(crate) fn fixed_register(ctx: &Context, t: Ty) -> bool {
 }
 
 /// 两个寄存器类型是同一种（同宽，只差编号）：扩展类型比名字（`aarch64.x` / `aarch64.w`），其它比整个类型
-pub(crate) fn same_kind(a: Ty, b: Ty) -> bool {
-    match (a, b) {
-        (TypeData::Extended(x), TypeData::Extended(y)) => x.name == y.name,
+pub(crate) fn same_kind(ctx: &Context, a: Ty, b: Ty) -> bool {
+    match (ctx.ty_data(a), ctx.ty_data(b)) {
+        (TypeData::Extended { name: x, .. }, TypeData::Extended { name: y, .. }) => x == y,
         _ => a == b,
     }
 }

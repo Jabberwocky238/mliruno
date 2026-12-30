@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, OpId, Ty, ValueId};
 use mlirformat::dialects::tensor;
 
 use super::Bufferizer;

@@ -5,7 +5,7 @@ use mlirformat::Shaped;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{ub, vector};
 
 use crate::Rewriter;
@@ -28,7 +28,7 @@ impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
 
     /// 各元素位置，行优先（上游 `StaticTileOffsetRange(shape, 1..1)`）
     pub(super) fn positions(&self, ctx: &Context) -> Vec<Vec<i64>> {
-        let shape: Vec<i64> = Shaped::of(self.ty, ctx).and_then(|s| s.shape).map(|d| d.iter().map(|x| if let Dim::Static(n) = x { n } else { &0 }).collect()).unwrap_or_default();
+        let shape: Vec<i64> = Shaped::of(self.ty, ctx).and_then(|s| s.shape).map(|d| d.iter().map(|x| if let Dim::Static(n) = x { n } else { &0 }).copied().collect()).unwrap_or_default();
         let mut out = Vec::new();
         let mut pos = alloc::vec![0i64; shape.len()];
         if shape.iter().any(|&n| n <= 0) {

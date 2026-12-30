@@ -17,7 +17,6 @@
 //! 指针的宽度不在 IR 里（没有数据布局），由类型参数给（`ScalarReplacementOfAggregates::<P64>` / `<P32>`，uno-opt 选项 `ptr-bits`，缺省 64）。
 
 use crate::consts::CtxBuild;
-use mlirformat::Const;
 use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -549,12 +548,12 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             TypeData::Float(k) => &k.bits(),
                             _ => return false,
                         };
-                        w >= 8 && u64::from(w) * n == 64
+                        w >= &8 && u64::from(*w) * n == 64
                     }
                     None => true,
                 };
                 (len == 8 && tys.iter().all(short)).then(|| Ty::I64)
-            } else if let Some(pt) = tys.iter().find(|t| matches!(kind::<P>(ctx, t), Some(Kind::Ptr)))
+            } else if let Some(pt) = tys.iter().find(|t| matches!(kind::<P>(ctx, **t), Some(Kind::Ptr)))
                 && tys.iter().all(|t| matches!(kind::<P>(ctx, *t), Some(Kind::Ptr)) || matches!(kind::<P>(ctx, *t), Some(Kind::Int(w)) if u64::from(w) == len * 8))
             {
                 // 指针与同宽整数混着读写（枚举两个变体共用一个槽：RustcEntry 的 Occupied 放
@@ -578,8 +577,8 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         if llvm::AllocaOp::inalloca_of(ssa, alloca) != Some(false) {
             return false;
         }
-        let (Some(AttrData::Type(elem)), Some(count)) = (llvm::AllocaOp::elem_type_of(ssa, alloca), llvm::AllocaOp::array_size_of(ssa, alloca)) else { return false };
-        let (Some(n), Some((esize, ealign))) = (ssa.const_int(count), crate::layout::size_align(ctx, &LlvmLayout::<P>::new(), elem)) else { return false };
+        let (Some(AttrData::Type(elem)), Some(count)) = (llvm::AllocaOp::elem_type_of(ssa, alloca).map(|x| ctx.attr_data(x)), llvm::AllocaOp::array_size_of(ssa, alloca)) else { return false };
+        let (Some(n), Some((esize, ealign))) = (ssa.const_int(count), crate::layout::size_align(ctx, &LlvmLayout::<P>::new(), *elem)) else { return false };
         let Some(size) = n.as_i64().and_then(|n| u64::try_from(n).ok()).and_then(|n| n.checked_mul(esize)) else { return false };
         if size == 0 || size > MAX_BYTES {
             return false;
@@ -601,7 +600,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             && p.end == size
         {
             let direct = geps.is_empty() && accs.iter().all(|x| matches!(x, Access::Load { ty, .. } | Access::Store { ty, .. } if Some(ty) == p.ty.as_ref()));
-            if p.ty.is_none() || (direct && n.is_one() && Some(elem) == p.ty) {
+            if p.ty.is_none() || (direct && n.is_one() && Some(elem) == p.ty.as_ref()) {
                 return false;
             }
         }
@@ -629,7 +628,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                         let h_res = pt;
                         let v = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(ctx, p.align), res: *h_res, ..Default::default() }, at);
                         let n = type_size::<P>(ctx, *ty).expect("收集时算过");
-                        let v = if (*off, off + n) == (p.start, p.end) { convert::<P>(&mut b, v, pt, ty, at) } else { extract(&mut b, v, p, *off - p.start, n, at) };
+                        let v = if (*off, off + n) == (p.start, p.end) { convert::<P>(&mut b, v, *pt, *ty, at) } else { extract(&mut b, v, p, *off - p.start, n, at) };
                         b.ssa.op_mut(*op).replace(&[v]);
                     } else {
                         let (addr, al) = inside(&mut b, p, *off, at);
@@ -645,7 +644,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     if let Some(pt) = &p.ty {
                         let n = type_size::<P>(ctx, *ty).expect("收集时算过");
                         if (*off, off + n) == (p.start, p.end) {
-                            let v = convert::<P>(&mut b, old.value, ty, pt, at);
+                            let v = convert::<P>(&mut b, old.value, *ty, *pt, at);
                             b.op(&llvm::StoreOp { value: v, addr: p.ptr.expect("新槽"), alignment: align_attr(ctx, p.align), ..Default::default() }, at);
                         } else {
                             insert(&mut b, old.value, p, *off - p.start, n, at);
@@ -849,7 +848,7 @@ fn vector_lane(ctx: &Context, p: &Part, at_byte: u64, n: u64) -> Option<(i64, Ty
 
 /// 分区 `p` 里的读写要么是同一个整向量类型 `<N x T>`（`tys` 里的向量都是它），要么是按道对齐、类型恰为 `T` 的标量：给出这个向量类型
 fn lane_vector<P: PtrWidth>(ctx: &Context, accs: &[Access], p: &Part, tys: &[Ty]) -> Option<Ty> {
-    let v = tys.iter().find(|t| crate::layout::fixed_vector(ctx, t).is_some())?;
+    let v = tys.iter().find(|t| crate::layout::fixed_vector(ctx, **t).is_some())?;
     let (lanes, ety) = crate::layout::fixed_vector(ctx, *v)?;
     let len = p.end - p.start;
     if type_size::<P>(ctx, *v)? != len || len % lanes != 0 {
@@ -869,7 +868,7 @@ fn lane_vector<P: PtrWidth>(ctx: &Context, accs: &[Access], p: &Part, tys: &[Ty]
         if *off >= p.end || off + sz <= p.start {
             continue;
         }
-        let whole = *off == p.start && ty == *v;
+        let whole = *off == p.start && *ty == *v;
         let lane = *ty == ety && sz == n && (off - p.start) % n == 0 && *off >= p.start && off + sz <= p.end;
         if !whole && !lane {
             return None;
@@ -1008,14 +1007,15 @@ mod tests {
     use super::*;
     use crate::{Mem2Reg, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let pass = ScalarReplacementOfAggregates::<crate::layout::P64>::new();
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(pass).add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
@@ -1202,7 +1202,7 @@ llvm.func @f(%a: i64, %b: i64, %q: !llvm.ptr) {
     /// hex 的 try_fold：Result 临时量整块读出、lifetime.start 目的槽、写进目的槽（两边都有按字段的读写）——复制放在写处，预拆分照做，
     /// 两个槽都能按字段拆开（8895a58b2 一律放读处时被目的槽的 lifetime.start 挡住）
     #[test]
-    fn presplit_sees_uses_after_rewrite(ctx: &Context) {
+    fn presplit_sees_uses_after_rewrite() {
         // 第一对（i64，%b → %a）因为 %b 上有 i32 写而换成复制；之后 %a 上只剩 i128 读，第二对（%a → %q）不该再换：
         // 若还用第一对时列的 %a 的读写（里面有那次 i64 写），就会误以为有更窄的
         let src = |narrow: &str| {
@@ -1226,8 +1226,9 @@ llvm.func @f(%a: i64, %b: i64, %q: !llvm.ptr) {
             ds.add(dialect!(Builtin));
             ds.add(dialect!(Llvm));
             let mut ctx = Context::new();
-            ds.declare_traits(&mut ctx);
-            let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+            ds.declare(&mut ctx);
+            let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+            let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
             presplit(PassCx::new(&ctx, &ds), &mut ssa, f, 64);
             let out = ds.print(&ctx, &ssa, false, &crate::test_exec());

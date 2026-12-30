@@ -8,7 +8,7 @@ use mlirformat::Reg;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, ValueId, Context};
+use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr, Lo12};
 use mlircontext::StaticSingleAssignment;
 
@@ -476,17 +476,18 @@ mod tests {
     use crate::{PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra，再打印回汇编
-    fn run(ctx: &Context, asm: &str) -> String {
+    fn run(asm: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
         ds.add(mlirformat::dialects::aarch64::Aarch64::default());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
-        let region = ssa.op(f).region(0);
+        let region = ssa.op(f).regions()[0];
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
         PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()

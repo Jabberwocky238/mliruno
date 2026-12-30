@@ -15,10 +15,10 @@
 //!
 //! 未做：`contract` 的降级、可伸缩的 `shape_cast`。
 
+use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
 use mlircontext::{At, Context, AttrTrait};
 use crate::consts::IrBuild;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -58,9 +58,9 @@ pub(super) fn prelowering(force32: bool, llvm_intr: LlvmIntr) -> RuleTable {
 
 /// 向量类型的（各维长度，各维是否可伸缩）
 fn shape(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, Vec<bool>)> {
-    let s = Shaped::of(Shaped::vector(ty, ctx)?, ctx);
+    let s = Shaped::vector(ty, ctx)?;
     let dims = s.shape.as_ref()?;
-    Some((dims.iter().map(i64::from).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
+    Some((dims.iter().map(Shaped::dim_len).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
 }
 
 fn scalable(ctx: &Context, ty: Ty) -> bool {
@@ -258,18 +258,18 @@ impl<'a> Rule<'a> for BroadcastLowering {
 
 // ---------------------------------------------------------------- outerproduct
 
-const FLOAT_KINDS: [&str; 4] = ["minnumf", "maxnumf", "minimumf", "maximumf"];
-const INT_KINDS: [&str; 7] = ["and", "minui", "minsi", "maxui", "maxsi", "or", "xor"];
+const FLOAT_KINDS: [CombiningKind; 4] = [CombiningKind::minnumf, CombiningKind::maxnumf, CombiningKind::minimumf, CombiningKind::maximumf];
+const INT_KINDS: [CombiningKind; 7] = [CombiningKind::and, CombiningKind::minui, CombiningKind::minsi, CombiningKind::maxui, CombiningKind::maxsi, CombiningKind::or, CombiningKind::xor];
 
 /// `x * y`（再与 `acc` 按 `kind` 合并；浮点 `add` 且 `acc` 是向量时用 `fma`）。MLIR `createContractArithOp`
-fn contract_arith(rw: &mut Rewriter<'_, '_>, x: ValueId, y: ValueId, acc: Option<ValueId>, kind: &str, int: bool, mask: Option<ValueId>, at: OpId) -> ValueId {
+fn contract_arith(rw: &mut Rewriter<'_, '_>, x: ValueId, y: ValueId, acc: Option<ValueId>, kind: CombiningKind, int: bool, mask: Option<ValueId>, at: OpId) -> ValueId {
     let ctx = rw.ctx();
     let ty = rw.ty_of(x);
     let mul = if int {
         let h = ty;
         value(rw, &arith::MulI { lhs: x, rhs: y, result: h, ..Default::default() }, at)
     } else {
-        if let Some(a) = acc.filter(|&a| kind == "add" && shape(ctx, rw.ssa().value(a).ty()).is_some()) {
+        if let Some(a) = acc.filter(|&a| kind == CombiningKind::add && shape(ctx, rw.ssa().value(a).ty()).is_some()) {
             let f = value(rw, &vector::FMAOp { lhs: x, rhs: y, acc: a, result: ty, ..Default::default() }, at);
             let Some(m) = mask else { return f };
             let h = ty;
@@ -298,8 +298,8 @@ impl<'a> Rule<'a> for OuterProductLowering {
             return false;
         }
         let int = matches!(ctx.ty_data(ctx.elem(*res_ty)), TypeData::Integer { .. } | &TypeData::Index);
-        let kind: String = r.kind.as_ref().and_then(|k| k.case_of("vector.kind")).map_or_else(|| String::from("add"), String::from);
-        if (int && FLOAT_KINDS.contains(&kind.as_str())) || (!int && INT_KINDS.contains(&kind.as_str())) {
+        let kind = r.kind.unwrap_or(CombiningKind::add);
+        if (int && FLOAT_KINDS.contains(&kind)) || (!int && INT_KINDS.contains(&kind)) {
             return false;
         }
         let (root, mask) = match masking(rw, op) {
@@ -311,7 +311,7 @@ impl<'a> Rule<'a> for OuterProductLowering {
         let rhs_ty = rw.ty_of(r.rhs);
         if shape(ctx, rhs_ty).is_none() {
             let b = broadcast(rw, lhs_ty, r.rhs, root);
-            let m = contract_arith(rw, r.lhs, b, acc, &kind, int, mask, root);
+            let m = contract_arith(rw, r.lhs, b, acc, kind, int, mask, root);
             rw.replace(root, &[m]);
             return true;
         }
@@ -322,7 +322,7 @@ impl<'a> Rule<'a> for OuterProductLowering {
             let a = broadcast(rw, rhs_ty, x, root);
             let racc = acc.map(|v| extract(rw, v, &[d], root));
             let m = mask.map(|v| extract(rw, v, &[d], root));
-            let v = contract_arith(rw, a, r.rhs, racc, &kind, int, m, root);
+            let v = contract_arith(rw, a, r.rhs, racc, kind, int, m, root);
             res = insert(rw, v, res, &[d], root);
         }
         rw.replace(root, &[res]);
@@ -752,7 +752,7 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
             return false;
         }
         let iters: Vec<&str> = match ctx.attr_data(r.iterator_types) {
-            AttrData::Array(xs) => xs.iter().filter_map(|x| x.case_of("vector.iterator_type")).collect(),
+            AttrData::Array(xs) => xs.iter().filter_map(|x| vector::IteratorType::of(*x, ctx).map(mlirformat::Cases::word)).collect(),
             _ => return false,
         };
         if iters.len() != 3 || iters[0] != "parallel" || iters[1] != "parallel" || iters[2] != "reduction" {
@@ -881,7 +881,7 @@ impl<'a> Rule<'a> for TransferReadToLoad {
         if (shape(ctx, mel).is_some() && mel != unb) || (shape(ctx, mel).is_none() && mel != ctx.elem(r.vector)) {
             return false;
         }
-        if out_of_bounds(ctx, &r.permutation_map, &r.in_bounds) {
+        if out_of_bounds(ctx, r.permutation_map, r.in_bounds) {
             return false;
         }
         let mut v = if let Some(&mask) = r.mask.first() {
@@ -927,7 +927,7 @@ impl<'a> Rule<'a> for TransferWriteToStore {
         if (shape(ctx, mel).is_some() && mel != vty) || (shape(ctx, mel).is_none() && mel != ctx.elem(vty)) {
             return false;
         }
-        if out_of_bounds(ctx, &r.permutation_map, &r.in_bounds) {
+        if out_of_bounds(ctx, r.permutation_map, r.in_bounds) {
             return false;
         }
         if let Some(&mask) = r.mask.first() {
@@ -971,12 +971,12 @@ impl<'a> Rule<'a> for MaterializeReadMask {
 
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if !out_of_bounds(ctx, &r.permutation_map, &r.in_bounds) || shape(ctx, r.vector).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !Shaped::memref(rw.ssa().value(r.base).ty(), ctx).is_some() {
+        if !out_of_bounds(ctx, r.permutation_map, r.in_bounds) || shape(ctx, r.vector).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !Shaped::memref(rw.ssa().value(r.base).ty(), ctx).is_some() {
             return false;
         }
         let vec_ty = r.vector.clone();
         let Some(mask) = transfer_mask(rw, r.base, &r.indices, r.mask.first().copied(), vec_ty, op) else { return false };
-        rw.update(op, &vector::TransferReadOp { mask: vec![mask], in_bounds: ctx.attr(AttrData::Array((vec![AttrData::Bool(true)]).into())), ..r.clone() })
+        rw.update(op, &vector::TransferReadOp { mask: vec![mask], in_bounds: ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Bool(true))]).into())), ..r.clone() })
     }
 }
 
@@ -988,11 +988,11 @@ impl<'a> Rule<'a> for MaterializeWriteMask {
     fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let vty = rw.ty_of(r.value_to_store);
-        if !out_of_bounds(ctx, &r.permutation_map, &r.in_bounds) || shape(ctx, vty).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !Shaped::memref(rw.ssa().value(r.base).ty(), ctx).is_some() {
+        if !out_of_bounds(ctx, r.permutation_map, r.in_bounds) || shape(ctx, vty).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !Shaped::memref(rw.ssa().value(r.base).ty(), ctx).is_some() {
             return false;
         }
         let Some(mask) = transfer_mask(rw, r.base, &r.indices, r.mask.first().copied(), vty, op) else { return false };
-        rw.update(op, &vector::TransferWriteOp { mask: vec![mask], in_bounds: ctx.attr(AttrData::Array((vec![AttrData::Bool(true)]).into())), ..r.clone() })
+        rw.update(op, &vector::TransferWriteOp { mask: vec![mask], in_bounds: ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Bool(true))]).into())), ..r.clone() })
     }
 }
 

@@ -95,7 +95,7 @@ fn follow(e: &mut Rewriter<'_, '_>, x: OpId, br: OpId) {
 /// 出指令：结果、标志、溢出的条件码；这个目标或宽度不支持时 `None`（不出指令）
 fn emit<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, o: Overflow) -> Option<(ValueId, E::Flags, u8)> {
     let cc = E::overflow_cc(o.signed, o.sub)?;
-    let w = value_width(e, o.lhs).filter(|&w| w == 32 || w == E::XLEN)?;
+    let w = value_width(ctx, e, o.lhs).filter(|&w| w == 32 || w == E::XLEN)?;
     let (a, b) = if !o.sub && e.const_int(ctx, o.lhs).is_some() { (o.rhs, o.lhs) } else { (o.lhs, o.rhs) };
     let k = e.const_int(ctx, b).filter(|&k| E::imm_flags(k, o.signed));
     let a = e.get(a)?;

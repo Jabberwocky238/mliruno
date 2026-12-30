@@ -1,7 +1,7 @@
 //! 整数值最多用到几位（同 LLVM 的 `ComputeMaxSignificantBits` 与 `KnownBits::countMaxActiveBits`）：按值怎么算出来的往回看，
 //! 不要求字面上是一条扩展。看不出来的就是类型的位宽。
 
-use mlircontext::{Ty, TypeData, ValueId};
+use mlircontext::{TypeData, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::ConstQuery;

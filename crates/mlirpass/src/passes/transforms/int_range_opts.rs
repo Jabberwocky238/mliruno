@@ -14,7 +14,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, IdSet, OpId, Traits, Ty, TypeData, ValueId, Context};
+use mlircontext::{IdSet, OpId, Traits, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -107,8 +107,8 @@ fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: V
     let dialect = owner.map_or_else(|| String::from("arith"), |o| String::from(ssa.op(o).dialect()));
     let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(Scalar::Int(c), ty.clone()).into_attr(ctx) } else { Const::scalar(Scalar::Int(c), ty.clone()).into_attr(ctx) };
     let fold = rw.behaviors().fold();
-    let Some((name, st)) = fold.materialize(ssa, &dialect, value, ty_id).or_else(|| fold.materialize(ssa, "arith", value, ty_id)) else { return false };
-    let k = rw.create_state(name, st, at);
+    let Some(st) = fold.materialize(ssa, &dialect, value, ty_id).or_else(|| fold.materialize(ssa, "arith", value, ty_id)) else { return false };
+    let k = rw.create_state(st, at);
     let n = rw.ssa().op(k).results()[0];
     ranges.remove(n);
     ranges.copy(v, n);

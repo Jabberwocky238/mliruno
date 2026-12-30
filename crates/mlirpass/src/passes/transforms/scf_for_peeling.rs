@@ -53,12 +53,13 @@ impl Pass for ForLoopPeeling {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         self.driver.run(cx, ssa, root, exec)?;
         // 删掉标记
         for o in ssa.op(root).preorder().collect::<Vec<_>>() {
             let Some(mut f) = ssa.op(o).get::<scf::For>() else { continue };
-            if f.attrs.iter().any(|a| has_label(a)) {
-                f.attrs.retain(|a| !has_label(a));
+            if f.attrs.iter().any(|a| has_label(ctx, a)) {
+                f.attrs.retain(|a| !has_label(ctx, a));
                 ssa.op_mut(o).update(&f).expect("同一个 scf.for");
             }
         }

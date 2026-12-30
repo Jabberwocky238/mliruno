@@ -7,13 +7,14 @@
 
 mod ptx;
 
+use mlirformat::Cases;
 use mlirformat::dialects::llvm::LlvmPtr;
 use functable::MultiThreadExecutor;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, TypeTrait};
+use mlircontext::{AttrData, OpId, Ty, ValueId, TypeTrait};
 use mlirformat::dialects::{llvm, nvvm};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -178,16 +179,6 @@ fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
     None
 }
 
-/// 枚举属性 `#nvvm.x<v>` 的 `v`
-fn word<'t>(a: Attr) -> &'t str {
-    a.enum_word().unwrap_or("")
-}
-
-/// `#nvvm.shape<m = 64, n = 32, k = 16>` 的某一维
-fn shape_dim(a: Attr, key: &str) -> i64 {
-    a.struct_param(key).and_then(|v| v.parse().ok()).unwrap_or(0)
-}
-
 fn const_i32(b: &mut Build<'_, '_>, o: OpId, v: i64) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
     b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v.into(), Some(Ty::I32))), res: mlircontext::Ty::I32, ..Default::default() }, At::Before(o))
@@ -195,11 +186,11 @@ fn const_i32(b: &mut Build<'_, '_>, o: OpId, v: i64) -> ValueId {
 
 /// wgmma.mma_async：自己编号占位符（同上游 `WgmmaMmaAsyncOp::getPtx` / `getAsmValues`）
 fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
-    let (m, n, k) = (shape_dim(&r.shape, "m"), shape_dim(&r.shape, "n"), shape_dim(&r.shape, "k"));
-    let (ta, tb, td) = (word(&r.type_a), word(&r.type_b), word(&r.type_d));
+    let nvvm::MMAShape { m, n, k } = r.shape;
+    let (ta, tb, td) = (r.type_a.word(), r.type_b.word(), r.type_d.word());
     let f16 = ta == "f16" || ta == "bf16";
     let outs = if td == "f16" { n / 4 } else { n / 2 };
-    let sat = r.satfinite.as_ref().is_some_and(|a| word(a) == "satfinite");
+    let sat = r.satfinite == Some(nvvm::MMAIntOverflow::satfinite);
     let mut ptx = format!("{{\n.reg .pred p;\nsetp.ne.b32 p, ${}, 0;\nwgmma.mma_async.sync.aligned.m{m}n{n}k{k}.{td}.{ta}.{tb}", outs * 2 + 2);
     if sat {
         ptx.push_str(".satfinite");
@@ -216,18 +207,18 @@ fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
     }
     ptx.push_str(";\n}\n");
     let mut args = alloc::vec![Arg::Out(r.results.clone()), Arg::Val(r.inouts, Mod::ReadWrite), Arg::Val(r.descriptor_a, Mod::Read), Arg::Val(r.descriptor_b, Mod::Read)];
-    let scale_d = i64::from(word(&r.scale_d) == "one");
+    let scale_d = i64::from(r.scale_d == nvvm::WGMMAScaleOut::one);
     args.push(Arg::Val(const_i32(b, o, scale_d), Mod::Read));
     if td != "s32" {
-        for s in [&r.scale_a, &r.scale_b] {
-            let v = if word(s) == "neg" { -1 } else { 1 };
+        for s in [r.scale_a, r.scale_b] {
+            let v = if s == nvvm::WGMMAScaleIn::neg { -1 } else { 1 };
             args.push(Arg::Val(const_i32(b, o, v), Mod::Read));
         }
     }
     if f16 {
-        let col = |a: Attr| i64::from(word(a) == "col");
-        let la = col(&r.layout_a);
-        let lb = 1 - col(&r.layout_b);
+        let col = |a: nvvm::MMALayout| i64::from(a == nvvm::MMALayout::col);
+        let la = col(r.layout_a);
+        let lb = 1 - col(r.layout_b);
         args.push(Arg::Val(const_i32(b, o, la), Mod::Read));
         args.push(Arg::Val(const_i32(b, o, lb), Mod::Read));
     }

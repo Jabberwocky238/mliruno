@@ -12,7 +12,7 @@
 use mlirformat::{Shaped, ApInt};
 use alloc::string::String;
 
-use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, AttrData, Context};
+use mlircontext::{OpId, Ty, ValueId, AttrData, Context};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::{HighBits, ISel, Ret, int_cond, wide_of};
@@ -100,12 +100,12 @@ fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, de
     // 逻辑右移至少 xlen 位：高半是 0（u128 的 `x >> 64`）
     if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
         return ssa.value(sh.rhs).defining::<llvm::ConstantOp>().is_some_and(|c| match ctx.attr_data(c.value) {
-            a @ AttrData::Int { .. } => ApInt::of_attr(ctx, ctx.attr(*a), ctx.int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >= u128::from(xlen) && k.unsigned() < 2 * u128::from(xlen)),
+            AttrData::Int { .. } | AttrData::WideInt { .. } => ApInt::of_attr(ctx, c.value, ctx.int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >= u128::from(xlen) && k.unsigned() < 2 * u128::from(xlen)),
             _ => false,
         });
     }
     ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match ctx.attr_data(c.value) {
-        a @ AttrData::Int { .. } => ApInt::of_attr(ctx, ctx.attr(*a), ctx.int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >> xlen == 0),
+        AttrData::Int { .. } | AttrData::WideInt { .. } => ApInt::of_attr(ctx, c.value, ctx.int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >> xlen == 0),
         _ => false,
     })
 }
@@ -320,10 +320,11 @@ pub(super) fn halves<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> 
 
 /// 扩展到 `i128`（值已按约定符号扩展到 64 位）
 pub(super) fn extend<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
+    let ctx = &e.ir().ctx().clone();
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
-    let Some(w) = E::width_of(e.rw().ssa().value(arg).ty()) else { return false };
+    let Some(w) = E::width_of(ctx, e.rw().ssa().value(arg).ty()) else { return false };
     let Some(x) = e.get(arg) else { return false };
     let (lo, hi) = if signed {
         let lo = match w {

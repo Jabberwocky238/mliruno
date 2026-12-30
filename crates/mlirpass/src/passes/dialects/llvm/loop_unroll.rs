@@ -21,7 +21,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdSet, OpId, RegionId, Traits, ValueId, Context, AttrData, Attr};
+use mlircontext::{BlockId, IdSet, OpId, RegionId, Traits, ValueId, AttrData};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -605,8 +605,18 @@ const RUNTIME_FACTOR: usize = 4;
 const RUNTIME_MAX_OPS: usize = 40;
 
 /// 回边的 `loop_annotation` 不让按运行时次数展开（`disable` / `runtimeDisable`）
-fn runtime_disabled(a: &Option<Attr>) -> bool {
-    a.as_ref().is_some_and(|a| a.struct_any_param(&|k, v| matches!(k, "disable" | "runtimeDisable") && v == "true"))
+fn runtime_disabled(a: &Option<llvm::LoopAnnotation>) -> bool {
+    let Some(a) = a else { return false };
+    let unroll = a.unroll.as_ref().is_some_and(|u| u.disable == Some(true) || u.runtimeDisable == Some(true));
+    // 别的循环变换写了 `disable` 的，也当作不要动这个循环
+    let others = [
+        a.vectorize.as_ref().and_then(|x| x.disable),
+        a.unrollAndJam.as_ref().and_then(|x| x.disable),
+        a.licm.as_ref().and_then(|x| x.disable),
+        a.distribute.as_ref().and_then(|x| x.disable),
+        a.pipeline.as_ref().and_then(|x| x.disable),
+    ];
+    unroll || others.contains(&Some(true))
 }
 
 impl LoopUnroll {
@@ -784,13 +794,14 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(LoopUnroll::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

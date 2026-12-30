@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{math, tensor};
@@ -719,8 +719,8 @@ impl<'a> Rule<'a> for Ctlz {
         let allbits = if width < &64 { u64::MAX >> (64 - width) } else { u64::MAX };
         let mut x = operand;
         let mut count = e.iconst(ctx, ty, 0, Some(operand));
-        let mut bw = width;
-        while bw > &1 {
+        let mut bw = *width;
+        while bw > 1 {
             let half = bw / 2;
             let bits = e.iconst(ctx, ty, i64::from(half), Some(operand));
             let mask = e.iconst(ctx, ty, (allbits >> half) as i64, Some(operand));
@@ -733,7 +733,7 @@ impl<'a> Rule<'a> for Ctlz {
         }
         let zero = e.iconst(ctx, ty, 0, Some(operand));
         let pred = e.cmpi(ctx, CmpIPredicate::eq, operand, zero);
-        let bwval = e.iconst(ctx, ty, i64::from(width), Some(operand));
+        let bwval = e.iconst(ctx, ty, i64::from(*width), Some(operand));
         let sel = e.select(pred, bwval, count);
         e.done(sel)
     }

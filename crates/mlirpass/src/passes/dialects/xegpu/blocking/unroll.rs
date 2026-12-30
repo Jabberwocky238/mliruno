@@ -8,7 +8,7 @@ use crate::analysis::{LayoutOps, fixed_vector_dims, tile_offsets};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::{Const, Shaped, Scalar};
 use mlircontext::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
@@ -49,8 +49,8 @@ fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
     Const::ints_of(ctx, a).unwrap_or_default()
 }
 
-fn drop_inst(a: &Option<Attr>) -> Option<Attr> {
-    a.as_ref().and_then(Layout::of).and_then(|l| l.drop_inst_data()).map(|l| l.attr())
+fn drop_inst(ctx: &Context, a: &Option<Attr>) -> Option<Attr> {
+    a.as_ref().and_then(|a| Layout::of(*a, ctx)).and_then(|l| l.drop_inst_data()).map(|l| l.attr(ctx))
 }
 
 /// 块形状的描述符类型（去掉 `inst_data`）
@@ -271,7 +271,7 @@ pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let offsets = mixed(&ints(ctx, l.const_offsets), &l.offsets);
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
     let value = ctx.vector(tile, ctx.elem(l.value));
-    let layout = drop_inst(&l.layout);
+    let layout = drop_inst(ctx, &l.layout);
     let mut out = Vec::new();
     for (d, offs) in parts {
         let (dynamic, statics) = split_mixed(ctx, &offs);
@@ -295,7 +295,7 @@ pub(super) fn store_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile
     if parts.len() != values.len() {
         return false;
     }
-    let layout = drop_inst(&s.layout);
+    let layout = drop_inst(ctx, &s.layout);
     for ((d, offs), v) in parts.into_iter().zip(values) {
         let (dynamic, statics) = split_mixed(ctx, &offs);
         let n = xegpu::StoreNdOp { value: v, tensor_desc: d, offsets: dynamic, const_offsets: statics, layout: layout.clone(), ..s.clone() };
@@ -313,7 +313,7 @@ pub(super) fn prefetch_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     let (Some(shape), Some(descs)) = (desc_shape(rw, p.tensor_desc), st.desc(p.tensor_desc)) else { return false };
     let offsets = mixed(&ints(ctx, p.const_offsets), &p.offsets);
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
-    let layout = drop_inst(&p.layout);
+    let layout = drop_inst(ctx, &p.layout);
     for (d, offs) in parts {
         let (dynamic, statics) = split_mixed(ctx, &offs);
         rw.create(&xegpu::PrefetchNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, layout: layout.clone(), ..p.clone() }, op);
@@ -357,7 +357,7 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
     let bi: i64 = (0..nb).map(|i| a_shape[i] / batch[i]).product();
     let res_ty = ctx.vector(&cb, ctx.elem(d.result));
     let res_h = res_ty;
-    let (la, lb, lc) = (drop_inst(&d.layout_a), drop_inst(&d.layout_b), drop_inst(&d.layout_cd));
+    let (la, lb, lc) = (drop_inst(ctx, &d.layout_a), drop_inst(ctx, &d.layout_b), drop_inst(ctx, &d.layout_cd));
     let mut out = Vec::new();
     for bt in 0..bi {
         for i in 0..mi {
@@ -433,11 +433,6 @@ fn piece_at(pieces: &[ValueId], dims: &[i64], tile: &[i64], off: &[i64]) -> Opti
     pieces.get(usize::try_from(k).ok()?).copied()
 }
 
-/// `#vector.kind<add>` → `add`
-fn kind_name(a: Attr) -> Option<alloc::string::String> {
-    a.case_of("vector.kind").map(alloc::string::String::from)
-}
-
 /// `multi_reduction`：保留维逐块；每块先把归约维上的各块按 `kind` 合并，再对一块做归约（MLIR `UnrollMultiReductionOp`）
 #[inline(never)]
 pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
@@ -458,7 +453,6 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
         st.done.push(op);
         return true;
     }
-    let Some(kind) = kind_name(&m.kind) else { return false };
     let red = ints(ctx, m.reduction_dims);
     let kept: Vec<usize> = (0..src.len()).filter(|d| !red.contains(&(*d as i64))).collect();
     let rdims: Vec<usize> = (0..src.len()).filter(|d| red.contains(&(*d as i64))).collect();
@@ -486,7 +480,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
         }
         let mut reduced = parts[0];
         for &p in &parts[1..] {
-            let Some(v) = vector_combine(rw, &kind, reduced, p, None, None, op) else { return false };
+            let Some(v) = vector_combine(rw, m.kind, reduced, p, None, None, op) else { return false };
             reduced = v;
         }
         let Some(acc) = piece(rw, st, m.acc, &kept_tile, &koff, op) else { return false };
@@ -606,7 +600,7 @@ pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     let chunk = crate::analysis::chunk_size(ctx, l.chunk_size);
     let Some((os, ms, c)) = gather_parts(rw, st, l.offsets, l.mask, tile, chunk, op) else { return false };
     let value = ctx.vector(tile, ctx.elem(l.value));
-    let layout = drop_inst(&l.layout);
+    let layout = drop_inst(ctx, &l.layout);
     let mut out = Vec::new();
     for (o, m) in os.into_iter().zip(ms) {
         let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, c)), layout: layout.clone(), contiguity: None, value: value, ..l.clone() };
@@ -625,7 +619,7 @@ pub(super) fn store_scatter(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
     let chunk = crate::analysis::chunk_size(ctx, s.chunk_size);
     let Some((os, ms, c)) = gather_parts(rw, st, s.offsets, s.mask, tile, chunk, op) else { return false };
     let Some(vs) = tiles(rw, st, s.value, tile, op) else { return false };
-    let layout = drop_inst(&s.layout);
+    let layout = drop_inst(ctx, &s.layout);
     for ((v, o), m) in vs.into_iter().zip(os).zip(ms) {
         let n = xegpu::StoreScatterOp { value: v, offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, c)), layout: layout.clone(), contiguity: None, ..s.clone() };
         rw.create(&n, op);
@@ -658,7 +652,7 @@ pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     }
     let base = mixed(&ints(ctx, l.const_offsets), &l.offsets);
     let res = ctx.vector(tile, ctx.elem(l.res));
-    let layout = drop_inst(&l.layout);
+    let layout = drop_inst(ctx, &l.layout);
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let (dynamic, statics) = matrix_offsets(rw, &base, &off, op);
@@ -677,7 +671,7 @@ pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, 
     let Some(shape) = fixed_vector_dims(ctx, rw.ty_of(s.data)) else { return false };
     let Some(vs) = tiles(rw, st, s.data, tile, op) else { return false };
     let base = mixed(&ints(ctx, s.const_offsets), &s.offsets);
-    let layout = drop_inst(&s.layout);
+    let layout = drop_inst(ctx, &s.layout);
     for (v, off) in vs.into_iter().zip(tile_offsets(&shape, tile)) {
         let (dynamic, statics) = matrix_offsets(rw, &base, &off, op);
         rw.create(&xegpu::StoreMatrixOp { data: v, offsets: dynamic, const_offsets: statics, layout: layout.clone(), ..s.clone() }, op);
@@ -838,11 +832,11 @@ pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let cb = block(m, n);
     let res_ty = ctx.vector(&cb, ctx.elem(d.result));
     let new = xegpu::DpasMxOp {
-        layout_a: drop_inst(&d.layout_a),
-        layout_b: drop_inst(&d.layout_b),
-        layout_cd: drop_inst(&d.layout_cd),
-        layout_a_scale: drop_inst(&d.layout_a_scale),
-        layout_b_scale: drop_inst(&d.layout_b_scale),
+        layout_a: drop_inst(ctx, &d.layout_a),
+        layout_b: drop_inst(ctx, &d.layout_b),
+        layout_cd: drop_inst(ctx, &d.layout_cd),
+        layout_a_scale: drop_inst(ctx, &d.layout_a_scale),
+        layout_b_scale: drop_inst(ctx, &d.layout_b_scale),
         result: res_ty,
         ..d.clone()
     };

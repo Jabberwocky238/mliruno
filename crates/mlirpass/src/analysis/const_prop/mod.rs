@@ -12,13 +12,12 @@
 //!     结果随那个值；折不动的结果不定。
 //! - 值变了，活块里用到它的 op 重新看。
 
-use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, ValueId};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::{SymbolOp, SymbolTables, SymbolVisibility, Table, Const};
+use mlirformat::{SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::attr_refs;
 use crate::{Behaviors, BranchCx, Folded, Point, Successor};
@@ -173,7 +172,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
             return;
         }
         let held: Vec<Option<Attr>> = ssa.op(o).operands().iter().map(|&v| self.konst(v)).collect();
-        let consts: Vec<Option<Attr>> = held.iter().map(Option::as_ref).collect();
+        let consts: Vec<Option<Attr>> = held.iter().copied().collect();
         let results = ssa.op(o).results();
         match self.b.fold().fold_with(self.ctx, ssa, o, &consts) {
             Some(rs) if rs.len() == results.len() => {
@@ -232,8 +231,8 @@ impl<'s, 'a> ConstProp<'s, 'a> {
         let ssa = self.ssa;
         let o = ssa.op(call).data();
         let Some(AttrData::SymbolRef(path)) = o.prop_or_attr(ssa.ctx(), "callee").map(|x| ctx.attr_data(x)) else { return None };
-        let [name] = path.as_slice() else { return None };
-        let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, ctx.sym_str(*name))?;
+        let [name] = path[..] else { return None };
+        let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, ctx.sym_str(name))?;
         let body = ssa.op(f).regions().first().is_some_and(|&r| !ssa.region(r).blocks().is_empty());
         (ssa.op(f).is::<mlirformat::dialects::func::FuncOp>() && body && self.in_scope(f)).then_some(f)
     }
@@ -283,7 +282,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
     /// 带 region 的 op
     fn visit_region_op(&mut self, o: OpId) {
         let ssa = self.ssa;
-        let konst = |v| self.konst(v).map(Cow::Owned);
+        let konst = |v| self.konst(v);
         let succs = match self.b.region().successors(&BranchCx::new(ssa, &konst, true), o, Point::Parent) {
             Some(s) => s,
             None => {
@@ -311,7 +310,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
             return;
         }
         let ssa = self.ssa;
-        let konst = |v| self.konst(v).map(Cow::Owned);
+        let konst = |v| self.konst(v);
         let Some(succs) = self.b.region().successors(&BranchCx::new(ssa, &konst, true), parent, Point::Terminator(t)) else { return };
         for to in succs {
             self.flow(parent, Point::Terminator(t), to);
@@ -361,8 +360,7 @@ fn walk_tables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleA
     let o = ssa.op(op).data();
     let table = ctx.has_trait(o, Traits::SYMBOL_TABLE);
     if table {
-        let r = ssa.op(op);
-        visible |= symbols.symbol_name(r).is_none() || symbols.symbol_visibility(r) == Some(SymbolVisibility::Private);
+        visible |= symbols.symbol_name(ssa, op).is_none() || symbols.symbol_visibility(ssa, op) == Some(SymbolVisibility::Private);
     } else {
         visible = true;
     }
@@ -386,8 +384,8 @@ fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleAssignment<'
     for &b in ssa.region(r).blocks() {
         for f in ssa.block(b).ops() {
             let body = ssa.op(f).regions().first().is_some_and(|&r| !ssa.region(r).blocks().is_empty());
-            if ssa.op(f).is::<mlirformat::dialects::func::FuncOp>() && body && symbols.symbol_visibility(ssa.op(f)).unwrap_or_default() != SymbolVisibility::Public
-                && let Some(n) = symbols.symbol_name(ssa.op(f))
+            if ssa.op(f).is::<mlirformat::dialects::func::FuncOp>() && body && symbols.symbol_visibility(ssa, f).unwrap_or_default() != SymbolVisibility::Public
+                && let Some(n) = symbols.symbol_name(ssa, f)
             {
                 by_name.push((n, f));
             }

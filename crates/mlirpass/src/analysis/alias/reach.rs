@@ -6,7 +6,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, OpId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, Context, OpId, Ty, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{Access, AccessKind, AccessResource, Dialects};

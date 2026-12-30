@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, OpId, ValueId};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::quant;
 

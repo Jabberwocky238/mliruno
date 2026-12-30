@@ -137,15 +137,6 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "functable"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ede3a9b0f27a361871c023ea0fbd25c58dcd4f75a94011cba7cc37abc9c4423"
-dependencies = [
- "functable-macros",
-]
-
-[[package]]
-name = "functable"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83a90ca6e9f6aed94368758df2c3d2a8424670ea001d281ffee1dd156279fb65"
@@ -214,19 +205,6 @@ dependencies = [
 
 [[package]]
 name = "mlircontext"
-version = "0.4.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b925d726d827de3fcafe47b1bdc6e396228248abbfa0080c37d0627a220b8d3"
-dependencies = [
- "fixedbitset",
- "moremath",
- "serde",
- "smallvec",
- "thiserror",
-]
-
-[[package]]
-name = "mlircontext"
 version = "0.6.0-stage.4"
 dependencies = [
  "fixedbitset",
@@ -235,37 +213,12 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.16.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f465d38c6653f91354b1f4f2b3df55df8153e6c1a448f95c40110588fd067fe"
-dependencies = [
- "functable 0.3.2",
- "mlircontext 0.4.13",
- "mlirformat-macros 0.16.13",
- "moremath",
- "smallvec",
-]
-
-[[package]]
-name = "mlirformat"
 version = "0.17.0-stage.2"
 dependencies = [
- "functable 0.4.0",
- "mlircontext 0.6.0-stage.4",
- "mlirformat-macros 0.17.0-stage.2",
+ "functable",
+ "mlircontext",
+ "mlirformat-macros",
  "smallvec",
-]
-
-[[package]]
-name = "mlirformat-macros"
-version = "0.16.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84c2a997093d05874c8aa0254aae85bb5852f824b60e0da3cabbf6938d509eeb"
-dependencies = [
- "mlircontext 0.4.13",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -281,10 +234,10 @@ dependencies = [
 name = "mlirpass"
 version = "0.20.26"
 dependencies = [
- "functable 0.4.0",
+ "functable",
  "libm",
- "mlircontext 0.6.0-stage.4",
- "mlirformat 0.17.0-stage.2",
+ "mlircontext",
+ "mlirformat",
  "moremath",
  "smallvec",
  "unoalloc",
@@ -292,22 +245,11 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.4.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97d8c3b4f09946e07f0ab30da8f11e5a369e194d3b202ebb81fc2c5433691a9b"
-dependencies = [
- "mlircontext 0.4.13",
- "mlirformat 0.16.20",
- "moremath",
-]
-
-[[package]]
-name = "mlirtarget"
 version = "0.5.0-stage.1"
 dependencies = [
- "functable 0.4.0",
- "mlircontext 0.6.0-stage.4",
- "mlirformat 0.17.0-stage.2",
+ "functable",
+ "mlircontext",
+ "mlirformat",
 ]
 
 [[package]]
@@ -315,12 +257,12 @@ name = "mliruno"
 version = "0.3.26"
 dependencies = [
  "clap",
- "functable 0.4.0",
+ "functable",
  "mimalloc",
- "mlircontext 0.4.13",
- "mlirformat 0.16.20",
+ "mlircontext",
+ "mlirformat",
  "mlirpass",
- "mlirtarget 0.4.21",
+ "mlirtarget",
 ]
 
 [[package]]
@@ -374,36 +316,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
-name = "serde"
-version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
-dependencies = [
- "serde_core",
- "serde_derive",
-]
-
-[[package]]
-name = "serde_core"
-version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
-dependencies = [
- "serde_derive",
-]
-
-[[package]]
-name = "serde_derive"
-version = "1.0.230"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -441,26 +353,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "thiserror"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
-dependencies = [
- "thiserror-impl",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]

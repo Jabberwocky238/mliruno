@@ -4,7 +4,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Const};
 use mlircontext::Mapping;
 use mlirformat::dialects::tensor;

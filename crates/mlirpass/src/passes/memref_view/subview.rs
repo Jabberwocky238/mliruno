@@ -20,7 +20,7 @@ pub(crate) struct SubViewParts {
 impl SubViewParts {
     pub(crate) fn of(ssa: &StaticSingleAssignment<'_>, x: &memref::SubViewOp) -> Option<Self> {
         let ctx = ssa.ctx();
-        let result = Shaped::memref(x.result, ctx)?.shape?.iter().map(|d| if let Dim::Static(n) = d { Some(n) } else { None }).collect();
+        let result = Shaped::memref(x.result, ctx)?.shape?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect();
         Some(Self {
             offsets: Ofr::mixed_attr(ctx, x.static_offsets, &x.offsets),
             sizes: Ofr::mixed_attr(ctx, x.static_sizes, &x.sizes),

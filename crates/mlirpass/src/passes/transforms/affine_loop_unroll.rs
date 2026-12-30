@@ -10,7 +10,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId, AttrTrait};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, func};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -198,7 +198,7 @@ impl Unroller<'_> {
         let [lb_expr] = &lb.results[..] else { return None };
         let splat = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
         let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors);
-        let (diff, ops) = composer.difference((&ub, &f.upper_bound_operands), (&splat, &f.lower_bound_operands));
+        let (diff, ops) = composer.difference(ctx, (&ub, &f.upper_bound_operands), (&splat, &f.lower_bound_operands));
         let results = diff.results.iter().map(|r| r.clone().ceil_div(AffineExpr::Const(step))).collect();
         Some((AffineMap { dims: diff.dims, syms: diff.syms, results }, ops))
     }

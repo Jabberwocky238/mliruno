@@ -16,7 +16,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::StaticSingleAssignment;
@@ -204,7 +204,7 @@ fn convert_yield(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> bool {
 /// 迭代器类型（`parallel` / `reduction`）
 fn iterators<'x>(ctx: &Context, a: Attr) -> Vec<&'x str> {
     match ctx.attr_data(a) {
-        AttrData::Array(xs) => xs.iter().map(|x| x.case_of("vector.iterator_type").unwrap_or("")).collect(),
+        AttrData::Array(xs) => xs.iter().map(|x| vector::IteratorType::of(*x, ctx).map_or("", mlirformat::Cases::word)).collect(),
         _ => Vec::new(),
     }
 }

@@ -7,7 +7,7 @@
 
 use alloc::boxed::Box;
 
-use mlircontext::{Attr, AttrData, Op, OpId, Ty, TypeData, Context};
+use mlircontext::{Attr, Op, OpId, Ty, TypeData, Context};
 use mlirformat::{ApFloat, ApInt, Scalar, Shaped};
 use mlirformat::dialects::arith;
 use mlircontext::StaticSingleAssignment;
@@ -181,35 +181,37 @@ impl Combiner {
     }
 
     /// `shard` 方言的归约种类助记符（上游 `getReductionKind`；没有对应的为 `generic`）
-    pub(crate) fn shard_kind(self) -> &'static str {
+    pub(crate) fn shard_kind(self) -> mlirformat::dialects::shard::ReductionKind {
+        use mlirformat::dialects::shard::ReductionKind as K;
         match self {
-            Combiner::AddF | Combiner::AddI => "sum",
-            Combiner::MulF | Combiner::MulI => "product",
-            Combiner::MaximumF | Combiner::MaxUI | Combiner::MaxSI => "max",
-            Combiner::MinimumF | Combiner::MinUI | Combiner::MinSI => "min",
-            Combiner::OrI => "bitwise_or",
-            Combiner::XOrI => "bitwise_xor",
-            Combiner::AndI => "bitwise_and",
-            Combiner::MinNumF | Combiner::MaxNumF => "generic",
+            Combiner::AddF | Combiner::AddI => K::sum,
+            Combiner::MulF | Combiner::MulI => K::product,
+            Combiner::MaximumF | Combiner::MaxUI | Combiner::MaxSI => K::max,
+            Combiner::MinimumF | Combiner::MinUI | Combiner::MinSI => K::min,
+            Combiner::OrI => K::bitwise_or,
+            Combiner::XOrI => K::bitwise_xor,
+            Combiner::AndI => K::bitwise_and,
+            Combiner::MinNumF | Combiner::MaxNumF => K::generic,
         }
     }
 
     /// `vector.reduction` 的 `#vector.kind`
-    pub(crate) fn vector_kind(self) -> &'static str {
+    pub(crate) fn vector_kind(self) -> mlirformat::dialects::vector::CombiningKind {
+        use mlirformat::dialects::vector::CombiningKind as K;
         match self {
-            Combiner::AddF | Combiner::AddI => "add",
-            Combiner::MulF | Combiner::MulI => "mul",
-            Combiner::AndI => "and",
-            Combiner::OrI => "or",
-            Combiner::XOrI => "xor",
-            Combiner::MinimumF => "minimumf",
-            Combiner::MaximumF => "maximumf",
-            Combiner::MinNumF => "minnumf",
-            Combiner::MaxNumF => "maxnumf",
-            Combiner::MinSI => "minsi",
-            Combiner::MaxSI => "maxsi",
-            Combiner::MinUI => "minui",
-            Combiner::MaxUI => "maxui",
+            Combiner::AddF | Combiner::AddI => K::add,
+            Combiner::MulF | Combiner::MulI => K::mul,
+            Combiner::AndI => K::and,
+            Combiner::OrI => K::or,
+            Combiner::XOrI => K::xor,
+            Combiner::MinimumF => K::minimumf,
+            Combiner::MaximumF => K::maximumf,
+            Combiner::MinNumF => K::minnumf,
+            Combiner::MaxNumF => K::maxnumf,
+            Combiner::MinSI => K::minsi,
+            Combiner::MaxSI => K::maxsi,
+            Combiner::MinUI => K::minui,
+            Combiner::MaxUI => K::maxui,
         }
     }
 

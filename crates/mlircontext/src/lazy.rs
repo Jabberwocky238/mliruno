@@ -41,6 +41,12 @@ impl<T: Send + Sync> Lazy<T> {
         unsafe { &*p }
     }
 
+    /// 已经建了
+    #[inline]
+    pub(crate) fn is_some(&mut self) -> bool {
+        !self.0.get_mut().is_null()
+    }
+
     /// 拿走内容，留下空的
     #[inline]
     pub(crate) fn take(&mut self) -> Option<Box<T>> {

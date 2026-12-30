@@ -7,9 +7,10 @@ mod linearize;
 mod peephole;
 mod wg_to_sg;
 
+use mlirformat::Printer;
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, OpId};
+use mlircontext::{AttrData, OpId};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::gpu;
 
@@ -25,8 +26,8 @@ pub(crate) fn chip(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<String>
     let g = ssa.op(m).get::<gpu::GPUModuleOp>()?;
     let Some(AttrData::Array(targets)) = g.targets.map(|x| ctx.attr_data(x)) else { return None };
     targets.iter().find_map(|t| match ctx.attr_data(*t) {
-        AttrData::Extended { ext, .. } if &*ext.name == "xevm.target" => {
-            let body = ext.body.as_deref().unwrap_or("");
+        AttrData::Extended { name, .. } if ctx.sym_str(*name) == "xevm.target" => {
+            let body = Printer::attr_text(ctx, *t);
             Some(match body.find("chip = \"") {
                 Some(i) => body[i + 8..].split('"').next().unwrap_or("").into(),
                 None => String::from("bmg"),

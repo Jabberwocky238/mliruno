@@ -322,8 +322,13 @@ impl<K: Id + Ord + fmt::Debug, T> Slab<K, T> {
         self.rows.iter().flat_map(|r| r.entries().map(move |(i, x)| (r.seg, i, x)))
     }
 
-    /// 并入 `other` 的各项。没有的段整行搬来，已有的段逐项放回原位（借出时原位留着空槽）
+    /// 并入 `other` 的各项，两边不能有同一个 id。没有的段整行搬来，已有的段逐项放回原位（借出时原位留着空槽）
     fn absorb(&mut self, other: Self) {
+        self.absorb_with(other, |_, _| panic!("两边有同一个 id"));
+    }
+
+    /// 同 [`absorb`](Self::absorb)，两边都有的由 `merge` 合成一项
+    pub(crate) fn absorb_with(&mut self, other: Self, mut merge: impl FnMut(&mut T, T)) {
         for row in other.rows {
             // 搬空了的行不要，否则段越积越多
             if row.entries().next().is_none() {
@@ -333,9 +338,17 @@ impl<K: Id + Ord + fmt::Debug, T> Slab<K, T> {
                 Err(r) => self.rows.insert(r, row),
                 Ok(r) => {
                     let into = &mut self.rows[r];
+                    let mut put = |i: u32, x: Option<T>| {
+                        let Some(x) = x else { return };
+                        match into.slot(i) {
+                            Some(Some(old)) => merge(old, x),
+                            Some(slot) => *slot = Some(x),
+                            None => into.put(i, x),
+                        }
+                    };
                     match row.store {
-                        Store::Dense { base, items } => (base..).zip(items).for_each(|(i, x)| x.into_iter().for_each(|x| into.put(i, x))),
-                        Store::Sparse { items, .. } => items.into_iter().for_each(|(i, x)| x.into_iter().for_each(|x| into.put(i, x))),
+                        Store::Dense { base, items } => (base..).zip(items).for_each(|(i, x)| put(i, x)),
+                        Store::Sparse { items, .. } => items.into_iter().for_each(|(i, x)| put(i, x)),
                     }
                 }
             }
@@ -875,13 +888,28 @@ impl ControlFlowGraph {
     }
 }
 
+impl ControlFlowGraph {
+    /// 取走两边的表，合成并图以后的；都没有时为 `None`，以后查到再建。子图多半在各自的线程里建过表，留着它们，合好的大图就不必
+    /// 重新走一遍（几个线程一起第一次查时，还会各走一遍）。只有一边有时给另一边补上，免得一家接一家地并时反复重建
+    fn join_tables(&mut self, child: &mut Self) -> Option<Box<Table>> {
+        let (mine, theirs) = (self.table.take(), child.table.take());
+        if mine.is_none() && theirs.is_none() {
+            return None;
+        }
+        let mut table = mine.unwrap_or_else(|| Box::new(Table::build(self)));
+        table.absorb(theirs.map_or_else(|| Table::build(child), |t| *t));
+        Some(table)
+    }
+}
+
 impl Fork for ControlFlowGraph {
     fn fork(&self) -> Self {
         Self::in_family(self.segs.clone(), self.ctx.clone())
     }
 
-    fn absorb(&mut self, other: ControlFlowGraph, at: BlockId) {
+    fn absorb(&mut self, mut other: ControlFlowGraph, at: BlockId) {
         assert!(Arc::ptr_eq(&self.segs, &other.segs), "不是同一家的 ControlFlowGraph，id 可能相撞");
+        let table = self.join_tables(&mut other);
         self.ops.absorb(other.ops);
         self.blocks.absorb(other.blocks);
         self.regions.absorb(other.regions);
@@ -889,7 +917,7 @@ impl Fork for ControlFlowGraph {
         assert!(self.blocks.take(other.top).preds.is_empty(), "顶块不能当后继");
         other.resources.into_iter().for_each(|r| self.set_resource(r));
         self.forwards.extend(other.forwards);
-        self.table.take();
+        self.table.put(table);
         self.version += 1;
     }
 }
@@ -930,6 +958,8 @@ impl Lend for ControlFlowGraph {
         if !self.op(op).is_lent() || !one || (now != Some(op) && child.ops.get(op).is_some()) {
             return Err(LendError::NotLent);
         }
+        // 借出时本图的表清掉了：不为归还重建，否则分批借还时每批都要走一遍全图
+        let table = if self.table.is_some() { self.join_tables(&mut child) } else { None };
         if let Some(o) = now {
             child.op_mut(o).detach();
         }
@@ -950,7 +980,7 @@ impl Lend for ControlFlowGraph {
         }
         child.resources.into_iter().for_each(|r| self.set_resource(r));
         self.forwards.extend(child.forwards);
-        self.table.take();
+        self.table.put(table);
         self.version += 1;
         Ok(())
     }

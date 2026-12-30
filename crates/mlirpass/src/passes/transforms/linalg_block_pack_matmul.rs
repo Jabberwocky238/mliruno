@@ -18,7 +18,7 @@ use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlircontext::StaticSingleAssignment;
 
-use super::linalg_generalize::{GeneralizeTable, iterator, maps_of};
+use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::Canonicalize;
 use crate::passes::{ComposedApply, Ofr};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -117,7 +117,7 @@ impl<'a> Rule<'a> for PackGeneric {
 
     fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(maps) = linalg::NamedParts::maps_of(ctx, &r.indexing_maps) else { return false };
+        let Some(maps) = linalg::NamedParts::maps_of(ctx, r.indexing_maps) else { return false };
         if r.inputs.len() != 2 || r.outputs.len() != 1 || !contraction_body(rw.ssa(), r.region) {
             return false;
         }
@@ -156,7 +156,7 @@ fn contraction_body(ssa: &StaticSingleAssignment<'_>, r: mlircontext::RegionId) 
 
 fn iterator_kinds(ctx: &Context, a: Attr) -> Vec<bool> {
     match ctx.attr_data(a) {
-        AttrData::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
+        AttrData::Array(xs) => xs.iter().map(|x| linalg::IteratorType::of(*x, ctx) == Some(linalg::IteratorType::parallel)).collect(),
         _ => Vec::new(),
     }
 }
@@ -353,7 +353,7 @@ impl Packer {
                 specs[k].push((r as i64, s));
             }
         }
-        if specs.iter().any(Vec::is_empty) {
+        if specs.iter().any(|d| d.is_empty()) {
             return false;
         }
         // 左右操作数按选项转置块（上游 `transposePackedMatmul`）
@@ -395,7 +395,7 @@ impl Packer {
             inputs: packed[..2].to_vec(),
             outputs: vec![packed[2]],
             indexing_maps: ctx.attr(AttrData::Array(maps.iter().map(|m| m.attr(ctx)).collect())),
-            iterator_types: ctx.attr(AttrData::Array(iters.iter().map(|&p| iterator(ctx, if p { "parallel" } else { "reduction" })).collect())),
+            iterator_types: ctx.attr(AttrData::Array(iters.iter().map(|&p| if p { linalg::IteratorType::parallel } else { linalg::IteratorType::reduction }.attr(ctx)).collect())),
             result_tensors: vec![init_ty],
             ..Default::default()
         };

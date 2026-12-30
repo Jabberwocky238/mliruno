@@ -6,10 +6,7 @@
 // 架构按特性 `dialect-*` 编进来：没开全时有的变量、兜底分支用不上
 #![cfg_attr(not(all(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code, unreachable_patterns))]
 
-use functable::MultiThreadExecutor;
-use mliruno::context::{Context, Op};
-use mliruno::format::dialects::func::FuncOp;
-use mliruno::format::{At, Dialects, SsaCfg};
+use mliruno::format::Dialects;
 #[cfg(feature = "dialect-aarch64")]
 use mliruno::format::dialects::aarch64::Aarch64 as Aarch64Isa;
 #[cfg(feature = "dialect-riscv")]
@@ -128,61 +125,6 @@ impl Machine {
             #[cfg(feature = "dialect-riscv")]
             Machine::Riscv32 { ext, .. } => d.add(ext.dialect::<Rv32>()),
         }
-    }
-
-    /// 汇编源码 → IR：每个函数（非 `.L` 开头的标签开始一个）一个 `func.func`，函数体读进它的 region；
-    /// `.globl` 的函数公开，其余 private。只认代码段的伪指令（数据请写成 `.mlir` 的 `memref.global`）。
-    /// `dialects` 要含 func 方言与这台机器的指令方言
-    pub fn read_asm<'a>(self, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, src: &str) -> Result<SsaCfg<'a>, String> {
-        let mut globals: Vec<&str> = Vec::new();
-        // （名字，函数体）
-        let mut funcs: Vec<(&str, String)> = Vec::new();
-        for (no, raw) in src.lines().enumerate() {
-            let line = raw.split(self.comment()).next().unwrap_or("").trim();
-            // aarch64 的 `;` 也是注释（同 llvm-mc 的 Darwin 风格）
-            let line = if self.ns() == "aarch64" { line.split(';').next().unwrap_or("").trim() } else { line };
-            if line.is_empty() {
-                continue;
-            }
-            let err = |m: &str| format!("{}: {m}", no + 1);
-            if let Some(d) = line.strip_prefix('.')
-                && !line.ends_with(':')
-            {
-                let (name, arg) = d.split_once(char::is_whitespace).unwrap_or((d, ""));
-                match name {
-                    "globl" | "global" => globals.extend(arg.split(',').map(str::trim)),
-                    "text" | "type" | "size" | "p2align" | "align" | "balign" | "file" | "ident" | "option" | "attribute" | "cfi_startproc"
-                    | "cfi_endproc" | "addrsig" => {}
-                    "section" if arg.trim_start().starts_with(".text") => {}
-                    _ => return Err(err(&format!("暂不支持伪指令 `.{name}`（数据请写成 .mlir 的 memref.global）"))),
-                }
-                continue;
-            }
-            if let Some(label) = line.strip_suffix(':')
-                && !label.starts_with(".L")
-                && !label.contains(char::is_whitespace)
-            {
-                funcs.push((label, String::new()));
-                continue;
-            }
-            let Some((_, body)) = funcs.last_mut() else { return Err(err("指令不在任何函数（标签）之下")) };
-            body.push_str(line);
-            body.push('\n');
-        }
-        let mut ssa = dialects.parse(ctx, "", exec).map_err(|e| e.to_string())?;
-        let top = ssa.top();
-        for (name, body) in funcs {
-            let func = FuncOp {
-                sym_name: name.to_string(),
-                sym_visibility: if globals.contains(&name) { None } else { Some("private".to_string()) },
-                ..FuncOp::default()
-            };
-            let op = ssa.create("func.func", func.state(ssa.interners()));
-            ssa.op_mut(op).insert(At::End(top));
-            let r = ssa.op(op).region(0);
-            dialects.parse_asm(self.ns(), ctx, &mut ssa, r, &body).map_err(|e| format!("函数 {name}: {e}"))?;
-        }
-        Ok(ssa)
     }
 
     /// 写 ELF 目标文件的写出器

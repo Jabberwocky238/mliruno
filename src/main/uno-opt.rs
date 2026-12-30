@@ -31,9 +31,10 @@ use machine::Machine;
 #[cfg(feature = "dialect-riscv")]
 use mliruno::format::dialects::riscv::{FloatAbi as RiscvFloatAbi, Rv32, Rv64};
 use mliruno::pass::{P32, P64};
-use mliruno::context::{Context, Op, OpId};
+use mliruno::context::{Context, ControlFlowGraph, Op, OpId, StaticSingleAssignment};
 use mliruno::format::dialects::builtin;
-use mliruno::format::{dialect, At, Dialects, PrintFlags, SsaCfg};
+use mliruno::context::At;
+use mliruno::format::{dialect, Dialects, PrintFlags};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
@@ -1840,7 +1841,7 @@ impl Pass for Boxed {
         self.0.needs_symbol_table()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut mliruno::format::SsaCfg<'a>, op: mliruno::context::OpId, exec: &MultiThreadExecutor) -> Result<(), mliruno::pass::PassError> {
+    fn run(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: mliruno::context::OpId, exec: &MultiThreadExecutor) -> Result<(), mliruno::pass::PassError> {
         self.0.run(cx, ssa, op, exec)
     }
 }
@@ -1997,11 +1998,12 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
             eprintln!("{:>10.3} ms  {what}", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let mut ssa = dialects.parse(ctx, src, exec).map_err(|e| {
+    let mut cfg: ControlFlowGraph = dialects.parse(ctx, src, exec).map_err(|e| {
         let (l, c) = line_col(src, e.offset());
         Failure::At(vec![(l, c, e.message().to_string())])
     })?;
     report("parse", t);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     // 同 mlir-opt：顶层只有一个 `builtin.module` 时它就是根；否则顶层的 op 都套进一个隐式 module，
     // 管线在它上面跑，打印时也照 mlir-opt 带上这层 `module {..}`
     if !o.no_implicit_module {
@@ -2009,11 +2011,11 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
     }
     let verifier = o.verify_ir.then(Verifier::new);
     // 全局校验：错误报在 op 的源位置上（新建的 op 没有源位置时不带位置）
-    let check = |ssa: &SsaCfg<'_>| -> Result<(), Failure> {
+    let check = |ssa: &StaticSingleAssignment<'_>| -> Result<(), Failure> {
         let Some(v) = &verifier else { return Ok(()) };
-        for root in ssa.block(ssa.top()).ops() {
+        for root in ssa.block(ssa.cfg().top()).ops() {
             // op 自己的约束（op 定义里的 traits），再做全局校验
-            if let Err((op, m)) = dialects.verify(ctx, ssa, root) {
+            if let Err((op, m)) = dialects.verify(ctx, ssa, root, exec) {
                 let message = m.line(ssa.op(op).name());
                 return Err(match ssa.op(op).source_offset() {
                     Some(offset) => {
@@ -2065,7 +2067,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
         let t = std::time::Instant::now();
         let out = emit_machine(emit, machine, dialects, ctx, exec, &mut ssa)?;
         report("emit", t);
-        core::mem::forget(ssa);
+        core::mem::forget(cfg);
         return Ok(out);
     }
     let t = std::time::Instant::now();
@@ -2078,21 +2080,21 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
             // 两次打印用同样的选项（局部作用域等），不带位置
             let same = PrintFlags { generic, debuginfo: false, source: None, nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope, skip_regions: false };
             let first = dialects.print_with(ctx, &ssa, &same, exec);
-            let again = dialects.parse(ctx, &first, exec).map_err(|e| Failure::Plain(format!("--verify-roundtrip：{}格式的输出读不回来：{}", if generic { "通用" } else { "custom " }, e.message())))?;
-            if dialects.print_with(ctx, &again, &same, exec) != first {
+            let mut again = dialects.parse(ctx, &first, exec).map_err(|e| Failure::Plain(format!("--verify-roundtrip：{}格式的输出读不回来：{}", if generic { "通用" } else { "custom " }, e.message())))?;
+            if dialects.print_with(ctx, &StaticSingleAssignment::new(&mut again), &same, exec) != first {
                 return Err(Failure::Plain(format!("--verify-roundtrip：{}格式的输出读回后再打印不一致", if generic { "通用" } else { "custom " })));
             }
         }
     }
     // 进程随后就结束：不逐个释放 IR（同 LLVM 工具缺省的 -disable-free），省下几十毫秒
-    core::mem::forget(ssa);
+    core::mem::forget(cfg);
     Ok(out.into_bytes())
 }
 
 /// 管线跑完的 IR 写成机器码：顶层的 `builtin.module` 先拆平，再经 `ElfObject`（`.o`）或 `AsmText`（`.s`）写进内存
-fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, ssa: &mut SsaCfg<'_>) -> Result<Vec<u8>, Failure> {
+fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, ssa: &mut StaticSingleAssignment<'_>) -> Result<Vec<u8>, Failure> {
     flatten_modules(ssa);
-    let module = Module::new(dialects, ctx, ssa, ssa.top());
+    let module = Module::new(dialects, ctx, ssa, ssa.cfg().top());
     let mut out = Memory::new();
     let r = match emit {
         Emit::Object => ElfObject::new(machine.writer(), &ObjectBuilder::new(), module).emit(&mut out, exec),
@@ -2103,8 +2105,8 @@ fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context
 }
 
 /// 顶层的 `builtin.module` 拆掉，内容放到顶层（目标文件里没有 module 这一层）
-fn flatten_modules(ssa: &mut SsaCfg<'_>) {
-    let top = ssa.top();
+fn flatten_modules(ssa: &mut StaticSingleAssignment<'_>) {
+    let top = ssa.cfg().top();
     let modules: Vec<OpId> = ssa.block(top).ops().filter(|&op| ssa.op(op).name() == "builtin.module").collect();
     for m in modules {
         if let Some(&body) = ssa.op(m).regions().first().and_then(|&r| ssa.region(r).blocks().first()) {
@@ -2115,20 +2117,17 @@ fn flatten_modules(ssa: &mut SsaCfg<'_>) {
 }
 
 /// 顶层不是恰好一个 `builtin.module` 时，把顶层的 op 都套进新建的 `builtin.module`（mlir-opt 的隐式 module），返回它
-fn implicit_module(dialects: &Dialects, ssa: &mut SsaCfg<'_>) -> Option<OpId> {
-    let top = ssa.top();
-    let mut ops = ssa.block(top).ops();
-    if let (Some(first), None) = (ops.next(), ops.next())
-        && ssa.op(first).name() == "builtin.module"
-    {
+fn implicit_module(dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>) -> Option<OpId> {
+    let top = ssa.cfg().top();
+    let first = ssa.block(top).first_op();
+    if first.is_some_and(|o| ssa.op(o).next().is_none() && ssa.op(o).is::<builtin::ModuleOp>()) {
         return None;
     }
     let module = builtin::ModuleOp::default();
-    let name = format!("{}.{}", <builtin::ModuleOp as Op<'_>>::DIALECT, <builtin::ModuleOp as Op<'_>>::NAME);
-    let mut state = Op::state(&module, ssa.interners());
-    state.kind = dialects.kind_of(&name);
-    let m = ssa.create(name, state);
-    let r = ssa.op(m).region(0);
+    let mut state = module.to_op(ssa.ctx());
+    state.set_kind(dialects.kind_of(ssa.ctx().sym_str(state.name())));
+    let m = ssa.create(state);
+    let r = ssa.op(m).regions()[0];
     let body = ssa.region_mut(r).add_block();
     ssa.block_mut(top).splice(At::End(body));
     ssa.op_mut(m).insert(At::End(top));
@@ -2148,7 +2147,7 @@ fn run(o: &Options) -> Result<(), String> {
     let t = std::time::Instant::now();
     let dialects = registered(o.machine);
     let mut ctx = Context::new();
-    dialects.declare_traits(&mut ctx);
+    dialects.declare(&mut ctx);
     if o.timing {
         eprintln!("{:>10.3} ms  register", t.elapsed().as_secs_f64() * 1e3);
     }

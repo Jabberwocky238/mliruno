@@ -157,7 +157,7 @@ impl<'a> Fold<'a> for index::MulOp {
             return value(self.lhs);
         }
         if b.is_zero() {
-            return Some(vec![Folded::Attr((*c[1]?).clone())]);
+            return Some(vec![Folded::Attr(c[1]?)]);
         }
         None
     }
@@ -521,7 +521,7 @@ impl<'a> Materialize<'a> for index::ConstantOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
         let ty = h;
-        if !matches!(ctx.attr_data(value), AttrData::Int { ty: Some(Ty::INDEX), .. }) || !matches!(ty, Ty::INDEX) {
+        if !matches!(ctx.attr_data(value), AttrData::Int { ty: Some(Ty::INDEX), .. } | AttrData::WideInt { ty: Some(Ty::INDEX), .. }) || !matches!(ty, Ty::INDEX) {
             return None;
         }
         Some(Self {

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64 as a64;
 use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12, Nzcv};
-use mlircontext::{StaticSingleAssignment, Context};
+use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 /// op `o` 写 NZCV：结果里有标志，或调用 / 系统调用（标志不跨它们保存）。已删的 op（各窥孔按事先收集的列表扫描，
@@ -591,20 +591,22 @@ pub(super) fn merge_flags(ssa: &mut StaticSingleAssignment<'_>, region: RegionId
 
 #[cfg(test)]
 mod tests {
+    use mlircontext::StaticSingleAssignment;
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
 
     use super::super::Aarch64Peephole;
     use crate::{PassCx, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
         ds.add(mlirformat::dialects::aarch64::Aarch64::default());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(Aarch64Peephole::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

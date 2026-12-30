@@ -22,13 +22,12 @@ mod mx;
 
 use mlirformat::Shaped;
 use crate::consts::CtxBuild;
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrait, AttrTrait};
 use mlirformat::dialects::{builtin, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -92,9 +91,9 @@ fn type_mangling(ctx: &Context, t: Ty, unsigned: bool) -> String {
 /// 函数名改编（同上游 `mangle`）：非标量类型第二次出现写成替换 `S_` / `S<n>_`
 fn mangle(ctx: &Context, base: &str, types: &[Ty], unsigned: &[bool]) -> String {
     let mut s = format!("_Z{}{base}", base.len());
-    let mut subs: Vec<String> = Vec::new();
+    let mut subs: Vec<Ty> = Vec::new();
     for (i, t) in types.iter().enumerate() {
-        let key = t.to_string();
+        let key = *t;
         if let Some(k) = subs.iter().position(|x| *x == key) {
             s.push('S');
             if k > 0 {
@@ -120,15 +119,7 @@ struct FuncAttrs {
     /// 不读写任何内存（`memory_effects` 全为 none）
     no_mem: bool,
     /// 其他 `memory_effects`
-    mem: Option<Attr>,
-}
-
-fn ext(ctx: &Context, name: &str, body: &str) -> Attr {
-    crate::consts::raw_attr(ctx, &name, &body)
-}
-
-fn no_mem_effects(ctx: &Context) -> Attr {
-    ext(ctx, "llvm.memory_effects", "<other = none, argMem = none, inaccessibleMem = none, errnoMem = none, targetMem0 = none, targetMem1 = none>")
+    mem: Option<llvm::MemoryEffects>,
 }
 
 /// `op` 最近的符号表（module / gpu.module）的顶层块
@@ -144,24 +135,24 @@ fn table_block(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<mlircontext
 fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>, param_attrs: &[(usize, &str)], fa: FuncAttrs, call_mem: bool) -> Option<OpId> {
     let ctx = &b.ssa.ctx().clone();
     let top = table_block(b.ssa, op)?;
-    let fty = llvm::LlvmFunc { inputs: arg_tys.to_vec(), result: ret.clone(), variadic: false }.to_type(ctx);
+    let fty = llvm::LlvmFunc { inputs: arg_tys.to_vec(), result: ret.clone(), variadic: false }.ty(ctx);
     let arg_attrs = (!param_attrs.is_empty()).then(|| {
         let dicts: Vec<Attr> = (0..arg_tys.len())
             .map(|i| AttrData::Dict(param_attrs.iter().filter(|(k, _)| *k == i).map(|(_, n)| (ctx.sym(&*n), Attr::UNIT)).collect()))
-            .collect();
+            .map(|a| ctx.attr(a)).collect();
         AttrData::Array(dicts.into())
     });
-    let exists = b.ssa.block(top).ops().filter_map(|o| b.ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if *lit == *name));
+    let exists = b.ssa.block(top).ops().filter_map(|o| b.ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
     if !exists {
         let f = llvm::LLVMFuncOp {
             sym_name: ctx.str_attr(&name),
-            function_type: ctx.attr(AttrData::Type(ctx.ty(fty.clone()))),
-            c_conv: Some(ext(ctx, "llvm.cconv", "<spir_funccc>")),
+            function_type: ctx.attr(AttrData::Type(fty)),
+            c_conv: Some(llvm::CConv::spir_funccc),
             convergent: fa.convergent,
             no_unwind: fa.no_unwind,
             will_return: fa.will_return,
-            memory_effects: fa.mem.clone().or_else(|| fa.no_mem.then(no_mem_effects)),
-            arg_attrs: arg_attrs.clone(),
+            memory_effects: fa.mem.or_else(|| fa.no_mem.then(llvm::MemoryEffects::default)),
+            arg_attrs: arg_attrs.clone().map(|a| ctx.attr(a)),
             ..Default::default()
         };
         b.op(&f, At::Start(top));
@@ -169,23 +160,27 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
     let c = llvm::CallOp {
         callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))),
         callee_operands: args,
-        c_conv: Some(ext(ctx, "llvm.cconv", "<spir_funccc>")),
+        c_conv: Some(llvm::CConv::spir_funccc),
         convergent: fa.convergent,
         no_unwind: fa.no_unwind,
         will_return: fa.will_return,
-        memory_effects: fa.mem.clone().or_else(|| (fa.no_mem || call_mem).then(no_mem_effects)),
-        arg_attrs,
+        memory_effects: fa.mem.or_else(|| (fa.no_mem || call_mem).then(llvm::MemoryEffects::default)),
+        arg_attrs: arg_attrs.map(|a| ctx.attr(a)),
         result: ret.iter().map(|t| t).copied().collect(),
         ..Default::default()
     };
     let call = b.op(&c, At::Before(op));
     // 声明自己的属性也照抄到调用上（上游 `callOp->setAttrs(funcOp->getAttrs())`）
     let extra = [
-        ("function_type", AttrData::Type(ctx.ty(fty))),
-        ("linkage", ext(ctx, "llvm.linkage", "<external>")),
+        ("function_type", ctx.attr(AttrData::Type(fty))),
+        ("linkage", mlirformat::Linkage::External.attr(ctx)),
         ("sym_name", ctx.str_attr(&name)),
         ("visibility_", ctx.attr(AttrData::int(0.into(), Some(Ty::I64)))),
     ];
-    b.ssa.op_mut(call).edit(|o, ctx| o.extend_attrs(ctx, extra.into_iter().map(|(n, v)| (ctx.sym(&n), v))));
+    b.ssa.op_mut(call).edit(|o, ctx| {
+        for (n, v) in extra {
+            o.set_attr(ctx.sym(n), v);
+        }
+    });
     Some(call)
 }

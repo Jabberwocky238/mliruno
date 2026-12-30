@@ -3,7 +3,7 @@
 use smallvec::smallvec;
 use core::ops::Range;
 
-use mlircontext::{Attr, AttrData, OpId, Context, AttrTrait};
+use mlircontext::{Attr, OpId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::affine;
@@ -28,8 +28,8 @@ fn trivial_trip_count(ctx: &Context, f: &affine::ForOp) -> Option<u64> {
 }
 
 impl<'a> RegionBranch<'a> for affine::ForOp {
-    fn successors(&self, _: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
-        let ctx = _.ssa().ctx();
+    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
+        let ctx = cx.ssa().ctx();
         let n = trivial_trip_count(ctx, self);
         match (from, n) {
             (Point::Parent, Some(0)) => smallvec![Successor::Parent],

@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, Sym, OpId, Ty, TypeData, Context};
+use mlircontext::{Attr, Sym, OpId, Ty, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;

@@ -14,11 +14,10 @@ use functable::MultiThreadExecutor;
 use mlirformat::{ApInt, Const, Scalar};
 use crate::analysis::used_values_defined_above;
 use crate::consts::{ConstQuery, Signature};
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, FloatKind, TypeData, OpId, RegionId, Sym, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, BlockId, FloatKind, TypeData, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, async_, func, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::Cursor;

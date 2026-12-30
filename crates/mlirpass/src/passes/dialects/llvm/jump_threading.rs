@@ -21,7 +21,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId, Context};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -697,20 +697,21 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(builtin::BuiltinDialect::all());
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(JumpThreading::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 用处离定义很远（中间几百上千个块）：穿过去之后照样在 Ok 的后继加块参数接载荷，用处不再指着合流块自己的参数
     #[test]
-    fn use_far_below_the_threaded_block(ctx: &Context) {
+    fn use_far_below_the_threaded_block() {
         for n in [3, 600, 20_000] {
             let chain: alloc::string::String = (0..n).map(|i| alloc::format!("  llvm.br ^c{i}\n^c{i}:\n")).collect();
             let src = alloc::format!(
@@ -739,14 +740,15 @@ llvm.func @f(%c: i1, %x: i32, %d: i32, %y: i32) {{
             ds.add(builtin::BuiltinDialect::all());
             ds.add(llvm::LlvmDialect::all());
             let mut ctx = Context::new();
-            ds.declare_traits(&mut ctx);
-            let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+            ds.declare(&mut ctx);
+            let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+            let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let pass = || PassManager::new().add(JumpThreading::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::one_thread()).unwrap();
             std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, pass).unwrap().join().unwrap());
             let f = ssa.block(ssa.cfg().top()).ops().last().unwrap();
             let blocks = ssa.region(ssa.op(f).regions()[0]).blocks().to_vec();
             let call = blocks.iter().flat_map(|&b| ssa.block(b).ops()).find(|&o| ssa.op(o).is::<llvm::CallOp>() && ssa.op(o).operands().len() == 1).unwrap();
-            let arg = ssa.op(call).operand(0);
+            let arg = ssa.op(call).operands()[0];
             let mlircontext::Def::Arg(at, _) = ssa.value(arg).def() else { panic!("{n}：载荷不是块参数") };
             // 接载荷的块：有两条入边，终结符是无条件跳转（合流块 ^bb3 的是条件跳转）
             assert!(ssa.block(at).preds().len() == 2 && ssa.op(ssa.block(at).last_op().unwrap()).successors().len() == 1, "{n}：用处仍指着合流块的参数");

@@ -2,7 +2,7 @@
 //! 之后 `convert-func-to-llvm` 会为它们生成 `_mlir_ciface_<名字>` 包装函数。已有这个属性的不重复加。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, Sym, OpId};
+use mlircontext::{Attr, OpId};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
 
@@ -28,7 +28,6 @@ impl Pass for RequestCWrappers {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let ctx = _cx.ctx();
         let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(ssa, op, &[])).filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {

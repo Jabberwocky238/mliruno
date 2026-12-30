@@ -1,13 +1,14 @@
 //! complex 方言的折叠与规范化规则：用例取自上游 `test/Dialect/Complex/canonicalize.mlir`，期望输出逐字取自
 //! mlir-opt --canonicalize（LLVM 23.1.5）。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::dialects::{arith, builtin, complex, func};
 use mlirformat::{Dialect, Dialects};
 
 use crate::{Canonicalize, PassCx, PassManager};
 
-fn setup(ctx: &Context) -> (Context, Dialects) {
+fn setup() -> (Context, Dialects) {
     let mut b = builtin::BuiltinDialect::default();
     b.register_op::<builtin::ModuleOp>();
     let mut f = func::FuncDialect::default();
@@ -37,13 +38,14 @@ fn setup(ctx: &Context) -> (Context, Dialects) {
     d.add(a);
     d.add(c);
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     (ctx, d)
 }
 
-fn check(ctx: &Context, src: &str, want: &str) {
+fn check(src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::on("builtin.module").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
     assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
 }

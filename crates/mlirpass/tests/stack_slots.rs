@@ -4,6 +4,7 @@
 //! 不清空栈槽状态；栈地址交给调用 / 当数据写进内存时不算外泄。正例证明修法没有过度保守。
 #![cfg(feature = "dialect-aarch64")]
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::{Context, OpId};
 use mlirformat::{dialect, Dialects};
 use mlirpass::{Aarch64PostRa, PassCx, PassManager};
@@ -20,9 +21,10 @@ fn dialects() -> Dialects {
 fn run_asm(asm: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let region = func_region(&ssa);
     ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
     PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
@@ -33,9 +35,10 @@ fn run_asm(asm: &str) -> String {
 fn run_ir(ir: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let region = func_region(&ssa);
     ds.print_asm(&ctx, &ssa, region).unwrap()
@@ -44,7 +47,7 @@ fn run_ir(ir: &str) -> String {
 fn func_region(ssa: &StaticSingleAssignment<'_>) -> mlircontext::RegionId {
     let tops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
     let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
-    ssa.op(f).region(0)
+    ssa.op(f).regions()[0]
 }
 
 // ---- 读转发（redundant_slot_loads）：槽里装着什么

@@ -4,13 +4,12 @@
 //!
 //! 只看根 op 各 region 里直接的 `gpu.module`；属性里与默认值相同的参数不写（同 MLIR 的 `struct(..)` 打印）。
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Context};
+use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::gpu;
 use mlircontext::StaticSingleAssignment;
 
@@ -157,8 +156,8 @@ impl AttachTarget {
         if self.kind == TargetKind::Nvvm && !self.verify {
             ps.push(String::from("verifyTarget = false"));
         }
-        let body = (!ps.is_empty()).then(|| ctx.sym(&format!("<{}>", ps.join(", "))));
-        crate::consts::raw_attr(ctx, &format!("{}.target", self.kind.dialect()), /* body */ "")
+        let body = if ps.is_empty() { String::new() } else { format!("<{}>", ps.join(", ")) };
+        crate::consts::raw_attr(ctx, &format!("{}.target", self.kind.dialect()), &body)
     }
 }
 
@@ -225,13 +224,13 @@ impl Pass for AttachTarget {
                 continue;
             }
             let mut targets = match g.targets.map(|x| ctx.attr_data(x)) {
-                Some(AttrData::Array(xs)) => xs.clone(),
-                _ => Vec::new().into(),
+                Some(AttrData::Array(xs)) => xs.to_vec(),
+                _ => Vec::new(),
             };
             if !targets.contains(&target) {
                 targets.push(target.clone());
             }
-            let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(ctx.attr(AttrData::Array(targets))), ..g });
+            let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(ctx.attr(AttrData::Array(targets.into()))), ..g });
         }
         Ok(())
     }

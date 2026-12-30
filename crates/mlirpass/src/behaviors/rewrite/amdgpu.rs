@@ -12,7 +12,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
 use mlirformat::{Const, Shaped, Scalar};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{amdgpu, arith, vector};
@@ -60,7 +60,7 @@ fn out_of_bounds(ssa: &StaticSingleAssignment<'_>, memref: ValueId, indices: &[V
     if shape.contains(&Shaped::DYNAMIC) {
         return false;
     }
-    let Some((strides, offset)) = m.strides_and_offset() else { return false };
+    let Some((strides, offset)) = m.strides_and_offset(ctx) else { return false };
     let mut result = offset + index_offset.and_then(|a| ctx.attr_data(a).as_i64()).map_or(0, |v| v as i64);
     if let Some(s) = sgpr {
         let Some(k) = uint32(ssa, s) else { return false };
@@ -94,7 +94,7 @@ impl<'a> Rule<'a> for OobLoad {
 
     fn rewrite(&self, l: &amdgpu::RawBufferLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let h6 = l.value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, h6)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h6)
     }
 }
 
@@ -105,7 +105,7 @@ impl<'a> Rule<'a> for OobAtomicFadd {
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFaddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let h5 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, h5)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h5)
     }
 }
 
@@ -116,7 +116,7 @@ impl<'a> Rule<'a> for OobAtomicFmax {
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let h4 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, h4)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h4)
     }
 }
 
@@ -127,7 +127,7 @@ impl<'a> Rule<'a> for OobAtomicSmax {
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicSmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let h3 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, h3)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h3)
     }
 }
 
@@ -138,7 +138,7 @@ impl<'a> Rule<'a> for OobAtomicUmin {
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicUminOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let h2 = l.old_value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, h2)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h2)
     }
 }
 
@@ -149,7 +149,7 @@ impl<'a> Rule<'a> for OobAtomicCmpswap {
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicCmpswapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let h1 = l.value.clone();
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, h1)
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, h1)
     }
 }
 
@@ -159,7 +159,7 @@ impl<'a> Rule<'a> for OobStore {
     type Root = amdgpu::RawBufferStoreOp;
 
     fn rewrite(&self, s: &amdgpu::RawBufferStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !out_of_bounds(rw.ssa(), s.memref, &s.indices, s.bounds_check.as_ref(), s.index_offset.as_ref(), s.sgpr_offset) {
+        if !out_of_bounds(rw.ssa(), s.memref, &s.indices, s.bounds_check, s.index_offset, s.sgpr_offset) {
             return false;
         }
         rw.erase(op);

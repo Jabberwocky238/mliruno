@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId, Context, Attr, TypeTrait};
+use mlircontext::{BlockId, OpId, Ty, ValueId, Context, Attr, TypeTrait};
 use mlirformat::dialects::{builtin, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -225,7 +225,7 @@ impl Cx<'_, '_, '_> {
     fn finish_split(&mut self, old: OpId, new: OpId) {
         self.st.done(old);
         self.st.split.push(new);
-        let keep = self.rw.ssa().op(old).attrs().to_vec();
+        let keep = self.rw.ssa().op(old).data().attrs().to_vec();
         self.st.attrs.push((new, keep));
     }
 
@@ -310,6 +310,7 @@ impl Pass for XeGPUWgToSgDistribute {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let info = LayoutSnapshot::collect(ssa, &ops);
         let mut st = St::default();
@@ -338,7 +339,7 @@ impl Pass for XeGPUWgToSgDistribute {
         drop(rw);
         for (new, keep) in core::mem::take(&mut st.attrs) {
             if ssa.op(new).exists() {
-                ssa.op_mut(new).attrs_mut().extend(keep);
+                ssa.op_mut(new).edit(|o, _| o.attrs_mut().extend(keep));
             }
         }
         for &o in &st.strip {
@@ -349,7 +350,7 @@ impl Pass for XeGPUWgToSgDistribute {
         // 去掉临时布局属性（MLIR `removeTemporaryLayoutAttrs`）
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         for o in all {
-            ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|n, v| !(is_layout(ctx, v) && (n.starts_with("layout_operand_") || n.starts_with("layout_result_")))));
+            ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|n, v| !(is_layout(ctx, v) && (ctx.sym_str(n).starts_with("layout_operand_") || ctx.sym_str(n).starts_with("layout_result_")))));
         }
         Ok(())
     }

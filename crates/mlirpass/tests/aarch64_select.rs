@@ -2,6 +2,7 @@
 //! 先不转换、由吃掉它的规则一起选。
 #![cfg(feature = "dialect-aarch64")]
 
+use mlircontext::StaticSingleAssignment;
 use std::num::NonZeroUsize;
 
 use functable::MultiThreadExecutor;
@@ -20,9 +21,10 @@ fn select(ir: &str) -> String {
     ds.add(dialect!(Llvm));
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LlvmToAarch64::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
 }
@@ -324,9 +326,10 @@ fn select_peephole(ir: &str) -> String {
     ds.add(dialect!(Func));
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LlvmToAarch64::new()).add(mlirpass::Aarch64Peephole::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
 }
@@ -494,8 +497,9 @@ fn select_on_a_small_stack(ir: &str) -> String {
     ds.add(dialect!(Llvm));
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
-    let mut ssa = ds.parse(&ctx, ir, &one_thread()).unwrap();
+    ds.declare(&mut ctx);
+    let mut cfg = ds.parse(&ctx, ir, &one_thread()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let go = || PassManager::new().add(LlvmToAarch64::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap();
     std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
     ds.print(&ctx, &ssa, false, &one_thread())

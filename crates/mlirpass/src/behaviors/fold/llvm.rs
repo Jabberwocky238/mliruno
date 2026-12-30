@@ -7,10 +7,11 @@
 //! `llvm.mlir.poison` / `undef` 的值是 `#llvm.poison` / `#llvm.undef`，物化回同样的 op（`materializeConstant`）。
 //! `llvm.bitcast` 同类型得原值、来回转换得原值（`foldChainableCast`）。
 
+use mlircontext::AttrTrait;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::{Const, Scalar, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -256,7 +257,7 @@ impl<'a> Materialize<'a> for llvm::AddressOfOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
         let ty = h;
-        (matches!(ctx.attr_data(value), AttrData::SymbolRef(_)) && is_ptr(ty)).then(|| Self { global_name: value.clone(), res: h, ..Default::default() })
+        (matches!(ctx.attr_data(value), AttrData::SymbolRef(_)) && is_ptr(ctx, ty)).then(|| Self { global_name: value.clone(), res: h, ..Default::default() })
     }
 }
 
@@ -264,7 +265,7 @@ impl<'a> Materialize<'a> for llvm::AddressOfOp {
 impl<'a> Fold<'a> for llvm::DSOLocalEquivalentOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
-        let ext = crate::consts::raw_attr(ctx, "llvm.dso_local_equivalent", "");
+        let ext = ctx.attr(AttrData::Extended { name: ctx.sym("llvm.dso_local_equivalent"), params: alloc::boxed::Box::from([self.function_name]), ty: None });
         Some(alloc::vec![Folded::Attr(ext)])
     }
 }
@@ -272,9 +273,9 @@ impl<'a> Fold<'a> for llvm::DSOLocalEquivalentOp {
 impl<'a> Materialize<'a> for llvm::DSOLocalEquivalentOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
-        let AttrData::Extended { ext, .. } = ctx.attr_data(value) else { return None };
-        let [f] = &ext.params[..] else { return None };
-        (ext.name == "llvm.dso_local_equivalent").then(|| Self { function_name: f.clone(), res: ty, ..Default::default() })
+        let AttrData::Extended { name, params, .. } = ctx.attr_data(value) else { return None };
+        let [f] = params[..] else { return None };
+        (ctx.sym_str(*name) == "llvm.dso_local_equivalent").then(|| Self { function_name: f, res: ty, ..Default::default() })
     }
 }
 
@@ -288,7 +289,7 @@ impl<'a> Fold<'a> for llvm::MetadataAsValueOp {
 impl<'a> Materialize<'a> for llvm::MetadataAsValueOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ty = h;
-        let md = matches!(ty, TypeData::Extended(e) if e.name == "llvm.metadata");
+        let md = llvm::LlvmMetadata::of(ty, ssa.ctx()).is_some();
         md.then(|| Self { metadata: value.clone(), res: h, ..Default::default() })
     }
 }
@@ -301,7 +302,7 @@ impl<'a> Fold<'a> for llvm::ZeroOp {
             let z = Scalar::zero(ctx, self.res)?;
             return Some(alloc::vec![Folded::Attr(z.into_attr(ctx, self.res.clone()))]);
         }
-        Some(alloc::vec![Folded::Attr(marker(ctx, "llvm.zero"))])
+        Some(alloc::vec![Folded::Attr(llvm::ZeroAttr.attr(ctx))])
     }
 }
 
@@ -313,17 +314,17 @@ impl<'a> Materialize<'a> for llvm::ZeroOp {
 }
 
 /// `!llvm.ptr`（任意地址空间）
-fn is_ptr(ty: Ty) -> bool {
-    matches!(ty, TypeData::Extended(e) if e.name == "llvm.ptr")
+fn is_ptr(ctx: &Context, ty: Ty) -> bool {
+    llvm::LlvmPtr::of(ty, ctx).is_some()
 }
 
 /// `#llvm.poison` / `#llvm.undef`（MLIR `LLVM::PoisonAttr` / `UndefAttr`，与 `#ub.poison` 不同）
 fn marker(ctx: &Context, name: &str) -> Attr {
-    crate::consts::raw_attr(ctx, &name, "")
+    crate::consts::raw_attr(ctx, name, "")
 }
 
 fn is_marker(ctx: &Context, a: Attr, name: &str) -> bool {
-    matches!(ctx.attr_data(a), AttrData::Extended { ext, .. } if ext.name == name && ext.body.is_none())
+    matches!(ctx.attr_data(a), AttrData::Extended { name: n, params, ty: None } if params.is_empty() && ctx.sym_str(*n) == name)
 }
 
 /// `llvm.mlir.poison` 的值是 `#llvm.poison`（`PoisonOp::fold`），因此算常量，canonicalize 合并、上提它
@@ -359,7 +360,7 @@ impl<'a> Materialize<'a> for llvm::UndefOp {
 impl<'a> Materialize<'a> for llvm::ConstantOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
-        if !matches!(ctx.attr_data(value), AttrData::Bool(_) | AttrData::Int { .. } | AttrData::Float { .. } | AttrData::Builtin { .. }) {
+        if !matches!(ctx.attr_data(value), AttrData::Bool(_) | AttrData::Int { .. } | AttrData::WideInt { .. } | AttrData::Float { .. } | AttrData::Builtin { .. }) {
             return None;
         }
         Some(Self {

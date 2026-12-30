@@ -7,7 +7,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::tosa;
 use mlircontext::StaticSingleAssignment;
@@ -82,7 +82,7 @@ fn splat_const(rw: &mut Rewriter<'_, '_>, shape: &[i64], elem: Ty, attr_elem: Ty
 fn pad_const(rw: &mut Rewriter<'_, '_>, src: ValueId, v: i64, before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(src);
-    splat_const(rw, &[1], &ctx.elem(ty).clone(), &tosa_storage(ctx, ty), v, before)
+    splat_const(rw, &[1], ctx.elem(ty).clone(), tosa_storage(ctx, ty), v, before)
 }
 
 fn reshape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], elem: Ty, before: OpId) -> ValueId {
@@ -169,7 +169,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
             let ty = rw.ty_of(v);
             let e = ctx.elem(ty).clone();
             let ones = vec![1i64; Shaped::dims_of(ty, ctx)?.len()];
-            let c = splat_const(rw, &ones, &e, &e, zp, op)?;
+            let c = splat_const(rw, &ones, e, e, zp, op)?;
             Some(rw.create_value(&tosa::SubOp { input1: v, input2: c, output: ty, ..Default::default() }, op))
         };
         let (Some(i2), Some(w2)) = (apply_zp(rw, input, izp), apply_zp(rw, weight, wzp)) else { return false };
@@ -179,7 +179,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
             padding[i + 2] = p;
         }
         if padding.iter().any(|&p| p != 0) {
-            let Some(zero) = splat_const(rw, &[1], &in_e, &in_e, 0, op) else { return false };
+            let Some(zero) = splat_const(rw, &[1], in_e, in_e, 0, op) else { return false };
             let cur = Shaped::dims_of(rw.ty_of(input), ctx).unwrap_or_default();
             let shape: Vec<i64> = cur.iter().enumerate().map(|(i, &d)| if d == DYNAMIC { d } else { d + padding[2 * i] + padding[2 * i + 1] }).collect();
             let p = tosa_const_shape(rw, &padding, op);
@@ -281,11 +281,11 @@ impl<'a> Rule<'a> for TransposeConvStrided {
         input_padding[4] = restrided[2] - 1;
         input_padding[5] = restrided[2] - 1;
         let input = pad(rw, r.input, &input_padding, input_pad_const, op);
-        let Some(zero_bias) = splat_const(rw, &[oc * s0 * s1], &b_e, &b_e, 0, op) else { return false };
+        let Some(zero_bias) = splat_const(rw, &[oc * s0 * s1], b_e, b_e, 0, op) else { return false };
         let in_padded = rw.ty_of(input);
-        let Some(input_zp) = splat_const(rw, &[1], &tosa_storage(ctx, in_padded), &tosa_storage(ctx, in_padded), izp, op) else { return false };
+        let Some(input_zp) = splat_const(rw, &[1], tosa_storage(ctx, in_padded), tosa_storage(ctx, in_padded), izp, op) else { return false };
         let w_now = rw.ty_of(weight);
-        let Some(weight_zp) = splat_const(rw, &[1], &tosa_storage(ctx, w_now), &tosa_storage(ctx, w_now), wzp, op) else { return false };
+        let Some(weight_zp) = splat_const(rw, &[1], tosa_storage(ctx, w_now), tosa_storage(ctx, w_now), wzp, op) else { return false };
         let ip = Shaped::dims_of(in_padded, ctx).unwrap_or_default();
         let (conv_h, conv_w) = (ip[1] - restrided[1] + 1, ip[2] - restrided[2] + 1);
         let conv_ty = ctx.tensor(&[ip[0], conv_h, conv_w, restrided[0]], res_e.clone());

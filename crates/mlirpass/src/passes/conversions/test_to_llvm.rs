@@ -2,6 +2,7 @@
 //! `finalize-memref-to-llvm`、`convert-func-to-llvm`、`reconcile-unrealized-casts`。
 //! 期望取自 mlir-opt（23.1.5）同样管线的输出：函数签名逐个对照，关键 op 核对出现。
 
+use mlircontext::StaticSingleAssignment;
 use alloc::string::String;
 
 use mlircontext::Context;
@@ -11,7 +12,7 @@ use mlirformat::Dialects;
 use super::{FuncToLlvm, LlvmTypes, MemRefToLlvm, ReconcileUnrealizedCasts};
 use crate::{Pass, PassCx};
 
-fn lower(ctx: &Context, src: &str) -> String {
+fn lower(src: &str) -> String {
     let mut ds = Dialects::new();
     ds.add(builtin::BuiltinDialect::all());
     ds.add(func::FuncDialect::all());
@@ -19,8 +20,9 @@ fn lower(ctx: &Context, src: &str) -> String {
     ds.add(memref::MemrefDialect::all());
     ds.add(arith::ArithDialect::all());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
-    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    ds.declare(&mut ctx);
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let cx = PassCx::new(&ctx, &ds);
     let t = LlvmTypes::default();
@@ -45,14 +47,14 @@ fn has(out: &str, s: &str) {
 #[test]
 fn memory_space_and_unranked() {
     let out = lower(MEMREF);
-    let unranked = "!llvm.struct<(i64, ptr)>";
-    sig(&out, "msc", "!llvm.func<!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> (!llvm.ptr<1>, !llvm.ptr<1>, i64, i64, i64)>", "external");
-    sig(&out, "umsc", &alloc::format!("!llvm.func<{unranked} (i64, !llvm.ptr)>"), "external");
-    sig(&out, "u", "!llvm.func<i64 (!llvm.ptr, !llvm.ptr, i64, i64, i64, i64)>", "external");
-    sig(&out, "callu", &alloc::format!("!llvm.func<{unranked} (i64, !llvm.ptr)>"), "external");
-    sig(&out, "resh", &alloc::format!("!llvm.func<{unranked} (!llvm.ptr, !llvm.ptr, i64, i64, i64, !llvm.ptr, !llvm.ptr, i64, i64, i64)>"), "external");
-    sig(&out, "alloc1", "!llvm.func<!llvm.struct<(ptr<3>, ptr<3>, i64, array<1 x i64>, array<1 x i64>)> ()>", "external");
-    sig(&out, "copyu", "!llvm.func<void (i64, !llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i64, i64)>", "external");
+    let unranked = "struct<(i64, ptr)>";
+    sig(&out, "msc", "!llvm.func<struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> (ptr<1>, ptr<1>, i64, i64, i64)>", "external");
+    sig(&out, "umsc", &alloc::format!("!llvm.func<{unranked} (i64, ptr)>"), "external");
+    sig(&out, "u", "!llvm.func<i64 (ptr, ptr, i64, i64, i64, i64)>", "external");
+    sig(&out, "callu", &alloc::format!("!llvm.func<{unranked} (i64, ptr)>"), "external");
+    sig(&out, "resh", &alloc::format!("!llvm.func<{unranked} (ptr, ptr, i64, i64, i64, ptr, ptr, i64, i64, i64)>"), "external");
+    sig(&out, "alloc1", "!llvm.func<struct<(ptr<3>, ptr<3>, i64, array<1 x i64>, array<1 x i64>)> ()>", "external");
+    sig(&out, "copyu", "!llvm.func<void (i64, ptr, ptr, ptr, i64, i64, i64)>", "external");
     for name in ["malloc", "free", "memrefCopy"] {
         has(&out, &alloc::format!("sym_name = \"{name}\""));
     }
@@ -68,13 +70,13 @@ fn memory_space_and_unranked() {
 #[test]
 fn calling_conventions() {
     let out = lower(FUNC);
-    sig(&out, "bare", "!llvm.func<!llvm.ptr (!llvm.ptr, f32)>", "external");
-    sig(&out, "cdef", "!llvm.func<!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> (!llvm.ptr, !llvm.ptr, i64, i64, i64, i32)>", "external");
-    sig(&out, "_mlir_ciface_cdef", "!llvm.func<void (!llvm.ptr, !llvm.ptr, i32)>", "external");
+    sig(&out, "bare", "!llvm.func<ptr (ptr, f32)>", "external");
+    sig(&out, "cdef", "!llvm.func<struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> (ptr, ptr, i64, i64, i64, i32)>", "external");
+    sig(&out, "_mlir_ciface_cdef", "!llvm.func<void (ptr, ptr, i32)>", "external");
     sig(&out, "cdef2", "!llvm.func<i32 (i32)>", "external");
     sig(&out, "_mlir_ciface_cdef2", "!llvm.func<i32 (i32)>", "external");
-    sig(&out, "cdecl", "!llvm.func<!llvm.struct<(i32, i32)> (i64, !llvm.ptr, i64)>", "private");
-    sig(&out, "_mlir_ciface_cdecl", "!llvm.func<void (!llvm.ptr, !llvm.ptr, i64)>", "external");
+    sig(&out, "cdecl", "!llvm.func<struct<(i32, i32)> (i64, ptr, i64)>", "private");
+    sig(&out, "_mlir_ciface_cdecl", "!llvm.func<void (ptr, ptr, i64)>", "external");
     sig(&out, "va", "!llvm.func<void (i32, ...)>", "external");
     has(&out, "callee = @_mlir_ciface_cdecl");
     has(&out, "callee = @cdef,");
@@ -171,9 +173,9 @@ fn byval_byref_arguments() {
   }
 }"#,
     );
-    sig(&out, "bv", "!llvm.func<i64 (!llvm.ptr, !llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i64, i64)>", "external");
-    sig(&out, "ext", "!llvm.func<void (!llvm.ptr, !llvm.ptr)>", "external");
-    sig(&out, "idx", "!llvm.func<i64 (!llvm.ptr, !llvm.ptr)>", "external");
+    sig(&out, "bv", "!llvm.func<i64 (ptr, ptr, ptr, ptr, i64, i64, i64)>", "external");
+    sig(&out, "ext", "!llvm.func<void (ptr, ptr)>", "external");
+    sig(&out, "idx", "!llvm.func<i64 (ptr, ptr)>", "external");
     has(&out, "{llvm.byval = i64, llvm.noundef}");
     has(&out, "{llvm.sret = i64, llvm.inalloca = i64}");
     has(&out, "{llvm.byref = i64}");

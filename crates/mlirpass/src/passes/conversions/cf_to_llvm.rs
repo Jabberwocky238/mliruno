@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Sym, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{cf, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -154,7 +154,7 @@ impl CfToLlvm {
                 value,
                 default_operands,
                 case_operands,
-                case_values,
+                case_values: case_values.map(|a| ctx.attr(a)),
                 case_operand_segments: x.case_operand_segments.clone(),
                 default_destination: x.default_destination,
                 case_destinations: x.case_destinations.clone(),
@@ -197,7 +197,7 @@ impl CfToLlvm {
             &llvm::GEPOp {
                 base,
                 raw_constant_indices: ctx.dense_array(32, &[0]),
-                elem_type: ctx.attr(AttrData::Type(msg_type(&msg))),
+                elem_type: ctx.attr(AttrData::Type(msg_type(ctx, &msg))),
                 res: h_res,
                 ..Default::default()
             },
@@ -257,7 +257,7 @@ impl CfToLlvm {
             taken.push(name.clone());
             let mut bytes: Vec<String> = msg.bytes().map(|c| alloc::format!("{c}")).collect();
             bytes.push(String::from("0"));
-            let global_type = msg_type(&msg);
+            let global_type = msg_type(ctx, &msg);
             let data_ty = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("tensor<{}xi8>", bytes.len()));
             b.op(
                 &llvm::GlobalOp {

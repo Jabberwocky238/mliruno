@@ -1,15 +1,12 @@
 //! 同步：`amdgpu.memory_counter_wait`、`lds_barrier`、`sched_barrier`
 
 use crate::consts::CtxBuild;
-use alloc::boxed::Box;
-use alloc::string::String;
-use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, Sym, Op, OpId, Ty, Context};
+use mlircontext::{Attr, Op, OpId, Ty, Context};
 use mlircontext::At;
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{i32_attr};
+use super::i32_attr;
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
@@ -84,10 +81,10 @@ impl<'a> Rule<'a> for MemoryCounterWait {
 fn lds_fence(rw: &mut Rewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: OpId) {
     let ctx = rw.ctx();
     let fence = llvm::FenceOp { ordering, syncscope: Some(ctx.str_attr("workgroup")), ..Default::default() };
-    let mut st = fence.state(rw.ctx());
+    let mut st = fence.to_op(ctx);
     let tag = crate::consts::raw_attr(ctx, "llvm.mmra_tag", "<\"amdgpu-synchronize-as\":\"local\">");
-    st.push_attr(rw.ctx(), (ctx.sym("llvm.mmra"), tag));
-    rw.create_state(String::from("llvm.fence"), st, At::Before(before));
+    st.push_attr(ctx.sym("llvm.mmra"), tag);
+    rw.create_state(st, At::Before(before));
 }
 
 /// `amdgpu.lds_barrier` → release 栅栏、屏障、acquire 栅栏（gfx90a 之前屏障用内联汇编）

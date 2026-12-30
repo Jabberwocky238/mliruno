@@ -1,12 +1,14 @@
 //! 一维块读写：`xevm.blockload` / `blockstore` → `intel_sub_group_block_{read,write}_u<元素>[<个数>]`
 //! （上游 `BlockLoadStore1DToOCLPattern`）；名字后接 `PU3AS<地址空间>` 与无符号的元素（写再接值的）改编
 
+use mlirformat::Shaped;
+use super::cache::Levels;
 use mlirformat::dialects::llvm::LlvmPtr;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, Context, TypeTrait};
+use mlircontext::{Dim, OpId, Ty, Context, TypeTrait};
 use mlirformat::dialects::xevm;
 
 use crate::passes::conversions::Build;
@@ -22,27 +24,27 @@ fn space(ctx: &Context, t: Ty) -> u32 {
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let ctx = &b.ssa.ctx().clone();
     let (ptr, val, ty, cc) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoadOp>() {
-        (r.ptr, None, r.res.clone(), r.cache_control.clone())
+        (r.ptr, None, r.res, r.cache_control.map_or_else(Levels::default, Levels::load))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStoreOp>() {
-        (r.ptr, Some(r.val), b.ty(r.val), r.cache_control.clone())
+        (r.ptr, Some(r.val), b.ty(r.val), r.cache_control.map_or_else(Levels::default, Levels::store))
     } else {
         return false;
     };
-    let (elem, n) = match ty.shape() {
+    let (elem, n) = match Shaped::of(ty, ctx).and_then(|s| s.shape) {
         Some(&[Dim::Static(n)]) => (ctx.elem(ty).clone(), Some(n)),
         _ => (ty.clone(), None),
     };
     let mut base = String::from(if val.is_some() { "intel_sub_group_block_write_u" } else { "intel_sub_group_block_read_u" });
-    base.push_str(&type_mangling(ctx, &elem, false));
+    base.push_str(&type_mangling(ctx, elem, false));
     if let Some(n) = n {
         base.push_str(&format!("{n}"));
     }
     let pty = b.ty(ptr);
-    let mut name = format!("_Z{}{base}PU3AS{}{}", base.len(), space(ctx, pty), type_mangling(ctx, &elem, true));
-    let mut args = vec![ann.annotate(b, o, ptr, cc.as_ref(), val.is_none(), mlircontext::At::Before(o))];
+    let mut name = format!("_Z{}{base}PU3AS{}{}", base.len(), space(ctx, pty), type_mangling(ctx, elem, true));
+    let mut args = vec![ann.annotate(b, o, ptr, cc, val.is_none(), mlircontext::At::Before(o))];
     let mut tys = vec![pty];
     if let Some(v) = val {
-        name.push_str(&type_mangling(ctx, &ty, true));
+        name.push_str(&type_mangling(ctx, ty, true));
         args.push(v);
         tys.push(ty.clone());
     }

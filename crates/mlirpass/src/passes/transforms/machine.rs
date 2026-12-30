@@ -2,11 +2,10 @@
 //! [`Accesses`]。
 
 
-use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, ValueId};
 use crate::analysis::{overlaps, Accesses, LiveBytes, Slots, SpAddrs};
 use crate::behaviors::{same_kind, Roles};
 use unoalloc::RegClass;
@@ -25,6 +24,7 @@ pub(super) fn copy_prop(
     sp: u8,
     saved: impl Fn((RegClass, u8)) -> bool,
 ) {
+    let ctx = &ssa.ctx().clone();
     let phys = |ssa: &StaticSingleAssignment<'_>, v: ValueId| reg(ssa.value(v).ty());
     let blocks = ssa.region(region).blocks().to_vec();
     let mut copies: Vec<OpId> = Vec::new();
@@ -59,7 +59,7 @@ pub(super) fn copy_prop(
                 let dst = ssa.op(o).results()[0];
                 let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
                 // 两端须是同一种寄存器（同宽）：aarch64 的 w / x 是同一个寄存器编号，但 w 的拷贝清高 32 位，把源当 x 读就错了
-                if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s && same_kind(ssa.value(dst).ty(), ssa.value(src).ty()) {
+                if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s && same_kind(ctx, ssa.value(dst).ty(), ssa.value(src).ty()) {
                     live.push((dst, src));
                     copies.push(o);
                 }
@@ -84,7 +84,7 @@ pub(super) fn copy_prop(
             let Some(src) = roles.copy_src(ssa, c) else { continue };
             let dst = ssa.op(c).results()[0];
             let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
-            if d.0 != s.0 || d.1 == sp || s.1 == sp || !same_kind(ssa.value(dst).ty(), ssa.value(src).ty()) {
+            if d.0 != s.0 || d.1 == sp || s.1 == sp || !same_kind(ctx, ssa.value(dst).ty(), ssa.value(src).ty()) {
                 continue;
             }
             if d == s {
@@ -187,7 +187,6 @@ pub(super) const OUTGOING_ARGS: &str = "outgoing_args";
 
 /// 删掉 [`OUTGOING_ARGS`]：看栈槽的几步都跑完之后
 pub(super) fn drop_outgoing_args(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
-    let ctx = &ssa.ctx().clone();
     if let Some(f) = ssa.region(region).parent() {
         ssa.op_mut(f).edit(|o, ctx| o.remove_attr(ctx.sym(OUTGOING_ARGS)));
     }
@@ -335,6 +334,7 @@ pub(super) fn redundant_slot_loads(
     plain: impl Fn(&StaticSingleAssignment<'_>, OpId) -> bool,
     saved: impl Fn((RegClass, u8)) -> bool,
 ) {
+    let ctx = &ssa.ctx().clone();
     let physv = |ssa: &StaticSingleAssignment<'_>, v: ValueId| phys(ssa.value(v).ty());
     let blocks = ssa.region(region).blocks().to_vec();
     let addrs = SpAddrs::new(ssa, roles, accesses, outgoing_args(ssa, region));
@@ -374,7 +374,7 @@ pub(super) fn redundant_slot_loads(
                     if ssa.op(o).operands().len() == 1
                         && let Some(at) = ops.iter().position(|&x| x == o)
                         && let Some(&(_, v)) = st.iter().find(|&&(x, v)| {
-                            x == k && same_kind(ssa.value(v).ty(), rt) && physv(ssa, v).zip(phys(rt)).is_some_and(|(a, c)| a.0 == c.0 && a != c)
+                            x == k && same_kind(ctx, ssa.value(v).ty(), rt) && physv(ssa, v).zip(phys(rt)).is_some_and(|(a, c)| a.0 == c.0 && a != c)
                         })
                     {
                         let uses: Vec<OpId> = ssa.value(r).uses().iter().map(|u| u.op).collect();
@@ -605,6 +605,7 @@ pub(super) fn dead_slot_stores(ssa: &mut StaticSingleAssignment<'_>, region: Reg
 
 #[cfg(all(test, feature = "dialect-aarch64"))]
 mod tests {
+    use mlircontext::StaticSingleAssignment;
     use mlircontext::{Context, OpId};
     use mlirformat::{dialect, Dialects};
 
@@ -618,21 +619,22 @@ mod tests {
     }
 
     /// 同 [`run`]；`outgoing`：分配器记的（出参区字节数，保存区起点）
-    fn run_with(ctx: &Context, asm: &str, outgoing: Option<[i64; 2]>) -> String {
+    fn run_with(asm: &str, outgoing: Option<[i64; 2]>) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
         ds.add(mlirformat::dialects::aarch64::Aarch64::default());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
-        let region = ssa.op(f).region(0);
+        let region = ssa.op(f).regions()[0];
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
         if let Some(v) = outgoing {
-            let a = (super::OUTGOING_ARGS.into(), ctx.dense_array(64, &v));
-            ssa.op_mut(f).edit_attrs(|o, ctx| o.set_attr(a.0, a.1));
+            let a = crate::consts::CtxBuild::dense_array(&ctx, 64, &v);
+            ssa.op_mut(f).edit(|o, ctx| o.set_attr(ctx.sym(super::OUTGOING_ARGS), a));
         }
         PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()

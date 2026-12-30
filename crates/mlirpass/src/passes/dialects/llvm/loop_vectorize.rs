@@ -24,8 +24,8 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, RegionId, Sym, Traits, Ty, TypeData, ValueId, Context};
-use mlirformat::{ApInt, Shaped, Scalar, Printer};
+use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, RegionId, Traits, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApInt, Shaped, Printer};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -1307,7 +1307,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         b.op(&llvm::BrOp { dest: self.header, dest_operands: cont, ..Default::default() }, tt);
         // 原循环成了余数循环：回边标上不再按运行时次数展开（同 LLVM 给余数循环的 llvm.loop.unroll.runtime.disable），免得二次展开膨胀
         let ssa = b.ssa;
-        let anno = crate::consts::raw_attr(ctx, "llvm.loop_annotation", "<unroll = #llvm.loop_unroll<runtimeDisable = true>>");
+        let anno = llvm::LoopAnnotation { unroll: Some(llvm::LoopUnroll { runtimeDisable: Some(true), ..Default::default() }), ..Default::default() };
         let latches: Vec<OpId> = ssa.block(self.header).preds().iter().map(|u| u.op).filter(|&o| ssa.op(o).parent_block().is_some_and(|p| p != check && p != body && p != tail && p != self.pre)).collect();
         for o in latches {
             if let Some(mut br) = ssa.op(o).get::<llvm::BrOp>() {
@@ -2076,13 +2076,14 @@ mod tests {
         run_with(src, LoopVectorize::aarch64())
     }
 
-    fn run_with(ctx: &Context, src: &str, pass: LoopVectorize) -> String {
+    fn run_with(src: &str, pass: LoopVectorize) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

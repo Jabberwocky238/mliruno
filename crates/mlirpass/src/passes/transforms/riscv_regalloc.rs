@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
 use mlircontext::{At, StaticSingleAssignment};
 use unoalloc::RegClass;
@@ -445,7 +445,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
         }
     }
 
-    fn regs(&self, with_fp: bool) -> RegFile {
+    fn regs(&self, ctx: &Context, with_fp: bool) -> RegFile {
         let mut callee = vec![9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
         if with_fp {
             callee.push(8);
@@ -459,8 +459,8 @@ impl<X: RvXlen> Isa for Riscv<X> {
         }
         RegFile {
             classes: vec![
-                ClassRegs { class: RegClass::Int, caller, callee, sink: Some(0), ty: Gpr::x(0).into() },
-                ClassRegs { class: RegClass::Float, caller: fcaller, callee: fcallee, sink: None, ty: Fpr::f(0).into() },
+                ClassRegs { class: RegClass::Int, caller, callee, sink: Some(0), ty: Gpr::x(0).ty(ctx) },
+                ClassRegs { class: RegClass::Float, caller: fcaller, callee: fcallee, sink: None, ty: Fpr::f(0).ty(ctx) },
             ],
             sp: SP,
             fp: 8,
@@ -478,8 +478,8 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
     fn assign(&self, ctx: &Context, t: Ty, n: u8) -> Ty {
         match reg_of(ctx, t) {
-            Some((RegClass::Float, _)) => Fpr::f(n).into(),
-            Some(_) => Gpr::x(n).into(),
+            Some((RegClass::Float, _)) => Fpr::f(n).ty(ctx),
+            Some(_) => Gpr::x(n).ty(ctx),
             None => t.clone(),
         }
     }

@@ -6,9 +6,8 @@
 //! - 全局量：riscv `auipc %pcrel_hi(符号)`（及其上的 `addi %pcrel_lo`）、aarch64 `adrp 符号`（及其上的 `add :lo12:符号`）。
 
 use mlirformat::Reg;
-use alloc::string::String;
 
-use mlircontext::{Sym, ValueId};
+use mlircontext::ValueId;
 #[cfg(feature = "dialect-aarch64")]
 use mlirformat::dialects::aarch64;
 #[cfg(feature = "dialect-riscv")]

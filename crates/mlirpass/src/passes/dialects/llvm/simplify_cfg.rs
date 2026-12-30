@@ -245,7 +245,6 @@ fn eval_at(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]
 }
 
 fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
-    let ctx = ssa.ctx();
     // `llvm.mlir.zero`（空指针 / 全 0）当常量 0
     let outside = |x: ValueId| match ssa.const_int(x).and_then(ApInt::as_u64) {
         Some(c) => Some(Known::Const(c)),
@@ -1323,8 +1322,8 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
     let ty = rw.ssa().value(s.value).ty().clone();
     let vs: Vec<alloc::string::String> = cs.iter().map(|c| alloc::format!("{}", c.value)).collect();
     let case_values = Some(AttrData::Builtin {
-        name: "dense".into(),
-        body: alloc::format!("<[{}]>", vs.join(", ")).into(),
+        name: ctx.sym("dense"),
+        body: ctx.sym(&alloc::format!("<[{}]>", vs.join(", "))),
         ty: Some(mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<{}x{}>", vs.len(), Printer::type_text(ctx, ty)))),
     });
     let sizes: Vec<usize> = cs.iter().map(|c| c.operands.len()).collect();
@@ -1335,7 +1334,7 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
         value: s.value,
         default_destination: default.0,
         default_operands: default.1,
-        case_values,
+        case_values: case_values.map(|a| ctx.attr(a)),
         case_operand_segments: ctx.dense_array(32, &sizes),
         ..Default::default()
     };
@@ -1515,18 +1514,20 @@ fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> 
 
 #[cfg(test)]
 mod tests {
+    use mlircontext::StaticSingleAssignment;
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
 
     use crate::{InstCombine, PassCx, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

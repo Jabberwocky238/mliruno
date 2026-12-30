@@ -7,7 +7,7 @@ use crate::consts::Signature;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, ShapedKind, Signedness, Ty, TypeData, Context};
+use mlircontext::{OpId, ShapedKind, Signedness, Ty, TypeData, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{func, tosa};
 use mlircontext::StaticSingleAssignment;
@@ -26,8 +26,8 @@ impl TosaConvertIntegerTypeToSignless {
 /// 元素是有符号 / 无符号整数的张量换成无符号位；其余不变（`None`）
 fn signless(ctx: &Context, ty: Ty) -> Option<Ty> {
     let Some(s) = Shaped::of(ty, ctx) else { return None };
-    match (&s.kind, &s.elem) {
-        (ShapedKind::Tensor, TypeData::Integer { signedness, width }) if signedness != Signedness::Signless => Some(Shaped::with_elem(ty, ctx.int(*width), ctx)),
+    match (&s.kind, ctx.ty_data(s.elem)) {
+        (ShapedKind::Tensor, TypeData::Integer { signedness, width }) if *signedness != Signedness::Signless => Some(Shaped::with_elem(ty, ctx.int(*width), ctx)),
         _ => None,
     }
 }
@@ -38,7 +38,7 @@ fn signless_function(ctx: &Context, ty: Ty) -> Option<Ty> {
     let conv = |ts: &[Ty]| ts.iter().map(|t| signless(ctx, *t).unwrap_or_else(|| t.clone())).collect::<Vec<_>>();
     let (inputs, results) = (conv(&f.inputs), conv(&f.results));
     let new = TypeData::Function { inputs: inputs.into(), results: results.into() };
-    (new != ty.clone()).then_some(ctx.ty(new))
+    Some(ctx.ty(new)).filter(|n| *n != ty)
 }
 
 impl Pass for TosaConvertIntegerTypeToSignless {

@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId};
+use mlircontext::{Attr, OpId};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::bufferization;
 

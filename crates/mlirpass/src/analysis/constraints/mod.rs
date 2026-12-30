@@ -4,7 +4,7 @@ use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId, TypeData, Ty};
+use mlircontext::{OpId, ValueId, TypeData};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{ConstQuery, ApInt};
@@ -476,7 +476,7 @@ fn induction_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, h: usize, rng: &
             &TypeData::Index => &64,
             _ => return false,
         };
-        w >= 64
+        w >= &64
             || backs.iter().all(|b| {
                 let Some(blk) = ssa.value(b[i]).defining_op().and_then(|d| ssa.op(d).parent_block()).and_then(|x| cfg.index(x)) else { return false };
                 let facts = facts_at_plain(ssa, cfg, blk, rng);

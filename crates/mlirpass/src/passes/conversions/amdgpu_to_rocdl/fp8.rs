@@ -4,7 +4,7 @@
 use mlirformat::Shaped;
 use crate::consts::IrBuild;
 use mlircontext::{At, Context};
-use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId};
+use mlircontext::{FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, bitcast, i1, i32_attr, int, make};
@@ -110,7 +110,7 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
         let mut src = Cast::operand(rw, &self.0, r.source, op);
         if Shaped::of(st, ctx).is_none() || ctx.element_count(st).unwrap_or(0) < 4 {
             let v4i8 = ctx.vector(&[4], int(ctx, 8));
-            src = widen(rw, op, src, &st, &v4i8, false);
+            src = widen(rw, op, src, st, v4i8, false);
         }
         let src = bitcast(rw, op, src, I32);
         let res = self.0.convert(ctx, r.res);
@@ -229,7 +229,7 @@ impl<'a> Rule<'a> for ScaledExtPacked {
         };
         let mut src = Cast::operand(rw, &self.0, r.source, op);
         if ctx.element_count(st).unwrap_or(0) < ctx.element_count(packed).unwrap_or(0) {
-            src = widen(rw, op, src, &st, &packed, true);
+            src = widen(rw, op, src, st, packed, true);
         }
         let src = bitcast(rw, op, src, I32);
         let scale = Cast::operand(rw, &self.0, r.scale, op);

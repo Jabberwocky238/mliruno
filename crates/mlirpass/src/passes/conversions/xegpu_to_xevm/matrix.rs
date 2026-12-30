@@ -5,7 +5,7 @@ use mlirformat::Shaped;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, TypeTrait, Context};
+use mlircontext::{AttrData, OpId, Ty, ValueId, TypeTrait, Context};
 use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, xegpu, xevm};
 
@@ -23,9 +23,9 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
         return true;
     }
     let (desc, offsets, data, res, block_io) = if let Some(r) = b.ssa.op(o).get::<xegpu::LoadMatrixOp>() {
-        (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), None, Some(r.res.clone()), r.subgroup_block_io)
+        (r.mem_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), None, Some(r.res.clone()), r.subgroup_block_io)
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::StoreMatrixOp>() {
-        (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), Some(r.data), None, r.subgroup_block_io)
+        (r.mem_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Some(r.data), None, r.subgroup_block_io)
     } else {
         return false;
     };

@@ -15,7 +15,7 @@ use mlirformat::Shaped;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Signedness, Ty, TypeData, ValueId, Sym, Context};
+use mlircontext::{Attr, FloatKind, OpId, Signedness, Ty, TypeData, ValueId, Sym, Context};
 use mlirformat::dialects::{amdgpu, arith, cf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -129,9 +129,9 @@ fn emulate(b: &mut Build<'_, '_>, op: OpId, p: Parts, kind: Kind) {
     let mut prev_cmp = flatten(b, prev, lp);
     let mut res_cmp = flatten(b, res, lp);
     if let TypeData::Float(_) = ctx.ty_data(ty) {
-        let int = TypeData::Integer { signedness: Signedness::Signless, width: ctx.bit_width(ty).unwrap_or(32) };
-        prev_cmp = b.value(&arith::Bitcast { input: prev, out: ctx.ty(int), ..Default::default() }, At::End(lp));
-        res_cmp = b.value(&arith::Bitcast { input: res, out: ctx.ty(int), ..Default::default() }, At::End(lp));
+        let int = ctx.int(ctx.bit_width(ty).unwrap_or(32));
+        prev_cmp = b.value(&arith::Bitcast { input: prev, out: int, ..Default::default() }, At::End(lp));
+        res_cmp = b.value(&arith::Bitcast { input: res, out: int, ..Default::default() }, At::End(lp));
     }
     let i1 = TypeData::Integer { signedness: Signedness::Signless, width: 1 };
     let result_ty = i1;

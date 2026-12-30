@@ -25,7 +25,7 @@ pub(crate) use llvm_ty::LlvmTy;
 /// 标量的布局；聚合由 [`size_align`] 按通用规则算
 pub(crate) trait DataLayout {
     /// 标量类型的（字节数，ABI 对齐）；不认识的为 `None`
-    fn scalar(&self, t: Ty) -> Option<(u64, u64)>;
+    fn scalar(&self, ctx: &Context, t: Ty) -> Option<(u64, u64)>;
 }
 
 /// 指针宽度（目标差异，SPEC e0329abf6：做成类型参数，公共部分写在 `impl<P: PtrWidth>` 里）
@@ -64,7 +64,7 @@ impl<P: PtrWidth> DataLayout for LlvmLayout<P> {
     fn scalar(&self, ctx: &Context, t: Ty) -> Option<(u64, u64)> {
         // 固定长度的一维向量：道数 × 元素字节，按大小向上取 2 的幂对齐（同 LLVM 的向量自然对齐）
         if let Some((n, elem)) = fixed_vector(ctx, t) {
-            let (e, _) = self.scalar(elem)?;
+            let (e, _) = self.scalar(ctx, elem)?;
             let size = e.checked_mul(n)?;
             return Some((size, size.next_power_of_two()));
         }
@@ -83,7 +83,7 @@ impl DataLayout for MlirDefaultLayout {
     fn scalar(&self, ctx: &Context, t: Ty) -> Option<(u64, u64)> {
         match ctx.ty_data(t) {
             TypeData::Integer { width, .. } => {
-                let size = u64::from(width).div_ceil(8);
+                let size = u64::from(*width).div_ceil(8);
                 Some((size, if width < &64 { size.next_power_of_two() } else { 4 }))
             }
             &TypeData::Index => Some((8, 4)),
@@ -93,11 +93,11 @@ impl DataLayout for MlirDefaultLayout {
             }
             _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
                 let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-                let (es, _) = self.scalar(s.elem)?;
-                let size = u64::try_from(n).ok()?.next_power_of_two().checked_mul(es)?;
+                let (es, _) = self.scalar(ctx, s.elem)?;
+                let size = u64::try_from(*n).ok()?.next_power_of_two().checked_mul(es)?;
                 Some((size, size.next_power_of_two()))
             }
-            _ if is_llvm_ptr(t) => Some((8, 8)),
+            _ if is_llvm_ptr(ctx, t) => Some((8, 8)),
             _ => None,
         }
     }
@@ -110,7 +110,7 @@ pub(crate) fn fixed_vector<'t>(ctx: &Context, t: Ty) -> Option<(u64, Ty)> {
         return None;
     }
     let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-    Some((u64::try_from(n).ok()?, s.elem))
+    Some((u64::try_from(*n).ok()?, s.elem))
 }
 
 /// llvm 聚合类型
@@ -120,16 +120,8 @@ pub(crate) enum Agg {
 }
 
 /// `!llvm.ptr`（任意地址空间）
-pub(crate) fn is_llvm_ptr(t: Ty) -> bool {
-    ext(t).is_some_and(|(n, _)| n == "llvm.ptr")
-}
-
-/// 方言类型的名字与去掉尖括号的体
-pub(crate) fn ext<'t>(t: Ty) -> Option<(&'t str, &'t str)> {
-    let TypeData::Extended(e) = t else { return None };
-    let body = e.body.as_deref().unwrap_or("").trim();
-    let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body).trim();
-    Some((&*e.name, body))
+pub(crate) fn is_llvm_ptr(ctx: &Context, t: Ty) -> bool {
+    mlirformat::dialects::llvm::LlvmPtr::of(t, ctx).is_some()
 }
 
 /// `!llvm.array` / `!llvm.struct` 拆成元素
@@ -147,7 +139,7 @@ fn align_to(x: u64, a: u64) -> Option<u64> {
 
 /// （字节数，ABI 对齐）：标量问布局，聚合按通用规则
 pub(crate) fn size_align(ctx: &Context, l: &dyn DataLayout, t: Ty) -> Option<(u64, u64)> {
-    if let Some(s) = l.scalar(t) {
+    if let Some(s) = l.scalar(ctx, t) {
         return Some(s);
     }
     match agg(ctx, t)? {
@@ -191,7 +183,7 @@ const DYNAMIC: i64 = i32::MIN as i64;
 /// `getelementptr` 相对基址的字节偏移（上游 `gepToByteOffset`）：下标是常量（动态下标是常量也算，按它自己的位宽取值）
 /// 时算得出；负下标照算；溢出或类型不认识为 `None`
 pub(crate) fn gep_offset(ssa: &StaticSingleAssignment<'_>, g: &llvm::GEPOp, l: &dyn DataLayout) -> Option<i64> {
-    offset_of(ssa, &g.elem_type, &g.raw_constant_indices, &g.dynamic_indices, l)
+    offset_of(ssa, g.elem_type, g.raw_constant_indices, &g.dynamic_indices, l)
 }
 
 /// 同 [`gep_offset`]，`getelementptr` 由 op 给出：按字段直接读元素类型、常量下标、动态下标，不转整个结构体

@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
 use mlirformat::dialects::emitc;
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -62,7 +62,7 @@ impl Pass for WrapFuncInClass {
             for o in ssa.op(f).preorder() {
                 let Some(g) = ssa.op(o).get::<emitc::GetGlobalOp>() else { continue };
                 let AttrData::SymbolRef(path) = ctx.attr_data(g.name) else { continue };
-                let Some(i) = globals.iter().position(|(_, d)| path.len() == 1 && path[0] == *d.sym_name) else { continue };
+                let Some(i) = globals.iter().position(|(_, d)| path.len() == 1 && ctx.sym_str(path[0]) == d.sym_name) else { continue };
                 if !gs.contains(&i) {
                     gs.push(i);
                 }
@@ -87,20 +87,20 @@ impl WrapFuncInClass {
     fn wrap<'g>(&self, b: &mut Build<'_, '_>, op: OpId, globals: impl Iterator<Item = &'g emitc::GlobalOp>) {
         let ctx = &b.ssa.ctx().clone();
         let Some(f) = b.ssa.op(op).get::<emitc::FuncOp>() else { return };
-        let Some(sig) = Signature::of(ctx, f.function_type).cloned() else { return };
+        let Some(sig) = Signature::of(ctx, f.function_type) else { return };
         let class = b.op(&emitc::ClassOp { sym_name: ctx.str_attr(&alloc::format!("{}Class", f.sym_name)), ..Default::default() }, At::Before(op));
         let cr = b.ssa.op(class).regions()[0];
         let cb = b.ssa.region_mut(cr).add_block();
         let arg_dicts: Vec<Attr> = match f.arg_attrs.map(|x| ctx.attr_data(x)) {
-            Some(AttrData::Array(ds)) => ds.clone(),
+            Some(AttrData::Array(ds)) => ds.to_vec(),
             _ => Vec::new(),
         };
         let mut fields: Vec<(String, Ty)> = Vec::new();
         for (i, t) in sig.inputs.iter().enumerate() {
             let name = alloc::format!("fieldName{i}");
-            let attrs = match arg_dicts.get(i) {
-                Some(AttrData::Dict(d)) => d.clone(),
-                _ => Vec::new().into(),
+            let attrs = match arg_dicts.get(i).map(|a| ctx.attr_data(*a)) {
+                Some(AttrData::Dict(d)) => d.to_vec(),
+                _ => Vec::new(),
             };
             b.op(&emitc::FieldOp { sym_name: name.clone(), type_: t.clone(), attrs, ..Default::default() }, At::End(cb));
             fields.push((name, t.clone()));
@@ -109,7 +109,7 @@ impl WrapFuncInClass {
             b.op(&emitc::FieldOp { sym_name: g.sym_name.clone(), type_: g.type_.clone(), initial_value: g.initial_value.clone(), ..Default::default() }, At::End(cb));
         }
         let n = b.op(
-            &emitc::FuncOp { sym_name: self.func_name.clone(), function_type: ctx.ty(TypeData::Function { inputs: Vec::new().into(), results: sig.results }), ..Default::default() },
+            &emitc::FuncOp { sym_name: self.func_name.clone(), function_type: ctx.ty(TypeData::Function { inputs: Vec::new().into(), results: sig.results.into() }), ..Default::default() },
             At::End(cb),
         );
         let nr = b.ssa.op(n).regions()[0];

@@ -14,7 +14,7 @@
 use mlirformat::Reg;
 use mlirformat::{Shaped, ApInt};
 use crate::passes::RvXlen;
-use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrData};
+use mlircontext::{FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrData, TypeTrait};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
@@ -50,7 +50,7 @@ impl Class {
             TypeData::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::H),
             &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
             &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
-            TypeData::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(xlen)),
+            _ if mlirformat::dialects::llvm::LlvmPtr::of(t, ctx).is_some() => Some(Self::X(xlen)),
             // 已经在通用寄存器里的值（如帧里的地址，作调用的实参）
             _ if Gpr::from_type(ctx, t).is_ok() => Some(Self::X(xlen)),
             // 步长都是静态的有秩 memref：元素 0 的地址（偏移已算进去），见 `arith_to_riscv/memref.rs`
@@ -72,10 +72,10 @@ impl Class {
     }
 
     /// 虚拟寄存器类型
-    pub(in crate::passes::conversions) fn virt(self) -> Ty {
+    pub(in crate::passes::conversions) fn virt(self, ctx: &Context) -> Ty {
         match self {
-            Self::X(_) | Self::H => Gpr::default().into(),
-            Self::F32 | Self::F64 => Fpr::default().into(),
+            Self::X(_) | Self::H => Gpr::default().ty(ctx),
+            Self::F32 | Self::F64 => Fpr::default().ty(ctx),
         }
     }
 
@@ -106,7 +106,7 @@ pub(in crate::passes::conversions) fn symbol_name(s: &str) -> alloc::string::Str
 /// 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）：放在一对寄存器里，返回位宽；其余为 `None`
 pub(in crate::passes::conversions) fn wide<X: Xlen>(ctx: &Context, t: Ty) -> Option<u32> {
     match ctx.ty_data(t) {
-        TypeData::Integer { width, .. } if width == 2 * X::BITS => Some(*width),
+        TypeData::Integer { width, .. } if *width == 2 * X::BITS => Some(*width),
         _ => None,
     }
 }
@@ -172,12 +172,12 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
     pub(in crate::passes::conversions) fn get(&mut self, ctx: &Context, v: ValueId) -> Option<ValueId> {
         let c = self.class(ctx, self.rw.ssa().value(v).ty())?;
-        let virt = c.virt();
+        let virt = c.virt(ctx);
         // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器 x0）：直接用，免得留下转不掉的 x0 → llvm → 虚拟寄存器
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
-            && let (TypeData::Extended(a), TypeData::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
-            && a.name == b.name
+            && let (TypeData::Extended { name: a, .. }, TypeData::Extended { name: b, .. }) = (ctx.ty_data(self.rw.ssa().value(input).ty()), ctx.ty_data(virt))
+            && a == b
         {
             return Some(input);
         }
@@ -204,7 +204,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
             let hi = if hi == 0 { self.zero(ctx) } else { self.li(ctx, hi) };
             return Some((lo, hi));
         }
-        let g: Ty = Gpr::default().into();
+        let g: Ty = Gpr::default().ty(ctx);
         let at = self.at;
         let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
         Some((p[0], p[1]))
@@ -221,7 +221,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
             return None;
         };
         let w = wide::<X>(ctx, ssa.value(v).ty())?;
-        if !matches!(ctx.attr_data(value), AttrData::Int { .. }) {
+        if !matches!(ctx.attr_data(value), AttrData::Int { .. } | AttrData::WideInt { .. }) {
             return None;
         }
         let k = ApInt::of_attr(ctx, value, ctx.int(128))?.signed();
@@ -230,8 +230,8 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 两倍 XLEN 宽的结果（低半 `lo`、高半 `hi`）替换单结果 op `op`。物理寄存器里的半（`x0` …）先拷到虚拟
     /// 寄存器：先于定义建的一转二转换（见 [`Emit::pair`]）是按虚拟寄存器类型建的，类型对上才能接上
-    pub(in crate::passes::conversions) fn replace_pair(&mut self, op: OpId, lo: ValueId, hi: ValueId) {
-        let virt: Ty = Gpr::default().into();
+    pub(in crate::passes::conversions) fn replace_pair(&mut self, ctx: &Context, op: OpId, lo: ValueId, hi: ValueId) {
+        let virt: Ty = Gpr::default().ty(ctx);
         let mut parts = [lo, hi];
         for p in &mut parts {
             if self.rw.ssa().value(*p).ty() != virt {
@@ -265,7 +265,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 所在函数入口块里物理寄存器 `r` 的 live-in（没有就添一个入口块参数）：x0、ra
     pub(in crate::passes::conversions) fn live_in(&mut self, ctx: &Context, r: Gpr) -> ValueId {
         let entry = self.entry();
-        let ty: Ty = r.into();
+        let ty: Ty = r.ty(ctx);
         // 按寄存器比（读入的类型与构造的类型表示不同）
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::from_type(ctx, self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;

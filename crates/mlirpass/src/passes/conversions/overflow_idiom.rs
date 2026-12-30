@@ -13,7 +13,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, BlockId, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::{ConstQuery, Dialects, Const};

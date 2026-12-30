@@ -5,43 +5,17 @@
 //! - `MathSincosFusion`（MLIR 的 `-math-sincos-fusion`，`SincosFusion.cpp`）：同块里操作数与 fastmath 都相同的
 //!   `math.sin` / `math.cos` 合成一个 `math.sincos`，建在两者中靠前的位置。
 
-use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Context};
+use mlircontext::OpId;
 use mlirformat::dialects::{arith, math};
 use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
-/// arith fastmath 标志的次序（`fast` 是全部）
-const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
-
-/// fastmath 属性的标志位
-fn flags(ctx: &Context, a: &Option<Attr>) -> u8 {
-    let Some(AttrData::Extended { ext, .. }) = a.map(|x| ctx.attr_data(x)) else { return 0 };
-    let Some(inner) = ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_suffix('>')) else { return 0 };
-    inner.split(',').map(str::trim).fold(0, |acc, w| {
-        acc | match w {
-            "fast" => 0x7f,
-            w => FLAGS.iter().position(|f| *f == w).map_or(0, |i| 1 << i),
-        }
-    })
-}
-
-/// 标志位做成 `#arith.fastmath<..>`；没有标志为 `None`（缺省不写）
-fn fastmath(ctx: &Context, bits: u8) -> Option<Attr> {
-    if bits == 0 {
-        return None;
-    }
-    let body = if bits == 0x7f { String::from("<fast>") } else { alloc::format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(",")) };
-    Some(crate::consts::raw_attr(ctx, "arith.fastmath", &body))
-}
-
-const CONTRACT: u8 = 1 << 5;
+use arith::FastMathFlags;
 
 /// `addf` 与 `mulf` 合成 `math.fma`
 pub struct MathUpliftToFma {
@@ -74,9 +48,8 @@ impl<'a> Rule<'a> for UpliftFma {
     type Root = arith::AddF;
 
     fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        let add = flags(&r.fastmath);
-        if add & CONTRACT == 0 {
+        let add = r.fastmath.unwrap_or_default();
+        if !add.contains(FastMathFlags::contract) {
             return false;
         }
         let (m, c) = match rw.ssa().value(r.lhs).defining::<arith::MulF>() {
@@ -86,11 +59,11 @@ impl<'a> Rule<'a> for UpliftFma {
                 None => return false,
             },
         };
-        let mul = flags(&m.fastmath);
-        if mul & CONTRACT == 0 {
+        let mul = m.fastmath.unwrap_or_default();
+        if !mul.contains(FastMathFlags::contract) {
             return false;
         }
-        rw.replace_with(op, &math::FmaOp { a: m.lhs, b: m.rhs, c, fastmath: fastmath(ctx, add & mul), result: r.result, ..Default::default() })
+        rw.replace_with(op, &math::FmaOp { a: m.lhs, b: m.rhs, c, fastmath: Some(add & mul).filter(|f| !f.is_empty()), result: r.result, ..Default::default() })
     }
 }
 

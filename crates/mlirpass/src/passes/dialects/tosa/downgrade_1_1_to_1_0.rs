@@ -8,7 +8,7 @@
 use crate::consts::CtxBuild;
 use mlirformat::Shaped;
 use functable::MultiThreadExecutor;
-use mlircontext::{Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::tosa;
 use mlircontext::StaticSingleAssignment;
 
@@ -121,13 +121,12 @@ impl<'a> Rule<'a> for BoolScatterRewrite {
 }
 
 /// TOSA 1.0 的 `matmul` 支持的 (a / b 元素, 结果元素) 组合
-fn matmul_types_ok(a: Ty, b: Ty, out: Ty) -> bool {
+fn matmul_types_ok(ctx: &Context, a: Ty, b: Ty, out: Ty) -> bool {
     use FloatKind::{BF16, F8E4M3FN, F8E5M2, F16, F32};
     if a != b {
         return false;
     }
-    matches!(
-        (a, out),
+    matches!((ctx.ty_data(a), ctx.ty_data(out)),
         (TypeData::Float(F16), TypeData::Float(F16 | F32))
             | (TypeData::Float(F32), TypeData::Float(F32))
             | (TypeData::Float(BF16), TypeData::Float(F32))
@@ -145,7 +144,7 @@ impl<'a> Rule<'a> for MatMulTRewrite {
     fn rewrite(&self, r: &tosa::MatmulTOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let (a_ty, b_ty) = (rw.ty_of(r.a), rw.ty_of(r.b));
-        if !matmul_types_ok(&tosa_storage(ctx, a_ty), &tosa_storage(ctx, b_ty), &tosa_storage(ctx, r.output)) {
+        if !matmul_types_ok(ctx, tosa_storage(ctx, a_ty), tosa_storage(ctx, b_ty), tosa_storage(ctx, r.output)) {
             return false;
         }
         let (Some(a), Some(b)) = (Shaped::dims_of(a_ty, ctx), Shaped::dims_of(b_ty, ctx)) else { return false };

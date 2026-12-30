@@ -11,12 +11,11 @@
 //!   `mlirAsyncRuntimeGetValueStorage` 拿到存储指针后 `llvm.load` / `llvm.store`）。
 
 use crate::consts::{CtxBuild, Signature};
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{arith, async_, builtin, func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::{Cursor, SymbolOp, Table};
@@ -57,18 +56,18 @@ enum Kind {
     Group,
 }
 
-fn kind(t: Ty) -> Option<Kind> {
-    let TypeData::Extended(e) = t else { return None };
-    match &*e.name {
-        "async.token" => Some(Kind::Token),
-        "async.value" => Some(Kind::Value),
-        "async.group" => Some(Kind::Group),
-        _ => None,
+fn kind(ctx: &Context, t: Ty) -> Option<Kind> {
+    if async_::TokenType::of(t, ctx).is_some() {
+        return Some(Kind::Token);
     }
+    if async_::GroupType::of(t, ctx).is_some() {
+        return Some(Kind::Group);
+    }
+    async_::ValueType::of(t, ctx).map(|_| Kind::Value)
 }
 
 fn ptr(ctx: &Context) -> Ty {
-    Cursor::fixed_type(ctx, "!llvm.ptr")
+    llvm::LlvmPtr::default().ty(ctx)
 }
 
 /// 内建的 `token` 类型（上游 `mlir::TokenType`）
@@ -78,12 +77,10 @@ fn token(ctx: &Context) -> Ty {
 
 /// 上游 `AsyncRuntimeTypeConverter::convertAsyncTypes`
 fn convert_async(ctx: &Context, t: Ty) -> Option<Ty> {
-    let TypeData::Extended(e) = t else { return None };
-    match &*e.name {
-        "async.token" | "async.group" | "async.value" | "async.coro.handle" => Some(ptr(ctx)),
-        "async.coro.id" | "async.coro.state" => Some(token(ctx)),
-        _ => None,
+    if kind(ctx, t).is_some() || async_::CoroHandleType::of(t, ctx).is_some() {
+        return Some(ptr(ctx));
     }
+    (async_::CoroIdType::of(t, ctx).is_some() || async_::CoroStateType::of(t, ctx).is_some()).then(|| token(ctx))
 }
 
 fn sym(ctx: &Context, name: &str) -> Attr {
@@ -117,7 +114,7 @@ impl<'c> Conv<'c> {
 
     fn has_symbol(&self, ssa: &StaticSingleAssignment<'_>, name: &str) -> bool {
         let symbols = Table::<dyn SymbolOp>::symbols();
-        ssa.block(self.body).ops().any(|o| symbols.symbol_name(ssa.op(o)).is_some_and(|n| n == name))
+        ssa.block(self.body).ops().any(|o| symbols.symbol_name(ssa, o).is_some_and(|n| n == name))
     }
 
     /// 上游 `addAsyncRuntimeApiDeclarations`
@@ -232,7 +229,7 @@ impl<'c> Conv<'c> {
     fn lower(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
         let ctx = &ssa.ctx().clone();
         let at = At::Before(op);
-        let ty_of = |ssa: &StaticSingleAssignment<'_>, v: ValueId| kind(ssa.value(v).ty());
+        let ty_of = |ssa: &StaticSingleAssignment<'_>, v: ValueId| kind(ctx, ssa.value(v).ty());
         if ssa.op(op).is::<async_::CoroIdOp>() {
             let c0 = self.llvm_const(ssa, ctx.attr(AttrData::int(0, Some(Ty::I32))), Ty::I32, at);
             let h2 = ptr(ctx);
@@ -289,7 +286,7 @@ impl<'c> Conv<'c> {
             self.b(ssa).op(
                 &llvm::SwitchOp {
                     value: ext,
-                    case_values: Some(ctx.attr(AttrData::Builtin { name: "dense".into(), body: "<[0, 1]>".into(), ty: Some(Cursor::fixed_type(ctx, "vector<2xi32>")) })),
+                    case_values: Some(ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<[0, 1]>"), ty: Some(Cursor::fixed_type(ctx, "vector<2xi32>")) })),
                     case_operand_segments: ctx.dense_array::<usize>(32, &[0, 0]),
                     default_destination: c.suspend_dest,
                     case_destinations: alloc::vec![c.resume_dest, c.cleanup_dest],
@@ -300,13 +297,13 @@ impl<'c> Conv<'c> {
             ssa.op_mut(op).erase();
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeCreateOp>() {
             // 新调用先保留 async 类型（后面的 op 还要按类型选 API），最后统一换成 `!llvm.ptr`
-            if kind(c.result) == Some(Kind::Token) {
+            if kind(ctx, c.result) == Some(Kind::Token) {
                 let call = self.call(ssa, CREATE_TOKEN, Vec::new(), alloc::vec![c.result.clone()], at);
                 let r = ssa.op(call).results()[0];
                 Self::replace(ssa, op, &[r]);
             } else {
                 // 值的字节数：`ptrtoint (gep null[1])`
-                let inner = value_inner(c.result).unwrap_or(Ty::I8);
+                let inner = value_inner(ctx, c.result).unwrap_or(Ty::I8);
                 let stored = self.types.convert(ctx, inner);
                 let h1 = ptr(ctx);
                 let null = self.b(ssa).value(&llvm::ZeroOp { res: h1, ..Default::default() }, at);
@@ -452,12 +449,7 @@ impl<'c> Conv<'c> {
 
 /// `!async.value<T>` 的 `T`
 fn value_inner(ctx: &Context, t: Ty) -> Option<Ty> {
-    let TypeData::Extended(e) = t else { return None };
-    if let Some(AttrData::Type(t)) = e.params.first() {
-        return Some(t.clone());
-    }
-    let body = e.body.as_deref()?.trim();
-    Some(Cursor::fixed_type(ctx, body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body)))
+    async_::ValueType::of(t, ctx).map(|v| v.value)
 }
 
 impl Pass for ConvertAsyncToLlvm {

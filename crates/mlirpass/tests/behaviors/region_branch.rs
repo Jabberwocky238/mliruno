@@ -3,8 +3,8 @@
 
 use core::ops::Range;
 
-use mlircontext::{Attr, AttrData, OpId};
-use StaticSingleAssignment;
+use mlircontext::{AttrData, OpId};
+use mlircontext::StaticSingleAssignment;
 use mlirpass::{BranchCx, Point, RegionBranch, RegionTerminator, Sccp, Successor};
 use smallvec::{SmallVec, smallvec};
 
@@ -17,7 +17,7 @@ impl<'a> RegionBranch<'a> for If {
         if let Point::Terminator(_) = from {
             return smallvec![Successor::Parent];
         }
-        match cx.operand_constant(self.condition).as_deref() {
+        match cx.operand_constant(self.condition).map(|a| cx.ssa().ctx().attr_data(a)) {
             Some(AttrData::Bool(true)) => smallvec![Successor::Region(0)],
             Some(AttrData::Bool(false)) => smallvec![Successor::Region(1)],
             _ => smallvec![Successor::Region(0), Successor::Region(1)],

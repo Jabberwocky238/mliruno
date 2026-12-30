@@ -3,32 +3,32 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, ValueId, Context};
+use mlircontext::{Attr, ValueId, Context};
 use mlirformat::Const;
 use mlirformat::dialects::llvm;
 
 use super::Branch;
 
 impl<'a> Branch<'a> for llvm::BrOp {
-    fn successor_operands(&self, _: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, _: usize) -> &[ValueId] {
         &self.dest_operands
     }
 
-    fn set_successor_operands(&mut self, _: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, _: usize, vs: Vec<ValueId>) {
         self.dest_operands = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+    fn taken_successor(&self, _: &Context, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }
 
 impl<'a> Branch<'a> for llvm::CondBrOp {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.true_dest_operands } else { &self.false_dest_operands }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.true_dest_operands = vs;
         } else {
@@ -93,11 +93,11 @@ impl<'a> Branch<'a> for llvm::SwitchOp {
 
 /// 后继 0 是正常出口、1 是落地块（展开，SPEC 12.22）；调用的结果只在正常出口可用。不会只走一边（`taken_successor` 用缺省）
 impl<'a> Branch<'a> for llvm::InvokeOp {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.normal_dest_operands } else { &self.unwind_dest_operands }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.normal_dest_operands = vs;
         } else {

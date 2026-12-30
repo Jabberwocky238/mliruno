@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, cf, scf, tensor};
 use mlircontext::{At, StaticSingleAssignment};
@@ -766,7 +766,7 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
         rw.inline_region(r.after, na);
         let after_block = block(rw.ssa(), na).expect("after 块");
         let new_args: Vec<ValueId> = extra_types.into_iter().map(|ty| { let h_ty = ty; rw.add_arg(after_block, h_ty) }).collect();
-        let mut args = rw.ssa().op(term).operand_group(1).to_vec();
+        let mut args = rw.ssa().op(term).data().operand_group(1).to_vec();
         args.extend_from_slice(&extra);
         rw.set_operand_group(term, 1, &args);
 

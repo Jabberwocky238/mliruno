@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, AttrTrait};
+use mlircontext::{OpId, Ty, ValueId, AttrTrait};
 use mlirformat::AffineMap;
 use mlirformat::dialects::{affine, memref, scf, tensor};
 use mlircontext::{Def, StaticSingleAssignment};

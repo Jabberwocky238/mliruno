@@ -13,7 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, Context};
 use mlirformat::{ABI, AbiCall, AbiClass, AbiLoc, Const, Printer};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
@@ -44,7 +44,7 @@ fn ret_regs(ctx: &Context, cs: &[Class]) -> Option<Vec<Ty>> {
     let vals: Vec<Vec<AbiClass>> = cs.iter().map(|&c| alloc::vec![c.abi()]).collect();
     let locs = SysV64.rets(&vals)?;
     Some(locs.iter().map(|l| match l[..] {
-        [AbiLoc::Gpr(n)] => phys(n).into(),
+        [AbiLoc::Gpr(n)] => phys(n).ty(ctx),
         [AbiLoc::Fpr(n)] => xmm(n).ty(ctx),
         _ => unreachable!("x86-64 的返回值只放寄存器"),
     }).collect())
@@ -169,7 +169,7 @@ pub(super) fn emit_call(ctx: &Context, e: &mut Emit<'_, '_, '_>, target: Result<
 fn emit_call_regs(ctx: &Context, e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>, rets: &[Class], ret_regs: Vec<Ty>) -> Option<Vec<ValueId>> {
     let (implicit_uses, cur_sp) = call_args(ctx, e, callee.is_err(), xs, classes, fixed);
     // 结果类型存驻留句柄（T45 S3b）
-    let implicit_defs: Vec<mlirformat::LlvmTy> = ret_regs.iter().map(|t| t).collect();
+    let implicit_defs: Vec<Ty> = ret_regs;
     let call = match callee {
         Ok(name) => e.op(&x86::Call { target: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs, ..Default::default() }),
         Err(f) => e.op(&x86::CallR64 { src1: f, rsp: cur_sp.expect("间接调用备了 rsp"), implicit_uses, implicit_defs, ..Default::default() }),
@@ -203,7 +203,7 @@ fn call_args(ctx: &Context, e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<
                     Class::X(_) => e.op(&x86::MovMr { base, addr: at(off), src: x, size: Size::Q, ..Default::default() }),
                 };
             }
-            AbiLoc::Gpr(n) => regs.push((x, phys(n).into())),
+            AbiLoc::Gpr(n) => regs.push((x, phys(n).ty(ctx))),
             AbiLoc::Fpr(n) => regs.push((x, xmm(n).ty(ctx))),
         }
     }
@@ -251,7 +251,7 @@ impl CallShape {
         }
         let fixed = match var_callee_type.map(|x| ctx.attr_data(x)) {
             None => None,
-            Some(AttrData::Type(TypeData::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
+            Some(AttrData::Type(t)) => Some(var_fixed(ctx, *t)?),
             Some(_) => return None,
         };
         let leaves: Vec<LeafParts> = match result.first() {
@@ -358,13 +358,13 @@ impl<'a> Rule<'a> for Invoke {
         let Some(mut implicit_defs) = ret_regs(ctx, &rets) else { return false };
         // rax / rdx 不是返回值时也作隐式写（排在返回值之后），落地块从这里取
         for n in [0, 2] {
-            let t: Ty = phys(n).into();
+            let t: Ty = phys(n).ty(ctx);
             if !implicit_defs.contains(&t) {
                 implicit_defs.push(t);
             }
         }
         let eh = |defs: &[Ty], n: u8| {
-            let t: Ty = phys(n).into();
+            let t: Ty = phys(n).ty(ctx);
             defs.iter().position(|d| *d == t).expect("刚加上")
         };
         let (ptr_at, sel_at) = (eh(&implicit_defs, 0), eh(&implicit_defs, 2));
@@ -395,7 +395,7 @@ impl<'a> Rule<'a> for Invoke {
         };
         let (implicit_uses, rsp) = call_args(ctx, &mut e, rn.is_some(), &xs, &classes, shape.fixed);
         let callee = shape.target.clone().unwrap_or_default();
-        let implicit_defs: Vec<mlirformat::LlvmTy> = implicit_defs.iter().map(|t| t).collect();
+        let implicit_defs: Vec<Ty> = implicit_defs;
         let call = e.op(&x86::Invoke { callee, rn, rsp: rn.and(rsp), implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
         let (ptr, sel) = (e.rw.ssa().op(call).results()[ptr_at], e.rw.ssa().op(call).results()[sel_at]);
         let mut e = Emit::new(e.rw, first);
@@ -519,7 +519,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
             let v = match l {
                 AbiLoc::Gpr(_) | AbiLoc::Fpr(_) => {
                     let phys_ty: Ty = match l {
-                        AbiLoc::Gpr(n) => phys(n).into(),
+                        AbiLoc::Gpr(n) => phys(n).ty(ctx),
                         AbiLoc::Fpr(n) => xmm(n).ty(ctx),
                         AbiLoc::Stack(_) => unreachable!("寄存器"),
                     };

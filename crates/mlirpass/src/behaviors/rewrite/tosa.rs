@@ -9,11 +9,13 @@
 //! - `select`：谓词是 `logical_not` 时去掉它并交换两支；`row_gather` 行数为 1 换成 `gather`；
 //! - `tile`：只做广播的 `tile` 喂给二元逐元素 op 时去掉。
 
+use mlirformat::Printer;
+use mlirformat::dialects::quant::UniformQuantized;
 use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, TypeData, FloatKind, OpId, Signedness, Sym, Ty, ValueId, Context};
+use mlircontext::{Attr, TypeData, FloatKind, OpId, Signedness, Ty, ValueId, Context, TypeTrait};
 use mlirformat::{ApFloat, Const, Scalar, Shaped};
 use mlircontext::Mapping;
 use mlirformat::dialects::{tensor, tosa};
@@ -75,7 +77,7 @@ fn def_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<OpId> {
 
 /// `!tosa.shape<n>`
 fn shape_type(ctx: &Context, n: usize) -> Ty {
-    crate::consts::raw_type(ctx, "tosa.shape", &alloc::format!("<{n}>"))
+    tosa::ShapeType { rank: n as i64 }.ty(ctx)
 }
 
 /// 建 `tosa.const_shape`（`getTosaConstShape`）：动态维写成 -1，全相同时写成 splat
@@ -203,8 +205,8 @@ impl<'a> Rule<'a> for PadIntoMaxPool2d {
         if ctx.element_count(k.ty) != Some(1) {
             return false;
         }
-        let lowest = match (ctx.elem(k.ty), k.at(0)) {
-            (TypeData::Float(kind), Scalar::Float(f)) => f == ApFloat::largest(kind, true),
+        let lowest = match (ctx.ty_data(ctx.elem(k.ty)), k.at(0)) {
+            (TypeData::Float(kind), Scalar::Float(f)) => f == ApFloat::largest(*kind, true),
             (TypeData::Integer { signedness: Signedness::Unsigned, .. }, Scalar::Int(i)) => i.is_zero(),
             (TypeData::Integer { width, .. }, Scalar::Int(i)) => i.signed() == -(1i128 << (width - 1)),
             _ => false,
@@ -334,9 +336,10 @@ impl<'a> Rule<'a> for ConcatOptimization {
 fn max_tensor_list_size(rw: &Rewriter<'_, '_>, op: OpId) -> Option<usize> {
     let ssa = rw.ssa();
     let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).data().attr(ssa.ctx(), "tosa.target_env"))?;
-    match env.struct_param("level")? {
-        "\"8k\"" => Some(64),
-        "\"none\"" => Some(256),
+    let text = Printer::attr_text(ssa.ctx(), env);
+    match text.split_once("level = \"")?.1.split('"').next()? {
+        "8k" => Some(64),
+        "none" => Some(256),
         _ => None,
     }
 }
@@ -448,18 +451,10 @@ fn scalar(ctx: &Context, a: Attr) -> Option<Scalar> {
 /// 存储用的元素类型：量化类型取其存储整数类型（`getStorageElementTypeOrSelf`）
 pub(crate) fn tosa_storage(ctx: &Context, ty: Ty) -> Ty {
     let e = ctx.elem(ty);
-    if let TypeData::Extended(x) = e
-        && x.name == "quant.uniform"
-        && let Some(body) = &x.body
-    {
-        let inner = body.trim_start_matches('<');
-        let st = inner.split(|c| c == ':' || c == '<' || c == '>').next().unwrap_or("");
-        let unsigned = st.starts_with('u');
-        if let Ok(w) = st.trim_start_matches(['u', 'i']).parse::<u32>() {
-            return ctx.ty(TypeData::Integer { signedness: if unsigned { Signedness::Unsigned } else { Signedness::Signless }, width: w });
-        }
+    match UniformQuantized::of(e, ctx) {
+        Some(q) => ctx.ty(TypeData::Integer { signedness: if q.signed { Signedness::Signless } else { Signedness::Unsigned }, width: ctx.bit_width(q.storage).unwrap_or(0) }),
+        None => e,
     }
-    e.clone()
 }
 
 struct ClampIsNoOp;
@@ -472,9 +467,9 @@ impl<'a> Rule<'a> for ClampIsNoOp {
         let ty = rw.ty_of(r.input);
         let elem = ctx.elem(ty);
         let (Some(lo), Some(hi)) = (scalar(ctx, r.min_val), scalar(ctx, r.max_val)) else { return false };
-        let no_op = match (elem, lo, hi) {
+        let no_op = match (ctx.ty_data(elem), lo, hi) {
             (TypeData::Float(_), Scalar::Float(lo), Scalar::Float(hi)) => lo.is_inf() && lo.to_f64() < 0.0 && hi.is_inf() && hi.to_f64() > 0.0,
-            (TypeData::Integer { signedness, width }, Scalar::Int(lo), Scalar::Int(hi)) if signedness == Signedness::Unsigned || width == 1 => {
+            (TypeData::Integer { signedness, width }, Scalar::Int(lo), Scalar::Int(hi)) if *signedness == Signedness::Unsigned || *width == 1 => {
                 lo.unsigned() == 0 && hi.unsigned() >= (1u128 << width) - 1
             }
             (TypeData::Integer { width, .. }, Scalar::Int(lo), Scalar::Int(hi)) => lo.signed() <= -(1i128 << (width - 1)) && hi.signed() >= (1i128 << (width - 1)) - 1,
@@ -501,7 +496,7 @@ impl<'a> Rule<'a> for ClampClampOptimization {
             return false;
         }
         let elem = tosa_storage(ctx, rw.ty_of(r.input));
-        let vals = [&r.min_val, &r.max_val, &inner.min_val, &inner.max_val].map(scalar);
+        let vals = [r.min_val, r.max_val, inner.min_val, inner.max_val].map(|a| scalar(ctx, a));
         let [Some(a_lo), Some(a_hi), Some(b_lo), Some(b_hi)] = vals else { return false };
         // 以 f64 / i128 比较；取较大的下界、较小的上界（沿用原属性）
         let key = |s: Scalar| -> Option<f64> {
@@ -656,11 +651,11 @@ fn float_semantics(k: FloatKind) -> Option<(i32, i32, u32, bool, bool)> {
     })
 }
 
-fn is_narrowing(i: Ty, o: Ty) -> bool {
-    match (i, o) {
+fn is_narrowing(ctx: &Context, i: Ty, o: Ty) -> bool {
+    match (ctx.ty_data(i), ctx.ty_data(o)) {
         (TypeData::Integer { signedness: si, width: wi }, TypeData::Integer { signedness: so, width: wo }) => si != so || wi > wo,
         (TypeData::Float(a), TypeData::Float(b)) => {
-            let (Some(a), Some(b)) = (float_semantics(a), float_semantics(b)) else { return true };
+            let (Some(a), Some(b)) = (float_semantics(*a), float_semantics(*b)) else { return true };
             a.0 > b.0 || a.1 < b.1 || a.2 > b.2 || (a.3 && !b.3) || (a.4 && !b.4)
         }
         _ => true,
@@ -683,7 +678,7 @@ impl<'a> Rule<'a> for NonNarrowingCastsOptimization {
         }
         let f8 = |t: Ty| matches!(ctx.ty_data(t), TypeData::Float(FloatKind::F8E4M3FN | FloatKind::F8E5M2));
         let int = |t: Ty| matches!(ctx.ty_data(t), TypeData::Integer { .. });
-        let int_of = |t: Ty, w1: u32, w2: u32| matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if width == w1 || width == w2);
+        let int_of = |t: Ty, w1: u32, w2: u32| matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if *width == w1 || *width == w2);
         let fk = |t: Ty| if let TypeData::Float(k) = ctx.ty_data(t) { Some(k) } else { None };
         match (fk(a), fk(c)) {
             (Some(FloatKind::F8E5M2), Some(FloatKind::F8E4M3FN)) | (Some(FloatKind::F8E4M3FN), Some(FloatKind::F8E5M2)) => return false,
@@ -702,15 +697,15 @@ impl<'a> Rule<'a> for NonNarrowingCastsOptimization {
         if !int(a) && int_of(c, 1, 64) {
             return false;
         }
-        if is_narrowing(a, b) {
+        if is_narrowing(ctx, a, b) {
             return false;
         }
         rw.replace_with(op, &tosa::CastOp { input: inner.input, output: r.output, ..Default::default() })
     }
 }
 
-fn is_block_scaled(t: Ty) -> bool {
-    matches!(t, TypeData::Extended(e) if e.name == "tosa.block_scaled")
+fn is_block_scaled(ctx: &Context, t: Ty) -> bool {
+    tosa::BlockScaledType::of(t, ctx).is_some()
 }
 
 struct CancellingBlockScaledCastsOptimization;
@@ -722,7 +717,7 @@ impl<'a> Rule<'a> for CancellingBlockScaledCastsOptimization {
         let ctx = rw.ctx();
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
-        if !is_block_scaled(ctx.elem(in_ty)) || in_ty != r.output {
+        if !is_block_scaled(ctx, ctx.elem(in_ty)) || in_ty != r.output {
             return false;
         }
         if !matches!(ctx.elem(inner.output), Ty::F32) {

@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Op, OpId, RegionId, Sym, Ty, ValueId, Context, AttrTrait};
+use mlircontext::{AttrData, Op, OpId, RegionId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlircontext::{At, StaticSingleAssignment};
@@ -134,11 +134,6 @@ impl Pass for LinalgGeneralize {
     }
 }
 
-/// `#linalg.iterator_type<kind>`
-pub(super) fn iterator(ctx: &Context, kind: &str) -> Attr {
-    crate::consts::raw_attr(ctx, "linalg.iterator_type", &alloc::format!("<{kind}>"))
-}
-
 /// 把命名 op `op`（部件 `p`）换成 `linalg.generic`
 /// 各操作数的 indexing map：定义里没有 maps 的逐元素 op 按秩取恒等（标量、0 维取空）
 pub(super) fn maps_of(ssa: &StaticSingleAssignment<'_>, p: &Parts) -> Vec<AffineMap> {
@@ -154,7 +149,7 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o
     let maps = maps_of(ssa, &p);
     let dims = maps.first().map_or(0, |m| m.dims);
     let outs = &maps[p.inputs.len().min(maps.len())..];
-    let iterators = (0..dims).map(|d| iterator(ctx, if outs.iter().any(|m| m.uses_dim(d)) { "parallel" } else { "reduction" })).collect();
+    let iterators = (0..dims).map(|d| if outs.iter().any(|m| m.uses_dim(d)) { linalg::IteratorType::parallel } else { linalg::IteratorType::reduction }.attr(ctx)).collect();
     let g = linalg::Generic {
         inputs: p.inputs,
         outputs: p.outputs,
@@ -163,13 +158,12 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o
         result_tensors: p.result_tensors,
         ..Default::default()
     };
-    let name = alloc::format!("{}.{}", <linalg::Generic as Op>::DIALECT, <linalg::Generic as Op>::NAME);
-    let mut st = g.state(ssa.ctx());
+    let mut st = g.to_op(ssa.ctx());
     // 同 MLIR：属性字典按名字有序
-    st.attrs = ssa.op(op).attrs().to_vec();
+    *st.attrs_mut() = ssa.op(op).data().attrs().to_vec();
     st.sort_attrs(ssa.ctx());
-    st.loc = ssa.op(op).data().loc();
-    let new = cx.dialects().create_state(ssa, name, st, At::Before(op));
+    st.set_loc(ssa.op(op).data().loc());
+    let new = cx.dialects().create_state(ssa, st, At::Before(op));
     let body = ssa.op(new).regions()[0];
     ssa.region_mut(p.region).splice(body, 0);
     // 函数体少了输出的入口参数（`linalg.map`）：按输出的元素类型补在后面

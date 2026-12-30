@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlircontext::{Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, memref};
 use mlircontext::StaticSingleAssignment;
@@ -129,7 +129,7 @@ impl Planning<'_, '_, '_> {
         for o in ssa.op(self.func).preorder() {
             let Some(a) = ssa.op(o).get::<memref::AllocOp>() else { continue };
             let Some(mt) = Shaped::memref(a.memref, ctx) else { continue };
-            if !mt.has_static_shape() {
+            if !mt.is_static() {
                 continue;
             }
             let v = ssa.op(o).results()[0];
@@ -139,8 +139,8 @@ impl Planning<'_, '_, '_> {
             if ssa.op(d).parent_block() != blk {
                 continue;
             }
-            let elems: i64 = mt.shape().unwrap_or_default().iter().map(|d| if let Dim::Static(n) = d { n } else { 0 }).product();
-            let bits = ctx.bit_width(mt.elem()).unwrap_or(0) as i64;
+            let elems: i64 = mt.shape.unwrap_or_default().iter().map(|d| if let Dim::Static(n) = d { n } else { &0 }).product();
+            let bits = ctx.bit_width(mt.elem).unwrap_or(0) as i64;
             let alignment = a.alignment.as_ref().and_then(|x| ctx.attr_data(*x).as_i64()).map_or(1, |x| x as i64);
             let (mut start, mut end) = (0, 0);
             if let Some(b) = blk {
@@ -240,7 +240,7 @@ impl Planning<'_, '_, '_> {
                 let Some(&arg) = entry.and_then(|b| ssa.block(b).args().first()) else {
                     return Err(String::from("arena-mode=arg requires at least one function argument"));
                 };
-                let ok = Shaped::memref(ssa.value(arg).ty(), ctx).is_some_and(|m| m.rank() == Some(1) && *m.elem == Ty::I8);
+                let ok = Shaped::memref(ssa.value(arg).ty(), ctx).is_some_and(|m| m.rank() == Some(1) && m.elem == Ty::I8);
                 if !ok {
                     return Err(String::from("arena-mode=arg requires first argument to be memref<...xi8>"));
                 }

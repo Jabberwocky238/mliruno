@@ -24,7 +24,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Dim, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 

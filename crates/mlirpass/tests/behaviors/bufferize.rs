@@ -22,8 +22,9 @@ impl<'a> Bufferize<'a> for TensorRead {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let source = b.buffer(self.source)?;
-        b.replace_with(op, &BufferRead { source, result: self.result, ..Default::default() });
+        let ctx = b.rw().ctx();
+        let source = b.buffer(ctx, self.source)?;
+        b.replace_with(ctx, op, &BufferRead { source, result: self.result, ..Default::default() });
         Ok(())
     }
 }
@@ -39,13 +40,14 @@ impl<'a> Bufferize<'a> for TensorWrite {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i == 1 { vec![Alias::equivalent(a.ssa().op(op).result(0))] } else { Vec::new() }
+        if i == 1 { vec![Alias::equivalent(a.ssa().op(op).results()[0])] } else { Vec::new() }
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let dest: ValueId = b.buffer(self.dest)?;
+        let ctx = b.rw().ctx();
+        let dest: ValueId = b.buffer(ctx, self.dest)?;
         b.rw().create(&BufferWrite { value: self.value, dest, ..Default::default() }, op);
-        b.replace(op, &[dest]);
+        b.replace(ctx, op, &[dest]);
         Ok(())
     }
 }

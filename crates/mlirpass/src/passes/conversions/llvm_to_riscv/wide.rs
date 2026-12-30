@@ -13,7 +13,7 @@ use crate::passes::RvXlen;
 use mlirformat::dialects::riscv::Xlen;
 use alloc::string::String;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::llvm::ICmpPredicate;
 
 use crate::passes::conversions::Cast;
@@ -52,7 +52,7 @@ pub(in crate::passes::conversions) fn add<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
     let c = e.sltu(lo, a0);
     let hi = e.add(a1, b1);
     let hi = e.add(hi, c);
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -68,7 +68,7 @@ pub(in crate::passes::conversions) fn sub<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
     let br = e.sltu(a0, b0);
     let hi = e.sub(a1, b1);
     let hi = e.sub(hi, br);
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -86,7 +86,7 @@ pub(in crate::passes::conversions) fn mul<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
     let y = e.mul(a1, b0);
     let hi = e.add(h, x);
     let hi = e.add(hi, y);
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -111,7 +111,7 @@ pub(in crate::passes::conversions) fn bitwise<X: RvXlen>(rw: &mut Rewriter<'_, '
         Bit::Or => (e.or(a0, b0), e.or(a1, b1)),
         Bit::Xor => (e.xor(a0, b0), e.xor(a1, b1)),
     };
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -148,7 +148,7 @@ pub(in crate::passes::conversions) fn shift<X: RvXlen>(rw: &mut Rewriter<'_, '_>
             shift_var(&mut e, k, a0, a1, s)
         }
     };
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -243,7 +243,7 @@ pub(in crate::passes::conversions) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_
             let n = (n.rem_euclid(i128::from(w))) as u32;
             if n == 0 {
                 let p = if left { (a0, a1) } else { (b0, b1) };
-                e.replace_pair(op, p.0, p.1);
+                e.replace_pair(ctx, op, p.0, p.1);
                 return true;
             }
             if left {
@@ -269,7 +269,7 @@ pub(in crate::passes::conversions) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_
     };
     let lo = e.or(x.0, y.0);
     let hi = e.or(x.1, y.1);
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -342,7 +342,7 @@ pub(in crate::passes::conversions) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_
     let m = e.neg(ctx, c);
     let lo = pick(&mut e, m, a0, b0);
     let hi = pick(&mut e, m, a1, b1);
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -364,7 +364,7 @@ pub(in crate::passes::conversions) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_
         (_, true) => (a, e.srai(a, (xlen - 1) as u8)),
         (w, false) => (e.zext(a, w), e.zero(ctx)),
     };
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 
@@ -391,7 +391,7 @@ pub(in crate::passes::conversions) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, 
     let v = rw.ssa().op(op).results()[0];
     let mut e = Emit::<X>::new(rw, op);
     let Some((lo, hi)) = e.pair(ctx, v) else { return false };
-    e.replace_pair(op, lo, hi);
+    e.replace_pair(ctx, op, lo, hi);
     true
 }
 

@@ -7,12 +7,11 @@
 //! - 函数头：有函数体的 `llvm.func` 换成 `func.func`（返回值走寄存器，签名只有参数），声明删掉。
 
 use mlirformat::{Shaped, Const};
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, RegionId, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, RegionId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -206,21 +205,21 @@ pub(super) fn layout_blocks(ssa: &mut StaticSingleAssignment<'_>, region: Region
                 })
             });
     }
-    ssa.region_mut(region).reorder(order.iter().map(|&k| blocks[k]).collect());
+    ssa.region_mut(region).reorder(&order.iter().map(|&k| blocks[k]).collect::<Vec<_>>());
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`；元素多时常量层写成 `dense<"0x..">`，各元素的小端字节）里的整数
 pub(crate) fn case_values(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i64>> {
-    let Some(a) = a else { return Some(Vec::new()) };
+    let &Some(a) = a else { return Some(Vec::new()) };
     // 带类型的稠密常量（十进制列表与十六进制）都由常量层读，同它写出时的约定。只读不宽于 64 位的元素：`ints` 把每个元素
     // 截成 i64，i128 的 case 会被截错（probe switch128 回归）；宽的照旧（十进制超出 i64 时读不出，留给 `case_values_wide`）
-    let narrow = matches!(ctx.attr_data(*a), AttrData::Builtin { ty: Some(t), .. } if Shaped::int_width_of(ctx.elem(*t), ctx).is_some_and(|(w, _)| w <= 64));
-    if narrow && let Some(c) = mlirformat::Const::of(ctx, *a) {
+    let narrow = matches!(ctx.attr_data(a), AttrData::Builtin { ty: Some(t), .. } if Shaped::int_width_of(ctx.elem(*t), ctx).is_some_and(|(w, _)| w <= 64));
+    if narrow && let Some(c) = mlirformat::Const::of(ctx, a) {
         return c.ints(ctx);
     }
-    let body = match ctx.attr_data(*a) {
-        AttrData::Builtin { body, .. } => &*body,
-        AttrData::DenseArray { .. } => return a.dense_ints()?.into_iter().map(|x| x.as_i64()).collect(),
+    let body = match ctx.attr_data(a) {
+        AttrData::Builtin { body, .. } => ctx.sym_str(*body),
+        AttrData::DenseArray { values, .. } => return Some(values.to_vec()),
         _ => return None,
     };
     body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
@@ -232,7 +231,7 @@ pub(crate) fn case_values(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i64>> {
 /// `i128` 的 `case_values`（`dense<[...]>` 里的十进制，超出 64 位）
 pub(crate) fn case_values_wide(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i128>> {
     let Some(AttrData::Builtin { body, .. }) = a.map(|x| ctx.attr_data(x)) else { return a.is_none().then(Vec::new) };
-    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+    ctx.sym_str(*body).split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .filter(|s| !s.is_empty() && *s != "dense")
         .map(|s| s.parse::<i128>().ok())
         .collect()
@@ -306,7 +305,7 @@ pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: O
         _ => return,
     };
     // 模块内部的（`internal` / `private` 链接）记成 private
-    let local = matches!(&f.linkage, Some(AttrData::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("internal") || b.contains("private")));
+    let local = matches!(f.linkage, Some(mlirformat::Linkage::Internal | mlirformat::Linkage::Private));
     let mut b = super::Build::new(ssa, cx.dialects());
     let n = b.op(
         &func::FuncOp {
@@ -322,32 +321,7 @@ pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: O
     b.ssa.op_mut(op).erase();
 }
 
-/// 变参函数类型（`!llvm.func<i32 (ptr, ...)>` 的尖括号里）的固定参数个数
-pub(super) fn var_fixed(body: &str) -> Option<usize> {
-    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
-    let open = inner.find('(')?;
-    let params = inner[open + 1..].strip_suffix(')')?;
-    // 顶层逗号分隔（类型里可能有尖括号、圆括号）
-    let mut depth = 0i32;
-    let mut n = 0usize;
-    let mut cur = String::new();
-    let mut fixed = None;
-    for ch in params.chars().chain(core::iter::once(',')) {
-        match ch {
-            '<' | '(' | '[' | '{' => depth += 1,
-            '>' | ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                if cur.trim() == "..." {
-                    fixed = Some(n);
-                } else if !cur.trim().is_empty() {
-                    n += 1;
-                }
-                cur.clear();
-                continue;
-            }
-            _ => {}
-        }
-        cur.push(ch);
-    }
-    fixed
+/// 变参函数类型 `t` 固定参数的个数；不是变参的为 `None`
+pub(super) fn var_fixed(ctx: &Context, t: Ty) -> Option<usize> {
+    llvm::LlvmFunc::of(t, ctx).filter(|f| f.variadic).map(|f| f.inputs.len())
 }

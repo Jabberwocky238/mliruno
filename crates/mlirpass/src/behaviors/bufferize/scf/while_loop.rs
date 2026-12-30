@@ -9,7 +9,7 @@ use crate::BufferizeError;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{bufferization, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -223,7 +223,7 @@ impl<'a> Bufferize<'a> for scf::ConditionOp {
     }
 
     /// 总是原地，免得在块里分配再送出去
-    fn must_in_place(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+    fn must_in_place(&self, _: &Context, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
         true
     }
 

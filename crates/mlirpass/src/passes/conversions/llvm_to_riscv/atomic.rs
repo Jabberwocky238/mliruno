@@ -201,7 +201,7 @@ fn narrow<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinO
             llsc(ctx, e, aligned, false, (aq, rl), None, &|l, old| {
                 let f = l.srl(old, shift);
                 let f = if signed { l.sext(f, w) } else { l.zext(f, w) };
-                let pick = extreme(l, f, v, signed, max);
+                let pick = extreme(ctx, l, f, v, signed, max);
                 let pick = l.zext(pick, w);
                 let field = l.sll(pick, shift);
                 insert(l, old, field, mask)

@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
+use mlircontext::{AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{func, memref};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::SymbolVisibility;
@@ -94,7 +94,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
                 continue;
             }
             let AttrData::SymbolRef(path) = ctx.attr_data(call.callee) else { continue };
-            let Some(&f) = path.last().and_then(|n| by_name.get(&*n)) else { continue };
+            let Some(&f) = path.last().and_then(|n| by_name.get(ctx.sym_str(*n))) else { continue };
             if ssa.op(f).get::<func::FuncOp>().is_some_and(|fo| self.modifiable(&fo)) {
                 callers.entry(f).or_default().push(c);
             }
@@ -115,7 +115,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
             return;
         }
         let args = self.ssa().block(blocks[0]).args().to_vec();
-        let Some(ft) = Signature::of(ctx, fo.function_type).cloned() else { return };
+        let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
         // 返回值下标 → 与之相同的参数下标
         let mut to_arg: BTreeMap<usize, usize> = BTreeMap::new();
         for i in 0..ft.results.len() {
@@ -126,9 +126,9 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         }
         let keep = |i: &usize| !to_arg.contains_key(i);
         let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, t)| t.clone()).collect();
-        fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.clone(), results: results.clone() });
+        fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.clone().into(), results: results.clone().into() });
         if let Some(AttrData::Array(ds)) = fo.res_attrs.take().map(|x| ctx.attr_data(x)) {
-            let ds: Vec<_> = ds.into_iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| if let AttrData::Dict(d) = ctx.attr_data(*d) { d } else { Vec::new().into() }).collect();
+            let ds: Vec<_> = ds.into_iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| if let AttrData::Dict(d) = ctx.attr_data(*d) { d.to_vec() } else { Vec::new() }).collect();
             fo.res_attrs = ctx.dicts(ds);
         }
         self.rw.update(f, &fo);
@@ -139,7 +139,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         }
         for c in calls {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
-            let results_ty: Vec<Ty> = (&results).iter().map(|t| t).collect();
+            let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
             let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands: call.operands.clone(), results: results_ty, ..Default::default() }, c);
             let new_results = self.ssa().op(new).results().to_vec();
             let old_results = self.ssa().op(c).results().to_vec();

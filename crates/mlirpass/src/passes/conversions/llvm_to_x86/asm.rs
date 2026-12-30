@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::Reg;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Eflags, Gpr, VecWidth, Vreg};
@@ -43,7 +43,7 @@ fn type_key(ctx: &Context, t: Ty) -> Result<Option<AsmReg>, ()> {
 
 /// 号对应的物理寄存器类型（通用寄存器 64 位、向量寄存器 xmm）
 fn def_type(ctx: &Context, k: AsmReg) -> Ty {
-    if k.0 { Vreg::new(VecWidth::X, k.1).ty(ctx) } else { Gpr::q(k.1).into() }
+    if k.0 { Vreg::new(VecWidth::X, k.1).ty(ctx) } else { Gpr::q(k.1).ty(ctx) }
 }
 
 struct InlineAsm;
@@ -52,6 +52,7 @@ impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
 
     fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(t) = AsmTemplate::of(ctx, r, reg_key) else { return false };
         let Some(classes) = r.res.iter().map(|ty| Class::of(ctx, *ty)).collect::<Option<Vec<_>>>() else { return false };
         if classes.iter().zip(&t.outs).any(|(c, k)| c.xmm() != k.0) {
@@ -78,10 +79,9 @@ impl<'a> Rule<'a> for InlineAsm {
                 defs.push(def_type(ctx, k));
             }
         }
-        defs.push(Eflags.into());
+        defs.push(Eflags.ty(ctx));
         // 结果类型存驻留句柄（T45 S3b）
         let defs: Vec<mlircontext::Ty> = {
-            let ctx = e.rw.ssa().ctx();
             defs.iter().map(|t| t).copied().collect()
         };
         let blob = x86::AsmBlob { code: x86::AsmBlob::code_attr(ctx, &code), implicit: given, defs, ..Default::default() };

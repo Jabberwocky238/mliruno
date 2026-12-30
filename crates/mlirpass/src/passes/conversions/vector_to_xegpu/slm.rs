@@ -4,7 +4,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::memref;
 use mlircontext::StaticSingleAssignment;
@@ -16,11 +16,9 @@ use crate::PassCx;
 /// 换成地址空间 3：去掉原有的内存空间、追加 `3 : i64`
 fn in_slm(ctx: &Context, ty: Ty) -> Option<Ty> {
     Shaped::memref(ty, ctx)?;
-    let mut t = ty;
-    let Some(s) = Shaped::of(mut t, ctx) else { return None };
-    s.extras.retain(|a| a.is_layout());
-    s.extras.push(ctx.integer(3, Ty::I64));
-    Some(t)
+    let s = Shaped::of(ty, ctx)?;
+    let extras: Vec<_> = s.layout(ctx).into_iter().chain([ctx.integer(3, Ty::I64)]).collect();
+    Some(ctx.shaped(Shaped { extras: &extras, ..s }))
 }
 
 pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {

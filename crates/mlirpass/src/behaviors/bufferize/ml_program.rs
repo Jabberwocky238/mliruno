@@ -7,7 +7,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{memref, ml_program};
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, BufferizeError, LayoutMap};
@@ -26,7 +26,7 @@ fn leaf(ctx: &Context, a: Attr) -> Result<String, BufferizeError> {
 }
 
 fn get_global(ctx: &Context, b: &mut Bufferizer<'_, '_, '_>, global: Attr, tensor: Ty, before: OpId) -> Result<ValueId, BufferizeError> {
-    let name = AttrData::SymbolRef((alloc::vec![leaf(ctx, global)?.into()]).into());
+    let name = AttrData::SymbolRef((alloc::vec![ctx.sym(&leaf(ctx, global)?)]).into());
     let result = identity_memref(ctx, tensor);
     Ok(b.rw().create_value(&memref::GetGlobalOp { name: ctx.attr(name), result, ..Default::default() }, before))
 }
@@ -44,7 +44,7 @@ impl<'a> Bufferize<'a> for ml_program::GlobalOp {
         Vec::new()
     }
 
-    fn tensor_semantics(&self, _: &BufferAnalysis<'_, 'a>, _: OpId) -> bool {
+    fn tensor_semantics(&self, _: &Context, _: &BufferAnalysis<'_, 'a>, _: OpId) -> bool {
         true
     }
 
@@ -84,7 +84,7 @@ impl<'a> Bufferize<'a> for ml_program::GlobalLoadOp {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ctx = b.rw().ctx();
         let tensor = self.result.clone();
-        let v = get_global(ctx, b, &self.global, &tensor, op)?;
+        let v = get_global(ctx, b, self.global, tensor, op)?;
         b.replace(ctx, op, &[v]);
         Ok(())
     }
@@ -106,7 +106,7 @@ impl<'a> Bufferize<'a> for ml_program::GlobalStoreOp {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ctx = b.rw().ctx();
         let tensor = b.ssa().value(self.value).ty();
-        let target = get_global(ctx, b, &self.global, &tensor, op)?;
+        let target = get_global(ctx, b, self.global, tensor, op)?;
         let source = b.buffer(ctx, self.value)?;
         b.memcpy(source, target, op);
         b.rw().erase(op);

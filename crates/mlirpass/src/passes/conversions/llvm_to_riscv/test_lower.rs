@@ -1,5 +1,6 @@
 //! llvm → riscv 选指令的端到端用例：读 llvm 方言的模块，跑 [`LlvmToRiscv`]，核对打印出的 riscv 方言。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::dialects::{builtin, func, llvm, riscv};
 use mlirformat::Dialects;
@@ -7,20 +8,21 @@ use mlirformat::Dialects;
 use super::LlvmToRiscv;
 use crate::{Pass, PassCx};
 
-fn setup(ctx: &Context) -> (Context, Dialects) {
+fn setup() -> (Context, Dialects) {
     let mut d = Dialects::new();
     d.add(builtin::BuiltinDialect::all());
     d.add(func::FuncDialect::all());
     d.add(llvm::LlvmDialect::all());
     d.add(riscv::Riscv::<riscv::Rv64>::default());
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     (ctx, d)
 }
 
-fn lower(ctx: &Context, src: &str) -> String {
+fn lower(src: &str) -> String {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     LlvmToRiscv::new().run(PassCx::new(&ctx, &ds), &mut ssa, top, &crate::test_exec()).unwrap();
     ds.print(&ctx, &ssa, false, &crate::test_exec())

@@ -50,25 +50,25 @@ struct Pre<'s, 'a, 'i, I: Isa> {
 impl<I: Isa> Pre<'_, '_, '_, I> {
     fn run(mut self, ctx: &Context) -> Result<(), String> {
         erase_unreachable_blocks(self.cx.ssa, &[self.region], &IdSet::default());
-        self.uniform_args();
+        self.uniform_args(ctx);
         for o in ops(self.ssa(), self.region) {
             if self.ssa().op(o).exists() {
                 self.isa.narrow_ext_cmp(&mut self.cx, o);
             }
         }
-        self.iv_merge();
+        self.iv_merge(ctx);
         self.iv_rebase();
         self.sink_edge_args();
-        self.unify_entry_args();
+        self.unify_entry_args(ctx);
         self.isa.commute(&mut self.cx, self.region);
         // riscv 的 auipc 重算要在下沉、重算之前；分配器还会再做一次（不跑本 pass 时也要有），做过的再做不变
         self.isa.prepare(&mut self.cx, self.region);
         let entry = self.ssa().region(self.region).blocks()[0];
-        let sp = self.ssa().block(entry).args().iter().copied().find(|&v| self.isa.reg_of(self.ssa().value(v).ty()) == sp_class(self.isa));
+        let sp = self.ssa().block(entry).args().iter().copied().find(|&v| self.isa.reg_of(ctx, self.ssa().value(v).ty()) == sp_class(ctx, self.isa));
         // 重算不改控制流，环的划分两步共用
         let quiet = self.quiet_loops();
         if let Some(sp) = sp {
-            self.remat_frame_addrs(sp, &quiet);
+            self.remat_frame_addrs(ctx, sp, &quiet);
         }
         self.remat_offsets(sp, &quiet);
         self.remat();
@@ -76,8 +76,8 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
         split_edges(&mut self.cx, self.isa, self.branches, self.region)?;
         self.sink_into_edges(ctx);
         self.remat_edge_consts();
-        self.remat_fixed_copies();
-        self.sink_call_arg_copies();
+        self.remat_fixed_copies(ctx);
+        self.sink_call_arg_copies(ctx);
         Ok(())
     }
 
@@ -96,7 +96,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
         edges
     }
 
-    fn uniform_args(&mut self) {
+    fn uniform_args(&mut self, ctx: &Context) {
         loop {
             let blocks = self.ssa().region(self.region).blocks().to_vec();
             let edges = self.in_edges();
@@ -119,7 +119,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                     }
                     let Some(v) = only.filter(|_| ok) else { continue };
                     let ty = self.ssa().value(v).ty();
-                    if ty != self.ssa().value(a).ty() || !self.isa.reg_of(ty).is_some_and(|(_, n)| n.is_none()) {
+                    if ty != self.ssa().value(a).ty() || !self.isa.reg_of(ctx, ty).is_some_and(|(_, n)| n.is_none()) {
                         continue;
                     }
                     self.cx.ssa.value_mut(a).replace_all_uses(v);
@@ -160,7 +160,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
     /// （[`Isa::rebase`]）时就改，删掉 `a` 与各边上它的实参；实参没别人用、是"某值 + 立即数"的一并删。
     /// kern quicksort 的分区环：空位指针一直是读指针 - 8（每圈 `add x2, x1, #8`、回边 `mov x5, x2`，回边还因此拆出一个块），
     /// LLVM 是 `stur x16, [x12, #-8]`
-    fn iv_merge(&mut self) {
+    fn iv_merge(&mut self, ctx: &Context) {
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let edges = self.in_edges();
         for &h in &blocks[1..] {
@@ -169,7 +169,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             while i > 0 {
                 i -= 1;
                 let a = self.ssa().block(h).args()[i];
-                if !self.isa.reg_of(self.ssa().value(a).ty()).is_some_and(|(_, n)| n.is_none()) {
+                if !self.isa.reg_of(ctx, self.ssa().value(a).ty()).is_some_and(|(_, n)| n.is_none()) {
                     continue;
                 }
                 let n = self.ssa().block(h).args().len();
@@ -342,7 +342,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
 
     /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器、两者跨调用活着时，参数在别处的用处（operand 寄存器可任意换的 op）
     /// 改用拷贝：否则同一个值占两个寄存器跨环，参数那份在调用处溢出
-    fn unify_entry_args(&mut self) {
+    fn unify_entry_args(&mut self, ctx: &Context) {
         let roles = self.isa.roles();
         let Some(&entry) = self.ssa().region(self.region).blocks().first() else { return };
         for c in self.ssa().block(entry).ops().collect::<Vec<_>>() {
@@ -352,8 +352,8 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             if !matches!(self.ssa().value(s).def(), mlircontext::Def::Arg(b, _) if b == entry) {
                 continue;
             }
-            let (Some((_, Some(_))), Some((_, None))) = (self.isa.reg_of(self.ssa().value(s).ty()), self.isa.reg_of(self.ssa().value(r).ty())) else { continue };
-            if !crate::behaviors::same_kind(self.ssa().value(s).ty(), self.ssa().value(r).ty()) {
+            let (Some((_, Some(_))), Some((_, None))) = (self.isa.reg_of(ctx, self.ssa().value(s).ty()), self.isa.reg_of(ctx, self.ssa().value(r).ty())) else { continue };
+            if !crate::behaviors::same_kind(ctx, self.ssa().value(s).ty(), self.ssa().value(r).ty()) {
                 continue;
             }
             // 拷贝跨调用活着时不提示：提示定义在参数的寄存器（调用者保存）会让它在调用处被拆开、溢出，不如原样拷进别的寄存器；
@@ -398,9 +398,9 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
     /// 栈上地址重做：`sp + 常量`（[`MachineOp::adds_const`]）在每个用到它的块里、第一个用处前面重算一次，
     /// 不从入口一直活到各处（否则占寄存器、压力大时进溢出槽，每次调用都要先存后取）。入口的 sp 在函数里不变（建帧时换成帧指针）；
     /// 拷到 sp 的是选指令标出的"调用时的 sp"，不算
-    fn remat_frame_addrs(&mut self, sp: ValueId, quiet: &[QuietLoop]) {
+    fn remat_frame_addrs(&mut self, ctx: &Context, sp: ValueId, quiet: &[QuietLoop]) {
         let roles = self.isa.roles();
-        let sp_reg = self.isa.reg_of(self.ssa().value(sp).ty());
+        let sp_reg = self.isa.reg_of(ctx, self.ssa().value(sp).ty());
         let index: BTreeMap<BlockId, usize> = self.ssa().region(self.region).blocks().iter().enumerate().map(|(i, &b)| (b, i)).collect();
         let defs: Vec<OpId> = self
             .ssa()
@@ -408,7 +408,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             .uses()
             .iter()
             .map(|u| u.op)
-            .filter(|&o| roles.adds_const(self.ssa(), o) && self.ssa().op(o).results().len() == 1 && self.ssa().op(o).operands() == [sp] && self.isa.reg_of(self.ssa().value(self.ssa().op(o).results()[0]).ty()) != sp_reg)
+            .filter(|&o| roles.adds_const(self.ssa(), o) && self.ssa().op(o).results().len() == 1 && self.ssa().op(o).operands() == [sp] && self.isa.reg_of(ctx, self.ssa().value(self.ssa().op(o).results()[0]).ty()) != sp_reg)
             .collect();
         for d in defs {
             let v = self.ssa().op(d).results()[0];
@@ -736,13 +736,13 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                     && !roles.is_call(self.ssa(), d)
                     && self.ssa().op(d).regions().is_empty()
                     && self.cx.dialects.entry(ctx, self.ssa().op(d).data()).is_some_and(|r| r.traits.contains(&mlircontext::Traits::NO_MEMORY_EFFECT))
-                    && self.ssa().op(d).results().iter().all(|&r| matches!(self.isa.reg_of(self.ssa().value(r).ty()), Some((_, None))));
+                    && self.ssa().op(d).results().iter().all(|&r| matches!(self.isa.reg_of(ctx, self.ssa().value(r).ty()), Some((_, None))));
                 if !(simple || pure) || self.ssa().op(d).results().len() != 1 || !self.ssa().value(v).uses().iter().all(|u| u.op == j) {
                     continue;
                 }
                 // 操作数须是虚拟寄存器的值（物理寄存器可能在之后被改写），且之后没有读改写它的 op（后变址写回基址）
                 let ins = self.ssa().op(d).operands().to_vec();
-                if ins.iter().any(|&x| !matches!(self.isa.reg_of(self.ssa().value(x).ty()), Some((_, None)))) {
+                if ins.iter().any(|&x| !matches!(self.isa.reg_of(ctx, self.ssa().value(x).ty()), Some((_, None)))) {
                     continue;
                 }
                 let tied = block_ops[at + 1..].iter().any(|&o| roles.tied_def(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
@@ -799,7 +799,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
     /// [`Self::remat_edge_consts`]，照 LLVM reMaterializeDef）：重装的那份只给这条拷贝用，拷贝提示（`copy_hints`）让它直接
     /// 分到那个固定寄存器、拷贝两端相同被删掉。serde_json Value::serialize 调 reserve 前 `mov x30, #1; add x2, x30, #0;
     /// add x3, x30, #0; add x4, x30, #0`，LLVM 是三条 `mov #1` 直接装进实参寄存器
-    fn remat_fixed_copies(&mut self) {
+    fn remat_fixed_copies(&mut self, ctx: &Context) {
         let roles = self.isa.roles();
         for b in self.ssa().region(self.region).blocks().to_vec() {
             for c in self.ssa().block(b).ops().collect::<Vec<_>>() {
@@ -807,7 +807,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                 let [r] = self.ssa().op(c).results() else { continue };
                 let (st, rt) = (self.ssa().value(s).ty(), self.ssa().value(*r).ty());
                 // 虚拟寄存器拷进同类的固定寄存器
-                if !matches!((self.isa.reg_of(st), self.isa.reg_of(rt)), (Some((a, None)), Some((b2, Some(_)))) if a == b2) {
+                if !matches!((self.isa.reg_of(ctx, st), self.isa.reg_of(ctx, rt)), (Some((a, None)), Some((b2, Some(_)))) if a == b2) {
                     continue;
                 }
                 let Some(d) = self.ssa().value(s).defining_op() else { continue };
@@ -828,7 +828,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             for (at, &o) in ops.iter().enumerate() {
                 if let Some((_, k)) = roles.tied_def(self.ssa(), o) {
                     let Some(&s) = self.ssa().op(o).operands().get(k) else { continue };
-                    if !matches!(self.isa.reg_of(self.ssa().value(s).ty()), Some((_, None))) {
+                    if !matches!(self.isa.reg_of(ctx, self.ssa().value(s).ty()), Some((_, None))) {
                         continue;
                     }
                     let Some(d) = self.ssa().value(s).defining_op() else { continue };
@@ -850,7 +850,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
     /// 和那个固定寄存器重叠，分配器只好另给一个寄存器再拷；挪到调用前，拷贝就是源值最后一次用，源值能直接分到实参寄存器
     /// （拷贝提示），拷贝两端相同被删掉（serde_json Value::deserialize 调用前的拷贝 139 条里约三成是这种）。
     /// 拷贝和调用之间有读写同一个物理寄存器的 op 时不挪
-    fn sink_call_arg_copies(&mut self) {
+    fn sink_call_arg_copies(&mut self, ctx: &Context) {
         let roles = self.isa.roles();
         for b in self.ssa().region(self.region).blocks().to_vec() {
             let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
@@ -862,21 +862,21 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                     let Some(c) = self.ssa().value(x).defining_op() else { continue };
                     // 源是虚拟寄存器（物理寄存器的源可能在中间被改写）
                     let Some(src) = roles.copy_src(self.ssa(), c) else { continue };
-                    if self.ssa().value(x).uses().len() != 1 || !matches!(self.isa.reg_of(self.ssa().value(src).ty()), Some((_, None))) {
+                    if self.ssa().value(x).uses().len() != 1 || !matches!(self.isa.reg_of(ctx, self.ssa().value(src).ty()), Some((_, None))) {
                         continue;
                     }
                     let Some(ki) = ops[..ci].iter().position(|&o| o == c) else { continue };
-                    let Some((_, Some(n))) = self.isa.reg_of(self.ssa().value(x).ty()) else { continue };
-                    let class = self.isa.reg_of(self.ssa().value(x).ty()).map(|r| r.0);
+                    let Some((_, Some(n))) = self.isa.reg_of(ctx, self.ssa().value(x).ty()) else { continue };
+                    let class = self.isa.reg_of(ctx, self.ssa().value(x).ty()).map(|r| r.0);
                     // 之间的 op 读写同一个物理寄存器（别的实参拷贝写别的寄存器，不算）
-                    let same = |v: ValueId| self.isa.reg_of(self.ssa().value(v).ty()).is_some_and(|(k, m)| Some(k) == class && m == Some(n));
+                    let same = |v: ValueId| self.isa.reg_of(ctx, self.ssa().value(v).ty()).is_some_and(|(k, m)| Some(k) == class && m == Some(n));
                     let clash = ops[ki + 1..ci].iter().any(|&o| self.ssa().op(o).operands().iter().chain(self.ssa().op(o).results()).any(|&v| same(v)));
                     if clash {
                         continue;
                     }
                     self.cx.ssa.op_mut(c).move_to(At::Before(call));
                 }
-                self.order_call_arg_copies(call);
+                self.order_call_arg_copies(ctx, call);
             }
         }
     }
@@ -885,7 +885,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
     /// 入口形参）时，写 `x_i` 的拷贝排在读 `v_j` 的拷贝之后，`v_j` 就能留在 `x_i` 里、拷贝两端相同被删。原来按实参次序先写
     /// x0：serde_json parse_unicode_escape 的出错路径（约 10 处）`bl; add x14, x0; add x2, x1; add x0, x10; add x1, x14`，
     /// 返回值先倒去 x14，按次序是 `add x2, x1; add x1, x0; add x0, x10`。有环时剩下的照原次序
-    fn order_call_arg_copies(&mut self, call: OpId) {
+    fn order_call_arg_copies(&mut self, ctx: &Context, call: OpId) {
         let roles = self.isa.roles();
         let args = self.ssa().op(call).operands().to_vec();
         // 从调用往前、连续的实参拷贝：（拷贝，写的寄存器，源从哪个固定寄存器拷来）
@@ -896,11 +896,11 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             let [r] = self.ssa().op(c).results() else { break };
             let r = *r;
             // 源须是虚拟寄存器：读物理寄存器的拷贝换次序可能读到别的拷贝刚写的值
-            if !args.contains(&r) || !matches!(self.isa.reg_of(self.ssa().value(src).ty()), Some((_, None))) {
+            if !args.contains(&r) || !matches!(self.isa.reg_of(ctx, self.ssa().value(src).ty()), Some((_, None))) {
                 break;
             }
-            let Some((k, Some(n))) = self.isa.reg_of(self.ssa().value(r).ty()) else { break };
-            let home = self.ssa().value(src).defining_op().and_then(|d| roles.copy_src(self.ssa(), d)).and_then(|h| match self.isa.reg_of(self.ssa().value(h).ty()) {
+            let Some((k, Some(n))) = self.isa.reg_of(ctx, self.ssa().value(r).ty()) else { break };
+            let home = self.ssa().value(src).defining_op().and_then(|d| roles.copy_src(self.ssa(), d)).and_then(|h| match self.isa.reg_of(ctx, self.ssa().value(h).ty()) {
                 Some((hk, Some(hn))) => Some((hk, hn)),
                 _ => None,
             });

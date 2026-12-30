@@ -24,6 +24,7 @@ mod terminator;
 #[cfg(feature = "dialect-aarch64")]
 mod widen;
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{Pass, PassCx, PassManager};
@@ -46,7 +47,8 @@ pub(crate) fn try_run(pass: impl Pass + 'static, src: &str) -> Result<String, St
     let ds = dialects();
     let ctx = context(&ds);
     let exec = exec();
-    let mut ssa = ds.parse(&ctx, src, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     // 锚在 func.func 上的 pass 嵌进 module
     let pm = match pass.anchor().map(String::from) {
         Some(f) if f == "func.func" && src.trim_start().starts_with("module") => PassManager::new().nest(f, PassManager::new().add(pass)),
@@ -88,7 +90,7 @@ fn dialects() -> Dialects {
 
 fn context(ds: &Dialects) -> Context {
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     ctx
 }
 
@@ -96,7 +98,8 @@ fn context(ds: &Dialects) -> Context {
 pub(crate) fn verify(src: &str) -> Result<(), String> {
     let ds = dialects();
     let ctx = context(&ds);
-    let ssa = ds.parse(&ctx, src, &exec()).map_err(|e| format!("{e:?}"))?;
+    let mut cfg = ds.parse(&ctx, src, &exec()).map_err(|e| format!("{e:?}"))?;
+    let ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
     mlirpass::Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))
 }

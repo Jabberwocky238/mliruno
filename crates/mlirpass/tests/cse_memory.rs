@@ -2,6 +2,7 @@
 //!
 //! 每组都有正例（该合并的合并）与反例（不该合并的留着）。
 
+use mlircontext::StaticSingleAssignment;
 use std::time::{Duration, Instant};
 
 use mlircontext::Context;
@@ -18,9 +19,10 @@ fn run(ir: &str) -> (String, Duration) {
     ds.add(dialect!(Memref));
     ds.add(dialect!(Llvm));
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let at = Instant::now();
     PassManager::new().add(CommonSubexpressionElimination::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let took = at.elapsed();

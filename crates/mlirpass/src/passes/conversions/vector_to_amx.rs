@@ -57,7 +57,7 @@ impl Pass for VectorToAmx {
 /// 整数 / 浮点元素的位宽
 fn elem_bits(ctx: &Context, t: Ty) -> Option<i64> {
     match ctx.ty_data(t) {
-        TypeData::Integer { width, .. } => Some(i64::from(width)),
+        TypeData::Integer { width, .. } => Some(i64::from(*width)),
         TypeData::Float(k) => Some(match k {
             FloatKind::F16 | FloatKind::BF16 => 16,
             FloatKind::F32 => 32,
@@ -96,7 +96,7 @@ fn dim_at(m: &AffineMap, i: usize) -> Option<u32> {
 /// `vector.contract` 是 VNNI 打包的 AMX 乘法（MLIR `validateOperands` + `isAmxVnniLayout`）
 fn amx_contract(ssa: &StaticSingleAssignment<'_>, c: &vector::ContractionOp) -> bool {
     let ctx = ssa.ctx();
-    if c.kind.as_ref().is_some_and(|k| k.enum_word() != Some("add")) {
+    if c.kind.is_some_and(|k| k != vector::CombiningKind::add) {
         return false;
     }
     let (lt, rt, at) = (ssa.value(c.lhs).ty(), ssa.value(c.rhs).ty(), ssa.value(c.acc).ty());
@@ -104,7 +104,7 @@ fn amx_contract(ssa: &StaticSingleAssignment<'_>, c: &vector::ContractionOp) -> 
         return false;
     }
     let (le, re, ae) = (ctx.elem(lt), ctx.elem(rt), ctx.elem(at));
-    let i = |t: Ty, w: u32| matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if width == w);
+    let i = |t: Ty, w: u32| matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if *width == w);
     let f = |t: Ty, k: FloatKind| t == ctx.ty(TypeData::Float(k));
     let types = (i(ae, 32) && i(le, 8) && i(re, 8)) || (f(ae, FloatKind::F32) && ((f(le, FloatKind::F16) && f(re, FloatKind::F16)) || (f(le, FloatKind::BF16) && f(re, FloatKind::BF16))));
     let ranks = ctx.static_shape(at).is_some_and(|s| s.len() == 2) && ctx.static_shape(lt).is_some_and(|s| s.len() == 3) && ctx.static_shape(rt).is_some_and(|s| s.len() == 3);
@@ -116,7 +116,7 @@ fn amx_contract(ssa: &StaticSingleAssignment<'_>, c: &vector::ContractionOp) -> 
     let Some(maps) = maps else { return false };
     let [a, b, acc] = &maps[..] else { return false };
     let AttrData::Array(its) = ctx.attr_data(c.iterator_types) else { return false };
-    let reduction: Vec<bool> = its.iter().map(|t| t.enum_word() == Some("reduction")).collect();
+    let reduction: Vec<bool> = its.iter().map(|t| vector::IteratorType::of(*t, ctx) == Some(vector::IteratorType::reduction)).collect();
     if a.dims != 4 || a.results.len() != 3 || b.results.len() != 3 || reduction.len() != 4 || reduction.iter().filter(|&&r| r).count() != 2 {
         return false;
     }
@@ -134,11 +134,8 @@ fn groups_attr(ctx: &Context, gs: &[Vec<usize>]) -> Attr {
 
 /// 恒等布局的静态 memref
 fn memref_type(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
-    let mut t = ctx.tensor(shape, elem);
-    if let Some(s) = Shaped::of(mut t, ctx) {
-        s.kind = ShapedKind::MemRef;
-    }
-    t
+    let shape: Vec<Dim> = shape.iter().map(|&n| Shaped::dim(n)).collect();
+    ctx.shaped(Shaped { kind: ShapedKind::MemRef, shape: Some(&shape), elem, extras: &[] })
 }
 
 /// `!x86.amx.tile<行x列x元素>`
@@ -202,7 +199,7 @@ impl Emit<'_, '_, '_> {
 
 fn attr_i64(ctx: &Context, a: Attr) -> Option<i64> {
     match ctx.attr_data(a) {
-        a @ AttrData::Int { .. } => ctx.attr_data(a).as_i64(),
+        a @ AttrData::Int { .. } => a.as_i64(),
         _ => None,
     }
 }
@@ -215,13 +212,13 @@ fn transfer_ok(ssa: &StaticSingleAssignment<'_>, base: ValueId, map: Attr, in_bo
     }
     let Some(m) = AffineMap::of(map, ctx) else { return false };
     let (n, k) = (m.dims as usize, m.results.len());
-    let minor = k <= n && m.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if d as usize == n - k + i));
+    let minor = k <= n && m.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if *d as usize == n - k + i));
     let inb = matches!(ctx.attr_data(in_bounds), AttrData::Array(xs) if xs.iter().all(|x| matches!(ctx.attr_data(*x), AttrData::Bool(true))));
     if !minor || !inb {
         return false;
     }
     let mty = ssa.value(base).ty();
-    let Some(mshape) = Shaped::of(mty, ctx).and_then(|s| s.shape).map(|s| s.iter().map(|d| if let Dim::Static(x) = d { x } else { &Shaped::DYNAMIC }).collect::<Vec<i64>>()) else { return false };
+    let Some(mshape) = Shaped::of(mty, ctx).and_then(|s| s.shape).map(|s| s.iter().map(|d| if let Dim::Static(x) = d { *x } else { Shaped::DYNAMIC }).collect::<Vec<i64>>()) else { return false };
     let r = mshape.len();
     if r < 2 {
         return false;
@@ -259,7 +256,7 @@ fn load_tile(ctx: &Context, e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Valu
     // 由合适的 transfer_read 读来：在它前面直接从 memref 装（同上游插在 transfer 之前）
     let read = e.rw.ssa().value(v).defining_op().and_then(|d| Some((d, e.rw.ssa().op(d).get::<vector::TransferReadOp>()?)));
     if let Some((rop, r)) = read
-        && transfer_ok(e.rw.ssa(), r.base, &r.permutation_map, &r.in_bounds, &r.mask, &shape, packed)
+        && transfer_ok(e.rw.ssa(), r.base, r.permutation_map, r.in_bounds, &r.mask, &shape, packed)
     {
         let mut at = Emit { rw: &mut *e.rw, before: rop };
         if let Some(src) = at.view(r.base, &r.indices, &shape, packed) {
@@ -278,7 +275,7 @@ fn load_tile(ctx: &Context, e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Valu
         base: buf,
         indices: vec![z; shape.len()],
         permutation_map: id.attr(ctx),
-        in_bounds: ctx.attr(AttrData::Array((vec![AttrData::Bool(true); shape.len()]).into())),
+        in_bounds: ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Bool(true)); shape.len()]).into())),
         ..Default::default()
     };
     e.rw.create(&w, e.before);
@@ -315,7 +312,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
             && let Some(w) = e.rw.ssa().op(u.op).get::<vector::TransferWriteOp>()
             && w.value_to_store == out
             && w.result.is_empty()
-            && transfer_ok(e.rw.ssa(), w.base, &w.permutation_map, &w.in_bounds, &w.mask, &shape, false)
+            && transfer_ok(e.rw.ssa(), w.base, w.permutation_map, w.in_bounds, &w.mask, &shape, false)
         {
             let wop = u.op;
             e.before = wop;
@@ -343,7 +340,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
             indices: vec![z, z],
             padding: pad,
             permutation_map: id.attr(ctx),
-            in_bounds: ctx.attr(AttrData::Array((vec![AttrData::Bool(true); 2]).into())),
+            in_bounds: ctx.attr(AttrData::Array((vec![ctx.attr(AttrData::Bool(true)); 2]).into())),
             vector: c.result.clone(),
             ..Default::default()
         };

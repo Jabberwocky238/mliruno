@@ -7,7 +7,7 @@ use alloc::string::String;
 use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Ty, TypeData};
+use mlircontext::{OpId, Ty};
 use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::Accesses;
@@ -81,9 +81,10 @@ impl Step for DeadSlotElimStep {
     const NAME: &str = "dead-slot-elim";
 
     fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
+        let ctx = cx.ctx();
         let isa = &target.isa();
         for region in bodies(ssa, op) {
-            let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(t) == sp_class(isa));
+            let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
             dead_slot_stores(ssa, region, isa.roles(), &accesses);
         }
         Ok(())
@@ -100,16 +101,17 @@ impl Step for PostRaForwardStep {
     const NAME: &str = "post-ra-forward";
 
     fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
+        let ctx = cx.ctx();
         let isa = &target.isa();
-        let (roles, regs) = (isa.roles(), isa.regs(true));
-        let phys = |t: Ty| isa.reg_of(t).and_then(|(c, n)| Some((c, n?)));
+        let (roles, regs) = (isa.roles(), isa.regs(ctx, true));
+        let phys = |t: Ty| isa.reg_of(ctx, t).and_then(|(c, n)| Some((c, n?)));
         for region in bodies(ssa, op) {
             let plain = |ssa: &StaticSingleAssignment<'_>, o| roles.plain_operands(ssa, o);
             let saved = |(c, n)| regs.is_callee(c, n);
             copy_prop(ssa, region, roles, phys, plain, regs.sp, saved);
             // 复制传播可能换掉访存的基址，之后再查；删多余的写不影响其余 op 的
-            let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(t) == sp_class(isa));
-            redundant_slot_stores(ssa, region, roles, &accesses, |t| isa.narrow(t));
+            let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
+            redundant_slot_stores(ssa, region, roles, &accesses, |t| isa.narrow(ctx, t));
             redundant_slot_loads(ssa, region, roles, &accesses, phys, isa.branch_scratch(), plain, saved);
         }
         Ok(())

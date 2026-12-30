@@ -8,10 +8,11 @@
 //! `tensor.empty` / `collapse_shape` / `expand_shape` / `pad` / `extract_slice` / `insert_slice`、
 //! `memref.collapse_shape` / `expand_shape` / `subview`。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::{amdgpu, arith, linalg, memref, tensor, tosa};
 
@@ -109,7 +110,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         let res = ssa.op(op).results().iter().position(|&r| r == v)?;
         let o = ssa.op(op);
         if let Some(g) = o.get::<linalg::Generic>() {
-            let maps = linalg::NamedParts::maps_of(ctx, &g.indexing_maps)?;
+            let maps = linalg::NamedParts::maps_of(ctx, g.indexing_maps)?;
             return self.structured(ctx, &maps, &g.inputs, &g.outputs, res, d);
         }
         // 结果与输入同形（上游 `SoftmaxOp::reifyResultShapes` 取输入的维）
@@ -175,7 +176,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         if let Some(x) = o.get::<tosa::TransposeOp>() {
             let perms: Vec<i64> = match ctx.attr_data(x.perms) {
                 AttrData::DenseArray { values, .. } => values.to_vec(),
-                other => Const::ints_of(ctx, ctx.attr(*other))?,
+                _ => Const::ints_of(ctx, x.perms)?,
             };
             let p = usize::try_from(*perms.get(d)?).ok()?;
             return self.size_of(ctx, x.input1, p);
@@ -311,10 +312,8 @@ fn empty_of_reshape<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, src: ValueId, resul
     let Some(shape) = r.shape(ctx, out) else { return false };
     let dims: Vec<i64> = shape.iter().map(|&s| if let Ofr::C(k) = s { k } else { DYNAMIC }).collect();
     let dynamic_sizes: Vec<ValueId> = shape.iter().filter_map(|&s| if let Ofr::V(v) = s { Some(v) } else { None }).collect();
-    let mut ty = result.clone();
-    if let Some(s) = Shaped::of(mut ty, ctx) {
-        s.shape = Some(dims.iter().map(|&k| mlircontext::Dim::from(k)).collect());
-    }
+    let shape: Vec<mlircontext::Dim> = dims.iter().map(|&k| Shaped::dim(k)).collect();
+    let ty = Shaped::of(result, ctx).map_or(result, |s| ctx.shaped(Shaped { shape: Some(&shape), ..s }));
     let result_ty = ty;
     let e = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
     if ty == result {

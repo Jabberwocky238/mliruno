@@ -2,6 +2,10 @@
 //! `e-m:e-p:64:64-i64:64-i128:128-n32:64-S128`。llvm 的数组 / 结构体类型在 [`TypeData::Extended`] 里存的是原文
 //! （`<4 x i32>`、`<(i32, ptr)>`），这里自己读。
 
+use mlircontext::TypeTrait;
+use mlirformat::dialects::llvm::LlvmStruct;
+use mlirformat::dialects::llvm::LlvmArray;
+use mlirformat::dialects::llvm::LlvmPtr;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -34,14 +38,9 @@ impl LlvmTy {
             TypeData::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::Half),
             &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
             &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
-            TypeData::Extended(e) => {
-                let body = e.body.as_deref().unwrap_or("");
-                match &*e.name {
-                    "llvm.ptr" => Some(Self::Ptr),
-                    "llvm.array" | "llvm.struct" => Self::parse(&alloc::format!("!{}{body}", e.name)),
-                    _ => None,
-                }
-            }
+            _ if LlvmPtr::of(t, ctx).is_some() => Some(Self::Ptr),
+            _ if let Some(a) = LlvmArray::of(t, ctx) => Some(Self::Array(a.len, Box::new(Self::of(ctx, a.elem)?))),
+            _ if let Some(s) = LlvmStruct::of(t, ctx) => Some(Self::Struct { packed: s.packed, fields: s.fields?.into_iter().map(|f| Self::of(ctx, f)).collect::<Option<_>>()? }),
             _ => None,
         }
     }
@@ -68,14 +67,6 @@ impl LlvmTy {
             Self::Struct { packed, fields } => Self::Struct { packed, fields: fields.into_iter().map(Self::ptr32).collect() },
             t => t,
         }
-    }
-
-    /// 读类型原文（`i32`、`f64`、`ptr`、`!llvm.ptr`、`!llvm.array<4 x i32>`、`!llvm.struct<packed (i8, i32)>`）
-    pub(crate) fn parse(s: &str) -> Option<Self> {
-        let mut p = Reader { s, pos: 0 };
-        let t = p.ty()?;
-        p.ws();
-        (p.pos == s.len()).then_some(t)
     }
 
     /// 标量的 llvm 类型（`Ptr32` 也是 `!llvm.ptr`，半精度一律 `f16`：只当位样式用）；聚合为 `None`
@@ -148,107 +139,30 @@ impl LlvmTy {
     }
 }
 
-/// 类型原文的读取器
-struct Reader<'s> {
-    s: &'s str,
-    pos: usize,
-}
-
-impl Reader<'_> {
-    fn ws(&mut self) {
-        let rest = &self.s[self.pos..];
-        self.pos += rest.len() - rest.trim_start().len();
-    }
-
-    fn eat(&mut self, t: &str) -> bool {
-        self.ws();
-        if self.s[self.pos..].starts_with(t) {
-            self.pos += t.len();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn number(&mut self) -> Option<u64> {
-        self.ws();
-        let rest = &self.s[self.pos..];
-        let n = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let v = rest[..n].parse().ok()?;
-        self.pos += n;
-        Some(v)
-    }
-
-    fn ty(&mut self) -> Option<LlvmTy> {
-        if self.eat("!llvm.ptr") || self.eat("ptr") {
-            // 地址空间 `<1>` 不影响布局
-            if self.eat("<") {
-                self.number()?;
-                self.eat(">").then_some(())?;
-            }
-            return Some(LlvmTy::Ptr);
-        }
-        if self.eat("!llvm.array<") || self.eat("array<") {
-            let n = self.number()?;
-            self.eat("x").then_some(())?;
-            let e = self.ty()?;
-            self.eat(">").then_some(())?;
-            return Some(LlvmTy::Array(n, Box::new(e)));
-        }
-        if self.eat("!llvm.struct<") || self.eat("struct<") {
-            // 有名字的结构体：`"struct.Node", (…)`（指针不带类型，不会自己引用自己）
-            if self.eat("\"") {
-                let end = self.s[self.pos..].find('"')?;
-                self.pos += end + 1;
-                self.eat(",").then_some(())?;
-            }
-            let packed = self.eat("packed");
-            self.eat("(").then_some(())?;
-            let mut fields = Vec::new();
-            if !self.eat(")") {
-                loop {
-                    fields.push(self.ty()?);
-                    if self.eat(")") {
-                        break;
-                    }
-                    self.eat(",").then_some(())?;
-                }
-            }
-            self.eat(">").then_some(())?;
-            return Some(LlvmTy::Struct { packed, fields });
-        }
-        if self.eat("f16") || self.eat("bf16") {
-            return Some(LlvmTy::Half);
-        }
-        if self.eat("f32") {
-            return Some(LlvmTy::F32);
-        }
-        if self.eat("f64") {
-            return Some(LlvmTy::F64);
-        }
-        if self.eat("i") {
-            return Some(LlvmTy::Int(u32::try_from(self.number()?).ok()?));
-        }
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn ty(s: &str) -> Option<LlvmTy> {
+        let mut ctx = Context::new();
+        let mut ds = mlirformat::Dialects::new();
+        ds.add(mlirformat::dialect!(Llvm));
+        ds.declare(&mut ctx);
+        LlvmTy::of(&ctx, mlirformat::Cursor::fixed_type(&ctx, s))
+    }
+
     #[test]
     fn layouts() {
-        let s = LlvmTy::parse("!llvm.struct<(i8, i32, ptr, i16)>").unwrap();
+        let s = ty("!llvm.struct<(i8, i32, ptr, i16)>").unwrap();
         assert_eq!((s.size(), s.align()), (24, 8));
         assert_eq!((s.field_offset(1), s.field_offset(2), s.field_offset(3)), (Some(4), Some(8), Some(16)));
-        let p = LlvmTy::parse("!llvm.struct<packed (i8, i32)>").unwrap();
+        let p = ty("!llvm.struct<packed (i8, i32)>").unwrap();
         assert_eq!((p.size(), p.field_offset(1)), (5, Some(1)));
-        let a = LlvmTy::parse("!llvm.array<3 x !llvm.struct<(i32, f64)>>").unwrap();
+        let a = ty("!llvm.array<3 x !llvm.struct<(i32, f64)>>").unwrap();
         assert_eq!((a.size(), a.align()), (48, 8));
-        assert_eq!(LlvmTy::parse("i1").unwrap().size(), 1);
-        assert_eq!(LlvmTy::parse("i24").unwrap().size(), 4);
-        assert_eq!(LlvmTy::parse("array<4 x ptr>").unwrap().size(), 32);
-        assert!(LlvmTy::parse("vector<4xf32>").is_none());
+        assert_eq!(ty("i1").unwrap().size(), 1);
+        assert_eq!(ty("i24").unwrap().size(), 4);
+        assert_eq!(ty("!llvm.array<4 x ptr>").unwrap().size(), 32);
+        assert!(ty("vector<4xf32>").is_none());
     }
 }

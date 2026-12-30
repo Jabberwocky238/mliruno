@@ -5,6 +5,7 @@
 //! - 归约轴被切了：只让归约组里的第一个进程用原来的 init，其余进程的 init 填归约单位元（`scf.if` + `linalg.fill`），
 //!   克隆后每个结果再沿这些网格轴 `shard.all_reduce`。
 
+use mlircontext::AttrTrait;
 use crate::consts::CtxBuild;
 use alloc::boxed::Box;
 use alloc::format;
@@ -13,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Attr, AttrData, Dim, TypeData, Op, OpId, RegionId, Sym, Ty, ValueId, Context};
+use mlircontext::{AttrData, Op, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::linalg::{NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, linalg, scf, shard, tensor};
@@ -75,11 +76,11 @@ impl View {
     }
 
     fn generic(ctx: &Context, g: &linalg::Generic) -> Self {
-        let maps = NamedParts::maps_of(ctx, &g.indexing_maps).unwrap_or_default();
+        let maps = NamedParts::maps_of(ctx, g.indexing_maps).unwrap_or_default();
         let iterators = match ctx.attr_data(g.iterator_types) {
             AttrData::Array(xs) => xs
                 .iter()
-                .map(|x| if x.case_of("linalg.iterator_type") == Some("reduction") { IteratorType::Reduction } else { IteratorType::Parallel })
+                .map(|x| if mlirformat::dialects::linalg::IteratorType::of(*x, ctx) == Some(mlirformat::dialects::linalg::IteratorType::reduction) { IteratorType::Reduction } else { IteratorType::Parallel })
                 .collect(),
             _ => Vec::new(),
         };
@@ -222,12 +223,12 @@ fn sharded_reduction(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, v: &V
     let results = trivially_shardable(ctx, p, op, rs);
     p.map_value(orig_init, part_init);
     // 各结果沿归约网格轴 all_reduce
-    let kind = comb.map_or("generic", Combiner::shard_kind);
-    let reduction = (kind != "sum").then(|| crate::consts::raw_attr(ctx, "shard", &format!("<partial {kind}>")));
+    let kind = comb.map_or(shard::ReductionKind::generic, Combiner::shard_kind);
+    let reduction = (kind != shard::ReductionKind::sum).then_some(kind);
     let mut out = Vec::with_capacity(results.len());
     for r in results {
         let ty = p.ssa().value(r).ty();
-        let ar = p.create(&shard::AllReduceOp { grid: ctx.attr(symbol.clone()), grid_axes: Some(axes_attr.clone()), input: r, reduction: reduction.clone(), result: ty, ..Default::default() });
+        let ar = p.create(&shard::AllReduceOp { grid: ctx.attr(symbol.clone()), grid_axes: Some(axes_attr.clone()), input: r, reduction, result: ty, ..Default::default() });
         out.push(p.ssa().op(ar).results()[0]);
     }
     Ok(out)

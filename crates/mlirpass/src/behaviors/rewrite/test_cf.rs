@@ -1,13 +1,14 @@
 //! cf 方言的改写规则：各用例跑 canonicalize，期望输出逐字取自 mlir-opt --canonicalize（LLVM 23.1.5）。
 //! 用例取自 MLIR 的 `test/Dialect/ControlFlow/canonicalize.mlir`（用了未注册 op 的改用 `cf.assert` 等代替）。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::dialects::{arith, cf, func, ub};
 use mlirformat::{Dialect, Dialects};
 
 use crate::{Canonicalize, PassCx, PassManager};
 
-fn setup(ctx: &Context) -> (Context, Dialects) {
+fn setup() -> (Context, Dialects) {
     let mut f = func::FuncDialect::default();
     f.register_op::<func::FuncOp>();
     f.register_op::<func::Return>();
@@ -30,13 +31,14 @@ fn setup(ctx: &Context) -> (Context, Dialects) {
     d.add(c);
     d.add(u);
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     (ctx, d)
 }
 
-fn check(ctx: &Context, src: &str, want: &str) {
+fn check(src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
     assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
 }

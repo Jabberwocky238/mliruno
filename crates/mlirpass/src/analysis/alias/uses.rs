@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, IdSet, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, IdSet, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 
@@ -93,7 +93,7 @@ fn kind_of(ssa: &StaticSingleAssignment<'_>, o: OpId, v: ValueId) -> UseKind {
         }
     }
     // 只有调用这三个库函数时才要整个结构体（带的属性多，转一次很贵）
-    let libc = |a: Attr| matches!(ctx.attr_data(a), AttrData::SymbolRef(p) if matches!(&p[..], [n] if matches!(&*n, "memcpy" | "memmove" | "memset")));
+    let libc = |a: Attr| matches!(ctx.attr_data(a), AttrData::SymbolRef(p) if matches!(&p[..], [n] if matches!(ctx.sym_str(*n), "memcpy" | "memmove" | "memset")));
     if llvm::CallOp::callee_of(ssa, o).is_some_and(libc)
         && let Some(c) = op.get::<llvm::CallOp>()
     {
@@ -151,7 +151,6 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 /// 读 / 写 `o` 是 volatile 或原子：按序号只读出这两个字段（读写到处要问，转整个结构体大半花在复制别名域等属性上）；
 /// 不是 `llvm.load` / `llvm.store` 时为 `None`
 pub(crate) fn ordered(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<bool> {
-    let ctx = ssa.ctx();
     let (op, ctx) = (ssa.op(o), ssa.ctx());
     let (slots, vol, ord) = if op.is::<llvm::LoadOp>() {
         LOAD_FLAGS

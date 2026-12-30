@@ -11,7 +11,7 @@ use mlirformat::{Reg, ApInt, Shaped};
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId, AttrData, Attr, StaticSingleAssignment, Context};
+use mlircontext::{Dim, Op, OpId, ShapedKind, Ty, TypeData, ValueId, AttrData, Attr, StaticSingleAssignment, Context, TypeTrait};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
 use crate::behaviors::{AnyExt, Dest, Features, Full, IntForm, ISel, KnownBits, Ret, Test, Word};
@@ -54,13 +54,13 @@ impl Class {
             &TypeData::Index => Some(Self::X(64)),
             &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
             &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
-            TypeData::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(64)),
+            _ if mlirformat::dialects::llvm::LlvmPtr::of(t, ctx).is_some() => Some(Self::X(64)),
             _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
                 let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-                let n = u32::try_from(n).ok()?;
+                let n = u32::try_from(*n).ok()?;
                 let (bits, float) = match ctx.ty_data(s.elem) {
                     TypeData::Integer { width: 1, .. } => (128 / n.max(1), false),
-                    TypeData::Integer { width, .. } => (width, false),
+                    TypeData::Integer { width, .. } => (*width, false),
                     &TypeData::Float(mlircontext::FloatKind::F32) => (32, true),
                     &TypeData::Float(mlircontext::FloatKind::F64) => (64, true),
                     _ => return None,
@@ -83,12 +83,12 @@ impl Class {
     }
 
     /// 虚拟寄存器类型
-    pub(super) fn virt(self) -> Ty {
+    pub(super) fn virt(self, ctx: &Context) -> Ty {
         match self {
-            Self::X(_) => XV.into(),
-            Self::F32 => Fpr { size: FpSize::S, num: None }.into(),
-            Self::F64 => Fpr { size: FpSize::D, num: None }.into(),
-            Self::V { .. } => Fpr { size: FpSize::Q, num: None }.into(),
+            Self::X(_) => XV.ty(ctx),
+            Self::F32 => Fpr { size: FpSize::S, num: None }.ty(ctx),
+            Self::F64 => Fpr { size: FpSize::D, num: None }.ty(ctx),
+            Self::V { .. } => Fpr { size: FpSize::Q, num: None }.ty(ctx),
         }
     }
 
@@ -251,7 +251,7 @@ pub(crate) trait Width: IntForm + Sized {
     /// 常量放进寄存器
     fn li(e: &mut Emit<'_, '_, '_, Self>, k: i64) -> ValueId;
     /// 加减的另一边是扩展来的值时用带扩展的形式（`add x, x, w, sxtw`）：扩展的源与扩展方式
-    fn ext_src(e: &Emit<'_, '_, '_, Self>, v: ValueId) -> Option<(ValueId, u8)>;
+    fn ext_src(ctx: &Context, e: &Emit<'_, '_, '_, Self>, v: ValueId) -> Option<(ValueId, u8)>;
 }
 
 impl Width for Full {
@@ -286,7 +286,7 @@ impl Width for Word {
     }
 
     /// W 形式没有带扩展的加减
-    fn ext_src(_: &Emit<'_, '_, '_, Self>, _: ValueId) -> Option<(ValueId, u8)> {
+    fn ext_src(_: &Context, _: &Emit<'_, '_, '_, Self>, _: ValueId) -> Option<(ValueId, u8)> {
         None
     }
 }
@@ -1007,12 +1007,12 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn get(&mut self, v: ValueId) -> Option<ValueId> {
         let ctx = self.rw.ctx();
         let c = Class::of(ctx, self.rw.ssa().value(v).ty())?;
-        let virt = c.virt();
+        let virt = c.virt(ctx);
         // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器）：直接用，免得留下转不掉的 物理 → llvm → 虚拟
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
-            && let (TypeData::Extended(a), TypeData::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
-            && (a.name == b.name
+            && let (TypeData::Extended { name: a, .. }, TypeData::Extended { name: b, .. }) = (ctx.ty_data(self.rw.ssa().value(input).ty()), ctx.ty_data(virt))
+            && (a == b
                 || (c.is_vec() && Fpr::from_type(ctx, self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q))
                 // 虚拟的 w 寄存器（零扩展的取数 `ldrb` / `ldrh` / `ldr w`）：写 w 清零高 32 位，当 x 读就是零扩展的值
                 || (matches!(c, Class::X(_)) && Gpr::from_type(ctx, self.rw.ssa().value(input).ty()).is_ok_and(|g| !g.wide && g.num.is_none())))
@@ -1054,7 +1054,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         {
             return Some((lo, hi));
         }
-        let g: Ty = XV.into();
+        let g: Ty = XV.ty(ctx);
         let at = self.at;
         let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
         Some((p[0], p[1]))
@@ -1067,7 +1067,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if !is_wide(ctx, c.res) {
             return None;
         }
-        if !matches!(ctx.attr_data(c.value), AttrData::Int { .. }) {
+        if !matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. }) {
             return None;
         }
         // 按 128 位读（负数、超出 i128 的无符号写法都按 2^128 回绕）
@@ -1085,12 +1085,12 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let ctx = self.rw.ctx();
         if !self.is_zero_reg(ctx, a)
-            && let Some((src, option)) = W::ext_src(self, b)
+            && let Some((src, option)) = W::ext_src(ctx, self, b)
         {
             return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: 0, ..Default::default() });
         }
         if !self.is_zero_reg(ctx, b)
-            && let Some((src, option)) = W::ext_src(self, a)
+            && let Some((src, option)) = W::ext_src(ctx, self, a)
         {
             return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0, ..Default::default() });
         }
@@ -1119,7 +1119,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let ctx = self.rw.ctx();
         if !self.is_zero_reg(ctx, a)
-            && let Some((src, option)) = W::ext_src(self, b)
+            && let Some((src, option)) = W::ext_src(ctx, self, b)
         {
             return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: 0, ..Default::default() });
         }
@@ -1709,7 +1709,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let mut e = self.view::<Full>();
         let x = e.get(v)?;
         // 窄下标的高位不定义：按 LLVM 语义符号扩展到 64 位（`sxtw` 由 `add_lsl` 折成 `add x, x, w, sxtw #s`）
-        let x = match Self::width_of(e.rw.ssa().value(v).ty()) {
+        let x = match Self::width_of(ctx, e.rw.ssa().value(v).ty()) {
             Some(w) if w < 64 => e.sext(x, w),
             _ => x,
         };

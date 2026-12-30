@@ -264,7 +264,7 @@ impl<P: PtrWidth> FuncAlias<P> {
             Base::Alloca(p)
         } else if let Some(a) = ssa.value(p).defining::<llvm::AddressOfOp>() {
             match ctx.attr_data(a.global_name) {
-                AttrData::SymbolRef(path) => Base::Global(ctx.sym(&path.iter().map(|s| s.trim_matches('"')).collect::<Vec<_>>().join("::"))),
+                AttrData::SymbolRef(path) => Base::Global(ctx.sym(&path.iter().map(|s| ctx.sym_str(*s).trim_matches('"')).collect::<Vec<_>>().join("::"))),
                 _ => Base::Other(p),
             }
         } else if matches!(ssa.value(p).def(), Def::Arg(..)) && self.args.contains(&p) {
@@ -344,11 +344,12 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 同 [`Self::alias_at`]，`b` 的位置 `lb` 也可以先算好（同一个访问对一串写逐个问时只算一次，见 [`Self::untouched`]）
     pub(crate) fn alias_with(&self, ssa: &StaticSingleAssignment<'_>, a: &Access, la: Option<&MemLoc>, b: &Access, lb: Option<&MemLoc>) -> AliasResult {
+        let ctx = ssa.ctx();
         // 易变状态只与易变状态冲突
         if (a.resource == AccessResource::Volatile) != (b.resource == AccessResource::Volatile) {
             return AliasResult::No;
         }
-        if scoped_no_alias(a, b) || scoped_no_alias(b, a) {
+        if scoped_no_alias(ctx, a, b) || scoped_no_alias(ctx, b, a) {
             return AliasResult::No;
         }
         let la = match la {
@@ -424,13 +425,13 @@ impl<P: PtrWidth> FuncAlias<P> {
 fn is_allocator(ctx: &Context, callee: &Option<Attr>) -> bool {
     let Some(AttrData::SymbolRef(path)) = callee.map(|x| ctx.attr_data(x)) else { return false };
     let Some(name) = path.last() else { return false };
-    let name = name.trim_matches('"');
+    let name = ctx.sym_str(*name).trim_matches('"');
     ["___rust_alloc", "___rust_alloc_zeroed"].iter().any(|s| name.ends_with(s)) || matches!(name, "malloc" | "calloc" | "__rust_alloc" | "__rust_alloc_zeroed")
 }
 
 /// `a` 所属的域全在 `b` 的不重叠域里
-fn scoped_no_alias(a: &Access, b: &Access) -> bool {
-    let (Some(AttrData::Array(sc)), Some(AttrData::Array(na))) = (&a.alias_scopes, &b.noalias_scopes) else { return false };
+fn scoped_no_alias(ctx: &Context, a: &Access, b: &Access) -> bool {
+    let (Some(AttrData::Array(sc)), Some(AttrData::Array(na))) = (a.alias_scopes.map(|x| ctx.attr_data(x)), b.noalias_scopes.map(|x| ctx.attr_data(x))) else { return false };
     !sc.is_empty() && sc.iter().all(|s| na.contains(s))
 }
 
@@ -556,7 +557,7 @@ pub(crate) fn arg_has(ctx: &Context, attrs: Option<Attr>, i: usize, name: &str) 
 fn arg_int(ctx: &Context, attrs: Option<Attr>, i: usize, name: &str) -> Option<u64> {
     let Some(AttrData::Array(all)) = attrs.map(|x| ctx.attr_data(x)) else { return None };
     let Some(AttrData::Dict(d)) = all.get(i).map(|x| ctx.attr_data(*x)) else { return None };
-    match d.iter().find(|n| ctx.sym_str(n.0) == name)?.1.as_ref()? {
+    match ctx.attr_data(d.iter().find(|n| ctx.sym_str(n.0) == name)?.1) {
         a @ AttrData::Int { .. } => a.as_i64().and_then(|v| u64::try_from(v).ok()),
         _ => None,
     }

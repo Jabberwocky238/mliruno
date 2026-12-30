@@ -14,12 +14,11 @@
 //!   `async.return` 同 `async.yield`；await 等只在这些协程函数里（且不在 `async.execute` 里）改写，不做阻塞等待。
 
 use crate::consts::{CtxBuild, Signature};
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, TypeData, IdMap, IdSet, Sym, OpId, RegionId, Traits, Ty, ValueId, Context};
+use mlircontext::{AttrData, BlockId, TypeData, IdMap, IdSet, OpId, RegionId, Traits, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{arith, async_, cf, func};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::{Cursor, SymbolOp, Table};
@@ -84,7 +83,7 @@ impl<'c> Lowering<'c> {
         let at = At::End(entry);
         let result_ty = token_ty(ctx);
         let token = stateful.then(|| b.value(&async_::RuntimeCreateOp { result: result_ty, ..Default::default() }, at));
-        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|t| { let result = t; b.value(&async_::RuntimeCreateOp { *result, ..Default::default() }, at) }).collect();
+        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|t| { let result = t; b.value(&async_::RuntimeCreateOp { result: *result, ..Default::default() }, at) }).collect();
         let id_ty = Cursor::fixed_type(ctx, "!async.coro.id");
         let id = b.value(&async_::CoroIdOp { id: id_ty, ..Default::default() }, at);
         let handle_ty = Cursor::fixed_type(ctx, "!async.coro.handle");
@@ -184,7 +183,7 @@ impl<'c> Lowering<'c> {
         }
         let mut unwrapped = Vec::with_capacity(no);
         for &a in &args[nd..nd + no] {
-            let inner = value_inner(b.ssa.value(a).ty()).map(|t| t);
+            let inner = value_inner(ctx, b.ssa.value(a).ty()).map(|t| t);
             unwrapped.push(b.value(&async_::AwaitOp { operand: a, result: inner, ..Default::default() }, At::End(entry)));
         }
         let mut map = Mapping::new();
@@ -314,15 +313,7 @@ impl<'c> Lowering<'c> {
 
 /// `!async.value<T>` 的 `T`；不是时为 `None`
 fn value_inner(ctx: &Context, t: Ty) -> Option<Ty> {
-    let TypeData::Extended(e) = t else { return None };
-    if &*e.name != "async.value" {
-        return None;
-    }
-    if let Some(AttrData::Type(t)) = e.params.first() {
-        return Some(t.clone());
-    }
-    let body = e.body.as_deref()?.trim();
-    Some(Cursor::fixed_type(ctx, body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body)))
+    async_::ValueType::of(t, ctx).map(|v| v.value)
 }
 
 /// 上游 `cloneConstantsIntoTheRegion`：region 外定义、里面用到的常量复制到入口块开头，region 里的使用换成副本
@@ -354,7 +345,7 @@ pub(super) struct Names {
 impl Names {
     pub(super) fn new(ssa: &StaticSingleAssignment<'_>, body: BlockId) -> Self {
         let symbols = Table::<dyn SymbolOp>::symbols();
-        let used = ssa.block(body).ops().filter_map(|o| symbols.symbol_name(ssa.op(o))).collect();
+        let used = ssa.block(body).ops().filter_map(|o| symbols.symbol_name(ssa, o)).collect();
         Self { used, counter: 0 }
     }
 

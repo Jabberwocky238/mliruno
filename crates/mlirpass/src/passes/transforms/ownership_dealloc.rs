@@ -26,7 +26,7 @@ use core::cmp::Ordering;
 use functable::MultiThreadExecutor;
 use crate::analysis::{Backedges, BlockLiveness};
 use crate::consts::ConstQuery;
-use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, ShapedKind, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Shaped};
 use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -354,7 +354,7 @@ impl Dealloc<'_, '_, '_> {
             }
         }
         let Some(sig) = Signature::of(ctx, x.function_type) else { return Ok(()) };
-        let mut sig = (*sig).clone();
+        let mut sig = sig.clone();
         sig.inputs = self.rw.ssa().block(blocks[0]).args().iter().map(|&a| self.rw.ssa().value(a).ty()).collect();
         if let Some(t) = types {
             sig.results = t;

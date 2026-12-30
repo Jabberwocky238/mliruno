@@ -152,7 +152,7 @@ impl<'a> Rule<'a> for Pmull64 {
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if !matches!(ctx.attr_data(r.intrin), AttrData::Str { text: lit, .. } if &*lit == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
+        if !matches!(ctx.attr_data(r.intrin), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
             return false;
         }
         let d = Fpr { size: FpSize::D, num: None };
@@ -214,7 +214,7 @@ impl<'a> Rule<'a> for Crc32 {
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
-        let Some(insn) = lit.strip_prefix("llvm.aarch64.") else { return false };
+        let Some(insn) = ctx.sym_str(*lit).strip_prefix("llvm.aarch64.") else { return false };
         if r.args.len() != 2 {
             return false;
         }
@@ -249,7 +249,7 @@ impl<'a> Rule<'a> for NeonBinary {
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
-        let Some(rest) = lit.strip_prefix("llvm.aarch64.neon.") else { return false };
+        let Some(rest) = ctx.sym_str(*lit).strip_prefix("llvm.aarch64.neon.") else { return false };
         let Some((name, _)) = rest.split_once('.') else { return false };
         let name = alloc::string::String::from(name);
         let (&[a, b], &[res]) = (r.args.as_slice(), r.results.as_slice()) else { return false };
@@ -291,7 +291,8 @@ impl<'a> Rule<'a> for CtPop {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::CtPopOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(rw.ssa().value(r.in_).ty()).filter(|&w| w > 1) else { return false };
+        let ctx = rw.ctx();
+        let Some(w) = <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(ctx, rw.ssa().value(r.in_).ty()).filter(|&w| w > 1) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = e.zext(x, w);

@@ -15,7 +15,7 @@
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::riscv;
 use mlircontext::{StaticSingleAssignment, Context};
-use mlircontext::{Op, OpId, Ty, TypeData};
+use mlircontext::{Op, OpId, Ty};
 use unoalloc::RegClass;
 
 use super::sched::{self, Model, Target};
@@ -198,14 +198,15 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> Result<String, PassError> {
+    fn run(src: &str) -> Result<String, PassError> {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
         ds.add(dialect!(Riscv));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(RiscvSched::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())?;
         Ok(ds.print(&ctx, &ssa, false, &crate::test_exec()))
     }

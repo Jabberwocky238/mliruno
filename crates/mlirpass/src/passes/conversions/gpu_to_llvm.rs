@@ -7,11 +7,10 @@
 //! `!gpu.async.token` 换成流 / 事件指针 `!llvm.ptr`；`gpu.module` 里面不动。运行时函数在模块末尾按首次使用的先后声明。
 
 use crate::consts::CtxBuild;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, OpId, Sym, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{builtin, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
@@ -118,7 +117,7 @@ impl Lower {
     fn call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>) -> Option<ValueId> {
         let ctx = &b.ssa.ctx().clone();
         let top = module_block(b.ssa, op)?;
-        let exists = b.ssa.block(top).ops().filter_map(|f| b.ssa.op(f).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if *lit == *name));
+        let exists = b.ssa.block(top).ops().filter_map(|f| b.ssa.op(f).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
         if !exists {
             let fty = self.t.func_type(ctx, arg_tys, ret.as_slice());
             b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(fty)), ..Default::default() }, At::End(top));
@@ -153,7 +152,7 @@ impl Lower {
     /// 由 `mgpuStreamCreate` 建的流
     fn is_stream(b: &Build<'_, '_>, v: ValueId) -> bool {
         let ctx = &b.ssa.ctx().clone();
-        b.ssa.value(v).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::CallOp>()).is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && p[0] == *STREAM_CREATE))
+        b.ssa.value(v).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::CallOp>()).is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == STREAM_CREATE))
     }
 
     /// 除第一个以外的依赖都换成事件，让 `stream` 等它们（同上游多依赖的处理）
@@ -394,7 +393,7 @@ impl Lower {
                 if self.kernel_bare {
                     return Some(());
                 }
-                let u = b.cast_to(v, t.unranked_descriptor(), at);
+                let u = b.cast_to(v, t.unranked_descriptor(ctx), at);
                 let mut x = Desc::new(b, t, at);
                 args.push(x.get(ctx, u, &[0], t.index(ctx)));
                 args.push(x.get(ctx, u, &[1], t.ptr(ctx)));

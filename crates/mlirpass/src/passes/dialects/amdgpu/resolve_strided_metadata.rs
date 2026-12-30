@@ -6,7 +6,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::{amdgpu, arith, memref};
 use mlircontext::StaticSingleAssignment;
 

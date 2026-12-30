@@ -17,7 +17,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, FloatKind, TypeData, OpId, ShapedKind, Signedness, Sym, Ty, ValueId, Context};
+use mlircontext::{AttrData, FloatKind, TypeData, OpId, Signedness, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{arith, func, math, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -210,18 +210,18 @@ impl Lower<'_, '_, '_> {
     /// 没有就在模块开头补声明（上游 `lookupOrCreateFnDecl`）；已有但类型不同时给出（那个函数，报错信息）
     fn declare(&mut self, name: &str, inputs: Vec<Ty>, result: Ty) -> Result<(), (OpId, String)> {
         let ctx = self.rw.ctx();
-        let sig = TypeData::Function { inputs: inputs.into(), results: vec![result] };
+        let sig = ctx.ty(TypeData::Function { inputs: inputs.into(), results: vec![result].into() });
         let ssa = self.rw.ssa();
         let Some(top) = ssa.op(self.module).regions().first().and_then(|&r| ssa.region(r).blocks().first().copied()) else { return Ok(()) };
         if let Some(f) = ssa.block(top).ops().find(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == name)) {
             let found = ssa.op(f).get::<func::FuncOp>().map(|x| x.function_type).unwrap_or_default();
-            if found == ctx.ty(sig) {
+            if found == sig {
                 return Ok(());
             }
-            return Err((f, alloc::format!("matched function '{name}' but with different type: '{found}' (expected '{sig}')", found = Printer::type_text(ctx, found))));
+            return Err((f, alloc::format!("matched function '{name}' but with different type: '{found}' (expected '{sig}')", sig = Printer::type_text(ctx, sig), found = Printer::type_text(ctx, found))));
         }
         let sig = match sig {
-            _ if let Some(f) = Signature::of(ctx, ctx.ty(sig)) => f,
+            _ if let Some(f) = Signature::of(ctx, sig) => f,
             _ => unreachable!(),
         };
         let f = func::FuncOp { sym_name: String::from(name), function_type: sig.ty(ctx), sym_visibility: Some(String::from("private")), ..Default::default() };

@@ -111,8 +111,8 @@ impl Pass for PromoteBuffersToStack {
             let attrs = ssa.op(a).data().attrs().to_vec();
             let loc = ssa.op(a).data().loc();
             let Ok(new) = ssa.op_mut(a).rewrite(&alloca, cx.dialects().kind_of("memref.alloca")) else { continue };
-            *ssa.op_mut(new).attrs_mut() = attrs;
-            ssa.op_mut(new).set_loc(loc);
+            ssa.op_mut(new).edit(|o, _| *o.attrs_mut() = attrs);
+            ssa.op_mut(new).edit(|o, _| o.set_loc(loc));
         }
         Ok(())
     }

@@ -4,6 +4,7 @@
 //! 调用声明了访存（读写任意内存）之后不再算"访存不明"，要按"有不指明地址的写"认出来。正例证明没有调用时照提。
 #![cfg(feature = "dialect-aarch64")]
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{LoopHoist, PassCx, PassManager, P64};
@@ -14,9 +15,10 @@ fn run(ir: &str) -> String {
     ds.add(dialect!(Func));
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LoopHoist::<P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
 }

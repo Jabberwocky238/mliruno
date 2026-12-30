@@ -1,13 +1,13 @@
 //! complex 方言的折叠与常量物化（MLIR `ComplexOps.cpp`）：`complex.constant` 的值是 `[实部, 虚部]` 两个元素的数组。
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::complex;
 
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Fold,  Folded, Materialize, has_flags};
+use super::{Fold, Folded, Materialize, has_flags};
 
 fn value(v: ValueId) -> Option<Vec<Folded>> {
     Some(vec![Folded::Value(v)])
@@ -19,7 +19,7 @@ fn def<'a, T: Fold<'a>>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性
-fn parts<'c, 'x>(ctx: &Context, a: Option<Attr>) -> Option<&'c [Attr]> {
+fn parts<'c>(ctx: &'c Context, a: Option<Attr>) -> Option<&'c [Attr]> {
     match ctx.attr_data(a?) {
         AttrData::Array(xs) if xs.len() == 2 => Some(xs),
         _ => None}
@@ -29,15 +29,15 @@ fn parts<'c, 'x>(ctx: &Context, a: Option<Attr>) -> Option<&'c [Attr]> {
 fn part_type(ctx: &Context, a: Attr) -> Option<Ty> {
     match ctx.attr_data(a) {
         AttrData::Float { ty: None, .. } => Some(Ty::F64),
-        a => ctx.attr_data(a).own_type()}
+        a => a.own_type()}
 }
 
 /// 浮点常量的值（只用来判 0 / 1 / NaN）：按部件类型读；f80 / f128 经宽浮点读近似值
 fn float(ctx: &Context, a: Attr) -> Option<f64> {
-    if !matches!(ctx.attr_data(a), AttrData::Float { .. } | AttrData::Int { .. }) {
+    if !matches!(ctx.attr_data(a), AttrData::Float { .. } | AttrData::Int { .. } | AttrData::WideInt { .. }) {
         return None;
     }
-    if let Some(f) = a.float_at(&part_type(ctx, a)?) {
+    if let Some(f) = mlirformat::ApFloat::of_attr(ctx, a, part_type(ctx, a)?) {
         return Some(f.to_f64());
     }
     match mlirformat::Const::of(ctx, a)?.values.first()? {
@@ -180,7 +180,7 @@ impl<'a> Fold<'a> for complex::DivOp {
         // div(a, <1.0, 0.0>) → a：a 是（不含 NaN 的）常量，或带 nnan
         let (re, im) = floats(ctx, *c.get(1)?)?;
         (im == 0.0 && re == 1.0).then_some(())?;
-        (lhs.is_some() || has_flags(&self.fastmath, &["nnan"])).then_some(())?;
+        (lhs.is_some() || has_flags(self.fastmath, mlirformat::dialects::arith::FastMathFlags::nnan)).then_some(())?;
         value(self.lhs)
     }
 }

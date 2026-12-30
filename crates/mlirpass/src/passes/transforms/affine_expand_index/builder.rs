@@ -4,7 +4,7 @@ use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, vector};
 
@@ -60,7 +60,7 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
     }
 
     fn flags(names: &str) -> IntegerOverflowFlags {
-        names.split(',').map(str::trim).fold(IntegerOverflowFlags::none, |f, w| (f | (if w == "nuw" { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::nsw })))
+        names.split(',').map(str::trim).fold(IntegerOverflowFlags::none, |f, w| f | (if w == "nuw" { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::nsw }))
     }
 
     /// `arith.muli lhs, rhs overflow<flags>`，类型同 `lhs`

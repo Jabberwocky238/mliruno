@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, Context, AttrTrait};
+use mlircontext::{AttrData, OpId, ShapedKind, Ty, Context, AttrTrait};
 use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
@@ -62,11 +62,11 @@ impl Pass for NormalizeMemRefs {
                 continue;
             }
             let Some(sig) = Signature::of(ctx, x.function_type) else { continue };
-            let mut sig = (*sig).clone();
+            let mut sig = sig.clone();
             let mut changed = false;
             for t in sig.inputs.iter_mut().chain(sig.results.iter_mut()) {
-                if let Some(n) = normalize(ctx, t) {
-                    t = n;
+                if let Some(n) = normalize(ctx, *t) {
+                    *t = n;
                     changed = true;
                 }
             }
@@ -103,12 +103,9 @@ fn normalize(ctx: &Context, t: Ty) -> Option<Ty> {
         }
         new_shape.push(hi + 1);
     }
-    let mut n = ctx.tensor(&new_shape, (*s.elem).clone());
-    if let Some(ns) = Shaped::of(mut n, ctx) {
-        ns.kind = ShapedKind::MemRef;
-        ns.extras = s.memory_space(ctx).into_iter().collect();
-    }
-    Some(n)
+    let new_shape: Vec<mlircontext::Dim> = new_shape.iter().map(|&n| Shaped::dim(n)).collect();
+    let space = s.memory_space(ctx);
+    Some(ctx.shaped(Shaped { shape: Some(&new_shape), extras: space.as_slice(), ..s }))
 }
 
 /// 表达式在各维取值范围上的取值范围（闭区间）

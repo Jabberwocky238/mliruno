@@ -56,7 +56,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Table, Typed};
-use mlircontext::{BlockId, Context, Op, Operation, OpId, RegionId, Ty, TypeData, ValueId, Attr};
+use mlircontext::{BlockId, Context, Op, Operation, OpId, RegionId, Ty, ValueId, Attr};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::Dialects;
 
@@ -428,7 +428,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 读 IR
-    pub fn ssa(&self) -> &StaticSingleAssignment<'_> {
+    pub fn ssa(&self) -> &StaticSingleAssignment<'a> {
         self.ssa
     }
 
@@ -471,13 +471,13 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 在 `at` 处新建 op `t`，返回它（op 的 region 是新建的空 region）
     pub fn create_at<T: Op>(&mut self, t: &T, at: At) -> OpId {
-        // `concat` 的容量正好：名字转成定长的 `Str` 时不必再分配一次
-        self.create_state([T::DIALECT, ".", T::NAME].concat(), t.state(self.ssa.ctx()), at)
+        let st = t.to_op(self.ssa.ctx());
+        self.create_state(st, at)
     }
 
-    /// 在 `at` 处按完整 op 名与状态新建 op（登记的 op 编号由名字查出）
-    pub(crate) fn create_state(&mut self, name: String, st: Operation, at: At) -> OpId {
-        let op = self.dialects.create_state(self.ssa, name, st, at);
+    /// 在 `at` 处新建 op `st`
+    pub(crate) fn create_state(&mut self, st: Operation, at: At) -> OpId {
+        let op = self.dialects.create_state(self.ssa, st, at);
         self.log.push(Change::Inserted(op));
         op
     }
@@ -566,7 +566,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 给 `op` 加（或换掉同名的）可丢弃属性 `name`
     pub(crate) fn set_attr(&mut self, op: OpId, name: &'static str, value: Attr) {
-        self.ssa.op_mut(op).edit(|o, ctx| o.set_attr(name.into(), value));
+        self.ssa.op_mut(op).edit(|o, ctx| o.set_attr(ctx.sym(name), value));
         self.log.push(Change::Modified(op));
     }
 

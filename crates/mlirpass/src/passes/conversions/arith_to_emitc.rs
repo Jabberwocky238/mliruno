@@ -148,7 +148,7 @@ fn in_type(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, arit
 fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
     let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ty)) || is_i1(ctx, ty) {
+    if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ctx, ty)) || is_i1(ctx, ty) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
@@ -156,8 +156,8 @@ fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flag
         TypeData::Integer { signedness: Signedness::Signless | Signedness::Signed, width } if !flags.contains(IntegerOverflowFlags::nsw) => TypeData::Integer { signedness: Signedness::Unsigned, width: *width },
         t => t.clone(),
     };
-    let t2 = arith_ty.clone();
-    in_type(rw, op, l, r, &arith_ty, ty, |rw, l, r| make(rw, l, r, ctx.ty(t2)))
+    let arith_ty = ctx.ty(arith_ty);
+    in_type(rw, op, l, r, arith_ty, ty, |rw, l, r| make(rw, l, r, arith_ty))
 }
 
 /// 上游 `BitwiseOpConversion`：i1 直接做，其余在无符号类型上做
@@ -176,7 +176,7 @@ fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make
     }
     let arith_ty = with_signedness(ctx, ty, true);
     let t2 = arith_ty.clone();
-    in_type(rw, op, l, r, &arith_ty, &ty, |rw, l, r| make(rw, l, r, t2))
+    in_type(rw, op, l, r, arith_ty, ty, |rw, l, r| make(rw, l, r, t2))
 }
 
 /// 上游 `BinaryUIOpConversion`：在无符号类型上做（无符号除、余）
@@ -189,7 +189,7 @@ fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, ma
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
     let arith_ty = with_signedness(ctx, ty, true);
     let t2 = arith_ty.clone();
-    in_type(rw, op, l, r, &arith_ty, &ty, |rw, l, r| make(rw, l, r, t2))
+    in_type(rw, op, l, r, arith_ty, ty, |rw, l, r| make(rw, l, r, t2))
 }
 
 /// 上游 `ShiftOpConversion`：`(rhs < 位宽) ? lhs op rhs : 0`，包在一个 `emitc.expression` 里；位宽对 `size_t` 一类是
@@ -197,7 +197,7 @@ fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, ma
 fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsigned: bool, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty, At) -> OpId) -> bool {
     let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ty)) || is_i1(ctx, ty) {
+    if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ctx, ty)) || is_i1(ctx, ty) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
@@ -205,7 +205,7 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
     let l = adapt(rw, l, arith_ty, op);
     let rhs_ty = with_signedness(ctx, rw.ty_of(r), true);
     let r = adapt(rw, r, rhs_ty, op);
-    let width = if is_pointer_wide(ty) {
+    let width = if is_pointer_wide(ctx, ty) {
         let eight = constant(rw, ctx.attr(AttrData::int(8, Some(Ty::INDEX))), rhs_ty.clone(), op);
         let result_ty: Vec<Ty> = (&vec![rhs_ty.clone()]).iter().map(|t| t).copied().collect();
         let call = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), arg_operands: vec![eight], result: result_ty, ..Default::default() }, op);
@@ -215,7 +215,7 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
         value(rw, m)
     } else {
         let TypeData::Integer { width, .. } = ctx.ty_data(ty) else { return false };
-        constant(rw, ctx.attr(AttrData::int(width.into(), Some(rhs_ty.clone()))), rhs_ty.clone(), op)
+        constant(rw, ctx.attr(AttrData::int((*width).into(), Some(rhs_ty.clone()))), rhs_ty.clone(), op)
     };
     let cmp = rw.create(&emitc::CmpOp { predicate: emitc::CmpPredicate::lt, lhs: r, rhs: width, result: Ty::I1, ..Default::default() }, op);
     let excess = value(rw, cmp);
@@ -243,23 +243,23 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
 fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let ctx = rw.ctx();
     let Some(ret) = result_ty(rw, op) else { return false };
-    if !(matches!(ctx.ty_data(ret), TypeData::Integer { .. }) || is_pointer_wide(ret)) {
+    if !(matches!(ctx.ty_data(ret), TypeData::Integer { .. }) || is_pointer_wide(ctx, ret)) {
         return false;
     }
     let Some(input) = operand(rw, input, op) else { return false };
     let in_ty = rw.ty_of(input);
-    if !(matches!(ctx.ty_data(in_ty), TypeData::Integer { .. }) || is_pointer_wide(in_ty)) || (is_i1(ctx, in_ty) && !unsigned) {
+    if !(matches!(ctx.ty_data(in_ty), TypeData::Integer { .. }) || is_pointer_wide(ctx, in_ty)) || (is_i1(ctx, in_ty) && !unsigned) {
         return false;
     }
     if is_i1(ctx, ret) {
-        let attr_ty = if is_pointer_wide(in_ty) { Ty::INDEX } else { in_ty.clone() };
+        let attr_ty = if is_pointer_wide(ctx, in_ty) { Ty::INDEX } else { in_ty.clone() };
         let one = constant(rw, ctx.attr(AttrData::int(1, Some(attr_ty))), in_ty.clone(), op);
         let result_ty = in_ty;
         let and = rw.create(&emitc::BitwiseAndOp { lhs: input, rhs: one, result: result_ty, ..Default::default() }, op);
         let and = value(rw, and);
         return Cast::replace_with(rw, op, &emitc::CastOp { source: and, dest: ret, ..Default::default() });
     }
-    let trunc = matches!((&in_ty, &ret), (TypeData::Integer { width: a, .. }, TypeData::Integer { width: b, .. }) if a > b);
+    let trunc = matches!((ctx.ty_data(in_ty), ctx.ty_data(ret)), (TypeData::Integer { width: a, .. }, TypeData::Integer { width: b, .. }) if a > b);
     let unsigned = unsigned || trunc;
     let dest = with_signedness(ctx, ret, unsigned);
     let src = with_signedness(ctx, in_ty, unsigned);
@@ -286,10 +286,9 @@ fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
     }
     let mut v = input;
     if unsigned && let TypeData::Integer { width, .. } = ctx.ty_data(in_ty) {
-        let actual = TypeData::Integer { signedness: Signedness::Unsigned, width: *width };
+        let actual = ctx.ty(TypeData::Integer { signedness: Signedness::Unsigned, width: *width });
         if actual != in_ty {
-            let dest_ty = actual;
-            let c = rw.create(&emitc::CastOp { source: v, dest: ctx.ty(dest_ty), ..Default::default() }, op);
+            let c = rw.create(&emitc::CastOp { source: v, dest: actual, ..Default::default() }, op);
             v = value(rw, c);
         }
     }
@@ -305,10 +304,10 @@ fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
     }
     let Some(dst) = result_ty(rw, op) else { return false };
     let TypeData::Integer { width, .. } = ctx.ty_data(dst) else { return false };
-    if !is_supported_int(ctx, dst) || width == 1 {
+    if !is_supported_int(ctx, dst) || *width == 1 {
         return false;
     }
-    let actual = if unsigned { TypeData::Integer { signedness: Signedness::Unsigned, *width } } else { dst.clone() };
+    let actual = if unsigned { ctx.ty(TypeData::Integer { signedness: Signedness::Unsigned, width: *width }) } else { dst.clone() };
     let dest_ty = actual;
     let c = rw.create(&emitc::CastOp { source: input, dest: dest_ty, ..Default::default() }, op);
     let mut v = value(rw, c);
@@ -705,7 +704,7 @@ impl<'a> Rule<'a> for CmpIRule {
         use emitc::CmpPredicate as E;
         let (Some(l), Some(rh)) = (operand(rw, r.lhs, op), operand(rw, r.rhs, op)) else { return false };
         let ty = rw.ty_of(l);
-        if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ty)) {
+        if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ctx, ty)) {
             return false;
         }
         let unsigned = matches!(r.predicate, P::ult | P::ule | P::ugt | P::uge);

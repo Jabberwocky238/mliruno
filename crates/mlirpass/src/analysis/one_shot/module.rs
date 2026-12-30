@@ -7,7 +7,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, OpId};
+use mlircontext::{AttrData, Context, OpId};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
 
@@ -49,7 +49,7 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
 
     /// 签名里有张量
     fn tensor_signature(&self, ctx: &Context, f: OpId) -> bool {
-        self.ssa.op(f).get::<func::FuncOp>().and_then(|f| Signature::of(ctx, f.function_type).map(|t| t.inputs.iter().chain(&t.results).any(BufferAnalysis::is_tensor))).unwrap_or(false)
+        self.ssa.op(f).get::<func::FuncOp>().and_then(|f| Signature::of(ctx, f.function_type).map(|t| t.inputs.iter().chain(&t.results).any(|&t| BufferAnalysis::is_tensor(ctx, t)))).unwrap_or(false)
     }
 
     /// 按调用关系排序（上游 `getFuncOpsOrderedByCalls`）：不调用（签名带张量的）其他函数的在前；
@@ -196,8 +196,8 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
             if !BufferAnalysis::is_tensor(ctx, *t) {
                 continue;
             }
-            let rw = match (ArgAttrs::get(ctx, &fo, i, "bufferization.access"), entry) {
-                (Some(AttrData::Str { text: lit, .. }), _) => (&*lit == "read" || &*lit == "read-write", &*lit == "write" || &*lit == "read-write"),
+            let rw = match (ArgAttrs::get(ctx, &fo, i, "bufferization.access").map(|x| ctx.attr_data(x)), entry) {
+                (Some(AttrData::Str { text: lit, .. }), _) => (ctx.sym_str(*lit) == "read" || ctx.sym_str(*lit) == "read-write", ctx.sym_str(*lit) == "write" || ctx.sym_str(*lit) == "read-write"),
                 (_, None) => (true, true),
                 (_, Some(e)) => {
                     let a = self.a(Some(state));

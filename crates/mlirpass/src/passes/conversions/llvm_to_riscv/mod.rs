@@ -36,7 +36,7 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, OpId, Ty, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::memref::GlobalOp;
@@ -233,13 +233,13 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut Static
         for a in b.ssa.block(blk).args().to_vec() {
             let ty = b.ty(a);
             if let Some(c) = Class::of_xlen::<X>(ctx, ty) {
-                b.retype_arg(a, c.virt());
+                b.retype_arg(a, c.virt(ctx));
                 continue;
             }
             if wide::<X>(ctx, ty).is_none() {
                 return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
             }
-            let g: Ty = Gpr::default().into();
+            let g: Ty = Gpr::default().ty(ctx);
             let h_ty = g;
             b.ssa.value_mut(a).set_ty(h_ty);
             let h_ty = g;
@@ -277,7 +277,7 @@ pub(super) fn const_pool(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f
                 sym_name: name,
                 sym_visibility: Some(String::from("private")),
                 type_: Cursor::fixed_type(ctx, "memref<1xf64>"),
-                initial_value: Some(ctx.attr(AttrData::Builtin { name: "dense".into(), body: alloc::format!("<\"0x{hex}\">").into(), ty: None })),
+                initial_value: Some(ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<\"0x{hex}\">")), ty: None })),
                 constant: true,
                 alignment: Some(ctx.attr(AttrData::int(8, Some(Ty::I64)))),
                 ..Default::default()
@@ -305,8 +305,8 @@ type Sig = (Option<LlvmTy>, Vec<LlvmTy>, bool);
 pub(super) fn llvm_sig_of<X: RvXlen>(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Option<Sig> {
     let ctx = ssa.ctx();
     let fo = ssa.op(f).get::<llvm::LLVMFuncOp>()?;
-    let AttrData::Type(TypeData::Extended(t)) = ctx.attr_data(fo.function_type) else { return None };
-    abi::llvm_sig::<X>(t.body.as_deref()?)
+    let AttrData::Type(t) = ctx.attr_data(fo.function_type) else { return None };
+    abi::llvm_sig::<X>(ctx, *t)
 }
 
 /// 聚合类型（结构体、数组）
@@ -346,7 +346,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
     let mut sp = None;
     let sp_arg = |b: &mut Build<'_, '_>, sp: &mut Option<ValueId>| {
         *sp.get_or_insert_with(|| {
-            let sp_ty: Ty = Gpr::x(2).into();
+            let sp_ty: Ty = Gpr::x(2).ty(ctx);
             let h_ty = sp_ty;
             b.ssa.block_mut(entry).add_arg(h_ty, None)
         })
@@ -403,7 +403,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             let v: ValueId = match l {
                 // 浮点按位放在整数寄存器里
                 AbiLoc::Gpr(r) if matches!(c, Class::F32 | Class::F64) => {
-                    let x = reg_arg(b, Gpr::x(r).into());
+                    let x = reg_arg(b, Gpr::x(r).ty(ctx));
                     if c == Class::F64 {
                         b.value(&riscv::FmvDX { rs1: x, rd: Fpr::default(), ..Default::default() }, at())
                     } else {
@@ -411,7 +411,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                     }
                 }
                 AbiLoc::Gpr(r) => {
-                    let x = reg_arg(b, Gpr::x(r).into());
+                    let x = reg_arg(b, Gpr::x(r).ty(ctx));
                     match (c, ext[i]) {
                         (Class::X(1), NarrowExt::None | NarrowExt::Sign) => b.value(&riscv::Andi { rs1: x, imm: Lo12::Imm(1), ..Default::default() }, at()),
                         (Class::X(32), NarrowExt::None | NarrowExt::Zero) if xlen > 32 => b.value(&riscv::Addiw { rs1: x, imm: Lo12::Imm(0), ..Default::default() }, at()),
@@ -426,7 +426,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                 }
                 // 半精度：取出 NaN-boxing 的低 16 位，符号扩展
                 AbiLoc::Fpr(r) if c == Class::H => {
-                    let x = reg_arg(b, Fpr::f(r).into());
+                    let x = reg_arg(b, Fpr::f(r).ty(ctx));
                     let bits = b.value(&riscv::FmvXW { rs1: x, ..Default::default() }, at());
                     reads = b.ssa.value(bits).defining_op();
                     let sh = (xlen - 16) as u8;
@@ -434,7 +434,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                     b.value(&X::srai(t, Gpr::default(), sh), at())
                 }
                 AbiLoc::Fpr(r) => {
-                    let x = reg_arg(b, Fpr::f(r).into());
+                    let x = reg_arg(b, Fpr::f(r).ty(ctx));
                     if c == Class::F64 {
                         b.value(&riscv::FsgnjD { rs1: x, rs2: x, ..Default::default() }, at())
                     } else {

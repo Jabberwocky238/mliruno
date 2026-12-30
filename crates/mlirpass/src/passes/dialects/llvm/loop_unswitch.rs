@@ -12,7 +12,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, Context, AttrData};
+use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, AttrData};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment, Use};
@@ -490,13 +490,14 @@ mod tests {
         run_with(src, LoopUnswitch::new())
     }
 
-    fn run_with(ctx: &Context, src: &str, pass: LoopUnswitch) -> String {
+    fn run_with(src: &str, pass: LoopUnswitch) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

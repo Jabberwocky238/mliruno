@@ -1,6 +1,6 @@
 //! `affine.load` 的源是 subview / expand_shape / collapse_shape 时改读源（上游 `AffineLoadOpOf*Folder`）。
 
-use mlircontext::{Attr, AttrData, OpId, AttrTrait};
+use mlircontext::{OpId, AttrTrait};
 use mlirformat::AffineMap;
 use mlirformat::dialects::affine;
 

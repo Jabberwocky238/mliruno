@@ -4,7 +4,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::{bufferization, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -55,7 +55,7 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
     }
 
     /// 结果与唯一的 yield 的对应值等价；非入口块的块参数与前驱分支传来的操作数可能等价
-    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
+    fn aliasing_operands(&self, _: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
         if crate::behaviors::bufferize::unstructured::non_entry_arg(a.ssa(), v) {
             return crate::behaviors::bufferize::unstructured::arg_aliasing_operands(a, v);
         }

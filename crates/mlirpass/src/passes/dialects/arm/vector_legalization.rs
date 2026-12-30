@@ -19,7 +19,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, FloatKind, TypeData, IdMap, OpId, Sym, Ty, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, TypeData, IdMap, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Const};
 use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -83,7 +83,7 @@ impl Split {
         let [Dim::Scalable(r), Dim::Scalable(c)] = shape[..] else { return None };
         let elem = ctx.elem(t);
         let bits: i64 = match ctx.ty_data(elem) {
-            TypeData::Integer { width, .. } if matches!(width, 8 | 16 | 32 | 64 | 128) => i64::from(width),
+            TypeData::Integer { width, .. } if matches!(width, 8 | 16 | 32 | 64 | 128) => i64::from(*width),
             TypeData::Float(FloatKind::F16 | FloatKind::BF16) => 16,
             &TypeData::Float(mlircontext::FloatKind::F32) => 32,
             &TypeData::Float(mlircontext::FloatKind::F64) => 64,
@@ -143,7 +143,7 @@ fn permutation(ctx: &Context, a: Attr) -> Option<bool> {
     let mut identity = true;
     for (i, e) in m.results.iter().enumerate() {
         let AffineExpr::Dim(d) = e else { return None };
-        let d = d as usize;
+        let d = *d as usize;
         if seen[d] {
             return None;
         }
@@ -171,7 +171,7 @@ fn convertible(ssa: &StaticSingleAssignment<'_>, f: OpId) -> bool {
         }
         any = true;
         let ok = if let Some(c) = op.get::<arith::Constant>() {
-            matches!(ctx.attr_data(c.value), AttrData::Builtin { name, body, .. } if ctx.sym_str(name) == "dense" && !body.contains('['))
+            matches!(ctx.attr_data(c.value), AttrData::Builtin { name, body, .. } if ctx.sym_str(*name) == "dense" && !ctx.sym_str(*body).contains('['))
         } else if let Some(p) = op.get::<vector::OuterProductOp>() {
             let masked = op.parent_op().and_then(|m| ssa.op(m).get::<vector::MaskOp>());
             illegal(ssa, op.results()[0]) && mask_ok(ssa, masked.map(|m| m.mask)) && p.acc.iter().all(|&a| illegal(ssa, a))
@@ -605,14 +605,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
             AttrData::Array(xs) if xs.len() == rank => AttrData::Array(perm.iter().map(|&p| xs[p].clone()).collect()),
             a => a.clone(),
         };
-        let legal_ty = {
-            let mut v = t.result.clone();
-            if let Some(s) = Shaped::of(mut v, ctx) {
-                let h7 = read.vector.clone();
-                s.elem = alloc::boxed::Box::new(ctx.elem(h7).clone());
-            }
-            v
-        };
+        let legal_ty = Shaped::with_elem(t.result, ctx.elem(read.vector), ctx);
         let h6 = legal_ty;
         let nr = vector::TransferReadOp { base: tr, indices: vec![zero; rank], mask: mask.into_iter().collect(), in_bounds: ctx.attr(in_bounds), vector: h6, ..read.clone() };
         let v = at.rw.create_value(&nr, op);

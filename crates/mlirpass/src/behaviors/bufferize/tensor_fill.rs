@@ -9,7 +9,7 @@ use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, Dim, OpId, RegionId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{BlockId, Dim, OpId, RegionId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, linalg, tensor};
 use mlircontext::At;
@@ -176,11 +176,11 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
         let mut static_sizes = Vec::with_capacity(src_shape.len());
         for (d, dim) in src_shape.iter().enumerate() {
             match dim {
-                Dim::Static(n) => static_sizes.push(n),
+                Dim::Static(n) => static_sizes.push(*n),
                 _ => {
                     let i = b.index(ctx, d as i64, op);
                     sizes.push(b.rw().create_value(&tensor::DimOp { source: self.source, index: i, result: Ty::INDEX, ..Default::default() }, op));
-                    static_sizes.push(&Shaped::DYNAMIC);
+                    static_sizes.push(Shaped::DYNAMIC);
                 }
             }
         }

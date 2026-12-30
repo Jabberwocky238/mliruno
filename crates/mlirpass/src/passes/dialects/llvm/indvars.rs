@@ -19,8 +19,8 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, ValueId, Context, Ty};
-use mlirformat::{ApInt, Const};
+use mlircontext::{AttrData, OpId, RegionId, Traits, ValueId, Ty};
+use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, StaticSingleAssignment};
@@ -172,7 +172,7 @@ impl IndVarSimplify {
             }
             // 指针版的滞后形状：a 每圈前进 c 字节，b 回边上传 a + K 字节、进入值 init_b = init_a + (K - c)：b 恒等于 gep a[K - c]
             // （core::slice::sort 的 partition：gap 指针总是落后 lst 一个元素，单独占一个寄存器、回边上还要一次复制）。
-            let is_ptr = |v: ValueId| crate::layout::is_llvm_ptr(ssa.value(v).ty());
+            let is_ptr = |v: ValueId| crate::layout::is_llvm_ptr(ctx, ssa.value(v).ty());
             let pstep: Vec<Option<i64>> = (0..args.len()).map(|j| if is_ptr(args[j]) { ptr_offset(ssa, next[j], args[j]).filter(|&c| c != 0) } else { None }).collect();
             for i in 0..args.len() {
                 let Some(c) = pstep[i] else { continue };
@@ -357,13 +357,14 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

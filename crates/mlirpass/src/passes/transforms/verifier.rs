@@ -12,7 +12,7 @@ use crate::consts::Signature;
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, OpId, RegionId, Traits, Ty, TypeData};
+use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, OpId, RegionId, Traits, Ty};
 use mlirformat::dialects::{func, llvm, memref};
 use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::{SymbolOp, SymbolTables, Table, VerifyMsg, Printer};
@@ -164,21 +164,21 @@ impl Run<'_, '_, '_> {
             }
             for (i, (want, &v)) in ft.inputs.iter().zip(&call.operands).enumerate() {
                 let got = self.ssa.value(v).ty();
-                if want != got {
+                if *want != got {
                     return Err(format!("operand type mismatch: expected operand type '{want}', but provided '{got}' for operand number {i}", got = Printer::type_text(ctx, got), want = Printer::type_text(ctx, *want)));
                 }
             }
             if ft.results.len() != call.results.len() {
                 return Err(String::from("incorrect number of results for callee"));
             }
-            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, &b)| a != b) {
+            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, &b)| *a != b) {
                 return Err(format!("result type mismatch at index {i}"));
             }
         } else if let Some(c) = o.get::<func::Constant>() {
             let name = Self::leaf(ctx, c.value);
             let f = self.lookup(op, &name).and_then(|f| self.ssa.op(f).get::<func::FuncOp>());
             let Some(f) = f else { return Err(format!("reference to undefined function '{name}'")) };
-            if &f.function_type != c.result {
+            if f.function_type != c.result {
                 return Err(String::from("reference to function with mismatched type"));
             }
         } else if let Some(g) = o.get::<memref::GetGlobalOp>() {
@@ -231,15 +231,16 @@ mod tests {
 
     use super::*;
 
-    fn verify(ctx: &Context, src: &str) -> Result<(), String> {
+    fn verify(src: &str) -> Result<(), String> {
         let mut ds = Dialects::new();
         ds.add(builtin::BuiltinDialect::all());
         ds.add(func::FuncDialect::all());
         ds.add(arith::ArithDialect::all());
         ds.add(cf::CfDialect::all());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
         Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))
     }

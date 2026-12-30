@@ -10,7 +10,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
@@ -43,13 +43,13 @@ impl FpWidth {
         }
     }
 
-    /// 浮点常量属性的位（`f32` 为低 32 位、零扩展）：十进制、`0x` 位型写法都按本宽度读（经 [`Attribute::float_at`]，不拆字面量）
-    pub(crate) fn const_bits(self, a: Attr) -> Option<i64> {
-        let kind = match self {
-            Self::F64 => FloatKind::F64,
-            Self::F32 => FloatKind::F32,
+    /// 浮点常量属性的位（`f32` 为低 32 位、零扩展）：十进制、`0x` 位型写法都按本宽度读（经 [`mlirformat::ApFloat::of_attr`]，不拆字面量）
+    pub(crate) fn const_bits(self, ctx: &Context, a: Attr) -> Option<i64> {
+        let ty = match self {
+            Self::F64 => Ty::F64,
+            Self::F32 => Ty::F32,
         };
-        Some(a.float_at(&TypeData::Float(kind))?.bits.cast_signed())
+        Some(mlirformat::ApFloat::of_attr(ctx, a, ty)?.bits.cast_signed())
     }
 }
 
@@ -216,7 +216,8 @@ impl<'a> Select<'a> for llvm::FRemOp {
 
 /// 整数转浮点：`signed` 为 `sitofp`
 fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let Some(w) = E::width_of(e.rw().ssa().value(arg).ty()) else { return false };
+    let ctx = &e.ir().ctx().clone();
+    let Some(w) = E::width_of(ctx, e.rw().ssa().value(arg).ty()) else { return false };
     let Some(fw) = FpWidth::of(res) else { return false };
     let Some(a) = e.get(arg) else { return false };
     let src = match (w, signed) {
@@ -277,7 +278,8 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
 
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
 fn fp_to_int<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let Some(w) = E::width_of(res) else { return false };
+    let ctx = &e.ir().ctx().clone();
+    let Some(w) = E::width_of(ctx, res) else { return false };
     let Some(fw) = FpWidth::of(e.rw().ssa().value(arg).ty()) else { return false };
     let Some(a) = e.get(arg) else { return false };
     let v = e.fp_to_int(fw, signed, w, a);
@@ -372,8 +374,8 @@ enum Scalar {
     Fp(FpWidth),
 }
 
-fn scalar<'s, 'a: 's, E: ISel<'s, 'a>>(t: Ty) -> Option<Scalar> {
-    FpWidth::of(t).map(Scalar::Fp).or_else(|| E::width_of(t).map(Scalar::Gp))
+fn scalar<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, t: Ty) -> Option<Scalar> {
+    FpWidth::of(t).map(Scalar::Fp).or_else(|| E::width_of(ctx, t).map(Scalar::Gp))
 }
 
 /// llvm.bitcast（标量）：同类寄存器不用指令；整数 ⇄ 浮点搬位（32 位整数取出后补符号扩展）
@@ -382,8 +384,9 @@ impl<'a> Select<'a> for llvm::BitcastOp {
     where
         'a: 's,
     {
+        let ctx = &e.ir().ctx().clone();
         let r = self;
-        let (Some(from), Some(to)) = (scalar::<E>(e.rw().ssa().value(r.arg).ty()), scalar::<E>(r.res)) else { return false };
+        let (Some(from), Some(to)) = (scalar::<E>(ctx, e.rw().ssa().value(r.arg).ty()), scalar::<E>(ctx, r.res)) else { return false };
         let Some(a) = e.get(r.arg) else { return false };
         let v = match (from, to) {
             (x, y) if x == y => a,
@@ -403,9 +406,10 @@ impl<'a> Select<'a> for llvm::BitcastOp {
 
 /// llvm.mlir.constant（浮点）：浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
 pub(crate) fn fconst<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
+    let ctx = &e.ir().ctx().clone();
     {
         let Some(fw) = FpWidth::of(r.res) else { return false };
-        let Some(bits) = fw.const_bits(r.value) else { return false };
+        let Some(bits) = fw.const_bits(ctx, r.value) else { return false };
         let v = e.fbits(fw, bits);
         e.replace(op, &[v]);
         true

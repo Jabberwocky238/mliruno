@@ -6,11 +6,11 @@
 //! workgroup 有具名屏障（gfx12+）为 join + signal.var + `wait 1`，否则 gfx12 之前 `rocdl.s.barrier`、之后
 //! `s.barrier.signal id = -1` + `wait`。
 
+use mlircontext::AttrTrait;
 use crate::consts::CtxBuild;
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, StaticSingleAssignment, Context};
+use mlircontext::{Attr, AttrData, Sym, OpId, Ty, StaticSingleAssignment};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 
 use crate::passes::conversions::Cast;
@@ -23,16 +23,10 @@ pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
 const WHOLE_CLUSTER: i64 = -3;
 const WHOLE_WORKGROUP: i64 = -1;
 
-/// 扩展属性 `#name<..>` 正文的最后一个词（`<workgroup>` → `workgroup`）
-fn word<'s>(ctx: &Context, a: Attr) -> Option<&'s str> {
-    let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return None };
-    ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next()
-}
-
 fn fences(rw: &mut Rewriter<'_, '_>, spaces: &Option<Attr>, scope: &str, before: bool, op: OpId) {
     let ctx = rw.ctx();
     let (global, lds) = match spaces.map(|x| ctx.attr_data(x)) {
-        Some(AttrData::Array(xs)) => (xs.iter().any(|a| word(ctx, *a) == Some("global")), xs.iter().any(|a| word(ctx, *a) == Some("workgroup"))),
+        Some(AttrData::Array(xs)) => (xs.iter().any(|a| gpu::AddressSpace::of(*a, ctx) == Some(gpu::AddressSpace::global)), xs.iter().any(|a| gpu::AddressSpace::of(*a, ctx) == Some(gpu::AddressSpace::workgroup))),
         _ => (true, true),
     };
     if !global && !lds {
@@ -62,15 +56,15 @@ impl<'a> Rule<'a> for Barrier {
 
     fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let scope = r.scope.as_ref().and_then(word).unwrap_or("workgroup");
+        let scope = r.scope.unwrap_or(gpu::BarrierScope::workgroup);
         let sp = &r.address_spaces;
         match scope {
-            "subgroup" => {
+            gpu::BarrierScope::subgroup => {
                 fences(rw, sp, "wavefront", true, op);
                 rw.create(&rocdl::WaveBarrierOp::default(), op);
                 fences(rw, sp, "wavefront", false, op);
             }
-            "cluster" => {
+            gpu::BarrierScope::cluster => {
                 if self.0 < Chipset::new(12, 5, 0) {
                     return false;
                 }

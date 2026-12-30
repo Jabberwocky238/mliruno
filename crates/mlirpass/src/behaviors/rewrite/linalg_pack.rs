@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::{ConstQuery, Shaped};
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::Const;
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
@@ -140,11 +140,11 @@ fn cast_to_shape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], before: O
 fn padding_not_needed(rw: &Rewriter<'_, '_>, r: &linalg::PackOp) -> bool {
     let ctx = rw.ctx();
     let Some(src) = tensor_shape(ctx, ty(rw, r.source)) else { return false };
-    let tiles = dense(Some(&r.static_inner_tiles));
+    let tiles = dense(ctx, Some(r.static_inner_tiles));
     if tiles.contains(&DYNAMIC) {
         return false;
     }
-    let pos = dense(Some(&r.inner_dims_pos));
+    let pos = dense(ctx, Some(r.inner_dims_pos));
     for (&p, &t) in pos.iter().zip(&tiles) {
         let Some(&s) = src.get(p as usize) else { return false };
         if s == DYNAMIC && t != 1 {
@@ -174,11 +174,11 @@ impl<'a> Rule<'a> for PackCanonicalize {
                 && r.padding_value.is_empty()
                 && same_tiling(
                     rw,
-                    &r.inner_dims_pos,
-                    r.outer_dims_perm.as_ref(),
+                    r.inner_dims_pos,
+                    r.outer_dims_perm,
                     mixed(ctx, r.static_inner_tiles, &r.inner_tiles),
-                    &u.inner_dims_pos,
-                    u.outer_dims_perm.as_ref(),
+                    u.inner_dims_pos,
+                    u.outer_dims_perm,
                     mixed(ctx, u.static_inner_tiles, &u.inner_tiles),
                 );
             if same {
@@ -191,8 +191,8 @@ impl<'a> Rule<'a> for PackCanonicalize {
             return true;
         }
         let (Some(src), Some(dst)) = (tensor_shape(ctx, ty(rw, r.source)), tensor_shape(ctx, dest_ty)) else { return false };
-        let inner = dense(Some(&r.inner_dims_pos));
-        let perm = dense(r.outer_dims_perm.as_ref());
+        let inner = dense(ctx, Some(r.inner_dims_pos));
+        let perm = dense(ctx, r.outer_dims_perm);
         let Some((ns, nd)) = infer_static(&src, &dst, src.len(), &inner, &perm, false) else { return false };
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
@@ -302,13 +302,13 @@ fn can_fold_slice(rw: &Rewriter<'_, '_>, r: &linalg::UnPackOp, s: &tensor::Extra
     }
     // 去掉外层排列后的外层形状
     let mut outer = src[..dest.len()].to_vec();
-    let perm = dense(r.outer_dims_perm.as_ref());
+    let perm = dense(ctx, r.outer_dims_perm);
     if !perm.is_empty() {
         let inv = invert(&perm);
         outer = inv.iter().map(|&i| outer[i as usize]).collect();
     }
     let mut tiled = vec![false; outer.len()];
-    for (&p, &t) in dense(Some(&r.inner_dims_pos)).iter().zip(&dense(Some(&r.static_inner_tiles))) {
+    for (&p, &t) in dense(ctx, Some(r.inner_dims_pos)).iter().zip(&dense(ctx, Some(r.static_inner_tiles))) {
         let p = p as usize;
         tiled[p] = true;
         if after[p] == DYNAMIC || outer[p] == DYNAMIC || t == DYNAMIC {
@@ -338,11 +338,11 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
                 && p.padding_value.is_empty()
                 && same_tiling(
                     rw,
-                    &p.inner_dims_pos,
-                    p.outer_dims_perm.as_ref(),
+                    p.inner_dims_pos,
+                    p.outer_dims_perm,
                     mixed(ctx, p.static_inner_tiles, &p.inner_tiles),
-                    &r.inner_dims_pos,
-                    r.outer_dims_perm.as_ref(),
+                    r.inner_dims_pos,
+                    r.outer_dims_perm,
                     mixed(ctx, r.static_inner_tiles, &r.inner_tiles),
                 );
             if !same {
@@ -369,8 +369,8 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
             }
         }
         let (Some(src), Some(dst)) = (tensor_shape(ctx, ty(rw, r.source)), tensor_shape(ctx, dest_ty)) else { return false };
-        let inner = dense(Some(&r.inner_dims_pos));
-        let perm = dense(r.outer_dims_perm.as_ref());
+        let inner = dense(ctx, Some(r.inner_dims_pos));
+        let perm = dense(ctx, r.outer_dims_perm);
         let Some((ns, nd)) = infer_static(&src, &dst, dst.len(), &inner, &perm, true) else { return false };
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };

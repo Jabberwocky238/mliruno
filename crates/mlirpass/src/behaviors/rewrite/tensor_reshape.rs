@@ -6,7 +6,7 @@ use mlirformat::dialects::arith::IntegerOverflowFlags;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, tensor};
 
 use crate::behaviors::region_branch::Bound;
@@ -48,7 +48,7 @@ pub(super) fn compose(producer: &[Vec<usize>], consumer: &[Vec<usize>]) -> Optio
     if consumer.is_empty() {
         return Some(Vec::new());
     }
-    if producer.len() != consumer.iter().map(Vec::len).sum::<usize>() {
+    if producer.len() != consumer.iter().map(|d| d.len()).sum::<usize>() {
         return None;
     }
     consumer

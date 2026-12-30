@@ -11,6 +11,7 @@
 //! 改写前驱的操作数要用分支行为（[`BranchTable`]）；查不到的终结符按最坏情况：它的后继的块参数都算活，
 //! 它所在的块、它的后继不参与合并与删参数。
 
+use mlircontext::Def;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, RegionId, ValueId};
@@ -68,8 +69,8 @@ fn insert(work: &mut Vec<RegionId>, r: RegionId) {
 
 /// 块 `b` 里各 op 的 region 放进 `work`（`skip` 中的 op 不进入）
 fn push_nested(ssa: &StaticSingleAssignment<'_>, b: BlockId, skip: &IdSet<OpId>, work: &mut Vec<RegionId>) {
-    for (o, d) in ssa.block(b).op_data() {
-        let rs = d.regions();
+    for o in ssa.block(b).ops() {
+        let rs = ssa.op(o).regions();
         if !rs.is_empty() && !skip.contains(&o) {
             work.extend_from_slice(rs);
         }
@@ -426,7 +427,11 @@ impl Cluster {
                     new_args[c].push(v);
                     if c == 0 {
                         let ty = ssa.value(v).ty();
-                        let loc = ssa.value(v).loc();
+                        let loc = match ssa.value(v).def() {
+                            Def::Result(o, _) => ssa.op(o).data().loc(),
+                            Def::Arg(b, i) => ssa.block(b).arg_loc(i as usize),
+                            Def::Forward(_) => None,
+                        };
                         let a = ssa.block_mut(leader).add_arg(ty, loc);
                         ssa.op_mut(block_ops[i]).set_operand(k, a);
                     }

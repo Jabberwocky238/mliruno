@@ -90,7 +90,7 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
         if let Some(k) = &whole
             && k.values.len() == 1
         {
-            return Some(alloc::vec![scalar_attr(k.values[0], elem)]);
+            return Some(alloc::vec![scalar_attr(ctx, k.values[0], elem)]);
         }
         let indices: Option<Vec<i64>> = (1..=self.indices.len()).map(|i| konst(ctx, c, i).and_then(|x| x.scalar_i64())).collect();
         if let Some(indices) = indices {
@@ -113,7 +113,7 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
             if let Some(k) = &whole {
                 let valid = indices.len() == dims.len() && indices.iter().zip(&dims).all(|(&i, &d)| i >= 0 && i < d);
                 if valid {
-                    return Some(alloc::vec![scalar_attr(k.at(flat(usize::MAX)?), elem)]);
+                    return Some(alloc::vec![scalar_attr(ctx, k.at(flat(usize::MAX)?), elem)]);
                 }
             }
         }
@@ -406,14 +406,14 @@ fn fold_reshape(
 impl<'a> Fold<'a> for tensor::ExpandShapeOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let inv = ssa.value(self.src).defining_op().and_then(|d| ssa.op(d).get::<tensor::CollapseShapeOp>());
-        fold_reshape(ssa, self.src, self.result, &self.reassociation, c, inv.as_ref().map(|i| (i.src, &i.reassociation, i.result)))
+        fold_reshape(ssa, self.src, self.result, self.reassociation, c, inv.as_ref().map(|i| (i.src, i.reassociation, i.result)))
     }
 }
 
 impl<'a> Fold<'a> for tensor::CollapseShapeOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let inv = ssa.value(self.src).defining_op().and_then(|d| ssa.op(d).get::<tensor::ExpandShapeOp>());
-        fold_reshape(ssa, self.src, self.result, &self.reassociation, c, inv.as_ref().map(|i| (i.src, &i.reassociation, i.result)))
+        fold_reshape(ssa, self.src, self.result, self.reassociation, c, inv.as_ref().map(|i| (i.src, i.reassociation, i.result)))
     }
 }
 

@@ -21,7 +21,7 @@ mod while_loop;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::scf;
 use mlircontext::Def;
 
@@ -42,7 +42,7 @@ impl<'a> Bufferize<'a> for scf::If {
     }
 
     /// 两个分支 yield 的对应操作数都与结果可能别名（等价但不一定）
-    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
+    fn aliasing_operands(&self, _: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
         let Def::Result(_, j) = a.ssa().value(v).def() else { return Vec::new() };
         let ssa = a.ssa();
         [self.then_region, self.else_region]
@@ -65,7 +65,7 @@ impl<'a> Bufferize<'a> for scf::If {
         if types[0] == types[1] {
             return Ok(types.swap_remove(0));
         }
-        BufferAnalysis::reconcile(ctx, &types[0], &types[1]).ok_or_else(|| BufferizeError::from("incompatible buffer types on then/else branches"))
+        BufferAnalysis::reconcile(ctx, types[0], types[1]).ok_or_else(|| BufferizeError::from("incompatible buffer types on then/else branches"))
     }
 
     /// 建结果为缓冲区的新 `scf.if`，两个分支挪过去
@@ -112,7 +112,7 @@ impl<'a> Bufferize<'a> for scf::YieldOp {
     }
 
     /// 总是原地，免得在块里分配再 yield 出去
-    fn must_in_place(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+    fn must_in_place(&self, _: &Context, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
         true
     }
 
@@ -167,7 +167,7 @@ impl<'a> Bufferize<'a> for scf::IndexSwitch {
     }
 
     /// 各分支、默认分支 yield 的对应值都与结果可能别名（等价但不一定）
-    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
+    fn aliasing_operands(&self, _: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
         let Def::Result(_, j) = a.ssa().value(v).def() else { return Vec::new() };
         let ssa = a.ssa();
         self.case_regions
@@ -190,7 +190,7 @@ impl<'a> Bufferize<'a> for scf::IndexSwitch {
         for &r in &self.case_regions {
             let t = yielded(r, stack)?;
             if t != ty {
-                ty = BufferAnalysis::reconcile(ctx, &ty, &t).ok_or_else(|| BufferizeError::from("incompatible buffer types on switch cases"))?;
+                ty = BufferAnalysis::reconcile(ctx, ty, t).ok_or_else(|| BufferizeError::from("incompatible buffer types on switch cases"))?;
             }
         }
         Ok(ty)

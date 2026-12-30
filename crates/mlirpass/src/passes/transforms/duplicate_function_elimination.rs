@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Context, OpId, Sym};
+use mlircontext::{Attr, AttrData, Context, OpId};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
 
@@ -64,17 +64,17 @@ impl Pass for DuplicateFunctionElimination {
 fn renamed(ctx: &Context, a: Attr, renames: &[(&str, &str)]) -> Option<Attr> {
     let AttrData::SymbolRef(path) = ctx.attr_data(a) else { return None };
     let [first] = &path[..] else { return None };
-    let (_, new) = renames.iter().find(|(old, _)| *first == **old)?;
-    Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&*new)]).into())))
+    let (_, new) = renames.iter().find(|(old, _)| ctx.sym_str(*first) == *old)?;
+    Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(new)]).into())))
 }
 
 /// 属性里有没有引用要删的符号
 fn mentions(ctx: &Context, a: Attr, renames: &[(&str, &str)]) -> bool {
     match ctx.attr_data(a) {
-        AttrData::SymbolRef(path) => path.first().is_some_and(|f| renames.iter().any(|(old, _)| *f == **old)),
+        AttrData::SymbolRef(path) => path.first().is_some_and(|f| renames.iter().any(|(old, _)| ctx.sym_str(*f) == *old)),
         AttrData::Array(xs) => xs.iter().any(|x| mentions(ctx, *x, renames)),
-        AttrData::Dict(xs) => xs.iter().filter_map(|n| n.1.as_ref()).any(|x| mentions(ctx, x, renames)),
-        AttrData::Extended { ext, .. } => ext.params.iter().any(|x| mentions(ctx, x, renames)),
+        AttrData::Dict(xs) => xs.iter().any(|(_, x)| mentions(ctx, *x, renames)),
+        AttrData::Extended { params, .. } => params.iter().any(|x| mentions(ctx, *x, renames)),
         _ => false,
     }
 }
@@ -99,7 +99,7 @@ fn rename_uses(ssa: &mut StaticSingleAssignment<'_>, o: OpId, renames: &[(&str, 
     let data = ssa.op(o).data();
     let used = data.prop_list(ssa.ctx()).chain(data.attr_list(ssa.ctx())).any(|(_, v)| mentions(ctx, v, renames));
     if used {
-        return Err(alloc::format!("`{}` 引用了要删的重复函数，但它的符号引用改名没有登记", data.name()));
+        return Err(alloc::format!("`{}` 引用了要删的重复函数，但它的符号引用改名没有登记", ctx.sym_str(data.name())));
     }
     Ok(())
 }

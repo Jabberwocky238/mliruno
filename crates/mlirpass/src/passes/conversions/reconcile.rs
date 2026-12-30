@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Ty, TypeData};
+use mlircontext::{OpId, Ty};
 use mlircontext::StaticSingleAssignment;
 
 use super::Split;

@@ -4,12 +4,13 @@
 //! 上游用 `createOrFold` 建这些 index 运算：能折的当场折掉（`x + 0`、`x * 1`、`x % 1`、两个常量等），折成常量的
 //! 在原地新建一个常量；这里照做，保证输出的 op 序列与上游一致。
 
+use mlirformat::Printer;
 use crate::analysis::{tile_offsets, LayoutOps};
 use mlirformat::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, AttrData};
+use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
 use crate::passes::dialects::xegpu::common::{Ofr, index};
@@ -127,8 +128,8 @@ fn range_of(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
     let ssa = rw.ssa();
     ssa.op(op).ancestors().filter(|&p| ssa.op(p).is::<scf::If>()).find_map(|p| {
         let a = ssa.op(p).data().attr(ssa.ctx(), "sg_id_range")?.clone();
-        let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return None };
-        let body = ext.body.as_deref()?;
+        let text = Printer::attr_text(ctx, a);
+        let body = text.strip_prefix("#xegpu.range")?;
         let inner = body.trim().strip_prefix("<[")?.strip_suffix("]>")?;
         let mut it = inner.split(',').map(|x| x.split(':').next().unwrap_or("").trim().parse::<i64>().ok());
         Some((it.next()??, it.next()??))

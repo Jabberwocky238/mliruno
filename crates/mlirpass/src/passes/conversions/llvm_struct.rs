@@ -5,10 +5,13 @@
 //! 上游的具名结构体在 Context 里按名字唯一：`_Converted.<名>` 已有、体不同时转换失败。这里类型是文本，没有全局表，
 //! 改由用到它的 pass 收集模块里出现过的具名结构体定义（[`identified_defs`]），再用 [`clashes`] 判断冲突。
 
+use mlircontext::TypeData;
+use mlirformat::dialects::llvm::LlvmFunc;
+use mlirformat::dialects::llvm::LlvmArray;
 use mlircontext::{Ty, Context, TypeTrait};
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use mlirformat::dialects::llvm::LlvmStruct;
 
@@ -26,11 +29,11 @@ impl LlvmTypes {
         let Some(fields) = fields else {
             // 只写名字的引用 / opaque：外层改了名就跟着改
             let to = name.as_ref().and_then(|n| renames.iter().rev().find(|(from, _)| from == n)).map(|(_, to)| to.clone())?;
-            return Some(ctx.ty(LlvmStruct { name: Some(to), packed, opaque, fields: None }.to_type(ctx)));
+            return Some(LlvmStruct { name: Some(to), packed, opaque, fields: None }.ty(ctx));
         };
         let Some(n) = name else {
             let out = self.struct_fields(ctx, &fields, renames)?;
-            return Some(ctx.ty(LlvmStruct { name: None, packed, opaque, fields: Some(merge(fields, out)) }.to_type(ctx)));
+            return Some(LlvmStruct { name: None, packed, opaque, fields: Some(merge(fields, out)) }.ty(ctx));
         };
         // 先不改名转一遍：没有变化就原样
         renames.push((n.clone(), n.clone()));
@@ -41,7 +44,7 @@ impl LlvmTypes {
         renames.push((n, to.clone()));
         let out = self.struct_fields(ctx, &fields, renames).unwrap_or_else(|| alloc::vec![None; fields.len()]);
         renames.pop();
-        Some(ctx.ty(LlvmStruct { name: Some(to), packed, opaque, fields: Some(merge(fields, out)) }.to_type(ctx)))
+        Some(LlvmStruct { name: Some(to), packed, opaque, fields: Some(merge(fields, out)) }.ty(ctx))
     }
 
     /// 各字段转换后的类型（没变的为 `None`）；全都没变时为 `None`
@@ -55,15 +58,15 @@ impl LlvmTypes {
         if LlvmStruct::of(e, ctx).is_some() {
             return self.struct_conv(ctx, e, renames);
         }
-        if e.extended().is_some_and(|x| LLVM_KEEP.contains(&&*x.name)) {
+        if matches!(ctx.ty_data(e), TypeData::Extended { name, .. } if LLVM_KEEP.contains(&ctx.sym_str(*name))) {
             return None;
         }
-        Some(self.convert(ctx, e)).filter(|c| c != e)
+        Some(self.convert(ctx, e)).filter(|c| *c != e)
     }
 
     /// `!llvm.struct<..>` 转换后的类型；不用转为 `None`
     pub(super) fn convert_struct(&self, ctx: &Context, ty: Ty) -> Option<Ty> {
-        self.struct_conv(ctx, ty, &mut Vec::new()).filter(|out| out != ty)
+        self.struct_conv(ctx, ty, &mut Vec::new()).filter(|out| *out != ty)
     }
 }
 
@@ -72,42 +75,34 @@ fn merge(fields: Vec<Ty>, out: Vec<Option<Ty>>) -> Vec<Ty> {
     fields.into_iter().zip(out).map(|(f, o)| o.unwrap_or(f)).collect()
 }
 
-/// 类型文本里出现的具名结构体定义（名字 → 体），先出现的为准
-pub(super) fn identified_defs(ctx: &Context, text: &str, out: &mut BTreeMap<String, String>) {
-    let mut rest = text;
-    while let Some(i) = rest.find("struct<\"") {
-        let after = &rest[i + "struct<".len()..];
-        // 到配对的 `>`
-        let (mut depth, mut quoted, mut end) = (1i32, false, None);
-        let bytes = after.as_bytes();
-        for (j, &c) in bytes.iter().enumerate() {
-            match c {
-                b'"' if j == 0 || bytes[j - 1] != b'\\' => quoted = !quoted,
-                _ if quoted => {}
-                b'<' => depth += 1,
-                b'>' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(j);
-                        break;
-                    }
-                }
-                _ => {}
+/// 类型 `t` 里（连同嵌套的）出现的具名结构体定义，先出现的为准
+pub(super) fn identified_defs(ctx: &Context, t: Ty, out: &mut BTreeMap<String, LlvmStruct>) {
+    if let Some(s) = LlvmStruct::of(t, ctx) {
+        let fields = s.fields.clone().unwrap_or_default();
+        if let (Some(n), true) = (&s.name, s.fields.is_some()) {
+            if out.contains_key(n) {
+                return;
             }
+            out.insert(n.clone(), s);
         }
-        let Some(end) = end else { return };
-        let inner = &after[..end];
-        let def = LlvmStruct::of(mlirformat::Cursor::fixed_type(ctx, &format!("!llvm.struct<{inner}>")), ctx);
-        if let Some(LlvmStruct { name: Some(n), fields: Some(_), .. }) = def {
-            out.entry(n).or_insert_with(|| inner.to_string());
+        fields.iter().for_each(|&f| identified_defs(ctx, f, out));
+    } else if let Some(a) = LlvmArray::of(t, ctx) {
+        identified_defs(ctx, a.elem, out);
+    } else if let Some(f) = LlvmFunc::of(t, ctx) {
+        f.inputs.iter().copied().chain(f.result).for_each(|x| identified_defs(ctx, x, out));
+    } else {
+        match ctx.ty_data(t) {
+            TypeData::Function { inputs, results } => inputs.iter().chain(results.iter()).for_each(|&x| identified_defs(ctx, x, out)),
+            TypeData::Shaped { elem, .. } | TypeData::Complex(elem) => identified_defs(ctx, *elem, out),
+            TypeData::Tuple(ts) => ts.iter().for_each(|&x| identified_defs(ctx, x, out)),
+            _ => {}
         }
-        rest = &after[1..];
     }
 }
 
 /// 转换后的类型 `ty` 里的具名结构体与模块里已有的同名定义（`defs`）体不同
-pub(super) fn clashes(ctx: &Context, ty: Ty, defs: &BTreeMap<String, String>) -> bool {
+pub(super) fn clashes(ctx: &Context, ty: Ty, defs: &BTreeMap<String, LlvmStruct>) -> bool {
     let mut mine = BTreeMap::new();
-    identified_defs(ctx, &ty.to_string(), &mut mine);
-    mine.iter().any(|(n, body)| defs.get(n).is_some_and(|d| d.replace("!llvm.", "") != body.replace("!llvm.", "")))
+    identified_defs(ctx, ty, &mut mine);
+    mine.iter().any(|(n, body)| defs.get(n).is_some_and(|d| d != body))
 }

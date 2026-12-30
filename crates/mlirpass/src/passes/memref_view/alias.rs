@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, Dim, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, memref};
 

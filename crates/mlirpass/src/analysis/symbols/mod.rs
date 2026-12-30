@@ -23,12 +23,12 @@ impl<'c> SymbolLiveness<'c> {
 
     /// `o` 是符号 op
     pub(crate) fn is_symbol(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
-        self.symbols.symbol_name(ssa.op(o)).is_some()
+        self.symbols.symbol_name(ssa, o).is_some()
     }
 
     /// 符号 `o` 的可见性（不是符号时按 `public`）
     pub(crate) fn visibility(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> SymbolVisibility {
-        self.symbols.symbol_visibility(ssa.op(o)).unwrap_or_default()
+        self.symbols.symbol_visibility(ssa, o).unwrap_or_default()
     }
 
     /// 计算符号表 `table` 里存活的符号（MLIR `SymbolDCE::computeLiveness`）；`hidden`：表对外不可见
@@ -110,8 +110,8 @@ pub(crate) fn attr_refs(ctx: &Context, a: Attr, out: &mut Vec<Vec<String>>) {
     match ctx.attr_data(a) {
         AttrData::SymbolRef(path) => out.push(path.iter().map(|s| String::from(ctx.sym_str(*s))).collect()),
         AttrData::Array(xs) => xs.iter().for_each(|x| attr_refs(ctx, *x, out)),
-        AttrData::Dict(xs) => xs.iter().filter_map(|n| n.1.as_ref()).for_each(|x| attr_refs(ctx, x, out)),
-        AttrData::Extended { ext, .. } => ext.params.iter().for_each(|x| attr_refs(ctx, x, out)),
+        AttrData::Dict(xs) => xs.iter().for_each(|(_, x)| attr_refs(ctx, *x, out)),
+        AttrData::Extended { params, .. } => params.iter().for_each(|x| attr_refs(ctx, *x, out)),
         _ => {}
     }
 }

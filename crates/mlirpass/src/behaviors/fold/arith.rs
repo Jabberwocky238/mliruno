@@ -33,7 +33,7 @@ impl<'a> Materialize<'a> for arith::Constant {
     /// `isBuildableWith`：只收整数、浮点、元素常量（`complex` 的 `[实部, 虚部]`、poison 等交给别的常量 op）
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
-        if !matches!(ctx.attr_data(value), AttrData::Bool(_) | AttrData::Int { .. } | AttrData::Float { .. } | AttrData::Builtin { .. }) {
+        if !matches!(ctx.attr_data(value), AttrData::Bool(_) | AttrData::Int { .. } | AttrData::WideInt { .. } | AttrData::Float { .. } | AttrData::Builtin { .. }) {
             return None;
         }
         Some(Self {
@@ -67,23 +67,25 @@ fn literal_scalar(ctx: &Context, a: Attr, ty: Ty) -> Option<Scalar> {
     match ctx.ty_data(ty) {
         // f80 / f128：float_at 只给窄浮点，经 Const 读成宽浮点标量
         TypeData::Float(k) if mlirformat::WideFloat::wide(*k) => Const::of(ctx, a)?.values.first().copied(),
-        TypeData::Float(_) => a.float_at(ty).map(Scalar::Float),
+        TypeData::Float(_) => ApFloat::of_attr(ctx, a, ty).map(Scalar::Float),
         _ => ApInt::of_attr(ctx, a, ty).map(Scalar::Int),
     }
 }
 
 /// 第 `i` 个操作数是常量（标量或 splat）时的值；标量直接解析，不做出 [`Const`]（不分配）
 fn scalar_at(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<Scalar> {
-    match ctx.attr_data((*c.get(i)?)?) {
-        x @ (AttrData::Int { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. }) => literal_scalar(ctx, x, ty),
-        a => splat(&Const::of(ctx, a)?),
+    let a = (*c.get(i)?)?;
+    match ctx.attr_data(a) {
+        AttrData::Int { ty: Some(ty), .. } | AttrData::WideInt { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. } => literal_scalar(ctx, a, *ty),
+        _ => splat(&Const::of(ctx, a)?),
     }
 }
 
 /// 第 `i` 个操作数是标量字面量（整数、浮点）时的值与类型；直接解析，不做出 [`Const`]（不分配）
 fn literal_at<'c>(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<(Scalar, Ty)> {
-    match ctx.attr_data((*c.get(i)?)?) {
-        x @ (AttrData::Int { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. }) => Some((literal_scalar(ctx, x, ty)?, *ty)),
+    let a = (*c.get(i)?)?;
+    match ctx.attr_data(a) {
+        AttrData::Int { ty: Some(ty), .. } | AttrData::WideInt { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. } => Some((literal_scalar(ctx, a, *ty)?, *ty)),
         _ => None,
     }
 }
@@ -190,16 +192,9 @@ pub(super) fn def<'a, T: Fold<'a>>(ssa: &StaticSingleAssignment<'_>, v: ValueId)
     ssa.op(ssa.value(v).defining_op()?).get::<T>()
 }
 
-/// 可选的位标志属性（`overflow<nsw, nuw>`、`fastmath<nnan,nsz>`）含有 `want` 的全部标志；`fast` 含全部快速数学标志
-pub(in crate::behaviors) fn has_flags(ctx: &Context, a: &Option<Attr>, want: &[&str]) -> bool {
-    let Some(a) = a else { return want.is_empty() };
-    let text = match ctx.attr_data(*a) {
-        AttrData::Extended { ext, .. } => ext.body.as_deref().unwrap_or(""),
-        AttrData::Builtin { body, .. } => body,
-        AttrData::Str { text: lit, .. } => lit,
-        _ => ""};
-    let words: Vec<&str> = text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').filter(|w| !w.is_empty()).collect();
-    want.iter().all(|w| words.contains(w) || words.contains(&"fast"))
+/// 快速数学标志含有 `want` 的全部
+pub(in crate::behaviors) fn has_flags(a: Option<arith::FastMathFlags>, want: arith::FastMathFlags) -> bool {
+    a.is_some_and(|f| f.contains(want))
 }
 
 // ---- 加减乘 ----
@@ -988,7 +983,7 @@ impl<'a> Fold<'a> for arith::MulF {
         if float_at(ctx, c, 1).is_some_and(is_one) {
             return value(self.lhs);
         }
-        if has_flags(&self.fastmath, &["nnan", "nsz"]) && float_at(ctx, c, 1).is_some_and(ApFloat::is_zero) {
+        if has_flags(self.fastmath, arith::FastMathFlags::nnan | arith::FastMathFlags::nsz) && float_at(ctx, c, 1).is_some_and(ApFloat::is_zero) {
             return value(self.rhs);
         }
         float_arith(ctx, self.lhs, self.result, self.roundingmode, c, |_| false, FloatOp::Mul)
@@ -1006,8 +1001,8 @@ impl<'a> Fold<'a> for arith::DivF {
 impl<'a> Fold<'a> for arith::RemF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
-        // fmod：结果精确，与舍入方式无关
-        binary(ctx, c, self.result, floats(|a, b| Some(a.binary(b, |x, y| x % y, |x, y| x % y))))
+        // fmod：结果精确（在 f64 上算再存回原类型不丢位），与舍入方式无关；NaN 照加法的规则传
+        binary(ctx, c, self.result, floats(|a, b| if a.is_nan() || b.is_nan() { Some(a.add(b)) } else { ApFloat::from_f64(a.kind, a.to_f64() % b.to_f64()) }))
     }
 }
 
@@ -1191,7 +1186,7 @@ impl<'a> Fold<'a> for arith::CmpF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
         // 只折标量；一边是 NaN 时两边都当 NaN
-        let scalar = |i| konst(c, i).filter(|k| !k.elements).and_then(|k| k.values[0].float());
+        let scalar = |i| konst(ctx, c, i).filter(|k| !k.elements).and_then(|k| k.values[0].float());
         let (mut a, mut b) = (scalar(0), scalar(1));
         if let Some(x) = a.filter(|x| x.is_nan()) {
             b = Some(x);
@@ -1287,8 +1282,8 @@ impl<'a> Fold<'a> for arith::ExtF {
         // extf(truncf(x)) → x：x 与结果同类型，且两个 op 都带 contract
         if let Some(t) = def::<arith::TruncF>(ssa, self.input)
             && ssa.value(t.input).ty() == self.out
-            && has_flags(&t.fastmath, &["contract"])
-            && has_flags(&self.fastmath, &["contract"])
+            && has_flags(t.fastmath, arith::FastMathFlags::contract)
+            && has_flags(self.fastmath, arith::FastMathFlags::contract)
         {
             return value(t.input);
         }
@@ -1379,7 +1374,7 @@ fn bitcast_scalar(ctx: &Context, s: Scalar, out: Ty) -> Option<Scalar> {
         _ => return None};
     Some(match ctx.ty_data(out) {
         TypeData::Float(kind) => Scalar::Float(ApFloat::from_bits(*kind, u64::try_from(bits).ok()?)?),
-        t => Scalar::Int(ApInt::from_bits(Shaped::int_width_of(t, ctx)?.0, bits))})
+        _ => Scalar::Int(ApInt::from_bits(Shaped::int_width_of(out, ctx)?.0, bits))})
 }
 
 impl<'a> Fold<'a> for arith::Bitcast {

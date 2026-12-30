@@ -9,7 +9,7 @@
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::x86;
 use mlircontext::{StaticSingleAssignment, Context};
-use mlircontext::{OpId, Ty, TypeData};
+use mlircontext::{OpId, Ty};
 use unoalloc::RegClass;
 
 use super::sched::{self, Model, Target};

@@ -25,7 +25,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Ty, ValueId, Context};
 use mlircontext::{At, Def, OpRef, StaticSingleAssignment};
 use mlirformat::{Access, AccessKind, Entry, Table, Typed, Printer};
 use unoalloc::RegClass;
@@ -159,7 +159,7 @@ impl Model {
 pub(super) trait Target {
     fn model(&self) -> &Model;
     /// 值的寄存器：类与物理编号（`None` 为虚拟）；不是寄存器为 `None`
-    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)>;
+    fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)>;
     /// 认拷贝的事实表（[`Roles::copy_src`]），给 biasPhysReg 用；表里是 `dyn`、不跨线程，每次调度现建
     fn copy_roles(&self) -> Roles;
 }
@@ -173,7 +173,7 @@ enum Res {
 
 /// 值占的唯一资源；虚拟寄存器为 `None`
 fn resource(ctx: &Context, t: &dyn Target, ty: Ty) -> Option<Res> {
-    match t.reg_of(ty) {
+    match t.reg_of(ctx, ty) {
         Some((_, None)) => None,
         Some((c, Some(n))) => Some(Res::Phys(c.index() as u8, n)),
         None => Some(Res::Other(format!("{ty}", ty = Printer::type_text(ctx, ty)))),
@@ -181,8 +181,8 @@ fn resource(ctx: &Context, t: &dyn Target, ty: Ty) -> Option<Res> {
 }
 
 /// 虚拟寄存器的类（0 整数，1 浮点）；不是虚拟寄存器为 `None`
-fn vclass(t: &dyn Target, ty: Ty) -> Option<usize> {
-    match t.reg_of(ty)? {
+fn vclass(ctx: &Context, t: &dyn Target, ty: Ty) -> Option<usize> {
+    match t.reg_of(ctx, ty)? {
         (RegClass::Int, None) => Some(0),
         (RegClass::Float, None) => Some(1),
         _ => None,
@@ -191,12 +191,13 @@ fn vclass(t: &dyn Target, ty: Ty) -> Option<usize> {
 
 /// 调度 `root` 里每个 `func.func` 的每个块
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
+    let ctx = cx.ctx();
     let branches = crate::BranchTable::machine();
     let roles = t.copy_roles();
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
-        let through = live_through(ssa, region, |ty| vclass(t, ty));
+        let through = live_through(ssa, region, |ty| vclass(ctx, t, ty));
         let fa = FuncAlias::<P64>::new(ssa, f, region);
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -351,14 +352,14 @@ fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base
     let mut count = base;
     for &o in ops {
         for &v in ssa.op(o).results() {
-            let Some(c) = vclass(t, ssa.value(v).ty()) else { continue };
+            let Some(c) = vclass(ctx, t, ssa.value(v).ty()) else { continue };
             class.insert(v, c);
             if ssa.value(v).uses().iter().any(|u| !index.contains_key(&top_in(ssa, u.op, &index))) && live.insert(v) {
                 count[c] += 1;
             }
         }
         for &v in ssa.op(o).operands() {
-            let Some(c) = vclass(t, ssa.value(v).ty()) else { continue };
+            let Some(c) = vclass(ctx, t, ssa.value(v).ty()) else { continue };
             class.insert(v, c);
             // 块外定义、块外也还要用的（活出块）：块末就活着
             let outside_def = match ssa.value(v).def() {
@@ -428,7 +429,7 @@ fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base
     // 原来自顶向下按到块末的路径把扩展全提前，同时活 37 个、溢出）
     // biasPhysReg（同 LLVM GenericScheduler，挑选的第一项）：拷进物理寄存器的（调用实参、返回值）自底向上先排、贴着调用 / 返回；
     // 从物理寄存器拷出的（入口形参、调用结果）后排、靠块顶 / 紧跟调用。物理寄存器的活跃区间因此最短，分配器少为它们让路
-    let phys = |v: ValueId| t.reg_of(ssa.value(v).ty()).is_some_and(|(_, n)| n.is_some());
+    let phys = |v: ValueId| t.reg_of(ctx, ssa.value(v).ty()).is_some_and(|(_, n)| n.is_some());
     let bias: Vec<i8> = ops
         .iter()
         .map(|&o| match roles.copy_src(ssa, o) {
@@ -439,7 +440,7 @@ fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base
         .collect();
     // 就绪集增量维护：每个 op 还剩几条后继边没排（`left`），排一个就给它的前驱减一，减到 0 进就绪集。
     // 原来每轮把 n 个 op 全扫一遍判就绪，块大时是平方（flash128 编译时间八成在这里）。集合按下标有序，挑选次序不变
-    let mut left: Vec<usize> = succs.iter().map(Vec::len).collect();
+    let mut left: Vec<usize> = succs.iter().map(|d| d.len()).collect();
     let mut rev: Vec<Vec<usize>> = (0..n).map(|_| Vec::new()).collect();
     for (i, ss) in succs.iter().enumerate() {
         for &(s, _) in ss {
@@ -538,17 +539,18 @@ mod tests {
     use crate::{PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64 的调度（Aarch64Sched，经 sched::run），再打印回汇编
-    fn run(ctx: &Context, asm: &str) -> String {
+    fn run(asm: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
         ds.add(mlirformat::dialects::aarch64::Aarch64::default());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
-        let region = ssa.op(f).region(0);
+        let region = ssa.op(f).regions()[0];
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
         PassManager::new().add(Aarch64Sched::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()

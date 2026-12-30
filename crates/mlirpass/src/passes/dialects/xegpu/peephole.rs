@@ -9,13 +9,14 @@
 //!
 //! 最后折叠一遍并去掉临时布局属性（值为布局的可丢弃属性，MLIR `removeTemporaryLayoutAttrs`）。
 
+use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
 use crate::analysis::LayoutOps;
 use alloc::format;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{ApFloat, ApInt, Const, Shaped, Scalar};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -158,7 +159,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
     let shape = Shaped::dims_of(data_ty, ctx)?;
     let block = &new.shape;
     let block_ty = ctx.vector(block, ctx.elem(data_ty).clone());
-    let layout = new.layout.as_ref().map(Layout::attr);
+    let layout = new.layout.as_ref().map(|l| l.attr(ctx));
     for h in 0..shape[0] / block[0] {
         for w in 0..shape[1] / block[1] {
             let (dx, dy) = (h * block[0], w * block[1]);
@@ -304,16 +305,17 @@ impl<'a> Rule<'a> for TransposeLoads {
 
 /// 值的布局（MLIR `getDistributeLayoutAttr`）：`load_nd` 取其 `layout`，其余取临时属性 `layout_result_<i>`
 fn layout_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Layout> {
+    let ctx = rw.ctx();
     let Def::Result(op, i) = rw.ssa().value(v).def() else { return None };
     if let Some(l) = rw.ssa().op(op).get::<xegpu::LoadNdOp>() {
-        return l.layout.as_ref().and_then(Layout::of);
+        return l.layout.as_ref().and_then(|a| Layout::of(*a, ctx));
     }
     let name = format!("layout_result_{i}");
-    rw.ssa().op(op).data().attr(rw.ssa().ctx(), &name).and_then(Layout::of)
+    rw.ssa().op(op).data().attr(rw.ssa().ctx(), &name).and_then(|a| Layout::of(a, ctx))
 }
 
 /// 归约的中性值（MLIR `createReductionNeutralValue`）
-fn neutral(ctx: &Context, kind: &str, ty: Ty) -> Option<Attr> {
+fn neutral(ctx: &Context, kind: CombiningKind, ty: Ty) -> Option<Attr> {
     let elem = ctx.elem(ty);
     let int = |v: i128| Shaped::int_width_of(elem, ctx).map(|(w, _)| Scalar::Int(ApInt::new(w, v)));
     let float = |x: f64| match ctx.ty_data(elem) {
@@ -321,14 +323,13 @@ fn neutral(ctx: &Context, kind: &str, ty: Ty) -> Option<Attr> {
         _ => None,
     };
     let s = match kind {
-        "add" | "xor" | "or" | "maxui" => Scalar::zero(ctx, elem)?,
-        "mul" | "and" => int(1).or_else(|| float(1.0))?,
-        "minsi" => Shaped::int_width_of(elem, ctx).map(|(w, _)| Scalar::Int(ApInt::signed_max(w)))?,
-        "minui" => int(-1)?,
-        "maxsi" => Shaped::int_width_of(elem, ctx).map(|(w, _)| Scalar::Int(ApInt::signed_min(w)))?,
-        "minnumf" | "minimumf" => float(f64::INFINITY)?,
-        "maxnumf" | "maximumf" => float(f64::NEG_INFINITY)?,
-        _ => return None,
+        CombiningKind::add | CombiningKind::xor | CombiningKind::or | CombiningKind::maxui => Scalar::zero(ctx, elem)?,
+        CombiningKind::mul | CombiningKind::and => int(1).or_else(|| float(1.0))?,
+        CombiningKind::minsi => Shaped::int_width_of(elem, ctx).map(|(w, _)| Scalar::Int(ApInt::signed_max(w)))?,
+        CombiningKind::minui => int(-1)?,
+        CombiningKind::maxsi => Shaped::int_width_of(elem, ctx).map(|(w, _)| Scalar::Int(ApInt::signed_min(w)))?,
+        CombiningKind::minnumf | CombiningKind::minimumf => float(f64::INFINITY)?,
+        CombiningKind::maxnumf | CombiningKind::maximumf => float(f64::NEG_INFINITY)?,
     };
     Some(Const::splat(s, ty.clone()).into_attr(ctx))
 }
@@ -368,11 +369,7 @@ impl<'a> Rule<'a> for SplitReduction2d {
         let Some(mut shape) = Shaped::dims_of(src_ty, ctx) else { return false };
         shape.remove(intra as usize);
         let acc_ty = ctx.vector(&shape, ctx.elem(src_ty).clone());
-        let kind = match &m.kind {
-            AttrData::Extended { ext, .. } => ext.body.as_deref().unwrap_or("").trim().trim_start_matches('<').trim_end_matches('>').trim(),
-            _ => return false,
-        };
-        let Some(init) = neutral(ctx, kind, acc_ty) else { return false };
+        let Some(init) = neutral(ctx, m.kind, acc_ty) else { return false };
         let h_result = acc_ty;
         let init = rw.create_value(&arith::Constant { value: init, result: h_result, ..Default::default() }, op);
         let first = vector::MultiDimReductionOp { source: m.source, acc: init, reduction_dims: ctx.dense_i64(&[intra]), dest: acc_ty, ..m.clone() };

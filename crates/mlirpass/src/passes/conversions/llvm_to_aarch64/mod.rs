@@ -37,7 +37,7 @@ pub(crate) use isel::Aarch64;
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, Attr};
+use mlircontext::{OpId, Ty, Attr};
 use mlirformat::{ABI, AbiLoc, Reg, Printer};
 use mlirformat::dialects::aarch64::{self, Aapcs64, DarwinArm64, DataReg, FpSize, Gpr, Lo12};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
@@ -128,14 +128,14 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
             for a in b.ssa.block(blk).args().to_vec() {
                 let ty = b.ty(a);
                 if let Some(c) = Class::of(ctx, ty) {
-                    b.retype_arg(a, c.virt());
+                    b.retype_arg(a, c.virt(ctx));
                     continue;
                 }
                 if !emit::is_wide(ctx, ty) {
                     return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
                 }
                 // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
-                let g: Ty = XV.into();
+                let g: Ty = XV.ty(ctx);
                 let h_ty = g;
                 b.ssa.value_mut(a).set_ty(h_ty);
                 let h_ty = g;
@@ -282,7 +282,7 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                         gone.push(i);
                     }
                     let sp = *sp.get_or_insert_with(|| {
-                        let sp_ty: Ty = Gpr::x(R31).into();
+                        let sp_ty: Ty = Gpr::x(R31).ty(ctx);
                         let h_ty = sp_ty;
                         b.ssa.block_mut(entry).add_arg(h_ty, None)
                     });

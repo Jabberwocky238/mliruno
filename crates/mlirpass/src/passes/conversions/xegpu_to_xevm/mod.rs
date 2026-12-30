@@ -16,15 +16,17 @@ mod gather;
 mod matrix;
 mod nd;
 
+use mlircontext::AttrTrait;
+use mlirformat::dialects::gpu;
+use mlirformat::dialects::xevm;
+use mlirformat::dialects::xegpu;
 use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId, Context, TypeTrait};
-use mlirformat::{Shaped, Const, Printer};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
+use mlirformat::{Shaped, Const};
 use mlirformat::dialects::memref::ExtractStridedMetadataOp;
 use mlirformat::dialects::{arith, builtin, index, memref, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -121,10 +123,6 @@ impl Cursor {
     }
 }
 
-fn ext(ctx: &Context, name: &str, body: &str) -> Attr {
-    crate::consts::raw_attr(ctx, &name, &body)
-}
-
 fn vec_of(ctx: &Context, n: i64, e: Ty) -> Ty {
     ctx.vector(&[n], e)
 }
@@ -177,7 +175,7 @@ impl Conv {
     fn cast_int(b: &mut Build<'_, '_>, v: ValueId, to: Ty, at: At) -> ValueId {
         let ctx = &b.ssa.ctx().clone();
         let from = b.ty(v);
-        if &from == to {
+        if from == to {
             return v;
         }
         if matches!(from, Ty::INDEX) || matches!(to, Ty::INDEX) {
@@ -254,7 +252,7 @@ impl Conv {
             if matches!(e, Ty::INDEX) {
                 let h = to;
                 x = c.put(b, &arith::IndexCastUI { input: x, out: h, ..Default::default() });
-            } else if &e != to {
+            } else if e != to {
                 let h = to;
                 x = c.put(b, &arith::Bitcast { input: x, out: h, ..Default::default() });
             }
@@ -264,7 +262,7 @@ impl Conv {
         if Shaped::of(t, ctx).and_then(|s| s.shape) != Shaped::of(to, ctx).and_then(|s| s.shape) {
             x = c.put(b, &vector::ShapeCastOp { source: x, result: vec_of(ctx, lanes(ctx, to), e.clone()), ..Default::default() });
         }
-        if &e != ctx.elem(to) {
+        if e != ctx.elem(to) {
             x = c.put(b, &vector::BitCastOp { source: x, result: to, ..Default::default() });
         }
         x
@@ -274,10 +272,10 @@ impl Conv {
     fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &Shaped<'_>) -> Option<ValueId> {
         let ctx = &b.ssa.ctx().clone();
         let shared = m.memory_space(ctx).is_some_and(|s| {
-            ctx.attr_data(s).as_i64() == Some(3) || matches!(s.enum_word(), Some("shared" | "workgroup"))
+            ctx.attr_data(s).as_i64() == Some(3) || xevm::AddrSpace::of(s, ctx) == Some(xevm::AddrSpace::shared) || gpu::AddressSpace::of(s, ctx) == Some(gpu::AddressSpace::workgroup)
         });
         let to = if shared { Ty::I32 } else { self.index.clone() };
-        let elem_bytes = bits(ctx, m.elem()) / 8;
+        let elem_bytes = bits(ctx, m.elem) / 8;
         let off = m.strides_and_offset(ctx).map(|(_, o)| o).filter(|&o| o != Shaped::DYNAMIC);
         let mut c = Cursor::after_def(b, v);
         let (addr, offset) = match off {
@@ -288,8 +286,7 @@ impl Conv {
             None => {
                 // 偏移是动态的：取步长元数据里的基缓冲与偏移
                 let rank = m.dims()?.len();
-                let space = m.memory_space(ctx).map_or_else(String::new, |s| format!(", {s}", s = Printer::attr_text(ctx, s)));
-                let base_ty = mlirformat::Cursor::fixed_type(ctx, &format!("memref<{}{space}>", m.elem()));
+                let base_ty = ctx.shaped(Shaped { shape: Some(&[]), extras: m.memory_space(ctx).as_slice(), ..*m });
                 let meta = ExtractStridedMetadataOp { source: v, base_buffer: base_ty, offset: mlircontext::Ty::INDEX, sizes: alloc::vec![mlircontext::Ty::INDEX; rank], strides: alloc::vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
                 let o = b.op(&meta, c.at);
                 c.at = At::After(o);
@@ -340,42 +337,39 @@ impl Conv {
     }
 }
 
-/// `xegpu.cache_hint` 的取值
-fn hint(a: &Option<Attr>) -> Option<String> {
-    a.as_ref().and_then(|a| a.inner()).map(|s| String::from(s.trim()))
-}
-
 /// 读的缓存控制（同上游 `translateLoadXeGPUCacheHint`）
-fn load_cc(ctx: &Context, l1: &Option<Attr>, l3: &Option<Attr>) -> Attr {
-    let (l1, l3) = (hint(l1), hint(l3));
-    let s = if l1.is_none() && l3.is_none() {
-        "Use_Default"
-    } else {
-        let l3c = l3.as_deref().unwrap_or("cached") == "cached";
-        match l1.as_deref().unwrap_or("cached") {
-            "uncached" => if l3c { "L1uc_L2uc_L3c" } else { "L1uc_L2uc_L3uc" },
-            "streaming" => if l3c { "L1s_L2uc_L3c" } else { "L1s_L2uc_L3uc" },
-            "read_invalidate" => "ir",
-            _ => if l3c { "L1c_L2uc_L3c" } else { "L1c_L2uc_L3uc" },
-        }
-    };
-    ext(ctx, "xevm.load_cache_control", &format!("<{s}>"))
+fn load_cc(l1: Option<xegpu::CachePolicy>, l3: Option<xegpu::CachePolicy>) -> xevm::LoadCacheControl {
+    use xegpu::CachePolicy as P;
+    use xevm::LoadCacheControl as L;
+    if l1.is_none() && l3.is_none() {
+        return L::Use_Default;
+    }
+    match (l1.unwrap_or(P::cached), l3.unwrap_or(P::cached) == P::cached) {
+        (P::uncached, true) => L::L1uc_L2uc_L3c,
+        (P::uncached, false) => L::L1uc_L2uc_L3uc,
+        (P::streaming, true) => L::L1s_L2uc_L3c,
+        (P::streaming, false) => L::L1s_L2uc_L3uc,
+        (P::read_invalidate, _) => L::ir,
+        (_, true) => L::L1c_L2uc_L3c,
+        (_, false) => L::L1c_L2uc_L3uc,
+    }
 }
 
 /// 写的缓存控制（同上游 `translateStoreXeGPUCacheHint`）
-fn store_cc(ctx: &Context, l1: &Option<Attr>, l3: &Option<Attr>) -> Attr {
-    let (l1, l3) = (hint(l1), hint(l3));
-    let s = if l1.is_none() && l3.is_none() {
-        String::from("Use_Default")
-    } else {
-        let l3s = if l3.as_deref().unwrap_or("write_back") == "uncached" { "uc" } else { "wb" };
-        let l1s = match l1.as_deref().unwrap_or("uncached") {
-            "streaming" => "s",
-            "write_back" => "wb",
-            "write_through" => "wt",
-            _ => "uc",
-        };
-        format!("L1{l1s}_L2uc_L3{l3s}")
-    };
-    ext(ctx, "xevm.store_cache_control", &format!("<{s}>"))
+fn store_cc(l1: Option<xegpu::CachePolicy>, l3: Option<xegpu::CachePolicy>) -> xevm::StoreCacheControl {
+    use xegpu::CachePolicy as P;
+    use xevm::StoreCacheControl as S;
+    if l1.is_none() && l3.is_none() {
+        return S::Use_Default;
+    }
+    match (l1.unwrap_or(P::uncached), l3.unwrap_or(P::write_back) == P::uncached) {
+        (P::streaming, true) => S::L1s_L2uc_L3uc,
+        (P::streaming, false) => S::L1s_L2uc_L3wb,
+        (P::write_back, true) => S::L1wb_L2uc_L3uc,
+        (P::write_back, false) => S::L1wb_L2uc_L3wb,
+        (P::write_through, true) => S::L1wt_L2uc_L3uc,
+        (P::write_through, false) => S::L1wt_L2uc_L3wb,
+        (_, true) => S::L1uc_L2uc_L3uc,
+        (_, false) => S::L1uc_L2uc_L3wb,
+    }
 }

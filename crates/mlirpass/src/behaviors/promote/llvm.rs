@@ -10,13 +10,13 @@
 //! 不做 SROA，不处理 gep 进槽内部。
 
 use crate::consts::ConstQuery;
-use mlircontext::{Attr, AttrData, FloatKind, Op as _, OpId, Ty, TypeData, ValueId, Context, Operation, AttrTrait};
+use mlircontext::{Attr, AttrData, FloatKind, Op, OpId, Ty, TypeData, ValueId, Context, AttrTrait, TypeTrait};
 use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::{Access, Allocation,  SlotAccess};
+use super::{Access, Allocation, SlotAccess};
 
 /// 值 `v` 是常量 1（`llvm.mlir.constant(1 : iN)`）
 fn is_one(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
@@ -44,7 +44,7 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
         let ctx = &ssa.ctx().clone();
         // 同上游 `LLVM::AllocaOp::getDefaultValue`：没写过就读到 `llvm.mlir.undef`
         let u = llvm::UndefOp { res: elem, ..Default::default() };
-        let op = ssa.create("llvm.mlir.undef", mlircontext::Op::to_op(&u, ctx));
+        let op = ssa.create(mlircontext::Op::to_op(&u, ctx));
         ssa.op_mut(op).insert(at);
         Some(ssa.op(op).results()[0])
     }
@@ -159,13 +159,13 @@ impl<'a> SlotAccess<'a> for llvm::StripInvariantGroupOp {
 /// 能做位转换的类型（MLIR `isSupportedTypeForConversion`）：不是结构体 / 数组，向量不可伸缩、元素不是指针
 fn convertible(ctx: &Context, t: Ty) -> bool {
     if let Some(v) = Shaped::vector(t, ctx) {
-        return !v.is_scalable() && !is_ptr(ctx.elem(t));
+        return !v.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_)))) && !is_ptr(ctx, ctx.elem(t));
     }
-    !matches!(t, TypeData::Extended(e) if e.name == "llvm.struct" || e.name == "llvm.array")
+    llvm::LlvmStruct::of(t, ctx).is_none() && llvm::LlvmArray::of(t, ctx).is_none()
 }
 
-fn is_ptr(t: Ty) -> bool {
-    matches!(t, TypeData::Extended(e) if e.name == "llvm.ptr")
+fn is_ptr(ctx: &Context, t: Ty) -> bool {
+    llvm::LlvmPtr::of(t, ctx).is_some()
 }
 
 /// 外层最近的 `dlti.dl_spec`（文字；外层模块没写为空）。看不到外层模块时（pass 管理器把函数单独拆出去跑）为 `None`：
@@ -206,7 +206,7 @@ fn bits(ctx: &Context, dl: Option<Attr>, t: Ty) -> Option<u32> {
             FloatKind::F128 => 128,
             _ => return None,
         }),
-        _ if is_ptr(t) => Some(ptr_bits(ctx, dl, t)),
+        _ if is_ptr(ctx, t) => Some(ptr_bits(ctx, dl, t)),
         _ => {
             Shaped::vector(t, ctx)?;
             let n = u32::try_from(ctx.element_count(t)?).ok()?;
@@ -225,10 +225,10 @@ fn compatible(ctx: &Context, dl: Option<Option<Attr>>, target: Ty, src: Ty, narr
     }
     // 数据布局未知：只做不涉及指针的同宽转换
     let Some(dl) = dl else {
-        return !is_ptr(target) && !is_ptr(src) && bits(ctx, None, target).is_some() && bits(ctx, None, target) == bits(ctx, None, src);
+        return !is_ptr(ctx, target) && !is_ptr(ctx, src) && bits(ctx, None, target).is_some() && bits(ctx, None, target) == bits(ctx, None, src);
     };
     let (Some(t), Some(s)) = (bits(ctx, dl, target), bits(ctx, dl, src)) else { return false };
-    if is_ptr(target) && is_ptr(src) {
+    if is_ptr(ctx, target) && is_ptr(ctx, src) {
         return t == s;
     }
     if narrowing { t <= s } else { t >= s }
@@ -243,7 +243,7 @@ fn big_endian(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
             if name == "dlti.dl_spec"
                 && let Some(e) = DlSpec::of(v, ctx).and_then(|s| s.string_entry(ctx, "dlti.endianness"))
             {
-                return matches!(ctx.attr_data(e), AttrData::Str { ref lit, .. } if &**lit == "big");
+                return matches!(ctx.attr_data(e), AttrData::Str { text, .. } if ctx.sym_str(*text) == "big");
             }
         }
         cur = ssa.op(p).parent_op();
@@ -266,8 +266,9 @@ impl Conv<'_, '_> {
 }
 
 impl<'a> Conv<'_, 'a> {
-    fn put(&mut self, name: &'static str, state: Operation) -> ValueId {
-        let o = self.ssa.create(name, state);
+    fn put<T: Op>(&mut self, t: &T) -> ValueId {
+        let state = t.to_op(self.ssa.ctx());
+        let o = self.ssa.create(state);
         self.ssa.op_mut(o).insert(At::Before(self.before));
         self.ssa.op(o).results()[0]
     }
@@ -286,12 +287,12 @@ impl<'a> Conv<'_, 'a> {
             Some(prev) => prev.arg,
             None => arg,
         };
-        self.put("llvm.bitcast", llvm::BitcastOp { arg, res: res, ..Default::default() }.state(self.ssa.ctx()))
+        self.put(&llvm::BitcastOp { arg, res: res, ..Default::default() })
     }
 
     fn int_const(&mut self, ctx: &Context, ty: Ty, v: i128) -> ValueId {
         let value = ctx.attr(AttrData::int(v, Some(ty.clone())));
-        self.put("llvm.mlir.constant", llvm::ConstantOp { value, res: ty, ..Default::default() }.state(self.ssa.ctx()))
+        self.put(&llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
 
     /// 同宽整数（整数原样；指针 `ptrtoint`；其余 `bitcast`）（MLIR `castToSameSizedInt`）
@@ -301,20 +302,20 @@ impl<'a> Conv<'_, 'a> {
             return v;
         }
         let res = ctx.int(self.bits(t));
-        if is_ptr(t) {
-            return self.put("llvm.ptrtoint", llvm::PtrToIntOp { arg: v, res: res, ..Default::default() }.state(self.ssa.ctx()));
+        if is_ptr(ctx, t) {
+            return self.put(&llvm::PtrToIntOp { arg: v, res: res, ..Default::default() });
         }
         self.bitcast(v, res)
     }
 
     /// 整数换成同宽的 `to`（MLIR `castIntValueToSameSizedType`）
-    fn from_int(&mut self, v: ValueId, to: Ty) -> ValueId {
+    fn from_int(&mut self, ctx: &Context, v: ValueId, to: Ty) -> ValueId {
         if self.ssa.value(v).ty() == to {
             return v;
         }
         let res = to.clone();
-        if is_ptr(to) {
-            return self.put("llvm.inttoptr", llvm::IntToPtrOp { arg: v, res: res, ..Default::default() }.state(self.ssa.ctx()));
+        if is_ptr(ctx, to) {
+            return self.put(&llvm::IntToPtrOp { arg: v, res: res, ..Default::default() });
         }
         self.bitcast(v, res)
     }
@@ -322,14 +323,14 @@ impl<'a> Conv<'_, 'a> {
     /// 同宽换类型（MLIR `castSameSizedTypes`）
     fn same_size(&mut self, ctx: &Context, v: ValueId, to: Ty) -> ValueId {
         let t = self.ty(v);
-        if &t == to {
+        if t == to {
             return v;
         }
-        if is_ptr(t) && is_ptr(to) {
-            return self.put("llvm.addrspacecast", llvm::AddrSpaceCastOp { arg: v, res: to, ..Default::default() }.state(self.ssa.ctx()));
+        if is_ptr(ctx, t) && is_ptr(ctx, to) {
+            return self.put(&llvm::AddrSpaceCastOp { arg: v, res: to, ..Default::default() });
         }
         let i = self.to_int(ctx, v);
-        self.from_int(i, to)
+        self.from_int(ctx, i, to)
     }
 
     /// 从槽里的值 `v` 读出 `to`（MLIR `createExtractAndCast`）
@@ -343,10 +344,10 @@ impl<'a> Conv<'_, 'a> {
         if big_endian(self.ssa, self.before) {
             let ity = self.ty(x);
             let k = self.int_const(ctx, ity.clone(), i128::from(s - t));
-            x = self.put("llvm.lshr", llvm::LShrOp { lhs: x, rhs: k, res: ity, ..Default::default() }.state(self.ssa.ctx()));
+            x = self.put(&llvm::LShrOp { lhs: x, rhs: k, res: ity, ..Default::default() });
         }
-        let x = self.put("llvm.trunc", llvm::TruncOp { arg: x, res: ctx.int(t), ..Default::default() }.state(self.ssa.ctx()));
-        self.from_int(x, to)
+        let x = self.put(&llvm::TruncOp { arg: x, res: ctx.int(t), ..Default::default() });
+        self.from_int(ctx, x, to)
     }
 
     /// 写入 `v` 后槽里的值（原值 `reaching`）（MLIR `createInsertAndCast`）
@@ -360,21 +361,21 @@ impl<'a> Conv<'_, 'a> {
         let def = self.to_int(ctx, reaching);
         let ity = self.ty(def);
         let val = self.to_int(ctx, v);
-        let mut val = self.put("llvm.zext", llvm::ZExtOp { arg: val, res: ity, ..Default::default() }.state(self.ssa.ctx()));
+        let mut val = self.put(&llvm::ZExtOp { arg: val, res: ity, ..Default::default() });
         let big = big_endian(self.ssa, self.before);
         let diff = s - w;
         if big {
             let k = self.int_const(ctx, ity.clone(), i128::from(diff));
-            val = self.put("llvm.shl", llvm::ShlOp { lhs: val, rhs: k, res: ity, ..Default::default() }.state(self.ssa.ctx()));
+            val = self.put(&llvm::ShlOp { lhs: val, rhs: k, res: ity, ..Default::default() });
         }
         // 保留的位：大端是低 diff 位，小端是写入宽度以上的位；按有符号打印
         let ones = |n: u32| if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
         let mask = if big { ones(diff) } else { !ones(w) & ones(s) };
         let signed = if s < 128 && mask >> (s - 1) & 1 == 1 { (mask | !ones(s)) as i128 } else { mask as i128 };
         let m = self.int_const(ctx, ity.clone(), signed);
-        let kept = self.put("llvm.and", llvm::AndOp { lhs: def, rhs: m, res: ity, ..Default::default() }.state(self.ssa.ctx()));
-        let all = self.put("llvm.or", llvm::OrOp { lhs: kept, rhs: val, res: ity, ..Default::default() }.state(self.ssa.ctx()));
-        self.from_int(all, slot)
+        let kept = self.put(&llvm::AndOp { lhs: def, rhs: m, res: ity, ..Default::default() });
+        let all = self.put(&llvm::OrOp { lhs: kept, rhs: val, res: ity, ..Default::default() });
+        self.from_int(ctx, all, slot)
     }
 }
 
@@ -409,12 +410,12 @@ impl Conv<'_, '_> {
         } else if w == 8 {
             val
         } else {
-            let mut cur = self.put("llvm.zext", llvm::ZExtOp { arg: val, res: ity, ..Default::default() }.state(self.ssa.ctx()));
+            let mut cur = self.put(&llvm::ZExtOp { arg: val, res: ity, ..Default::default() });
             let mut covered = 8;
             while covered < w {
                 let k = self.int_const(ctx, ity.clone(), i128::from(covered));
-                let sh = self.put("llvm.shl", llvm::ShlOp { lhs: cur, rhs: k, res: ity, ..Default::default() }.state(self.ssa.ctx()));
-                cur = self.put("llvm.or", llvm::OrOp { lhs: cur, rhs: sh, res: ity, ..Default::default() }.state(self.ssa.ctx()));
+                let sh = self.put(&llvm::ShlOp { lhs: cur, rhs: k, res: ity, ..Default::default() });
+                cur = self.put(&llvm::OrOp { lhs: cur, rhs: sh, res: ity, ..Default::default() });
                 covered *= 2;
             }
             cur
@@ -424,12 +425,13 @@ impl Conv<'_, '_> {
 
     /// 从 `src` 读出槽类型的值（`memcpy` 进槽）
     fn load_from(&mut self, src: ValueId, ty: Ty) -> ValueId {
-        self.put("llvm.load", llvm::LoadOp { addr: src, res: ty, ..Default::default() }.state(self.ssa.ctx()))
+        self.put(&llvm::LoadOp { addr: src, res: ty, ..Default::default() })
     }
 
     /// 把槽里当前的值存到 `dst`（`memcpy` 出槽）
     fn store_to(&mut self, value: ValueId, dst: ValueId) {
-        let o = self.ssa.create("llvm.store", llvm::StoreOp { value, addr: dst, ..Default::default() }.state(self.ssa.ctx()));
+        let st = llvm::StoreOp { value, addr: dst, ..Default::default() }.to_op(self.ssa.ctx());
+        let o = self.ssa.create(st);
         self.ssa.op_mut(o).insert(At::Before(self.before));
     }
 }

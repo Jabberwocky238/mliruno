@@ -1,10 +1,10 @@
 //! 调用图 [`CallGraph`]：`func.func` / `llvm.func` 之间的直接调用，与按被调者在前排好的强连通分量。
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, IdMap, IdSet, OpId, RegionId};
+use mlircontext::{AttrData, Context, IdMap, IdSet, OpId, RegionId};
 use mlirformat::dialects::{func, llvm};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{SymbolOp, SymbolTables, Table};
@@ -33,7 +33,7 @@ pub(crate) fn callee_name(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<S
     }
     let d = op.data();
     match ctx.attr_data(d.prop_or_attr(ssa.ctx(), "callee")?) {
-        AttrData::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
+        AttrData::SymbolRef(path) if path.len() == 1 => Some(String::from(ctx.sym_str(path[0]))),
         _ => None,
     }
 }

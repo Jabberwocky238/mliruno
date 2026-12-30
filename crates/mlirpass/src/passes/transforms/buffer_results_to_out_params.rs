@@ -8,15 +8,14 @@
 //! - memref 返回值的布局只能是恒等或全动态。
 
 use crate::consts::{CtxBuild, Signature};
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, TypeData, Sym, OpId, Ty, ValueId, Context};
-use mlirformat::Shaped;
+use mlircontext::{Attr, AttrData, Dim, TypeData, Sym, OpId, Ty, ValueId, Context, AttrTrait};
+use mlirformat::{Shaped, AffineMap};
 use mlirformat::dialects::{func, memref};
 use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::SymbolVisibility;
@@ -79,9 +78,9 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     /// 恒等布局
     fn identity(ctx: &Context, ty: Ty) -> bool {
         let Some(m) = Shaped::memref(ty, ctx) else { return false };
-        match m.layout() {
+        match m.layout(ctx) {
             None => true,
-            Some(l) => l.is_identity_map() || m.strided().is_some_and(|s| s.offset == 0 && s.strides.len() <= 1 && s.strides.iter().all(|&x| x == 1)),
+            Some(l) => AffineMap::of(l, ctx).is_some_and(|m| m.is_identity()) || m.strided(ctx).is_some_and(|s| s.offset == 0 && s.strides.len() <= 1 && s.strides.iter().all(|&x| x == 1)),
         }
     }
 
@@ -129,13 +128,13 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     /// 签名：memref 返回值挪成末尾参数；返回处拷进出参或上提分配
     fn update_func(&mut self, ctx: &Context, f: OpId) -> Result<(), String> {
         let Some(mut fo) = self.ssa().op(f).get::<func::FuncOp>() else { return Ok(()) };
-        let Some(ft) = Signature::of(ctx, fo.function_type).cloned() else { return Ok(()) };
+        let Some(ft) = Signature::of(ctx, fo.function_type) else { return Ok(()) };
         let mut erased = Vec::new();
         for (i, t) in ft.results.iter().enumerate() {
-            if Shaped::memref(t, ctx).is_none() {
+            if Shaped::memref(*t, ctx).is_none() {
                 continue;
             }
-            if !Self::identity(ctx, t) && !Self::fully_dynamic(ctx, t) {
+            if !Self::identity(ctx, *t) && !Self::fully_dynamic(ctx, *t) {
                 return Err(String::from("cannot create out param for result with unsupported layout"));
             }
             erased.push(i);
@@ -144,17 +143,20 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut inputs = ft.inputs.clone();
         inputs.extend(erased.iter().map(|&i| ft.results[i].clone()));
         let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| !erased.contains(i)).map(|(_, t)| t.clone()).collect();
-        fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.clone(), results });
+        fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.clone().into(), results: results.into() });
         // 参数属性：出参取原返回值的属性（可再加 `bufferize.result`）；返回值属性去掉挪走的
-        let dict = |a: &Option<Attr>, i: usize| match a.as_ref().and_then(|x| x.dict_at(i)) {
-            Some(AttrData::Dict(d)) => d.clone(),
-            _ => Vec::new().into(),
+        let dict = |a: &Option<Attr>, i: usize| match a.map(|a| ctx.attr_data(a)) {
+            Some(AttrData::Array(ds)) => match ds.get(i).map(|d| ctx.attr_data(*d)) {
+                Some(AttrData::Dict(d)) => d.to_vec(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
         };
         let mut args: Vec<Vec<(Sym, Attr)>> = (0..n_in).map(|i| dict(&fo.arg_attrs, i)).collect();
         for &i in &erased {
             let mut d = dict(&fo.res_attrs, i);
             if self.pass.add_result_attribute {
-                d.push((ctx.sym("bufferize.result"), AttrData::Unit));
+                d.push((ctx.sym("bufferize.result"), Attr::UNIT));
             }
             args.push(d);
         }

@@ -1,26 +1,22 @@
 //! 微缩放浮点：`xevm.truncf` / `xevm.extf` / `xevm.mma_mx` → IGC 内建函数（上游 `TruncfToOCLPattern`、
 //! `ExtfToOCLPattern`、`MMAMxToOCLPattern`）。只支持向量；f16 ↔ f8/bf8 一次 16 个元素，e2m1 另走查表 / 降尺度。
 
+use mlirformat::Cases;
 use mlirformat::Shaped;
 use crate::consts::IrBuild;
 use alloc::format;
 
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use crate::passes::conversions::Build;
-use super::misc::{lanes, mma_type, repack};
-use super::{FuncAttrs, device_call, mangle, no_mem_effects};
+use super::misc::{lanes, repack};
+use super::{FuncAttrs, device_call, mangle};
 
-/// `src_etype = f16` 一类属性里的元素类型名
-fn etype<'s>(a: Attr) -> Option<&'s str> {
-    Some(a.inner()?.split_once('=')?.1.trim())
-}
-
-fn attrs(ctx: &Context) -> FuncAttrs {
-    FuncAttrs { convergent: true, no_unwind: true, will_return: true, mem: Some(no_mem_effects(ctx)), ..Default::default() }
+fn attrs() -> FuncAttrs {
+    FuncAttrs { convergent: true, no_unwind: true, will_return: true, mem: Some(llvm::MemoryEffects::default()), ..Default::default() }
 }
 
 fn vec_of(ctx: &Context, n: i64, e: Ty) -> Ty {
@@ -29,9 +25,8 @@ fn vec_of(ctx: &Context, n: i64, e: Ty) -> Ty {
 
 /// 调用 `name(args) -> ret`，返回结果
 fn call(b: &mut Build<'_, '_>, o: OpId, name: &str, ret: Ty, args: &[ValueId]) -> Option<ValueId> {
-    let ctx = &b.ssa.ctx().clone();
     let tys: alloc::vec::Vec<Ty> = args.iter().map(|&a| b.ty(a)).collect();
-    let c = device_call(b, o, name, Some(ret), &tys, args.to_vec(), &[], attrs(ctx), false)?;
+    let c = device_call(b, o, name, Some(ret), &tys, args.to_vec(), &[], attrs(), false)?;
     Some(b.ssa.op(c).results()[0])
 }
 
@@ -57,7 +52,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId) -> bool {
 
 fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId> {
     let ctx = &b.ssa.ctx().clone();
-    let (se, de) = (etype(&r.src_etype)?, etype(&r.dst_etype)?);
+    let (se, de) = (r.src_etype.etype, r.dst_etype.etype);
     let dst = r.dst.clone();
     let st = b.ty(r.src);
     if Shaped::of(st, ctx).and_then(|s| s.shape).is_none() || lanes(ctx, st) != 16 || Shaped::of(dst, ctx).and_then(|s| s.shape).is_none() {
@@ -65,9 +60,9 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
     }
     let at = At::Before(o);
     let mut src = r.src;
-    if de == "e2m1" {
+    if de == xevm::TruncfDstElemTypes::e2m1 {
         let cast = bitcast(b, src, vec_of(ctx, 8, Ty::I32), at);
-        let name = if se == "f16" { "__builtin_IB_dnscl_hf16" } else { "__builtin_IB_dnscl_bf16" };
+        let name = if se == xevm::TruncfSrcElemTypes::f16 { "__builtin_IB_dnscl_hf16" } else { "__builtin_IB_dnscl_bf16" };
         let c: alloc::vec::Vec<ValueId> = (0..4).map(|k| b.llvm_const_bits(ctx, 32, (k) as u64, at)).collect();
         let dnscl = |b: &mut Build<'_, '_>, i0: ValueId, i1: ValueId, ty: ValueId, mode: ValueId| -> Option<ValueId> {
             let h_res = mlircontext::Ty::I32;
@@ -92,15 +87,15 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
         comb = b.value(&llvm::InsertElementOp { vector: comb, value: second, position: c[1], res: v2, ..Default::default() }, at);
         return Some(bitcast(b, comb, dst.clone(), at));
     }
-    if se == "bf16" {
+    if se == xevm::TruncfSrcElemTypes::bf16 {
         src = bitcast(b, src, vec_of(ctx, 16, Ty::I16), at);
         src = call(b, o, "__builtin_IB_bftof_16", vec_of(ctx, 16, Ty::F32), &[src])?;
         let name = mangle(ctx, "convert_half16", &[b.ty(src)], &[]);
         src = call(b, o, &name, vec_of(ctx, 16, Ty::F16), &[src])?;
     }
     let name = match de {
-        "bf8" => "__builtin_IB_hftobf8_16",
-        "f8" => "__builtin_IB_hftohf8_16",
+        xevm::TruncfDstElemTypes::bf8 => "__builtin_IB_hftobf8_16",
+        xevm::TruncfDstElemTypes::f8 => "__builtin_IB_hftohf8_16",
         _ => return None,
     };
     call(b, o, name, dst.clone(), &[src])
@@ -108,18 +103,18 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
 
 fn extf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::ExtfOp) -> Option<ValueId> {
     let ctx = &b.ssa.ctx().clone();
-    let (se, de) = (etype(&r.src_etype)?, etype(&r.dst_etype)?);
+    let (se, de) = (r.src_etype.etype, r.dst_etype.etype);
     let dst = r.dst.clone();
     let st = b.ty(r.src);
     if Shaped::of(st, ctx).and_then(|s| s.shape).is_none() || Shaped::of(dst, ctx).and_then(|s| s.shape).is_none() {
         return None;
     }
     let at = At::Before(o);
-    if se == "e2m1" {
+    if se == xevm::ExtfSrcElemTypes::e2m1 {
         if lanes(ctx, st) != 8 || lanes(ctx, dst) != 16 {
             return None;
         }
-        let idx = b.llvm_const_bits(ctx, 32, (if de == "f16" { 7 } else { 5 }) as u64, at);
+        let idx = b.llvm_const_bits(ctx, 32, (if de == xevm::ExtfDstElemTypes::f16 { 7 } else { 5 }) as u64, at);
         let lut = call(b, o, "__builtin_IB_shfl_idx4_lut", vec_of(ctx, 16, Ty::I32), &[idx])?;
         let packed = call(b, o, "__builtin_IB_shfl_idx4_to_fp16_8_packed", vec_of(ctx, 8, Ty::I32), &[lut, r.src])?;
         return Some(bitcast(b, packed, dst.clone(), at));
@@ -127,9 +122,9 @@ fn extf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::ExtfOp) -> Option<ValueId> {
     if lanes(ctx, st) != 16 {
         return None;
     }
-    let name = if se == "bf8" { "__builtin_IB_bf8tohf_16" } else { "__builtin_IB_hf8tohf_16" };
+    let name = if se == xevm::ExtfSrcElemTypes::bf8 { "__builtin_IB_bf8tohf_16" } else { "__builtin_IB_hf8tohf_16" };
     let h = call(b, o, name, vec_of(ctx, 16, Ty::F16), &[r.src])?;
-    if de == "f16" {
+    if de == xevm::ExtfDstElemTypes::f16 {
         return Some(h);
     }
     let name = mangle(ctx, "convert_float16", &[b.ty(h)], &[]);
@@ -139,26 +134,26 @@ fn extf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::ExtfOp) -> Option<ValueId> {
 }
 
 /// IGC 内建函数名里的元素类型（同上游 `builtinElemType`）
-fn builtin_elem(t: &str) -> &str {
+fn builtin_elem(t: xevm::ElemType) -> &'static str {
     match t {
-        "f8" => "hf8",
-        "bf16" => "bf",
-        "f16" => "hf",
-        "f32" => "f",
-        t => t,
+        xevm::ElemType::f8 => "hf8",
+        xevm::ElemType::bf16 => "bf",
+        xevm::ElemType::f16 => "hf",
+        xevm::ElemType::f32 => "f",
+        t => t.word(),
     }
 }
 
 fn mma_mx(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAMxOp) -> Option<ValueId> {
     let ctx = &b.ssa.ctx().clone();
     let c = r.c?;
-    let (ta, tb, tc, td) = (mma_type(&r.types, "a")?, mma_type(&r.types, "b")?, mma_type(&r.types, "c")?, mma_type(&r.types, "d")?);
+    let (ta, tb, tc, td) = (r.types.a, r.types.b, r.types.c?, r.types.d);
     if tc != td {
         return None;
     }
     let at = At::Before(o);
-    let pa = if ta == "tf32" { Ty::F32 } else { Ty::I16 };
-    let pb = if tb == "tf32" { Ty::F32 } else { Ty::I32 };
+    let pa = if ta == xevm::ElemType::tf32 { Ty::F32 } else { Ty::I16 };
+    let pb = if tb == xevm::ElemType::tf32 { Ty::F32 } else { Ty::I32 };
     let a = repack(b, r.a, pa, at);
     let bv = repack(b, r.b, pb, at);
     let c_orig = b.ty(c);

@@ -6,7 +6,7 @@
 
 use mlirformat::Const;
 use crate::behaviors::{branch, from_read, icmp, in_logic_tree, int_compare, int_cond, logic_of, pass_args, split_root, AnyExt, HighBits, Test, cond_branch_condition};
-use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::llvm::ICmpPredicate;
 

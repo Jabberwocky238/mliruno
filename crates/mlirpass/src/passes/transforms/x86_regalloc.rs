@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Reg;
@@ -554,7 +554,7 @@ impl Isa for X86 {
         }
         RegFile {
             classes: vec![
-                ClassRegs { class: RegClass::Int, caller: vec![0, 1, 2, 6, 7, 8, 9, 10, 11], callee, sink: None, ty: Gpr::q(0).into() },
+                ClassRegs { class: RegClass::Int, caller: vec![0, 1, 2, 6, 7, 8, 9, 10, 11], callee, sink: None, ty: Gpr::q(0).ty(ctx) },
                 ClassRegs { class: RegClass::Float, caller: (0..16).collect(), callee: Vec::new(), sink: None, ty: Vreg::new(VecWidth::X, 0).ty(ctx) },
             ],
             sp: RSP,
@@ -574,7 +574,7 @@ impl Isa for X86 {
     /// 保留位宽（`Gpr`）、宽度与元素类型（`Vreg`）
     fn assign(&self, ctx: &Context, t: Ty, n: u8) -> Ty {
         if let Ok(g) = Gpr::from_type(ctx, t) {
-            return Gpr { num: Some(n), ..g }.into();
+            return Gpr { num: Some(n), ..g }.ty(ctx);
         }
         if let Ok(v) = Vreg::from_type(ctx, t) {
             return Vreg { num: Some(n), ..v }.ty(ctx);

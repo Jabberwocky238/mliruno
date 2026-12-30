@@ -3,9 +3,9 @@
 //! `rocdl.wavefrontsize`；结果再扩 / 截到 `index` 的位宽（上游 `index_lowering::OpLowering`、`GPUDimOpToOcklCall`、
 //! `GPULaneIdOpToROCDL`、`GPUSubgroupSizeOpToROCDL`）。
 
+use mlircontext::AttrTrait;
+use mlirformat::ApInt;
 use crate::consts::CtxBuild;
-use alloc::boxed::Box;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -29,7 +29,7 @@ pub(super) fn register_common(t: &mut RuleTable) {
 pub(super) const I32: Ty = Ty::I32;
 const I64: Ty = Ty::I64;
 
-const fn int(ctx: &Context, width: u32) -> Ty {
+fn int(ctx: &Context, width: u32) -> Ty {
     ctx.ty(TypeData::Integer { signedness: Signedness::Signless, width })
 }
 
@@ -40,24 +40,18 @@ const NUM_GROUPS: &str = "__ockl_get_num_groups";
 const MAX_THREADS_PER_BLOCK_DIM: i64 = 1024;
 
 /// `#llvm.constant_range<iN, lo, hi>`
-pub(super) fn range(ctx: &Context, bits: u32, lo: i64, hi: i64) -> Attr {
-    let ext = crate::consts::raw_attr(ctx, "llvm.constant_range", &format!("<i{bits}, {lo}, {hi}>"));
-    ext
+pub(super) fn range(ctx: &Context, bits: u32, lo: i64, hi: i64) -> llvm::ConstantRange {
+    llvm::ConstantRange { ty: ctx.int(bits), lower: ApInt::new(bits, i128::from(lo)), upper: ApInt::new(bits, i128::from(hi)) }
 }
 
 /// 只有一个结果的 `res_attrs`：`[{attrs..}]`
 fn res_attrs(ctx: &Context, attrs: Vec<(Sym, Attr)>) -> Attr {
-    ctx.attr(AttrData::Array(vec![AttrData::Dict(attrs.into_iter().collect())].into_iter().map(|a| ctx.attr(a)).collect()))
+    ctx.attr(AttrData::Array(alloc::boxed::Box::from([ctx.attr(AttrData::Dict(attrs.into()))])))
 }
 
 /// `#gpu<dim x>` 的维号
-fn dim(ctx: &Context, a: Attr) -> usize {
-    let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return 0 };
-    match ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').rsplit(' ').next() {
-        Some("y") => 1,
-        Some("z") => 2,
-        _ => 0,
-    }
+fn dim(d: gpu::Dimension) -> usize {
+    d as usize
 }
 
 /// 外层函数上已知的块（`grid` 为假）/ 网格大小第 `d` 维（上游 `getKnownDimensionSizeAround`）：
@@ -72,7 +66,7 @@ pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Op
         } else {
             None
         };
-        let a = a.or_else(|| ssa.op(p).data().attr(ssa.ctx(), name).cloned());
+        let a = a.or_else(|| ssa.op(p).data().attr(ssa.ctx(), name));
         if let Some(AttrData::DenseArray { values, .. }) = a.map(|x| ctx.attr_data(x)) {
             return values.get(d).and_then(|&v| v.try_into().ok());
         }
@@ -81,7 +75,7 @@ pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Op
 }
 
 /// Id 类的范围：已知大小或 `upper_bound`（后者优先）给 `[0, n)`
-pub(super) fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attr>) -> Option<Attr> {
+pub(super) fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attr>) -> Option<llvm::ConstantRange> {
     let ctx = rw.ctx();
     upper_bound(ctx, ub).or_else(|| known(rw, op, grid, d)).map(|n| range(ctx, 32, 0, n))
 }
@@ -111,9 +105,8 @@ impl<'a> Rule<'a> for ThreadId {
     type Root = gpu::ThreadIdOp;
 
     fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        let range = id_range(rw, op, false, dim(ctx, &r.dimension), &r.upper_bound);
-        let v = match dim(ctx, &r.dimension) {
+        let range = id_range(rw, op, false, dim(r.dimension), &r.upper_bound);
+        let v = match dim(r.dimension) {
             0 => Cast::make(rw, op, &rocdl::ThreadIdXOp { range, res: Ty::I32, ..Default::default() }),
             1 => Cast::make(rw, op, &rocdl::ThreadIdYOp { range, res: Ty::I32, ..Default::default() }),
             _ => Cast::make(rw, op, &rocdl::ThreadIdZOp { range, res: Ty::I32, ..Default::default() }),
@@ -130,9 +123,8 @@ impl<'a> Rule<'a> for BlockId {
     type Root = gpu::BlockIdOp;
 
     fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        let range = id_range(rw, op, true, dim(ctx, &r.dimension), &r.upper_bound);
-        let v = match dim(ctx, &r.dimension) {
+        let range = id_range(rw, op, true, dim(r.dimension), &r.upper_bound);
+        let v = match dim(r.dimension) {
             0 => Cast::make(rw, op, &rocdl::BlockIdXOp { range, res: Ty::I32, ..Default::default() }),
             1 => Cast::make(rw, op, &rocdl::BlockIdYOp { range, res: Ty::I32, ..Default::default() }),
             _ => Cast::make(rw, op, &rocdl::BlockIdZOp { range, res: Ty::I32, ..Default::default() }),
@@ -155,7 +147,7 @@ pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize
         (None, true) => Some(range(ctx, 64, 1, MAX_THREADS_PER_BLOCK_DIM + 1)),
         (None, false) => None,
     };
-    let res_attrs = range.map(|r| res_attrs(ctx, vec![(ctx.sym("llvm.range"), r)]));
+    let res_attrs = range.map(|r| res_attrs(ctx, vec![(ctx.sym("llvm.range"), r.attr(ctx))]));
     let call = llvm::CallOp {
         callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into()))),
         callee_operands: vec![c],
@@ -173,7 +165,7 @@ impl<'a> Rule<'a> for BlockDim {
 
     fn rewrite(&self, r: &gpu::BlockDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let v = ockl_dim(rw, op, LOCAL_SIZE, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound), true);
+        let v = ockl_dim(rw, op, LOCAL_SIZE, dim(r.dimension), upper_bound(ctx, &r.upper_bound), true);
         let v = to_index(rw, op, v, 64, &self.0);
         Cast::replace(rw, op, &[v]);
         true
@@ -187,7 +179,7 @@ impl<'a> Rule<'a> for GridDim {
 
     fn rewrite(&self, r: &gpu::GridDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let v = ockl_dim(rw, op, NUM_GROUPS, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound), false);
+        let v = ockl_dim(rw, op, NUM_GROUPS, dim(r.dimension), upper_bound(ctx, &r.upper_bound), false);
         let v = to_index(rw, op, v, 64, &self.0);
         Cast::replace(rw, op, &[v]);
         true
@@ -199,7 +191,7 @@ pub(super) fn lane_id(rw: &mut Rewriter<'_, '_>, op: OpId) -> ValueId {
     let ctx = rw.ctx();
     let zero = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(AttrData::int(0.into(), Some(I32))), res: I32, ..Default::default() });
     let minus1 = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(AttrData::int((-1i64).into(), Some(I32))), res: I32, ..Default::default() });
-    let attrs = |hi: i64| res_attrs(ctx, vec![(ctx.sym("llvm.noundef"), Attr::UNIT), (ctx.sym("llvm.range"), range(ctx, 32, 0, hi))]);
+    let attrs = |hi: i64| res_attrs(ctx, vec![(ctx.sym("llvm.noundef"), Attr::UNIT), (ctx.sym("llvm.range"), range(ctx, 32, 0, hi).attr(ctx))]);
     let lo = Cast::make(rw, op, &rocdl::MbcntLoOp { in0: minus1, in1: zero, res_attrs: Some(attrs(32)), res: Ty::I32, ..Default::default() });
     Cast::make(rw, op, &rocdl::MbcntHiOp { in0: minus1, in1: lo, res_attrs: Some(attrs(64)), res: Ty::I32, ..Default::default() })
 }
@@ -237,7 +229,7 @@ impl<'a> Rule<'a> for SubgroupSize {
 pub(super) fn declare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes) {
     let ctx = cx.ctx();
     let called = |ssa: &StaticSingleAssignment<'_>, name: &str| {
-        ssa.op(m).preorder().any(|o| ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && p[0] == *name)))
+        ssa.op(m).preorder().any(|o| ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == name)))
     };
     let mut need = Vec::new();
     for name in [NUM_GROUPS, LOCAL_SIZE] {

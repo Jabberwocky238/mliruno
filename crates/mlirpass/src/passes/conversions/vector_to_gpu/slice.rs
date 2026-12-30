@@ -179,7 +179,7 @@ fn read_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let ctx = ssa.ctx();
     let Some(r) = ssa.op(o).get::<vector::TransferReadOp>() else { return false };
     let Some(map) = perm_map(ctx, r.permutation_map) else { return false };
-    if !r.mask.is_empty() || map.has_out_of_bounds_dim(ctx, &r.in_bounds) || fixed_dims(ctx, r.vector).is_none_or(|d| d.len() != 2) {
+    if !r.mask.is_empty() || map.has_out_of_bounds_dim(ctx, r.in_bounds) || fixed_dims(ctx, r.vector).is_none_or(|d| d.len() != 2) {
         return false;
     }
     if row_stride(ssa, r.base, &map).is_none() {
@@ -199,7 +199,7 @@ fn write_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let ctx = ssa.ctx();
     let Some(w) = ssa.op(o).get::<vector::TransferWriteOp>() else { return false };
     let Some(map) = perm_map(ctx, w.permutation_map) else { return false };
-    if map.results.is_empty() || !w.mask.is_empty() || map.has_out_of_bounds_dim(ctx, &w.in_bounds) {
+    if map.results.is_empty() || !w.mask.is_empty() || map.has_out_of_bounds_dim(ctx, w.in_bounds) {
         return false;
     }
     if fixed_dims(ctx, ssa.value(w.value_to_store).ty()).is_none_or(|d| d.len() != 2) {
@@ -223,7 +223,7 @@ fn xfer_ok_nvgpu(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         return false;
     };
     let Some(map) = perm_map(ctx, map) else { return false };
-    if !mask.is_empty() || map.has_out_of_bounds_dim(ctx, &in_bounds) || (write && map.results.is_empty()) {
+    if !mask.is_empty() || map.has_out_of_bounds_dim(ctx, in_bounds) || (write && map.results.is_empty()) {
         return false;
     }
     if fixed_dims(ctx, vec_ty).is_none_or(|d| d.len() != 2) || (write && !minor_identity(&map)) {

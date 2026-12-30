@@ -153,7 +153,7 @@ impl<'a> Rule<'a> for AddIAddConstant {
         let h34 = r.result.clone();
         let c = int_constant(rw, c0.add(c1), h34, op);
         let h33 = r.result.clone();
-        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), h33)
+        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags & r.overflow_flags, h33)
     }
 }
 
@@ -170,7 +170,7 @@ impl<'a> Rule<'a> for AddISubConstantRhs {
         let h32 = r.result.clone();
         let c = int_constant(rw, c1.sub(c0), h32, op);
         let h31 = r.result.clone();
-        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), h31)
+        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags & r.overflow_flags, h31)
     }
 }
 
@@ -187,7 +187,7 @@ impl<'a> Rule<'a> for AddISubConstantLhs {
         let h30 = r.result.clone();
         let c = int_constant(rw, c0.add(c1), h30, op);
         let h29 = r.result.clone();
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), h29)
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags & r.overflow_flags, h29)
     }
 }
 
@@ -258,7 +258,7 @@ impl<'a> Rule<'a> for SubILhsAddConstant {
         let h24 = r.result.clone();
         let c = int_constant(rw, c1.sub(c0), h24, op);
         let h23 = r.result.clone();
-        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), h23)
+        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags & r.overflow_flags, h23)
     }
 }
 
@@ -275,7 +275,7 @@ impl<'a> Rule<'a> for SubIRhsSubConstantRhs {
         let h22 = r.result.clone();
         let c = int_constant(rw, c0.add(c1), h22, op);
         let h21 = r.result.clone();
-        replace_with_subi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), h21)
+        replace_with_subi(rw, op, inner.lhs, c, inner.overflow_flags & r.overflow_flags, h21)
     }
 }
 
@@ -292,7 +292,7 @@ impl<'a> Rule<'a> for SubIRhsSubConstantLhs {
         let h20 = r.result.clone();
         let c = int_constant(rw, c0.sub(c1), h20, op);
         let h19 = r.result.clone();
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), h19)
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags & r.overflow_flags, h19)
     }
 }
 
@@ -310,7 +310,7 @@ impl<'a> Rule<'a> for SubILhsSubConstantRhs {
         let h18 = r.result.clone();
         let c = int_constant(rw, c0.add(c1), h18, op);
         let h17 = r.result.clone();
-        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), h17)
+        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags & r.overflow_flags, h17)
     }
 }
 
@@ -328,7 +328,7 @@ impl<'a> Rule<'a> for SubILhsSubConstantLhs {
         let h16 = r.result.clone();
         let c = int_constant(rw, c1.sub(c0), h16, op);
         let h15 = r.result.clone();
-        replace_with_addi(rw, op, inner.rhs, c, inner.overflow_flags.intersection(r.overflow_flags), h15)
+        replace_with_addi(rw, op, inner.rhs, c, inner.overflow_flags & r.overflow_flags, h15)
     }
 }
 
@@ -362,7 +362,7 @@ impl<'a> Rule<'a> for SubISubILhsRhsLhs {
             op,
         );
         let h14 = r.result.clone();
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), h14)
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags & r.overflow_flags, h14)
     }
 }
 
@@ -386,7 +386,7 @@ impl<'a> Rule<'a> for MulIMulIConstant {
             &arith::MulI {
                 lhs: inner.lhs,
                 rhs: c,
-                overflow_flags: inner.overflow_flags.intersection(r.overflow_flags),
+                overflow_flags: inner.overflow_flags & r.overflow_flags,
                 result: r.result.clone(),
                 ..Default::default()
             },
@@ -1356,7 +1356,7 @@ impl<'a> Rule<'a> for SelectToExtUI {
 
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if !matches!(ctx.ty_data(r.result), TypeData::Integer { width, .. } if width != 1) {
+        if !matches!(ctx.ty_data(r.result), TypeData::Integer { width, .. } if *width != 1) {
             return false;
         }
         let int = |rw: &Rewriter<'_, '_>, v| splat_of(rw, v).and_then(Scalar::int);
@@ -1499,7 +1499,7 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
         };
         let int_ty = rw.ty_of(x);
         let TypeData::Integer { width: w, .. } = ctx.ty_data(int_ty) else { return false };
-        let value_bits = if unsigned { w } else { &(w - 1) } as i32;
+        let value_bits = (if unsigned { *w } else { *w - 1 }) as i32;
         // 整数比尾数宽：转换会丢精度，丢的精度可能影响比较时不做
         if w > &mant {
             match ilogb(rhs) {

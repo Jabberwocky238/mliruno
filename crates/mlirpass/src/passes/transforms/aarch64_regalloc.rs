@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
 use mlircontext::StaticSingleAssignment;
 use unoalloc::{Bits, RegClass};
@@ -1296,7 +1296,7 @@ impl Isa for Aarch64 {
             return false;
         }
         let src = x.rn;
-        let wide_src = crate::behaviors::same_kind(ssa.value(src).ty(), ssa.value(s.rn).ty());
+        let wide_src = crate::behaviors::same_kind(ctx, ssa.value(src).ty(), ssa.value(s.rn).ty());
         if wide_src {
             return false;
         }
@@ -1323,15 +1323,15 @@ impl Isa for Aarch64 {
         (!sb.lsl12).then_some((sb.rn, -i64::from(sb.imm12)))
     }
 
-    fn regs(&self, with_fp: bool) -> RegFile {
+    fn regs(&self, ctx: &Context, with_fp: bool) -> RegFile {
         let mut callee: Vec<u8> = (19..=28).collect();
         if with_fp {
             callee.push(29);
         }
         RegFile {
             classes: vec![
-                ClassRegs { class: RegClass::Int, caller: (0..=17).chain(self.x18.then_some(18)).chain([30]).collect(), callee, sink: None, ty: Gpr::x(0).into() },
-                ClassRegs { class: RegClass::Float, caller: (0..=7).chain(16..=31).collect(), callee: (8..=15).collect(), sink: None, ty: Fpr::new(FpSize::D, 0).into() },
+                ClassRegs { class: RegClass::Int, caller: (0..=17).chain(self.x18.then_some(18)).chain([30]).collect(), callee, sink: None, ty: Gpr::x(0).ty(ctx) },
+                ClassRegs { class: RegClass::Float, caller: (0..=7).chain(16..=31).collect(), callee: (8..=15).collect(), sink: None, ty: Fpr::new(FpSize::D, 0).ty(ctx) },
             ],
             sp: 31,
             fp: 29,
@@ -1369,7 +1369,7 @@ impl Isa for Aarch64 {
 
     fn regs_in(&self, ssa: &StaticSingleAssignment<'_>, region: RegionId, with_fp: bool) -> RegFile {
         let ctx = ssa.ctx();
-        let mut regs = self.regs(with_fp);
+        let mut regs = self.regs(ctx, with_fp);
         let wide = |t: Ty| Fpr::from_type(ctx, t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, t).is_ok();
         // v8–v15 被调用方只保存低 64 位：只有调用之后还活着的 128 位值才不能放进它们（同 LLVM 按活跃区间看）。
         // 块级活跃分析（只看 128 位值；块参数在块头定义，跳转实参是终结符的 operand），再逐块从块末往前扫到每个调用。
@@ -1504,17 +1504,16 @@ impl Isa for Aarch64 {
             return mlirformat::Reg::ty(aarch64::VRegList { num: Some(n), ..l }, ctx);
         }
         if let Ok(g) = Gpr::from_type(ctx, t) {
-            return Gpr { num: Some(n), ..g }.into();
+            return Gpr { num: Some(n), ..g }.ty(ctx);
         }
-        // 向量 `!aarch64.v<排列>`：保留排列
-        if let TypeData::Extended(e) = t
-            && e.name.starts_with("aarch64.v")
-            && let Ok(v) = <aarch64::VReg as mlirformat::Reg>::from_type(ctx, t)
+        // 向量 `!aarch64.v<排列>`：保留排列。`VReg` 也收 `d`、`s` 等标量寄存器（当成整个 v 寄存器），写回去不是原类型的不算
+        if let Ok(v) = <aarch64::VReg as mlirformat::Reg>::from_type(ctx, t)
+            && mlirformat::Reg::ty(v, ctx) == t
         {
             return mlirformat::Reg::ty(aarch64::VReg { num: Some(n), ..v }, ctx);
         }
         match Fpr::from_type(ctx, t) {
-            Ok(f) => Fpr { num: Some(n), ..f }.into(),
+            Ok(f) => Fpr { num: Some(n), ..f }.ty(ctx),
             Err(()) => t.clone(),
         }
     }

@@ -6,6 +6,7 @@
 //!   不并（`ReinterpretCastOpConstantFolder`）。
 //! - `extract_strided_metadata` 的偏移 / 大小 / 步长结果在源类型里是静态的，用处改成常量（上游的 `fold`）。
 
+use mlircontext::AttrTrait;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData};
@@ -48,7 +49,7 @@ impl Constified {
     /// 按类型 `ty`（形状、步长、偏移）常量化 `offset` / `sizes` / `strides`
     fn of(rw: &Rewriter<'_, '_>, ty: Ty, offset: Bound, sizes: &[Bound], strides: &[Bound]) -> Option<Self> {
         let ctx = rw.ctx();
-        let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).collect();
+        let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).copied().collect();
         let (st, off) = strides_and_offset(ctx, ty)?;
         if shape.len() != sizes.len() || st.len() != strides.len() {
             return None;
@@ -116,10 +117,10 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
         // 推断的结果类型：静态大小、`strided<步长, offset>` 布局、源的内存空间（上游 `ReinterpretCastOp::build`）
         let stat = |b: &Bound| if let Bound::Index(n) = b { *n } else { DYNAMIC };
         let Some(src) = Shaped::memref(rw.ssa().value(r.source).ty(), ctx) else { return false };
-        let space = src.memory_space();
+        let space = src.memory_space(ctx);
         let layout = StridedLayout { strides: c.strides.iter().map(stat).collect(), offset: stat(&c.offset) };
-        let shape = c.sizes.iter().map(|b| if let Bound::Index(n) = b { Dim::Static(*n) } else { Dim::Dynamic }).collect();
-        let mut extras: Vec<Attr> = alloc::vec![layout.into()];
+        let shape: Vec<Dim> = c.sizes.iter().map(|b| if let Bound::Index(n) = b { Dim::Static(*n) } else { Dim::Dynamic }).collect();
+        let mut extras: Vec<Attr> = alloc::vec![layout.attr(ctx)];
         extras.extend(space);
         let ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(shape.into()), elem: ctx.elem(r.result), extras: extras.into() });
         let (offsets, static_offsets) = split(ctx, &[c.offset]);

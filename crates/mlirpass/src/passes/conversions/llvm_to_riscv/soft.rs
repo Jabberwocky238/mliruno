@@ -12,7 +12,7 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
@@ -26,8 +26,8 @@ use crate::{Rewriter, Rule, RuleTable};
 pub(super) type Fpu = FloatAbi;
 
 /// 浮点类型 `t` 在硬件 `fpu` 下要不要软件做：是的话返回同宽的整数类型
-fn soft_type(t: Ty, fpu: Fpu) -> Option<Ty> {
-    match (t, fpu) {
+fn soft_type(ctx: &Context, t: Ty, fpu: Fpu) -> Option<Ty> {
+    match (ctx.ty_data(t), fpu) {
         (TypeData::Float(mlircontext::FloatKind::F32), FloatAbi::Soft) => Some(Ty::I32),
         (TypeData::Float(mlircontext::FloatKind::F64), FloatAbi::Soft | FloatAbi::Single) => Some(Ty::I64),
         _ => None,
@@ -36,6 +36,7 @@ fn soft_type(t: Ty, fpu: Fpu) -> Option<Ty> {
 
 /// 函数 `f` 里软件做的浮点值（op 结果、块参数）换成同宽的整数
 pub(super) fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId, fpu: Fpu) {
+    let ctx = &ssa.ctx().clone();
     if fpu == FloatAbi::Double {
         return;
     }
@@ -54,7 +55,7 @@ pub(super) fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId, fpu: Fpu) {
         }
     }
     for v in values {
-        if let Some(t) = soft_type(ssa.value(v).ty(), fpu) {
+        if let Some(t) = soft_type(ctx, ssa.value(v).ty(), fpu) {
             let h_ty = t;
             ssa.value_mut(v).set_ty(h_ty);
         }
@@ -183,7 +184,7 @@ fn sign_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, f: &dyn F
     if wide::<X>(ctx, e.rw.ssa().value(x).ty()).is_some() {
         let Some((lo, hi)) = e.pair(ctx, x) else { return false };
         let hi = f(&mut e, hi, sign);
-        e.replace_pair(op, lo, hi);
+        e.replace_pair(ctx, op, lo, hi);
         return true;
     }
     let Some(a) = e.get(ctx, x) else { return false };
@@ -479,12 +480,12 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
             TypeData::Integer { width: w @ (32 | 64), .. } => w,
             _ => return false,
         };
-        let Some(bits) = super::float::const_bits(r.value, if w == 64 { crate::behaviors::FpWidth::F64 } else { crate::behaviors::FpWidth::F32 }) else { return false };
+        let Some(bits) = super::float::const_bits(ctx, r.value, if *w == 64 { crate::behaviors::FpWidth::F64 } else { crate::behaviors::FpWidth::F32 }) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         if w > &X::BITS {
             let lo = e.li(ctx, i64::from(bits as i32));
             let hi = e.li(ctx, bits >> 32);
-            e.replace_pair(op, lo, hi);
+            e.replace_pair(ctx, op, lo, hi);
             return true;
         }
         let v = e.li(ctx, bits);

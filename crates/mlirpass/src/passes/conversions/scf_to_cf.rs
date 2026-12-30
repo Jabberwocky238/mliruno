@@ -22,7 +22,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, cf, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -114,9 +114,9 @@ fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueI
 /// latch 的跳转上（同 MLIR `propagateLoopAttrs`）
 fn loop_attrs(b: &mut Build<'_, '_>, scf: OpId, latch: OpId) {
     let ctx = &b.ssa.ctx().clone();
-    let llvm: Vec<bool> = b.ssa.op(scf).data().attr_list(b.ssa.ctx()).map(|(_, v)| matches!(ctx.attr_data(v), AttrData::Extended { ext, .. } if ext.name.starts_with("llvm."))).collect();
-    let attrs: Vec<_> = b.ssa.op(scf).attrs().iter().zip(llvm).filter(|(_, k)| *k).map(|(a, _)| a.clone()).collect();
-    b.ssa.op_mut(latch).attrs_mut().extend(attrs);
+    let llvm: Vec<bool> = b.ssa.op(scf).data().attr_list(b.ssa.ctx()).map(|(_, v)| matches!(ctx.attr_data(v), AttrData::Extended { name, .. } if ctx.sym_str(*name).starts_with("llvm."))).collect();
+    let attrs: Vec<_> = b.ssa.op(scf).data().attrs().iter().zip(llvm).filter(|(_, k)| *k).map(|(a, _)| a.clone()).collect();
+    b.ssa.op_mut(latch).edit(|o, _| o.attrs_mut().extend(attrs));
 }
 
 /// `blocks` 里以 `scf.yield` 结尾的块：yield 换成跳到 `dest`（带 yield 的值）；给出新插的跳转
@@ -277,8 +277,8 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
     let case_values = (!values.is_empty()).then(|| {
         let vs: Vec<alloc::string::String> = values.iter().map(|v| alloc::format!("{v}")).collect();
         AttrData::Builtin {
-            name: "dense".into(),
-            body: alloc::format!("<[{}]>", vs.join(", ")).into(),
+            name: ctx.sym("dense"),
+            body: ctx.sym(&alloc::format!("<[{}]>", vs.join(", "))),
             ty: Some(mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<{}xi64>", vs.len()))),
         }
     });
@@ -288,7 +288,7 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
             flag,
             default_destination: default[0],
             case_destinations: dests,
-            case_values,
+            case_values: case_values.map(|a| ctx.attr(a)),
             case_operand_segments: ctx.dense_array(32, &sizes),
             ..Default::default()
         },

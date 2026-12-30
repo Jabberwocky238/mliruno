@@ -20,7 +20,7 @@ use core::marker::PhantomData;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -270,12 +270,12 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
             // 只沉标量（整数 / 指针 / 浮点）结果的运算，常量类不动：结构体 / 向量值后面还要拆开（foldhash 的
             // struct<(i8, i1)> 沉下去以后成了块参数，选指令放不进寄存器）
             let ty = ssa.value(res).ty();
-            let scalar = ctx.scalar_int_width(ty).is_some() || crate::layout::is_llvm_ptr(ty) || matches!(ctx.ty_data(ty), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = ctx.scalar_int_width(ty).is_some() || crate::layout::is_llvm_ptr(ctx, ty) || matches!(ctx.ty_data(ty), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             let konst = ssa.op(o).operands().is_empty();
             // 操作数也都是标量：extractvalue 从 cmpxchg 的 {i8, i1} 里取值沉下去以后，之后的化简把它改成跨块传整个结构体
             let scalar_in = ssa.op(o).operands().iter().all(|&v| {
                 let t = ssa.value(v).ty();
-                ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
+                ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
             });
             if !scalar || konst || !scalar_in {
                 continue;
@@ -290,7 +290,8 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
                 if uses.iter().all(|&u| u == b) {
                     let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
                     let bb = cfg.blocks[b];
-                    if let Some(f) = ssa.block(bb).ops().find(|x| users.contains(x)) {
+                    let first = ssa.block(bb).ops().find(|x| users.contains(x));
+                    if let Some(f) = first {
                         let mut x = ssa.op(o).next();
                         let mut call = false;
                         while let Some(y) = x {
@@ -364,7 +365,7 @@ fn sink_to_user_block<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: Regi
             }
             let res = ssa.op(o).results()[0];
             // 只沉标量结果、标量操作数的（同 [`sink`]：结构体 / 向量值挪动后，之后的化简可能改成跨块传整个结构体，选指令放不进寄存器）
-            let scalar = |t: Ty| ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = |t: Ty| ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             if !scalar(ssa.value(res).ty()) || !ssa.op(o).operands().iter().all(|&v| scalar(ssa.value(v).ty())) {
                 continue;
             }
@@ -477,13 +478,14 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(LoopHoist::<crate::layout::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

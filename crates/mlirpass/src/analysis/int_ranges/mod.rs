@@ -5,11 +5,10 @@
 //! 在入口、出口间传值，`scf.for` 的归纳变量按上下界与步长推；没登记推导的 op 结果取整个类型的范围。一个值的范围变了
 //! 128 次以后直接取整个类型的范围（同上游的加宽）。
 
-use alloc::borrow::Cow;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, IdSet, OpId, ValueId, Context, Attr};
+use mlircontext::{IdMap, IdSet, OpId, ValueId, Attr};
 use mlirformat::ApInt;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::scf;
@@ -294,7 +293,7 @@ impl Solver<'_, '_> {
 
     fn visit_region_op(&mut self, o: OpId) {
         let ssa = self.ssa;
-        let none = |_: ValueId| -> Option<Cow<'_, Attr>> { None };
+        let none = |_: ValueId| -> Option<Attr> { None };
         match self.b.region().successors(&BranchCx::new(ssa, &none, true), o, Point::Parent) {
             Some(succs) => {
                 for to in succs {
@@ -315,7 +314,7 @@ impl Solver<'_, '_> {
 
     fn visit_terminator(&mut self, parent: OpId, t: OpId) {
         let ssa = self.ssa;
-        let none = |_: ValueId| -> Option<Cow<'_, Attr>> { None };
+        let none = |_: ValueId| -> Option<Attr> { None };
         let Some(succs) = self.b.region().successors(&BranchCx::new(ssa, &none, true), parent, Point::Terminator(t)) else { return };
         for to in succs {
             self.flow(parent, Point::Terminator(t), to);
@@ -404,7 +403,7 @@ mod tests {
     /// 摊平成 cf 的循环：打开边上收紧时，回边上 `cmpi slt %n, %ub` 收紧归纳变量，迭代次数远超加宽预算也收在
     /// `[0, ub − 1]`；不打开（上游的做法）加宽到整个 i32
     #[test]
-    fn cf_loop_narrowed_on_back_edge(ctx: &Context) {
+    fn cf_loop_narrowed_on_back_edge() {
         use mlircontext::Context;
         use mlirformat::{dialect, Dialects};
         let mut ds = Dialects::new();
@@ -413,7 +412,7 @@ mod tests {
         ds.add(dialect!(Arith));
         ds.add(dialect!(Cf));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
+        ds.declare(&mut ctx);
         let src = r#"module {
   func.func @f() {
     %c0 = arith.constant 0 : i32
@@ -429,7 +428,8 @@ mod tests {
   }
 }
 "#;
-        let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         let root = ssa.block(ssa.cfg().top()).ops().next().unwrap();
         let func = ssa.op(root).preorder().find(|&o| !ssa.op(o).regions().is_empty() && o != root).unwrap();
         let body = ssa.op(func).regions()[0];

@@ -25,7 +25,7 @@ impl<'a> Rule<'a> for MulByConst {
         if fused_mul(rw, op, true).is_some() || wide_result::<A64>(rw, op) {
             return false;
         }
-        let Some(w) = A64::width_of(rw.ssa().value(r.lhs).ty()).filter(|&w| w > 1) else { return false };
+        let Some(w) = A64::width_of(ctx, rw.ssa().value(r.lhs).ty()).filter(|&w| w > 1) else { return false };
         // 高位不定义的约定：32 位及更窄的在 32 位里算；更宽、不满 64 位的算完补符号扩展
         let w32 = AnyExt::anyext(w);
         let mut e = Emit::new(rw, op);

@@ -3,11 +3,11 @@
 //! `insert_slice` → 目的缓冲区上的 `memref.subview` + 拷贝。`extract_slice` / `insert_slice` 也报告访问的子集，
 //! 供原地分析判断"取出—改写—插回同一子集"不冲突。
 
+use crate::consts::CtxBuild;
 use crate::BufferizeError;
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, Dim, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{Shaped, AffineMap};
 use mlirformat::dialects::{bufferization, memref, tensor};
 
@@ -41,7 +41,7 @@ impl<'a> Bufferize<'a> for tensor::CastOp {
         let d = Shaped::of(self.dest, ctx).ok_or_else(|| BufferizeError::from(""))?;
         let mut extras: Vec<Attr> = s.layout(ctx).into_iter().collect();
         extras.extend(space);
-        Ok(ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: d.shape.clone(), elem: d.elem, extras: extras.into() }))
+        Ok(ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: d.shape.map(Into::into), elem: d.elem, extras: extras.into() }))
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
@@ -93,11 +93,12 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
                 ViewTypes::identity_of(ctx, src_ty, &[])
             } else {
                 let (_, offset) = super::memref_cast::MemRefCast::strides_offset(ctx, src_ty).ok_or_else(|| BufferizeError::from(""))?;
-                let mut t = ViewTypes::identity_of(ctx, src_ty, &[]);
-                if let Some(s) = Shaped::of(mut t, ctx) {
-                    s.extras.insert(0, (mlirformat::StridedLayout { strides: Vec::new(), offset }).into_attr(ctx));
-                }
-                t
+                let out = ViewTypes::identity_of(ctx, src_ty, &[]);
+                let layout = mlirformat::StridedLayout { strides: Vec::new(), offset }.attr(ctx);
+                Shaped::of(out, ctx).map_or(out, |s| {
+                    let extras: Vec<Attr> = core::iter::once(layout).chain(s.extras.iter().copied()).collect();
+                    ctx.shaped(Shaped { extras: &extras, ..s })
+                })
             };
             b.replace_with(ctx, op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result: result, ..Default::default() });
             return Ok(());
@@ -182,7 +183,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
 
     fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let src = a.buffer_type_in(ctx, self.source, stack)?;
-        let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
+        let [o, s, st] = self.subset(ctx).map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
         let shape = ViewTypes::shape_of(ctx, self.result).ok_or_else(|| BufferizeError::from(""))?;
         ViewTypes::subview(ctx, src, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))
     }
@@ -210,8 +211,8 @@ impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
         Some(0)
     }
 
-    fn subset(&self) -> Option<Slice> {
-        Some(Slice::new([self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+    fn subset(&self, ctx: &Context) -> Option<Slice> {
+        Some(Slice::new(ctx, [self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
     }
 }
 
@@ -224,7 +225,7 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
             return true;
         }
         let shape: Vec<Dim> = Shaped::of(a.ssa().value(self.dest).ty(), ctx).and_then(|s| s.shape).map(<[Dim]>::to_vec).unwrap_or_default();
-        !self.subset().is_some_and(|s| s.whole(a.ssa(), &shape))
+        !self.subset(ctx).is_some_and(|s| s.whole(a.ssa(), &shape))
     }
 
     fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
@@ -242,7 +243,7 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
         let ctx = b.rw().ctx();
         let dest = b.buffer(ctx, self.dest)?;
         let dest_ty = b.ssa().value(dest).ty();
-        let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
+        let [o, s, st] = self.subset(ctx).map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
         let shape = ViewTypes::shape_of(ctx, b.ssa().value(self.source).ty()).ok_or_else(|| BufferizeError::from(""))?;
         let result = ViewTypes::subview(ctx, dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
         let v = memref::SubViewOp {
@@ -267,8 +268,8 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
         Some((0, 1))
     }
 
-    fn subset(&self) -> Option<Slice> {
-        Some(Slice::new([self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+    fn subset(&self, ctx: &Context) -> Option<Slice> {
+        Some(Slice::new(ctx, [self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
     }
 
     fn build_subset_extraction(&self, _: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {
@@ -298,7 +299,7 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
     }
 
     /// 本身就原地写，不插拷贝
-    fn resolve_conflicts(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+    fn resolve_conflicts(&self, _: &Context, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         Ok(())
     }
 
@@ -309,7 +310,7 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
         let dest = b.buffer(ctx, self.dest)?;
         let src = b.buffer(ctx, self.source)?;
         let dest_ty = b.ssa().value(dest).ty();
-        let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
+        let [o, s, st] = self.subset(ctx).map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
         let shape = ViewTypes::shape_of(ctx, b.ssa().value(self.source).ty()).ok_or_else(|| BufferizeError::from(""))?;
         let result = ViewTypes::subview(ctx, dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
         let v = memref::SubViewOp {
@@ -333,8 +334,8 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
         Some((0, 1))
     }
 
-    fn subset(&self) -> Option<Slice> {
-        Some(Slice::new([self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+    fn subset(&self, ctx: &Context) -> Option<Slice> {
+        Some(Slice::new(ctx, [self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
     }
 
     fn build_subset_extraction(&self, _: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {

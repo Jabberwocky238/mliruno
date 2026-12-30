@@ -1,5 +1,6 @@
 //! 大 `llvm.switch` 的许多分支去同一块：各边传来同一个值的块参数换成这个值，且一个 switch 只解析一次。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{InstCombine, PassCx, PassManager};
@@ -9,9 +10,10 @@ fn canon(ir: &str) -> String {
     ds.add(dialect!(Builtin));
     ds.add(dialect!(Llvm));
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
 }

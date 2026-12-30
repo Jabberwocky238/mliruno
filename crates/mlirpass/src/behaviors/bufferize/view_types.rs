@@ -1,11 +1,10 @@
 //! 视图类 memref op 的结果类型（上游 `SubViewOp::inferRankReducedResultType`、`CollapseShapeOp::computeCollapsedType`、
 //! `ExpandShapeOp::computeExpandedType`）。大小、步长、偏移用 `Dim::DYNAMIC` 表示动态，乘加遇到动态即动态（`SaturatedInteger`）。
 
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Dim, ShapedKind, Ty, TypeData, Context, AttrTrait};
-use mlirformat::{Shaped, StridedLayout};
+use mlirformat::{Shaped, StridedLayout, AffineMap};
 
 use super::memref_cast::MemRefCast;
 
@@ -48,7 +47,7 @@ impl ViewTypes {
     }
 
     fn shape(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
-        Some(Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &Shaped::DYNAMIC }).collect())
+        Some(Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &Shaped::DYNAMIC }).copied().collect())
     }
 
     /// 同元素、内存空间的 memref；`layout` 为 `None` 时恒等布局
@@ -62,11 +61,11 @@ impl ViewTypes {
     /// 布局是恒等（没写，或等于按形状行主序的 `strided`，偏移 0）
     pub(crate) fn identity(ctx: &Context, ty: Ty) -> bool {
         let Some(m) = Shaped::memref(ty, ctx) else { return false };
-        match m.layout() {
+        match m.layout(ctx) {
             None => true,
-            Some(l) if l.is_identity_map() => true,
+            Some(l) if AffineMap::of(l, ctx).is_some_and(|m| m.is_identity()) => true,
             Some(_) => {
-                let (Some(s), Some(shape)) = (m.strided(), Self::shape(ctx, ty)) else { return false };
+                let (Some(s), Some(shape)) = (m.strided(ctx), Self::shape(ctx, ty)) else { return false };
                 let mut acc = 1i64;
                 for i in (0..shape.len()).rev() {
                     if s.strides[i] != acc || acc == Shaped::DYNAMIC {

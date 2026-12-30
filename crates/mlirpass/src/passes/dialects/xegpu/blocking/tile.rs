@@ -3,7 +3,7 @@
 use crate::analysis::{LayoutOps, XeGpuLayouts, fixed_vector_dims};
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Traits, Ty, TypeData, ValueId, TypeTrait, Context};
+use mlircontext::{OpId, Traits, Ty, ValueId, TypeTrait, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{vector, xegpu};
 

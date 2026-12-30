@@ -8,11 +8,12 @@
 //! 上游另几条（SVE 掩码 `vector<[N]xi1>` 的 alloca / alloc / load / store 换成 `svbool`、放宽可伸缩向量 alloca 的对齐）
 //! 尚未移植。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
 use mlircontext::StaticSingleAssignment;
@@ -64,11 +65,7 @@ fn groups_attr(ctx: &Context, gs: &[Vec<usize>]) -> Attr {
 
 /// 与 `ty` 同类型、只换形状
 fn with_shape(ctx: &Context, ty: Ty, shape: Vec<Dim>) -> Ty {
-    let mut t = ty.clone();
-    if let Some(s) = Shaped::of(mut t, ctx) {
-        s.shape = Some(shape);
-    }
-    t
+    Shaped::of(ty, ctx).map_or(ty, |s| ctx.shaped(Shaped { shape: Some(&shape), ..s }))
 }
 
 /// 折叠 `transfer_read` 的可伸缩维与它后面的定长维（MLIR `LegalizeTransferRead`）
@@ -102,7 +99,7 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         }
         let mem_ty = rw.ssa().value(r.base).ty();
         let Some(m) = Shaped::memref(mem_ty, ctx) else { return false };
-        if m.layout().is_some_and(|l| !AffineMap::of(l, ctx).is_some_and(|a| a.is_identity())) {
+        if m.layout(ctx).is_some_and(|l| !AffineMap::of(l, ctx).is_some_and(|a| a.is_identity())) {
             return false;
         }
         let Some(mshape) = Shaped::of(mem_ty, ctx).and_then(|s| s.shape).map(<[Dim]>::to_vec) else { return false };

@@ -8,7 +8,7 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{index, llvm};
 use mlircontext::StaticSingleAssignment;
 

@@ -10,25 +10,27 @@ use rustc_middle::mono::MonoItem;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Symbol;
 
-use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
+use mliruno::context::{Ty as IrTy, ValueId};
+use mliruno::format::Dialects;
 use mliruno::format::dialects::llvm::{AddressOfOp, CallOp, ConstantOp, LLVMFuncOp, ReturnOp, SExtOp, TruncOp};
 
-use crate::build::{self, Built, ModuleIr};
+use crate::build::{Built, ModuleIr};
 use crate::cx::Cx;
 use crate::fnbuild::{self, Unsupported};
-use crate::globals::{Unit, sym_attr};
+use crate::globals::Unit;
 
 /// 翻译一个 CGU；有不支持的构造时报错并返回 `None`（错误已交给 rustc 的诊断）。
 ///
 /// 各函数在从模块派生的部分里各自翻译（rustc 以多线程模式运行时并行，见 `par_map`），每个函数用自己的局部 [`Unit`]；
 /// 再按 `items_in_deterministic_order` 的顺序并入 CGU 的 `Unit`、报错。模块体的次序：全局量、函数、声明、入口包装
 /// `unwind`：生成展开用的 invoke / landingpad
-pub(crate) fn codegen_cgu<'s>(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Option<ModuleIr<'s>> {
-    let cx = Cx { tcx };
+pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, dialects: &Dialects, name: Symbol, unwind: bool) -> Option<ModuleIr> {
     let cgu = tcx.codegen_unit(name);
     let items = cgu.items_in_deterministic_order(tcx);
-    let mut m = ModuleIr::new();
-    let parts: Vec<IntoDynSyncSend<Built<'s>>> = items.iter().map(|_| IntoDynSyncSend(m.part())).collect();
+    let mut m = ModuleIr::new(dialects);
+    let ctx = m.cfg.ctx().clone();
+    let cx = Cx::new(tcx, &ctx);
+    let parts: Vec<IntoDynSyncSend<Built>> = items.iter().map(|_| IntoDynSyncSend(m.part())).collect();
     let translated: Vec<_> = par_map(items.iter().zip(parts), |((item, data), part)| {
         let MonoItem::Fn(instance) = *item else { return None };
         if tcx.codegen_instance_attrs(instance.def).flags.contains(CodegenFnAttrFlags::NAKED) {
@@ -89,7 +91,7 @@ pub(crate) fn codegen_cgu<'s>(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Op
     m.absorb(decls);
     defined.extend(declared);
     let mut entry = m.part();
-    if entry_wrapper(tcx, cgu, &defined, &mut entry).is_some() {
+    if entry_wrapper(cx, cgu, &defined, &mut entry).is_some() {
         m.absorb(entry);
     }
     Some(m)
@@ -97,7 +99,8 @@ pub(crate) fn codegen_cgu<'s>(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Op
 
 /// C 的 `main(argc, argv)`：调 `std::rt::lang_start::<T>(rust_main, argc, argv, sigpipe)`，结果截成 i32
 /// （同 rustc_codegen_ssa 的 `maybe_create_entry_wrapper`；本地 main 所在的 CGU 或主 CGU 生成）
-fn entry_wrapper<'tcx, 's>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<'tcx>, declared: &HashSet<String>, b: &mut Built<'s>) -> Option<()> {
+fn entry_wrapper<'tcx>(cx: Cx<'tcx, '_>, cgu: &rustc_middle::mono::CodegenUnit<'tcx>, declared: &HashSet<String>, b: &mut Built) -> Option<()> {
+    let tcx = cx.tcx;
     use rustc_attr_ir::LangItem;
     use rustc_middle::ty::{Instance, TypingEnv};
     use rustc_session::config::EntryFnType;
@@ -118,45 +121,45 @@ fn entry_wrapper<'tcx, 's>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenU
     let start = Instance::expect_resolve(tcx, env, start_def, tcx.mk_args(&[ret.into()]), rustc_span::DUMMY_SP);
     let main_sym = tcx.symbol_name(instance).name.to_string();
     let start_sym = tcx.symbol_name(start).name.to_string();
-    let isz = Type::int(tcx.data_layout.pointer_size().bits() as u32);
-    let ptr = build::ptr();
+    let isz = cx.int(tcx.data_layout.pointer_size().bits() as u32);
+    let ptr = cx.ptr();
     // 本 CGU 定义了或已经声明了的不再声明
     let declared = |sym: &str| declared.contains(sym);
-    let func = |sym: &str, params: &[Type<'static>], ret: &Type<'static>| LLVMFuncOp {
-        sym_name: Attribute::Str { lit: Str::from(sym.to_string()), ty: None },
-        function_type: Attribute::Type(build::func_type(params, Some(ret))),
+    let func = |sym: &str, params: &[IrTy], ret: IrTy| LLVMFuncOp {
+        sym_name: cx.str_attr(sym),
+        function_type: cx.type_attr(cx.func_type(params, Some(ret))),
         ..Default::default()
     };
     if !declared(&main_sym) {
         let f = LLVMFuncOp {
-            sym_name: Attribute::Str { lit: Str::from(main_sym.clone()), ty: None },
-            function_type: Attribute::Type(build::func_type(&[], None)),
+            sym_name: cx.str_attr(&main_sym),
+            function_type: cx.type_attr(cx.func_type(&[], None)),
             ..Default::default()
         };
-        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state(b.ssa.interners()));
+        b.top(&f);
     }
     if !declared(&start_sym) {
-        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), Type::int(8)], &isz).state(b.ssa.interners()));
+        b.top(&func(&start_sym, &[ptr, isz, ptr, IrTy::I8], isz));
     }
-    let i32_ = Type::int(32);
-    let main = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func("main", &[i32_.clone(), ptr.clone()], &i32_).state(b.ssa.interners()));
+    let i32_ = IrTy::I32;
+    let main = b.top(&func("main", &[i32_, ptr], i32_));
     let e = b.add_block(main, 0);
-    let argc = b.arg(e, i32_.clone());
-    let argv = b.arg(e, ptr.clone());
+    let argc = b.arg(e, i32_);
+    let argv = b.arg(e, ptr);
     let res = |v: Option<ValueId>| v.expect("op 有结果");
-    let global_name = sym_attr(&main_sym);
-    let f = res(b.push(e, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: b.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state(b.ssa.interners())));
-    let n = res(b.push(e, SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: argc, res: b.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(b.ssa.interners())));
-    let s = res(b.push(e, ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: b.ssa.interners().legacy_ty(&Type::int(8)), ..Default::default() }.state(b.ssa.interners())));
+    let global_name = cx.sym_attr(&main_sym);
+    let f = res(b.push(e, &AddressOfOp { global_name, res: ptr, ..Default::default() }));
+    let n = res(b.push(e, &SExtOp { arg: argc, res: isz, ..Default::default() }));
+    let s = res(b.push(e, &ConstantOp { value: cx.int_attr(i128::from(sigpipe), 8), res: IrTy::I8, ..Default::default() }));
     let call = CallOp {
         callee_operands: vec![f, n, argv, s],
-        callee: Some(sym_attr(&start_sym)),
-        op_bundle_sizes: build::dense_array(32, &[]),
-        result: vec![b.ssa.interners().legacy_ty(&isz)],
+        callee: Some(cx.sym_attr(&start_sym)),
+        op_bundle_sizes: cx.dense_array(32, &[]),
+        result: vec![isz],
         ..Default::default()
     };
-    let r = res(b.push(e, CallOp::DIALECT, CallOp::NAME, call.state(b.ssa.interners())));
-    let t = res(b.push(e, TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: r, res: b.ssa.interners().legacy_ty(&i32_), ..Default::default() }.state(b.ssa.interners())));
-    b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![t], ..Default::default() }.state(b.ssa.interners()));
+    let r = res(b.push(e, &call));
+    let t = res(b.push(e, &TruncOp { arg: r, res: i32_, ..Default::default() }));
+    b.push(e, &ReturnOp { arg: vec![t], ..Default::default() });
     Some(())
 }

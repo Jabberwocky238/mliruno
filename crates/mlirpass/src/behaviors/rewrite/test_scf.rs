@@ -2,13 +2,14 @@
 //! 用例取自 MLIR 的 `test/Dialect/SCF/canonicalize.mlir`；其中未注册的 `"test.xxx"(..)` 换成了调用私有声明函数
 //! `@test_xxx` 的 `func.call`（两者对规范化都是副作用未知的 op）。
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::dialects::{arith, builtin, cf, func, memref, scf, tensor, ub};
 use mlirformat::{Dialect, Dialects};
 
 use crate::{Canonicalize, PassCx, PassManager};
 
-fn setup(ctx: &Context) -> (Context, Dialects) {
+fn setup() -> (Context, Dialects) {
     let mut b = builtin::BuiltinDialect::default();
     b.register_op::<builtin::ModuleOp>();
     let mut f = func::FuncDialect::default();
@@ -72,13 +73,14 @@ fn setup(ctx: &Context) -> (Context, Dialects) {
     d.add(m);
     d.add(t);
     let mut ctx = Context::new();
-    d.declare_traits(&mut ctx);
+    d.declare(&mut ctx);
     (ctx, d)
 }
 
-fn check(ctx: &Context, src: &str, want: &str) {
+fn check(src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::on("builtin.module").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
     assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
 }

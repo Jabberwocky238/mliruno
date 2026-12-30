@@ -25,7 +25,7 @@ enum U32Src {
 fn mul_u32_parts(ctx: &Context, e: &Emit<'_, '_, '_>, mul: OpId) -> Option<[U32Src; 2]> {
     let ssa = e.ir();
     let m = ssa.op(mul).get::<llvm::MulOp>()?;
-    if <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(m.res) != Some(64) {
+    if <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(ctx, m.res) != Some(64) {
         return None;
     }
     let part = |v: ValueId| -> Option<U32Src> {

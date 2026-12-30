@@ -1,11 +1,12 @@
 //! `use-nvgpu`：换成 `nvgpu.ldmatrix` / `nvgpu.mma.sync` 与逐 lane 的读写（MLIR `convertVectorToNVVMCompatibleMMASync`，
 //! 片段推导照 `NVGPU/Utils/MMAUtils.cpp`）
 
+use mlircontext::AttrTrait;
 use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, Context};
 use mlirformat::{AffineExpr, AffineMap, Const, Scalar, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, gpu, memref, nvgpu, vector};
@@ -91,7 +92,7 @@ fn reg_type(ctx: &Context, w: &Warp) -> Option<Frag> {
     let v = |k: i64, t: Ty| ctx.vector(&[k], t);
     let e = &w.elem;
     let f = |reg, per_reg, reg_bits| Some(Frag { reg, per_reg, reg_bits, regs: n });
-    match (e, bits(ctx, *e)) {
+    match (ctx.ty_data(*e), bits(ctx, *e)) {
         (TypeData::Float(_), 16) if *e == Ty::F16 => f(v(2, Ty::F16), 2, 32),
         (TypeData::Float(_), 64) => {
             if acc {
@@ -151,7 +152,7 @@ pub(super) fn extract_ok(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 
 fn shared_memory(ctx: &Context, ty: Ty) -> bool {
     let Some(m) = Shaped::memref(ty, ctx) else { return false };
-    matches!(m.memory_space(), Some(AttrData::Extended { ext, .. }) if &*ext.name == "gpu.address_space" && ext.body.as_deref().map(str::trim) == Some("<workgroup>"))
+    m.memory_space(ctx).and_then(|a| gpu::AddressSpace::of(a, ctx)) == Some(gpu::AddressSpace::workgroup)
 }
 
 pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
@@ -253,7 +254,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
     let vt = operand_type(ctx, &f);
     let ve = ctx.elem(vt);
     let h_result = ve;
-    let fill = rw.create_value(&arith::Constant { value: Const { ty: ve.clone(), values: vec![Scalar::zero(ctx, &ve)?], elements: false }.into_attr(ctx), result: h_result, ..Default::default() }, op);
+    let fill = rw.create_value(&arith::Constant { value: Const { ty: ve.clone(), values: vec![Scalar::zero(ctx, ve)?], elements: false }.into_attr(ctx), result: h_result, ..Default::default() }, op);
     let vector_ty = vt;
     let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vector_ty, ..Default::default() }, op);
     let vshape = fixed_dims(ctx, vt)?;

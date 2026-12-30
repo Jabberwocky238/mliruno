@@ -6,15 +6,11 @@
 //! - shuffle → `nvvm.shfl.sync`（`valid` 有用处时要结构体结果再拆）；ballot → `nvvm.vote.sync ballot`（i64 再 zext）。
 
 use mlirformat::dialects::llvm::IntegerOverflowFlags;
-use mlircontext::{At, Context};
+use mlircontext::{At, TypeTrait};
 use crate::consts::IrBuild;
-use alloc::boxed::Box;
-use alloc::format;
-use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty};
+use mlircontext::{AttrData, TypeData, OpId, Ty};
 use mlirformat::dialects::{gpu, llvm, nvvm};
-use mlirformat::{Cursor, Printer};
 
 use crate::passes::conversions::{Cast, LlvmTypes};
 use super::index::{I32, known, range, to_index, upper_bound};
@@ -22,24 +18,6 @@ use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes) {
     t.add(Index(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(Barrier).add(Shuffle).add(Ballot);
-}
-
-/// 扩展属性正文的最后一个词（`#gpu<dim x>` → `x`）
-fn word<'s>(ctx: &Context, a: Attr) -> &'s str {
-    let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return "" };
-    ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next().unwrap_or("")
-}
-
-fn dim(ctx: &Context, a: Attr) -> usize {
-    match word(ctx, a) {
-        "y" => 1,
-        "z" => 2,
-        _ => 0,
-    }
-}
-
-fn nvvm_attr(ctx: &Context, body: &str) -> Attr {
-    crate::consts::raw_attr(ctx, "nvvm", &format!("<{body}>"))
 }
 
 /// 四种索引类 op 合在一条规则里：先按 op 种类取（种类，维，上界）
@@ -90,7 +68,7 @@ impl<'a> Rule<'a> for Index {
 
     fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        self.lower(rw, op, Kind::Tid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
+        self.lower(rw, op, Kind::Tid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -102,7 +80,7 @@ impl<'a> Rule<'a> for BlockId {
 
     fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        Index(self.0).lower(rw, op, Kind::Ctaid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
+        Index(self.0).lower(rw, op, Kind::Ctaid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -114,7 +92,7 @@ impl<'a> Rule<'a> for BlockDim {
 
     fn rewrite(&self, r: &gpu::BlockDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        Index(self.0).lower(rw, op, Kind::Ntid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
+        Index(self.0).lower(rw, op, Kind::Ntid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -126,7 +104,7 @@ impl<'a> Rule<'a> for GridDim {
 
     fn rewrite(&self, r: &gpu::GridDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        Index(self.0).lower(rw, op, Kind::Nctaid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
+        Index(self.0).lower(rw, op, Kind::Nctaid, r.dimension as usize, upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -157,22 +135,22 @@ impl<'a> Rule<'a> for Barrier {
     fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         if let [named] = r.named_barrier[..] {
-            let named = Cast::to(rw, named, Cursor::fixed_type(ctx, "!llvm.struct<(i32, i32)>"), op);
+            let named = Cast::to(rw, named, llvm::LlvmStruct { fields: Some(alloc::vec![I32, I32]), ..Default::default() }.ty(ctx), op);
             let h_res = I32;
             let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[0]), res: h_res, ..Default::default() });
             let h_res = I32;
             let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[1]), res: h_res, ..Default::default() });
             rw.create(&nvvm::BarrierOp { barrier_id: Some(id), number_of_threads: Some(n), ..Default::default() }, op);
         } else {
-            match r.scope.as_ref().map_or("workgroup", word) {
-                "workgroup" => {
+            match r.scope.unwrap_or(gpu::BarrierScope::workgroup) {
+                gpu::BarrierScope::workgroup => {
                     rw.create(&nvvm::BarrierOp::default(), op);
                 }
-                "subgroup" => {
+                gpu::BarrierScope::subgroup => {
                     let mask = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
                     rw.create(&nvvm::SyncWarpOp { mask, ..Default::default() }, op);
                 }
-                _ => return false,
+                gpu::BarrierScope::cluster => return false,
             }
         }
         rw.erase(op);
@@ -196,13 +174,17 @@ impl<'a> Rule<'a> for Shuffle {
         let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
         let h_res = I32;
         let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: h_res, ..Default::default() });
-        let mode = word(ctx, &r.mode);
         let h_res = I32;
-        let clamp = if mode == "up" { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: h_res, ..Default::default() }) };
-        let kind = nvvm_attr(ctx, &format!("shfl_kind {}", if mode == "xor" { "bfly" } else { mode }));
+        let clamp = if r.mode == gpu::ShuffleMode::up { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: h_res, ..Default::default() }) };
+        let kind = match r.mode {
+            gpu::ShuffleMode::xor => nvvm::ShflKind::bfly,
+            gpu::ShuffleMode::up => nvvm::ShflKind::up,
+            gpu::ShuffleMode::down => nvvm::ShflKind::down,
+            gpu::ShuffleMode::idx => nvvm::ShflKind::idx,
+        };
         let valid = rw.ssa().op(op).results()[1];
         let used = rw.ssa().value(valid).has_uses();
-        let res = if used { Cursor::fixed_type(ctx, &format!("!llvm.struct<({ty}, i1)>", ty = Printer::type_text(ctx, ty))) } else { ty.clone() };
+        let res = if used { llvm::LlvmStruct { fields: Some(alloc::vec![ty, Ty::I1]), ..Default::default() }.ty(ctx) } else { ty.clone() };
         let shfl = Cast::make(
             rw,
             op,
@@ -235,7 +217,7 @@ impl<'a> Rule<'a> for Ballot {
             _ => return false,
         };
         let mask = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
-        let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr(ctx, "vote_sync_kind ballot"), res: Ty::I32, ..Default::default() });
+        let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm::VoteSyncKind::ballot, res: Ty::I32, ..Default::default() });
         let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: r.result, ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);
         true

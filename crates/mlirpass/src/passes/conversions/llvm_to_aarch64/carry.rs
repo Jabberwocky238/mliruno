@@ -64,7 +64,8 @@ fn sat<W: Width>(e: &mut Emit<'_, '_, '_, W>, x: ValueId, y: ValueId, add: bool)
 
 /// 32 / 64 位的无符号饱和加减（`add` 为加）：替换 `op`；别的宽度（更窄的在 64 位里算再夹、`i128`）交给公共规则
 fn usat(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, add: bool) -> bool {
-    let w = A64::width_of(rw.ssa().value(a).ty());
+    let ctx = rw.ctx();
+    let w = A64::width_of(ctx, rw.ssa().value(a).ty());
     if !matches!(w, Some(32 | 64)) || wide_result::<A64>(rw, op) {
         return false;
     }

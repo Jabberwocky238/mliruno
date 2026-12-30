@@ -7,7 +7,7 @@
 use alloc::vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData};
+use mlircontext::{AttrData, OpId, TypeData};
 use mlirformat::dialects::{arith, vector};
 use mlircontext::StaticSingleAssignment;
 

@@ -3,7 +3,7 @@
 
 use mlirformat::Shaped;
 use functable::MultiThreadExecutor;
-use mlircontext::{Dim, OpId, Signedness, Ty, TypeData, AttrData, Context};
+use mlircontext::{OpId, Signedness, Ty, TypeData, AttrData, Context, TypeTrait};
 use mlirformat::dialects::{arith, tosa};
 use mlircontext::StaticSingleAssignment;
 
@@ -44,8 +44,8 @@ impl Pass for TosaArithConstantToTosaConst {
 fn supported(ctx: &Context, elem: Ty) -> bool {
     match ctx.ty_data(elem) {
         TypeData::Float(_) => true,
-        TypeData::Integer { signedness, .. } => signedness != Signedness::Signed,
-        TypeData::Extended(e) => e.name.starts_with("quant.") || e.name == "tosa.mxint8",
+        TypeData::Integer { signedness, .. } => *signedness != Signedness::Signed,
+        TypeData::Extended { name, .. } => ctx.sym_str(*name).starts_with("quant.") || tosa::MXInt8Type::of(elem, ctx).is_some(),
         _ => false,
     }
 }

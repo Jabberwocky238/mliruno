@@ -15,22 +15,22 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{Attr, AttrData, Op, OpId, ValueId};
+use mlircontext::{Attr, Op, OpId, ValueId, Context};
 use mlirformat::dialects;
 use mlircontext::StaticSingleAssignment;
 
 /// 行为"分支"：按具体 op 实现；后继按 op 的后继平铺后的序号
 pub trait Branch<'a>: Op {
     /// 传给第 `i` 个后继的操作数（依次对应它的块参数）
-    fn successor_operands(&self, i: usize) -> &[ValueId];
+    fn successor_operands(&self, ctx: &Context, i: usize) -> &[ValueId];
 
     /// 改写传给第 `i` 个后继的操作数
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>);
+    fn set_successor_operands(&mut self, ctx: &Context, i: usize, vs: Vec<ValueId>);
 
     /// 传给前 `n` 个后继的操作数，一次取全（逐个后继各取一次时，llvm.switch 每次都要从头解析分段：几百个分支的 switch 是
     /// 平方级）。缺省逐个调 [`Self::successor_operands`]
-    fn all_successor_operands(&self, n: usize) -> Vec<Vec<ValueId>> {
-        (0..n).map(|i| self.successor_operands(i).to_vec()).collect()
+    fn all_successor_operands(&self, ctx: &Context, n: usize) -> Vec<Vec<ValueId>> {
+        (0..n).map(|i| self.successor_operands(ctx, i).to_vec()).collect()
     }
 
     /// 第 `i` 个后继能传 `n` 个操作数（跳转表的各项不传实参）
@@ -44,7 +44,7 @@ pub trait Branch<'a>: Op {
     }
 
     /// 按操作数的常量值确定一定走哪个后继（MLIR 的 `getSuccessorForOperands`）；`konst(v)`：`v` 的常量值。定不了返回 `None`
-    fn taken_successor(&self, _konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+    fn taken_successor(&self, _ctx: &Context, _konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         None
     }
 }
@@ -61,25 +61,29 @@ pub trait Handler: Send + Sync {
 
 impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
     fn operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
-        Some(ssa.op(op).get::<T>()?.successor_operands(i).to_vec())
+        let ctx = ssa.ctx();
+        Some(ssa.op(op).get::<T>()?.successor_operands(ctx, i).to_vec())
     }
 
     fn all_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
+        let ctx = ssa.ctx();
         let n = ssa.op(op).successors().len();
-        Some(ssa.op(op).get::<T>()?.all_successor_operands(n))
+        Some(ssa.op(op).get::<T>()?.all_successor_operands(ctx, n))
     }
 
     fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
+        let ctx = &ssa.ctx().clone();
         let Some(mut t) = ssa.op(op).get::<T>() else { return false };
         if !t.accepts(i, vs.len()) {
             return false;
         }
-        t.set_successor_operands(i, vs);
+        t.set_successor_operands(ctx, i, vs);
         ssa.op_mut(op).update(&t).is_ok()
     }
 
     fn taken(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
-        ssa.op(op).get::<T>()?.taken_successor(konst)
+        let ctx = ssa.ctx();
+        ssa.op(op).get::<T>()?.taken_successor(ctx, konst)
     }
 
     fn condition(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {

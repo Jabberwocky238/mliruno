@@ -1,6 +1,7 @@
 //! 循环移位（两个操作数相同的 `fshl` / `fshr`）在 x86 上选成一条 `rol` / `ror`。
 #![cfg(feature = "dialect-x86")]
 
+use mlircontext::StaticSingleAssignment;
 use std::num::NonZeroUsize;
 
 use functable::MultiThreadExecutor;
@@ -20,11 +21,12 @@ fn select(op: &str, w: u32, second: &str, fixed: bool) -> (usize, usize) {
     ds.add(dialect!(Llvm));
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = one_thread();
     let (k, n) = if fixed { (format!("%k = llvm.mlir.constant(5 : i{w}) : i{w}\n"), "%k") } else { (String::new(), "%n") };
     let ir = format!("module {{\nllvm.func @f(%a: i{w}, %b: i{w}, %n: i{w}) -> i{w} {{\n{k}%r = llvm.intr.{op}(%a, {second}, {n}) : (i{w}, i{w}, i{w}) -> i{w}\nllvm.return %r : i{w}\n}}\n}}\n");
-    let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LlvmToX86::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let out = ds.print(&ctx, &ssa, false, &exec);
     (out.matches("x86.rol_").count() + out.matches("x86.ror_").count(), out.matches("x86.or_").count())

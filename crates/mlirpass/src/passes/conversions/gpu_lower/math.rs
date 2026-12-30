@@ -12,11 +12,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Sym, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context, AttrTrait, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{builtin, func, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::Cursor;
 
 use crate::passes::conversions::{Build, LlvmTypes};
 use super::Vendor;
@@ -168,13 +167,9 @@ impl Lib {
     }
 
     /// 声明与调用的调用约定
-    fn cconv(self) -> Option<Attr> {
-        (self == Lib::Ocl).then(spir_funccc)
+    fn cconv(self) -> Option<llvm::CConv> {
+        (self == Lib::Ocl).then_some(llvm::CConv::spir_funccc)
     }
-}
-
-fn spir_funccc(ctx: &Context) -> Attr {
-    crate::consts::raw_attr(ctx, "llvm.cconv", "<spir_funccc>")
 }
 
 /// 一个 op 按元素类型可调的库函数（同上游 `OpToFuncCallLowering` 的 f16 / f32 / f32 近似 / f64 / i32 五个名字）；
@@ -225,15 +220,15 @@ impl Funcs {
 }
 
 /// fastmath 属性的标志里有 `afn`（`fast` 含 `afn`）
-fn has_afn(a: Attr) -> bool {
-    a.inner().is_some_and(|b| b.split(',').map(str::trim).any(|f| f == "afn" || f == "fast"))
+fn has_afn(ctx: &Context, a: Attr) -> bool {
+    mlirformat::dialects::arith::FastMathFlags::of(a, ctx).is_some_and(|f| f.contains(mlirformat::dialects::arith::FastMathFlags::afn))
 }
 
 /// op 的 fastmath 含 `afn` 或 `fast`
 fn approx(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let d = ssa.op(o).data();
     let a = d.prop_or_attr(ssa.ctx(), "fastmath");
-    a.is_some_and(has_afn)
+    a.is_some_and(|a| has_afn(ssa.ctx(), a))
 }
 
 fn is_func(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
@@ -287,11 +282,11 @@ pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, ro
 /// `block` 里有没有名为 `name` 的 `llvm.func`
 fn declared(ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, name: &str) -> bool {
     let ctx = ssa.ctx();
-    ssa.block(block).ops().filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if *lit == *name))
+    ssa.block(block).ops().filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name))
 }
 
 /// 在 `at` 处声明 `name`（`block` 里已有就不再声明）
-fn declare(b: &mut Build<'_, '_>, block: mlircontext::BlockId, name: &str, fty: Ty, c_conv: Option<Attr>, at: At) {
+fn declare(b: &mut Build<'_, '_>, block: mlircontext::BlockId, name: &str, fty: Ty, c_conv: Option<llvm::CConv>, at: At) {
     let ctx = &b.ssa.ctx().clone();
     if declared(b.ssa, block, name) {
         return;
@@ -367,14 +362,14 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
             continue;
         }
         let fm = fastmath(b.ssa, o);
-        if !fm.as_ref().is_some_and(has_afn) {
+        if !fm.is_some_and(|a| has_afn(ctx, a)) {
             continue;
         }
         let [res] = b.ssa.op(o).results() else { continue };
         let ty = b.ty(*res);
         let operands = b.ssa.op(o).operands().to_vec();
         let tys: Vec<Ty> = operands.iter().map(|&v| b.ty(v)).collect();
-        if !native_ok(ctx, ty) || !tys.iter().all(native_ok) {
+        if !native_ok(ctx, ty) || !tys.iter().all(|&t| native_ok(ctx, t)) {
             continue;
         }
         let mut fname = format!("_Z{}{native}", native.len());
@@ -384,9 +379,9 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
         let Some(table) = b.ssa.op(o).ancestors().find(|&p| b.ssa.op(p).is::<builtin::ModuleOp>() || b.ssa.op(p).is::<gpu::GPUModuleOp>()) else { continue };
         let Some(&r) = b.ssa.op(table).regions().first() else { continue };
         let Some(&top) = b.ssa.region(r).blocks().first() else { continue };
-        let fty = Cursor::fixed_type(ctx, &format!("!llvm.func<{ty} ({})>", tys.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")));
+        let fty = llvm::LlvmFunc { inputs: tys.clone(), result: Some(ty), variadic: false }.ty(ctx);
         declare(&mut b, top, &fname, fty, None, At::Start(top));
-        let flags = crate::passes::conversions::rename_flags(ctx, &fm, "llvm.fastmath");
+        let flags = crate::passes::conversions::llvm_fastmath(fm.and_then(|a| mlirformat::dialects::arith::FastMathFlags::of(a, ctx)));
         let h_result: Vec<mlircontext::Ty> = alloc::vec![ty];
         let c = llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&fname)]).into()))), callee_operands: operands, fastmath_flags: flags, result: h_result, ..Default::default() };
         let v = b.value(&c, At::Before(o));

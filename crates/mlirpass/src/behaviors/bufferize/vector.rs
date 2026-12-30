@@ -138,7 +138,7 @@ impl<'a> Bufferize<'a> for vector::MaskOp {
     }
 
     /// 结果与 yield 的对应值等价
-    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
+    fn aliasing_operands(&self, _: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
         let ssa = a.ssa();
         let Def::Result(_, j) = ssa.value(v).def() else { return Vec::new() };
         let Some(y) = ssa.region(self.mask_region).blocks().first().and_then(|&blk| ssa.block(blk).last_op()) else { return Vec::new() };
@@ -204,7 +204,7 @@ impl<'a> Bufferize<'a> for vector::YieldOp {
         ssa.op(op).parent_op().and_then(|p| ssa.op(p).results().get(i).copied()).map(|r| alloc::vec![Alias::equivalent(r)]).unwrap_or_default()
     }
 
-    fn must_in_place(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+    fn must_in_place(&self, _: &Context, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
         true
     }
 

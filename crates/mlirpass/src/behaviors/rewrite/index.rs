@@ -6,7 +6,7 @@
 
 use core::cmp::Ordering;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{ApInt, Const, Scalar};
 use mlirformat::dialects::index;
 

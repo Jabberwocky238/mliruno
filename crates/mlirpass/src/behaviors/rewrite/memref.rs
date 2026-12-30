@@ -12,9 +12,12 @@
 //!
 //! `alloca_scope`、`expand_shape` / `collapse_shape`、`reinterpret_cast` / `extract_strided_metadata` 的规则在旁边的文件。
 
+use mlircontext::Attr;
+use crate::consts::CtxBuild;
+use mlircontext::AttrTrait;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Dim, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref};
 use mlircontext::{At, StaticSingleAssignment};
@@ -55,9 +58,8 @@ impl ConstSizes {
         if !sizes.iter().any(|&v| konst(v).is_some()) {
             return None;
         }
-        let mut new = ty.clone();
-        let Some(s) = Shaped::of(mut new, ctx) else { return None };
-        let shape = s.shape.as_mut()?;
+        let s = Shaped::of(ty, ctx)?;
+        let mut shape = s.shape?.to_vec();
         let mut it = sizes.iter();
         let mut dynamic = Vec::new();
         for d in shape.iter_mut() {
@@ -66,11 +68,11 @@ impl ConstSizes {
             }
             let &v = it.next()?;
             match konst(v) {
-                Some(n) => d = Dim::Static(n),
+                Some(n) => *d = Dim::Static(n),
                 None => dynamic.push(v),
             }
         }
-        Some(Self { ty: new, dynamic })
+        Some(Self { ty: ctx.shaped(Shaped { shape: Some(&shape), ..s }), dynamic })
     }
 }
 
@@ -237,7 +239,7 @@ impl<'a> Rule<'a> for DimOfMemRefReshape {
         let result_ty = elem;
         let load = rw.create_at(&memref::LoadOp { memref: reshape.shape, indices: alloc::vec![r.index], result: result_ty, ..Default::default() }, At::After(reshape_op));
         let mut v = rw.ssa().op(load).results()[0];
-        if &elem != r.result {
+        if elem != r.result {
             let h1 = r.result.clone();
             let out_ty = h1;
             let c = rw.create_at(&arith::IndexCast { input: v, out: out_ty, ..Default::default() }, At::After(load));
@@ -268,15 +270,11 @@ impl SubViewType {
         }
         let m = Shaped::memref(full, ctx)?;
         let layout = m.strided(ctx)?;
-        let mut out = full.clone();
-        let Some(sh) = Shaped::of(mut out, ctx) else { return None };
-        let shape = sh.shape.as_mut()?;
         let keep = |i: &usize| !dropped.contains(i);
-        *shape = shape.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| d.clone()).collect();
+        let shape: Vec<Dim> = m.shape?.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| *d).collect();
         let strides = layout.strides.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, x)| *x).collect();
-        let at = sh.extras.iter().position(|a| a.is_layout())?;
-        sh.extras[at] = mlirformat::StridedLayout { strides, offset: layout.offset }.into();
-        Some(out)
+        let extras: Vec<Attr> = [mlirformat::StridedLayout { strides, offset: layout.offset }.attr(ctx)].into_iter().chain(m.memory_space(ctx)).collect();
+        Some(ctx.shaped(Shaped { shape: Some(&shape), extras: &extras, ..m }))
     }
 
     /// 在 `op` 前建子视图，类型与原结果不同时 `memref.cast` 回去，替换 `op`

@@ -13,7 +13,7 @@
 //! - `memset` / `memcpy` / `memmove`（含 `.inline`）：调 C 库的同名函数（长度是两倍 XLEN 宽的整数时取低半：`size_t` 与 XLEN 等宽）。
 
 use crate::passes::RvXlen;
-use mlircontext::{OpId, Ty, TypeData, ValueId, AttrData, Attr, Context};
+use mlircontext::{OpId, Ty, ValueId, AttrData, Attr, Context};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, Xlen};
 
@@ -162,7 +162,7 @@ impl<'a, X: RvXlen> Rule<'a> for Freeze<X> {
         let mut e = Emit::<X>::new(rw, op);
         if pair {
             let Some((lo, hi)) = e.pair(ctx, r.val) else { return false };
-            e.replace_pair(op, lo, hi);
+            e.replace_pair(ctx, op, lo, hi);
             return true;
         }
         let Some(v) = e.get(ctx, r.val) else { return false };
@@ -192,7 +192,7 @@ impl<'a, X: RvXlen> Rule<'a> for Abs<X> {
             let borrow = e.sltu(l, s);
             let h = e.sub(h, s);
             let hi2 = e.sub(h, borrow);
-            e.replace_pair(op, lo2, hi2);
+            e.replace_pair(ctx, op, lo2, hi2);
             return true;
         }
         if narrow::<X>(ctx, res_ty).is_none() {
@@ -224,7 +224,7 @@ impl<'a, X: RvXlen> Rule<'a> for CtPop<X> {
             let (a, b) = (popcount(ctx, &mut e, lo), popcount(ctx, &mut e, hi));
             let v = e.add(a, b);
             let z = e.zero(ctx);
-            e.replace_pair(op, v, z);
+            e.replace_pair(ctx, op, v, z);
             return true;
         }
         let Some(w) = narrow::<X>(ctx, res_ty) else { return false };
@@ -252,19 +252,19 @@ impl<'a, X: RvXlen> Rule<'a> for Ctlz<X> {
         if wide::<X>(ctx, res).is_some() {
             // 高半不是 0：高半的；否则 XLEN + 低半的
             let Some((lo, hi)) = e.pair(ctx, r.in_) else { return false };
-            let (a, b) = (clz(&mut e, hi), clz(&mut e, lo));
+            let (a, b) = (clz(ctx, &mut e, hi), clz(ctx, &mut e, lo));
             let zh = e.seqz(hi);
             let m = e.neg(ctx, zh);
             let b = e.and(b, m);
             let v = e.add(a, b);
             let z = e.zero(ctx);
-            e.replace_pair(op, v, z);
+            e.replace_pair(ctx, op, v, z);
             return true;
         }
         let Some(w) = narrow::<X>(ctx, res_ty) else { return false };
         let Some(a) = e.get(ctx, r.in_) else { return false };
         let x = if w < xlen { e.zext(a, w) } else { a };
-        let n = clz(&mut e, x);
+        let n = clz(ctx, &mut e, x);
         let v = if w < xlen { e.addi(n, -i64::from(xlen - w)) } else { n };
         done(&mut e, op, v)
     }
@@ -293,7 +293,7 @@ impl<'a, X: RvXlen> Rule<'a> for Cttz<X> {
             let b = e.and(b, m);
             let v = e.add(a, b);
             let z = e.zero(ctx);
-            e.replace_pair(op, v, z);
+            e.replace_pair(ctx, op, v, z);
             return true;
         }
         let Some(w) = narrow::<X>(ctx, res_ty) else { return false };
@@ -328,7 +328,7 @@ impl<'a, X: RvXlen> Rule<'a> for Bswap<X> {
         if wide::<X>(ctx, res).is_some() {
             let Some((lo, hi)) = e.pair(ctx, r.in_) else { return false };
             let (a, b) = (bswap(ctx, &mut e, hi, xlen), bswap(ctx, &mut e, lo, xlen));
-            e.replace_pair(op, a, b);
+            e.replace_pair(ctx, op, a, b);
             return true;
         }
         let Some(w) = narrow::<X>(ctx, res_ty).filter(|w| w % 8 == 0) else { return false };
@@ -355,7 +355,7 @@ impl<'a, X: RvXlen> Rule<'a> for BitReverse<X> {
         if wide::<X>(ctx, res).is_some() {
             let Some((lo, hi)) = e.pair(ctx, r.in_) else { return false };
             let (a, b) = (bitrev(ctx, &mut e, hi), bitrev(ctx, &mut e, lo));
-            e.replace_pair(op, a, b);
+            e.replace_pair(ctx, op, a, b);
             return true;
         }
         let Some(w) = narrow::<X>(ctx, res_ty) else { return false };
@@ -505,7 +505,7 @@ impl<'a, X: RvXlen> Rule<'a> for IsFpClass<X> {
     fn rewrite(&self, r: &llvm::IsFPClass, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(d) = double::<X>(ctx, rw.ssa().value(r.in_).ty()) else { return false };
-        if !matches!(ctx.attr_data(r.bit), AttrData::Int { .. }) {
+        if !matches!(ctx.attr_data(r.bit), AttrData::Int { .. } | AttrData::WideInt { .. }) {
             return false;
         }
         let Some(test) = ctx.attr_data(r.bit).as_i64() else { return false };
@@ -576,7 +576,7 @@ fn libc<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name:
                 None => return false,
             },
             Ok(v) => v,
-            Err(a @ AttrData::Int { .. }) => match ctx.attr_data(a).as_i64() {
+            Err(a) if matches!(ctx.attr_data(a), AttrData::Int { .. }) => match ctx.attr_data(a).as_i64() {
                 Some(n) => e.li(ctx, n),
                 None => return false,
             },

@@ -171,16 +171,15 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mlircontext"
-version = "0.4.13"
+version = "0.6.0-stage.4"
 dependencies = [
  "fixedbitset",
  "smallvec",
- "thiserror",
 ]
 
 [[package]]
 name = "mlirformat"
-version = "0.16.20"
+version = "0.17.0-stage.2"
 dependencies = [
  "functable",
  "mlircontext",
@@ -190,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.16.13"
+version = "0.17.0-stage.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -212,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.4.21"
+version = "0.5.0-stage.1"
 dependencies = [
  "functable",
  "mlircontext",
@@ -321,26 +320,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "thiserror"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
-dependencies = [
- "thiserror-impl",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]

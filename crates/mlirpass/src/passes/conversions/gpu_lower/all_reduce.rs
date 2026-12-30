@@ -2,14 +2,13 @@
 //! `GpuAllReduceRewrite`）。控制流照上游拆块：`cf.cond_br` 到 then / else 块，再 `cf.br` 汇合到带参数的后继块。
 //! 只做按 `op` 属性归约的形式；带归约体的形式不改。
 
+use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
 use crate::consts::IrBuild;
-use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, OpId, ShapedKind, Sym, Ty, ValueId, Context};
+use mlircontext::{AttrData, TypeData, OpId, ShapedKind, Ty, ValueId, AttrTrait};
 use mlirformat::Shaped;
 use mlircontext::At;
 use mlirformat::dialects::{arith, cf, gpu, memref};
@@ -19,12 +18,28 @@ use crate::{Rewriter, Rule, RuleTable};
 
 const SUBGROUP: i64 = 32;
 
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(AllReduce);
+/// gpu 的归约种类换成 vector 的同名种类
+fn combining_kind(k: gpu::AllReduceOperation) -> CombiningKind {
+    use gpu::AllReduceOperation as A;
+    match k {
+        A::add => CombiningKind::add,
+        A::mul => CombiningKind::mul,
+        A::minui => CombiningKind::minui,
+        A::minsi => CombiningKind::minsi,
+        A::minnumf => CombiningKind::minnumf,
+        A::maxui => CombiningKind::maxui,
+        A::maxsi => CombiningKind::maxsi,
+        A::maxnumf => CombiningKind::maxnumf,
+        A::and => CombiningKind::and,
+        A::or => CombiningKind::or,
+        A::xor => CombiningKind::xor,
+        A::minimumf => CombiningKind::minimumf,
+        A::maximumf => CombiningKind::maximumf,
+    }
 }
 
-fn ext(ctx: &Context, name: &str, body: &str) -> Attr {
-    crate::consts::raw_attr(ctx, &name, &body)
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(AllReduce);
 }
 
 /// 在 `at` 之前建，`at` 一直留在当前插入块里
@@ -32,15 +47,13 @@ struct Gen<'r, 's, 'a> {
     rw: &'r mut Rewriter<'s, 'a>,
     i32: Ty,
     value: Ty,
-    kind: String,
+    kind: CombiningKind,
     /// 带归约体时：原 `all_reduce` op（克隆它的体）
     body: Option<OpId>,
 }
 
 impl Gen<'_, '_, '_> {
-    fn dim(&mut self, block: bool, d: &str, at: OpId) -> ValueId {
-        let ctx = self.rw.ctx();
-        let dimension = ext(ctx, "gpu", &alloc::format!("<dim {d}>"));
+    fn dim(&mut self, block: bool, dimension: gpu::Dimension, at: OpId) -> ValueId {
         let v = if block {
             self.rw.create_value(&gpu::BlockDimOp { dimension, result: Ty::INDEX, ..Default::default() }, at)
         } else {
@@ -94,8 +107,7 @@ impl Gen<'_, '_, '_> {
         if let Some(src) = self.body {
             return self.accum_body(src, a, b, at);
         }
-        let kind = self.kind.clone();
-        vector_combine(self.rw, &kind, a, b, None, None, at).unwrap_or(a)
+        vector_combine(self.rw, self.kind, a, b, None, None, at).unwrap_or(a)
     }
 
     /// 把归约体克隆进来（MLIR 的 `getFactory(Region &)`）：当前块在 `at` 处拆开，体的各块放在中间，
@@ -128,8 +140,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn shuffle(&mut self, v: ValueId, offset: ValueId, width: ValueId, at: OpId) -> (ValueId, ValueId) {
-        let ctx = self.rw.ctx();
-        let s = gpu::ShuffleOp { value: v, offset, width, mode: ext(ctx, "gpu", "<shuffle_mode xor>"), shuffle_result: self.value, valid: mlircontext::Ty::I1, ..Default::default() };
+        let s = gpu::ShuffleOp { value: v, offset, width, mode: gpu::ShuffleMode::xor, shuffle_result: self.value, valid: mlircontext::Ty::I1, ..Default::default() };
         let o = self.rw.create(&s, at);
         (self.rw.ssa().op(o).results()[0], self.rw.ssa().op(o).results()[1])
     }
@@ -172,7 +183,7 @@ impl Gen<'_, '_, '_> {
 
     fn barrier(&mut self, at: OpId) {
         let ctx = self.rw.ctx();
-        let spaces = AttrData::Array((vec![ext(ctx, "gpu.address_space", "<workgroup>")]).into());
+        let spaces = AttrData::Array((vec![gpu::AddressSpace::workgroup.attr(ctx)]).into());
         self.rw.create(&gpu::BarrierOp { address_spaces: Some(ctx.attr(spaces)), ..Default::default() }, at);
     }
 }
@@ -212,7 +223,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let ctx = rw.ctx();
     let Some(r) = rw.ssa().op(op).get::<gpu::AllReduceOp>() else { return false };
     let has_body = rw.ssa().region(r.body).blocks().first().is_some();
-    let kind = r.op.as_ref().and_then(|a| a.inner()).map(|s| String::from(s.rsplit(' ').next().unwrap_or(s)));
+    let kind = r.op.map(combining_kind);
     if kind.is_none() && !has_body {
         return false;
     }
@@ -220,12 +231,12 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let value_t = value_ty.clone();
     let mut g = Gen { rw, i32: Ty::I32, value: value_t.clone(), kind: kind.unwrap_or_default(), body: has_body.then_some(op) };
     let at = op;
-    let dim_x = g.dim(true, "x", at);
-    let dim_y = g.dim(true, "y", at);
-    let dim_z = g.dim(true, "z", at);
-    let tid_x = g.dim(false, "x", at);
-    let tid_y = g.dim(false, "y", at);
-    let tid_z = g.dim(false, "z", at);
+    let dim_x = g.dim(true, gpu::Dimension::x, at);
+    let dim_y = g.dim(true, gpu::Dimension::y, at);
+    let dim_z = g.dim(true, gpu::Dimension::z, at);
+    let tid_x = g.dim(false, gpu::Dimension::x, at);
+    let tid_y = g.dim(false, gpu::Dimension::y, at);
+    let tid_z = g.dim(false, gpu::Dimension::z, at);
     let t1 = g.mul(tid_z, dim_y, at);
     let t2 = g.add(t1, tid_y, at);
     let t3 = g.mul(t2, dim_x, at);
@@ -239,8 +250,8 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let smaller = g.sub(inv, lane, at);
     let active = g.sub(wg, smaller, at);
     let sub = g.subgroup_reduce(active, r.value, at);
-    let space = ext(ctx, "gpu.address_space", "<workgroup>");
-    let buf_ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(vec![mlircontext::Dim::from(SUBGROUP)].into()), elem: value_t, extras: vec![space].into() });
+    let space = gpu::AddressSpace::workgroup.attr(ctx);
+    let buf_ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Shaped::dim(SUBGROUP)].into()), elem: value_t, extras: vec![space].into() });
     let Some(buf) = workgroup_buffer(g.rw, func, buf_ty) else { return false };
     g.branch(
         first,

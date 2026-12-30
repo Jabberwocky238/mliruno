@@ -3,7 +3,7 @@
 
 use mlircontext::OpId;
 use mlirformat::ApInt;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirpass::{ConstantIntRanges, InferIntRange, IntRangeOptimizations};
 
 use crate::run;

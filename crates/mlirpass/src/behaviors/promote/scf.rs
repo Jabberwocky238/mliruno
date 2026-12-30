@@ -5,11 +5,10 @@
 //! `scf.forall` / `scf.parallel` / `scf.reduce` 里不能写，只能读。
 
 use alloc::collections::BTreeMap;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Op, OpId, Operation, Part, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, Op, OpId, Operation, Part, RegionId, Ty, ValueId};
 use mlirformat::dialects::scf;
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -19,20 +18,20 @@ use super::PromotableRegion;
 fn update_terminator(ssa: &mut StaticSingleAssignment<'_>, b: BlockId, default: ValueId, at_end: &BTreeMap<BlockId, ValueId>) {
     let Some(t) = ssa.block(b).last_op() else { return };
     let v = at_end.get(&b).copied().unwrap_or(default);
-    let groups = ssa.op(t).group_sizes(Part::Operands).len();
+    let groups = ssa.op(t).data().group_sizes(Part::Operands).len();
     if groups == 0 {
         return;
     }
-    let mut vs = ssa.op(t).operand_group(groups - 1).to_vec();
+    let mut vs = ssa.op(t).data().operand_group(groups - 1).to_vec();
     vs.push(v);
     ssa.op_mut(t).set_operand_group(groups - 1, &vs);
 }
 
-/// 换成多了结果的同名 op（`name` / `st` 是新 op 的），各 region 的内容挪过去，旧结果换成新结果的前几个；给出新 op 的最后一个结果
+/// 换成多了结果的同名 op（`st` 是新 op 的），各 region 的内容挪过去，旧结果换成新结果的前几个；给出新 op 的最后一个结果
 /// （上游 `memoryslot::replaceWithNewResults`）
-fn replace_with_results<'a>(ssa: &mut StaticSingleAssignment<'_>, old: OpId, name: String, mut st: Operation) -> ValueId {
-    st.kind = ssa.op(old).data().kind();
-    let new = ssa.create(name, st);
+fn replace_with_results<'a>(ssa: &mut StaticSingleAssignment<'_>, old: OpId, mut st: Operation) -> ValueId {
+    st.set_kind(ssa.op(old).data().kind());
+    let new = ssa.create(st);
     ssa.op_mut(new).insert(At::Before(old));
     let (from, to) = (ssa.op(old).regions().to_vec(), ssa.op(new).regions().to_vec());
     for (a, b) in from.into_iter().zip(to) {
@@ -71,7 +70,8 @@ impl<'a> PromotableRegion<'a> for scf::ExecuteRegion {
         }
         let mut x = self.clone();
         x.result.push(elem);
-        replace_with_results(ssa, op, String::from("scf.execute_region"), x.state(ssa.ctx()))
+        let st = x.to_op(ssa.ctx());
+        replace_with_results(ssa, op, st)
     }
 }
 
@@ -103,7 +103,8 @@ impl<'a> PromotableRegion<'a> for scf::For {
         }
         let mut x = x;
         x.results.push(elem);
-        replace_with_results(ssa, op, String::from("scf.for"), x.state(ssa.ctx()))
+        let st = x.to_op(ssa.ctx());
+        replace_with_results(ssa, op, st)
     }
 }
 
@@ -129,12 +130,14 @@ impl<'a> PromotableRegion<'a> for scf::If {
         } else {
             let b = ssa.region_mut(self.else_region).add_block();
             let y = scf::YieldOp { results: vec![reaching], ..Default::default() };
-            let o = ssa.create(String::from("scf.yield"), y.state(ssa.ctx()));
+            let y = y.to_op(ssa.ctx());
+            let o = ssa.create(y);
             ssa.op_mut(o).insert(At::End(b));
         }
         let mut x = self.clone();
         x.results.push(elem);
-        replace_with_results(ssa, op, String::from("scf.if"), x.state(ssa.ctx()))
+        let st = x.to_op(ssa.ctx());
+        replace_with_results(ssa, op, st)
     }
 }
 
@@ -160,7 +163,8 @@ impl<'a> PromotableRegion<'a> for scf::IndexSwitch {
         }
         let mut x = self.clone();
         x.results.push(elem);
-        replace_with_results(ssa, op, String::from("scf.index_switch"), x.state(ssa.ctx()))
+        let st = x.to_op(ssa.ctx());
+        replace_with_results(ssa, op, st)
     }
 }
 
@@ -200,7 +204,8 @@ impl<'a> PromotableRegion<'a> for scf::While {
         }
         let mut x = x;
         x.results.push(elem);
-        replace_with_results(ssa, op, String::from("scf.while"), x.state(ssa.ctx()))
+        let st = x.to_op(ssa.ctx());
+        replace_with_results(ssa, op, st)
     }
 }
 

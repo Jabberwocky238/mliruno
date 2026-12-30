@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId, AttrTrait};
+use mlircontext::{AttrData, OpId, RegionId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -22,7 +22,7 @@ fn min_constant(ssa: &StaticSingleAssignment<'_>, bound: ValueId) -> Option<i64>
     let ctx = ssa.ctx();
     let m = ssa.value(bound).defining_op().and_then(|d| ssa.op(d).get::<affine::MinOp>())?;
     let map = AffineMap::of(m.map, ctx)?;
-    map.results.iter().filter_map(|e| if let AffineExpr::Const(c) = e { Some(c) } else { None }).min()
+    map.results.iter().filter_map(|e| if let AffineExpr::Const(c) = e { Some(*c) } else { None }).min()
 }
 
 /// 在 `op` 前建 `scf.if cond`，then 放带 `map` 的克隆、else 放原样的克隆，再删掉 `op`

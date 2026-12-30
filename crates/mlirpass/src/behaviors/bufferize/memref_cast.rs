@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, Ty, TypeData, Context};
+use mlircontext::{Dim, Ty, Context};
 use mlirformat::Shaped;
 
 /// memref 类型间的转换判定
@@ -17,17 +17,17 @@ impl MemRefCast {
     /// 两个有秩 memref 可以互相 `memref.cast`：元素、内存空间、秩相同，各维、步长、偏移相同或有一边动态
     pub(crate) fn compatible(ctx: &Context, a: Ty, b: Ty) -> bool {
         let (Some(x), Some(y)) = (Shaped::memref(a, ctx), Shaped::memref(b, ctx)) else { return false };
-        if x.elem() != y.elem() || x.memory_space() != y.memory_space() {
+        if x.elem != y.elem || x.memory_space(ctx) != y.memory_space(ctx) {
             return false;
         }
         let ok = |p: i64, q: i64| p == q || p == Shaped::DYNAMIC || q == Shaped::DYNAMIC;
-        if x.layout() != y.layout() {
+        if x.layout(ctx) != y.layout(ctx) {
             let (Some((sa, oa)), Some((sb, ob))) = (Self::strides_offset(ctx, a), Self::strides_offset(ctx, b)) else { return false };
             if sa.len() != sb.len() || !ok(oa, ob) || !sa.iter().zip(&sb).all(|(&p, &q)| ok(p, q)) {
                 return false;
             }
         }
-        let (Some(da), Some(db)) = (x.shape(), y.shape()) else { return false };
+        let (Some(da), Some(db)) = (x.shape, y.shape) else { return false };
         da.len() == db.len() && da.iter().zip(db).all(|(p, q)| p == q || matches!(p, Dim::Dynamic) || matches!(q, Dim::Dynamic))
     }
 

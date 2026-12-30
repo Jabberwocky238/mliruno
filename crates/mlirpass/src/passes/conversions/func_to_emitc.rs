@@ -8,19 +8,18 @@
 
 use mlirformat::Printer;
 use crate::consts::{CtxBuild, Signature};
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, emitc, func};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Build;
-use super::emitc_lower::{EmitcTypes, emitc_type};
+use super::emitc_lower::EmitcTypes;
 use crate::{Pass, PassCx, PassError};
 
 /// func → emitc
@@ -98,9 +97,9 @@ impl FuncToEmitC {
         if sig.results.len() > 1 && self.lower_to_cpp {
             return;
         }
-        let Some(inputs) = sig.inputs.iter().map(|t| self.types.convert(ctx, t)).collect::<Option<Vec<_>>>() else { return };
-        let Some(results) = sig.results.iter().map(|t| self.types.convert(ctx, t)).collect::<Option<Vec<_>>>() else { return };
-        if results.iter().any(is_array) {
+        let Some(inputs) = sig.inputs.iter().map(|t| self.types.convert(ctx, *t)).collect::<Option<Vec<_>>>() else { return };
+        let Some(results) = sig.results.iter().map(|t| self.types.convert(ctx, *t)).collect::<Option<Vec<_>>>() else { return };
+        if results.iter().any(|&t| is_array(ctx, t)) {
             return;
         }
         let result = match results.len() {
@@ -128,7 +127,7 @@ impl FuncToEmitC {
             &emitc::FuncOp {
                 sym_name: f.sym_name.clone(),
                 function_type: ctx.ty(TypeData::Function { inputs: inputs.clone().into(), results: result.into_iter().collect() }),
-                specifiers: specifier.map(|s| AttrData::Array((vec![ctx.str_attr(&s)]).into())),
+                specifiers: specifier.map(|s| AttrData::Array((vec![ctx.str_attr(&s)]).into())).map(|a| ctx.attr(a)),
                 arg_attrs: f.arg_attrs.clone(),
                 res_attrs: f.res_attrs.clone(),
                 sym_visibility: f.sym_visibility.clone(),
@@ -155,7 +154,7 @@ impl FuncToEmitC {
             return;
         }
         let Some(tys) = r.operands.iter().map(|&v| self.types.convert(ctx, b.ssa.value(v).ty())).collect::<Option<Vec<_>>>() else { return };
-        if tys.iter().any(is_array) {
+        if tys.iter().any(|&t| is_array(ctx, t)) {
             return;
         }
         let at = At::Before(op);
@@ -186,7 +185,7 @@ impl FuncToEmitC {
             return;
         }
         let Some(results) = c.results.iter().map(|t| self.types.convert(ctx, *t)).collect::<Option<Vec<_>>>() else { return };
-        if results.iter().any(is_array) {
+        if results.iter().any(|&t| is_array(ctx, t)) {
             return;
         }
         let at = At::Before(op);
@@ -225,8 +224,8 @@ impl FuncToEmitC {
     }
 }
 
-fn is_array(t: Ty) -> bool {
-    t.extended().is_some_and(|e| &*e.name == "emitc.array")
+fn is_array(ctx: &Context, t: Ty) -> bool {
+    emitc::ArrayType::of(t, ctx).is_some()
 }
 
 /// `#emitc.opaque<"s">`
@@ -236,7 +235,7 @@ fn opaque_attr(ctx: &Context, s: &str) -> Attr {
 
 /// `!emitc.lvalue<t>`
 fn lvalue(ctx: &Context, t: Ty) -> Ty {
-    emitc_type(ctx, "lvalue", Some(format!("<{t}>", t = Printer::type_text(ctx, t))))
+    emitc::LValueType { value: t }.ty(ctx)
 }
 
 /// 上游 `getOrCreateMultiReturnType`：`!emitc.opaque<"struct return_<类型..>">`；模块里没有这个结构体就建在 `op`
@@ -258,7 +257,7 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Ty]
         top = p;
     }
     let existing = b.ssa.block(body).ops().find(|&o| {
-        b.ssa.op(o).get::<emitc::ClassOp>().is_some_and(|c| matches!(ctx.attr_data(c.sym_name), AttrData::Str { text: lit, .. } if *lit == *name))
+        b.ssa.op(o).get::<emitc::ClassOp>().is_some_and(|c| matches!(ctx.attr_data(c.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name))
     });
     if let Some(c) = existing {
         let cls = b.ssa.op(c).get::<emitc::ClassOp>()?;
@@ -281,5 +280,5 @@ fn multi_return_type(b: &mut Build<'_, '_>, module: OpId, op: OpId, types: &[Ty]
             b.op(&emitc::FieldOp { sym_name: format!("field{i}"), type_: t.clone(), ..Default::default() }, At::End(blk));
         }
     }
-    Some(emitc_type(ctx, "opaque", Some(format!("<\"struct {name}\">"))))
+    Some(emitc::OpaqueType { value: format!("struct {name}") }.ty(ctx))
 }

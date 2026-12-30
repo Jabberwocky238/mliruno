@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
-use mlircontext::{Attr, AttrData, BlockId, Context, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, BlockId, Context, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::ApInt;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, StaticSingleAssignment};
@@ -710,7 +710,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 continue;
             }
             let value = if w == 1 {
-                AttrData::Bool(k & 1 == 1)
+                ctx.attr(AttrData::Bool(k & 1 == 1))
             } else {
                 let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
                 ctx.attr(AttrData::int(k as i128, Some(ty.clone())))
@@ -924,20 +924,21 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(builtin::BuiltinDialect::all());
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 从入口走不到的块：谁也不支配它，条件的值不往里传；它自己的分支也不往下传。走得到的块照常传
     #[test]
-    fn unreachable_blocks_get_no_conditions(ctx: &Context) {
+    fn unreachable_blocks_get_no_conditions() {
         let src = "llvm.func @g(i1)
 llvm.func @f(%c: i1) {
   llvm.cond_br %c, ^bb1, ^bb2
@@ -959,8 +960,9 @@ llvm.func @f(%c: i1) {
         ds.add(builtin::BuiltinDialect::all());
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert_eq!((got.matches("@g(%arg0)").count(), got.matches("call @g(").count()), (2, 3), "{got}");
@@ -968,7 +970,7 @@ llvm.func @f(%c: i1) {
 
     /// 存下沉：环里每圈把计数器存进槽，槽只在冷块里被捕获（地址存走后调用）——存挪到捕获前，环里不再存
     #[test]
-    fn sink_store_to_capture(ctx: &Context) {
+    fn sink_store_to_capture() {
         let src = r#"llvm.func @g(!llvm.ptr)
 llvm.func @f(%n: i64, %out: !llvm.ptr) {
   %c1 = llvm.mlir.constant(1 : i64) : i64
@@ -995,8 +997,9 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         ds.add(builtin::BuiltinDialect::all());
         ds.add(llvm::LlvmDialect::all());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let gvn = GlobalValueNumbering::<crate::layout::P64>::new();
         PassManager::new().add(gvn).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());

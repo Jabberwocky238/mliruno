@@ -27,7 +27,7 @@ use core::marker::PhantomData;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId, StaticSingleAssignment, Context};
+use mlircontext::{Attr, BlockId, OpId, Ty, TypeData, ValueId, StaticSingleAssignment, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 
@@ -293,7 +293,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     }
 
     /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
-    fn width_of(t: Ty) -> Option<u32>;
+    fn width_of(ctx: &Context, t: Ty) -> Option<u32>;
     /// 放得进加减 / 比较的立即数
     fn imm_arith(k: i64) -> bool;
     /// 放得进比较（[`ISel::cmp_imm`]）的立即数；缺省同 [`ISel::imm_arith`]（aarch64 还认"12 位左移 12"）
@@ -313,12 +313,12 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     /// 2^64 回绕），再按 [`ISel::width_of`] 的位宽规范化；还认别的常量 op 的目标覆盖它（riscv）
     fn const_int(&self, ctx: &Context, v: ValueId) -> Option<i64> {
         let c = self.ir().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        let w = Self::width_of(c.res)?;
+        let w = Self::width_of(ctx, c.res)?;
         let raw = ApInt::of_attr(ctx, c.value, Ty::I64)?.signed() as i64;
         Some(crate::passes::normalize(raw, w))
     }
     /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
-    fn layout_ty(t: Ty) -> Option<crate::layout::LlvmTy>;
+    fn layout_ty(ctx: &Context, t: Ty) -> Option<crate::layout::LlvmTy>;
     /// getelementptr 的一个动态下标：`acc + v·scale`（`v` 还没转换；`scale` 非 0）
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId>;
     /// `v` 是 `x - d`（`d` 为正的立即数）时的（x，d）；目标没有时 `None`
@@ -439,7 +439,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     type MemKind: Copy;
     type Addr;
     /// llvm 类型 `t` 的读（`load`）/ 写的种类；`None` 是公共读写不做（聚合、掩码、放不进寄存器的，留给目标自己的规则）
-    fn mem_kind(t: Ty, load: bool) -> Option<Self::MemKind>;
+    fn mem_kind(ctx: &Context, t: Ty, load: bool) -> Option<Self::MemKind>;
     /// 一个寄存器宽的整数（64 位目标 8 字节，RV32 4 字节）
     fn word_kind() -> Self::MemKind;
     /// `op`（llvm.load）的结果只给符号扩展用：取数直接符号扩展（aarch64 `ldrs*`）
@@ -480,8 +480,8 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
 }
 
 /// 值 `v` 的 [`ISel::width_of`]
-pub(crate) fn value_width<'s, 'a, E: ISel<'s, 'a>>(e: &E, v: ValueId) -> Option<u32> {
-    E::width_of(e.ir().value(v).ty())
+pub(crate) fn value_width<'s, 'a, E: ISel<'s, 'a>>(ctx: &Context, e: &E, v: ValueId) -> Option<u32> {
+    E::width_of(ctx, e.ir().value(v).ty())
 }
 
 /// 整数比较谓词（操作数 `w` 位）的条件码
@@ -535,7 +535,7 @@ impl Features {
 
 /// 寄存器宽 `E::XLEN` 两倍的整数（64 位目标的 `i128`、RV32 的 `i64`）：拆成一对放（见 `wide.rs`）
 pub(crate) fn wide_of<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, t: Ty) -> bool {
-    matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if width == 2 * E::XLEN)
+    matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if *width == 2 * E::XLEN)
 }
 
 /// 浮点二元运算

@@ -430,8 +430,9 @@ impl PropValue for CachePolicy {
         Ok(a.map_or_else(|| Self::zero(ctx), Self))
     }
 
-    fn to_attr(&self, _: &Context, _: &Slot) -> Option<Attr> {
-        Some(self.0)
+    /// `Default` 拿不到 `Context`，建不出 `0 : i32`，先是 `unit`：存成属性时换成它
+    fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
+        Some(if self.0 == Attr::UNIT { Self::zero(ctx).0 } else { self.0 })
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {

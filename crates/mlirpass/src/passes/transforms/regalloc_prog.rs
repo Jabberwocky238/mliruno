@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, ValueId, Context};
+use mlircontext::{BlockId, OpId, RegionId, ValueId};
 use mlircontext::StaticSingleAssignment;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
@@ -63,6 +63,7 @@ struct BlockInfo {
 
 
 fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
+    let ctx = ssa.ctx();
     let roles = isa.roles();
     let mut hints = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
@@ -71,8 +72,8 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
             let Some(s) = roles.copy_src(ssa, c) else { continue };
             let [r] = ssa.op(c).results() else { continue };
             let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
-            let (Some((cs, None)), Some((cr, Some(n)))) = (isa.reg_of(st), isa.reg_of(rt)) else { continue };
-            if cs != cr || !regs.allocatable(cr, n) || !crate::behaviors::same_kind(st, rt) || ssa.value(s).uses().len() != 1 || hints.contains_key(&s) {
+            let (Some((cs, None)), Some((cr, Some(n)))) = (isa.reg_of(ctx, st), isa.reg_of(ctx, rt)) else { continue };
+            if cs != cr || !regs.allocatable(cr, n) || !crate::behaviors::same_kind(ctx, st, rt) || ssa.value(s).uses().len() != 1 || hints.contains_key(&s) {
                 continue;
             }
             let Some(d) = ssa.value(s).defining_op() else { continue };
@@ -86,7 +87,7 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
                 continue;
             }
             let touches = |x: OpId| {
-                roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&v| isa.reg_of(ssa.value(v).ty()) == Some((cr, Some(n))))
+                roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&v| isa.reg_of(ctx, ssa.value(v).ty()) == Some((cr, Some(n))))
             };
             if path.iter().any(|&x| touches(x)) {
                 continue;
@@ -118,12 +119,12 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
                     continue;
                 }
                 let (vt, rt) = (ssa.value(v).ty(), ssa.value(*r).ty());
-                let (Some((cv, None)), Some((cr, Some(n)))) = (isa.reg_of(vt), isa.reg_of(rt)) else { continue };
-                if cv != cr || !regs.allocatable(cr, n) || !crate::behaviors::same_kind(vt, rt) {
+                let (Some((cv, None)), Some((cr, Some(n)))) = (isa.reg_of(ctx, vt), isa.reg_of(ctx, rt)) else { continue };
+                if cv != cr || !regs.allocatable(cr, n) || !crate::behaviors::same_kind(ctx, vt, rt) {
                     continue;
                 }
                 let touches = |x: OpId| {
-                    roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&w| isa.reg_of(ssa.value(w).ty()) == Some((cr, Some(n))))
+                    roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&w| isa.reg_of(ctx, ssa.value(w).ty()) == Some((cr, Some(n))))
                 };
                 // 拷贝在去向块里，它之前没人碰那个寄存器
                 let to_ops: Vec<OpId> = ssa.block(to).ops().collect();
@@ -166,6 +167,7 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
 /// x2 形参在环里当 memcpy 的 x1，提示 x2 落在 x13，每次调用多 `add x1, x13`，3.96M）。
 /// 与 [`def_hints`] 不同，这只是提示：那个寄存器占着时，分配器照常选别的
 fn copy_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
+    let ctx = ssa.ctx();
     let roles = isa.roles();
     let mut votes: BTreeMap<ValueId, Vec<(PReg, f32)>> = BTreeMap::new();
     // 值由固定寄存器拷来（入口形参、调用结果）时，定义它的寄存器
@@ -176,12 +178,12 @@ fn copy_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &
             let Some(s) = roles.copy_src(ssa, c) else { continue };
             let [r] = ssa.op(c).results() else { continue };
             let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
-            let (v, class, n) = match (isa.reg_of(st), isa.reg_of(rt)) {
+            let (v, class, n) = match (isa.reg_of(ctx, st), isa.reg_of(ctx, rt)) {
                 (Some((a, Some(n))), Some((b, None))) if a == b => (*r, a, n),
                 (Some((a, None)), Some((b, Some(n)))) if a == b => (s, a, n),
                 _ => continue,
             };
-            if !regs.allocatable(class, n) || !crate::behaviors::same_kind(st, rt) {
+            if !regs.allocatable(class, n) || !crate::behaviors::same_kind(ctx, st, rt) {
                 continue;
             }
             let pr = PReg::new(usize::from(n), class);
@@ -371,7 +373,8 @@ impl Prog {
 
     /// 值 `v` 的 vreg 与固定的物理寄存器；不是寄存器、或在不可分配的寄存器里为 `None`
     fn track<I: Isa>(&mut self, ssa: &StaticSingleAssignment<'_>, isa: &I, regs: &RegFile, v: ValueId) -> Option<(VReg, Option<PReg>)> {
-        let (class, num) = isa.reg_of(ssa.value(v).ty())?;
+        let ctx = ssa.ctx();
+        let (class, num) = isa.reg_of(ctx, ssa.value(v).ty())?;
         if let Some(n) = num
             && !regs.allocatable(class, n)
         {
@@ -544,24 +547,25 @@ mod tests {
     const RET: &str = "aarch64.ret %arg1 : !aarch64.x<30>";
 
     /// 函数体 `body` 里活过调用的值：`add_imm %arg0, k` 的结果记成 `k`，第 i 块第 j 个参数记成 `-(10 * i + j)`
-    fn across(ctx: &Context, body: &str) -> Vec<i64> {
+    fn across(body: &str) -> Vec<i64> {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
         ds.add(aarch64::Aarch64::default());
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
+        ds.declare(&mut ctx);
         let text = body.replace("CALL", CALL).replace("RET", RET);
         let text = format!("module {{\n  func.func private @f(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<30>) {{\n{text}\n  }}\n}}\n");
-        let ssa = ds.parse(&ctx, &text, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mut cfg = ds.parse(&ctx, &text, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         let top = ssa.block(ssa.cfg().top()).ops().next().unwrap();
         let f = ssa.op(top).preorder().find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
-        let region = ssa.op(f).region(0);
+        let region = ssa.op(f).regions()[0];
         let mut x = AcrossCall::new(&ssa, region, &aarch64_regalloc::roles());
         let mut out = Vec::new();
         for (i, &b) in (0i64..).zip(ssa.region(region).blocks()) {
             out.extend((0i64..).zip(ssa.block(b).args()).filter(|&(_, &a)| i > 0 && x.contains(a)).map(|(j, _)| -(10 * i + j)));
-            out.extend(ssa.block(b).ops().filter_map(|o| ssa.op(o).get::<aarch64::AddImm>().and_then(|a| if let aarch64::Lo12::Imm(k) = a.imm { Some((o, i64::from(k))) } else { None })).filter(|&(o, _)| x.contains(ssa.op(o).result(0))).map(|(_, k)| k));
+            out.extend(ssa.block(b).ops().filter_map(|o| ssa.op(o).get::<aarch64::AddImm>().and_then(|a| if let aarch64::Lo12::Imm(k) = a.imm { Some((o, i64::from(k))) } else { None })).filter(|&(o, _)| x.contains(ssa.op(o).results()[0])).map(|(_, k)| k));
         }
         out
     }

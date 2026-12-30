@@ -1,12 +1,12 @@
 //! builtin 方言的折叠（MLIR `BuiltinDialect.cpp`）。
 
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, OpId, ValueId};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::builtin;
 
 use alloc::vec::Vec;
 
-use super::{Fold,  Folded};
+use super::{Fold, Folded};
 
 impl<'a> Fold<'a> for builtin::UnrealizedConversionCast {
     /// 输入输出类型相同 → 输入；cast(cast(x))，内层的结果正好是外层的全部输入、内层的输入类型正好是外层的输出类型 → x

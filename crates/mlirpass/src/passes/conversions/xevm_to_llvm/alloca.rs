@@ -4,12 +4,12 @@
 use alloc::format;
 use alloc::vec;
 
-use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeTrait};
+use mlircontext::{AttrData, OpId, Ty, TypeTrait};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{self, LlvmArray, LlvmPtr};
 
 use crate::passes::conversions::Build;
-use super::{ext, table_block};
+use super::table_block;
 
 /// 换掉了就返回 `true`；`next` 为下一个全局的编号
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
@@ -25,9 +25,9 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
     let name = format!("__global_alloca_{}", *next);
     *next += 1;
     let g = llvm::GlobalOp {
-        global_type: ctx.ty(LlvmArray { len: u64::try_from(n).unwrap_or(0), elem: elem.to_static() }.to_type(ctx)),
+        global_type: ctx.ty(LlvmArray { len: u64::try_from(n).unwrap_or(0), elem: *elem }.to_type(ctx)),
         sym_name: name.clone(),
-        linkage: ext(ctx, "llvm.linkage", "<internal>"),
+        linkage: mlirformat::Linkage::Internal,
         alignment: Some(a.alignment.clone().unwrap_or_else(|| ctx.attr(AttrData::int(0.into(), Some(Ty::I64))))),
         addr_space: Some(ctx.attr(AttrData::int(3.into(), Some(Ty::I32)))),
         ..Default::default()

@@ -69,7 +69,7 @@ impl Pass for AmdgpuToRocdl {
 
 const I32: Ty = Ty::I32;
 
-const fn int(ctx: &Context, width: u32) -> Ty {
+fn int(ctx: &Context, width: u32) -> Ty {
     ctx.ty(TypeData::Integer { signedness: Signedness::Signless, width })
 }
 

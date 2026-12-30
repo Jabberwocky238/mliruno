@@ -13,7 +13,7 @@
 use mlirformat::Reg;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId, Ty, Context};
+use mlircontext::{AttrData, OpId, ValueId, Ty, Context};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, GprW, GprX, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 

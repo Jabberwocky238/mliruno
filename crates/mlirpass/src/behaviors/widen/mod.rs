@@ -8,7 +8,7 @@ mod llvm;
 use alloc::boxed::Box;
 use alloc::string::String;
 
-use mlircontext::{Op, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Op, OpId, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::{Entry, ReduceKind, Table, Typed, VecOp};

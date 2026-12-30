@@ -11,13 +11,14 @@ mod reshard;
 mod tensor;
 mod tosa;
 
+use crate::consts::CtxBuild;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{CombineTable, Combiner, Entry, Table, Typed};
-use mlircontext::{Attr, AttrData, Dim, Op, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, Dim, Op, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{self, shard};
 use mlircontext::BlockId;
@@ -83,7 +84,7 @@ impl Sharding {
 
     /// 各维都不切（上游 `isFullReplication`）
     pub fn is_full_replication(&self) -> bool {
-        self.split_axes.iter().all(Vec::is_empty)
+        self.split_axes.iter().all(|d| d.is_empty())
     }
 
     /// 上游 `equalSplitAxes`：网格相同，共同的前缀相同，多出来的都是空组
@@ -92,24 +93,16 @@ impl Sharding {
             return false;
         }
         let n = self.split_axes.len().min(rhs.split_axes.len());
-        self.split_axes[..n] == rhs.split_axes[..n] && self.split_axes[n..].iter().all(Vec::is_empty) && rhs.split_axes[n..].iter().all(Vec::is_empty)
+        self.split_axes[..n] == rhs.split_axes[..n] && self.split_axes[n..].iter().all(|d| d.is_empty()) && rhs.split_axes[n..].iter().all(|d| d.is_empty())
     }
 
     /// 张量类型 `ty` 切到网格 `grid`（各维大小）上之后每个设备上的类型（上游 `shardType` / `shardShapedType`）；
     /// 不是有秩张量、或秩为 0 时不变
     pub fn shard_type(&self, ctx: &Context, ty: Ty, grid: &[i64]) -> Ty {
-        let mut t = ty.clone();
-        let Some(s) = Shaped::of(mut t, ctx) else { return t };
-        if s.kind != mlircontext::ShapedKind::Tensor {
-            return t;
-        }
-        let Some(dims) = s.dims() else { return t };
-        if dims.is_empty() {
-            return t;
-        }
-        let out = self.shard_shape(&dims, grid);
-        s.shape = Some(out.into_iter().map(Dim::from).collect());
-        t
+        let Some(s) = Shaped::tensor(ty, ctx) else { return ty };
+        let Some(dims) = s.dims().filter(|d| !d.is_empty()) else { return ty };
+        let out: Vec<Dim> = self.shard_shape(&dims, grid).into_iter().map(Shaped::dim).collect();
+        ctx.shaped(Shaped { shape: Some(&out), ..s })
     }
 
     /// 上游 `shardShape`
@@ -298,7 +291,7 @@ pub trait Partition<'a>: Op {
     fn indexing_maps(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<AffineMap>;
 
     /// 改写 `op`：`operands` 是分区后的操作数，返回分区后的各结果（由 pass 记进映射）。做不了返回 `Err`
-    fn partition(&self, p: &mut Partitioner<'_, 'a>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String>;
+    fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, 'a>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String>;
 }
 
 /// 上游 `partitionTriviallyShardableOperation`：按映射克隆，各结果换成按结果分片切后的类型
@@ -337,13 +330,13 @@ impl Handler for Shared {
 
 /// 表里的一项：知道具体类型 `T`
 pub trait Handler: Send + Sync {
-    fn partition(&self, p: &mut Partitioner<'_, '_>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>>;
+    fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>>;
 }
 
 impl<T: for<'a> Partition<'a>> Handler for Typed<T> {
-    fn partition(&self, p: &mut Partitioner<'_, '_>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
+    fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
         let t = p.ssa().op(op).get::<T>()?;
-        Some(t.partition(p, op, operands, operand_shardings, result_shardings))
+        Some(t.partition(ctx, p, op, operands, operand_shardings, result_shardings))
     }
 }
 
@@ -395,7 +388,7 @@ impl PartitionTable {
     }
 
     /// 按 `op` 的实现分区；没登记为 `None`
-    pub(crate) fn partition(&self, p: &mut Partitioner<'_, '_>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
-        self.handler(p.ssa(), op)?.partition(p, op, operands, operand_shardings, result_shardings)
+    pub(crate) fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, operands: &[ValueId], operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
+        self.handler(p.ssa(), op)?.partition(ctx, p, op, operands, operand_shardings, result_shardings)
     }
 }

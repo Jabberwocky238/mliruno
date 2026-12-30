@@ -3,32 +3,32 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, ValueId, Context};
+use mlircontext::{Attr, ValueId, Context};
 use mlirformat::Const;
 use mlirformat::dialects::cf;
 
 use super::Branch;
 
 impl<'a> Branch<'a> for cf::Br {
-    fn successor_operands(&self, _: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, _: usize) -> &[ValueId] {
         &self.dest_operands
     }
 
-    fn set_successor_operands(&mut self, _: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, _: usize, vs: Vec<ValueId>) {
         self.dest_operands = vs;
     }
 
-    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+    fn taken_successor(&self, _: &Context, _: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
         Some(0)
     }
 }
 
 impl<'a> Branch<'a> for cf::CondBr {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.true_dest_operands } else { &self.false_dest_operands }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.true_dest_operands = vs;
         } else {

@@ -3,7 +3,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Ty, TypeData, ValueId, Context};
+use mlircontext::{Ty, ValueId, Context};
 use mlirformat::Shaped;
 
 use crate::behaviors::bufferize::BufferAnalysis;
@@ -32,6 +32,6 @@ impl LoopArg {
         if init == yielded {
             return Ok(yielded);
         }
-        BufferAnalysis::reconcile(ctx, &init, &yielded).ok_or_else(|| BufferizeError::from("init_arg and yielded value bufferize to incompatible buffer types"))
+        BufferAnalysis::reconcile(ctx, init, yielded).ok_or_else(|| BufferizeError::from("init_arg and yielded value bufferize to incompatible buffer types"))
     }
 }

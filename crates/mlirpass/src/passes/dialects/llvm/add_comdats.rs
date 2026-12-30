@@ -5,11 +5,11 @@
 //! `llvm.comdat_selector @函数 any`（所以后处理的排在前面，同上游），函数的 `comdat` 设为 `@__llvm_comdat::@函数`。
 
 use crate::consts::CtxBuild;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Sym, Context};
+use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::llvm::{self, Comdat};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -39,7 +39,7 @@ impl AddComdats {
 fn symbol_name(ctx: &Context, a: Attr) -> Option<String> {
     match ctx.attr_data(a) {
         AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
-        AttrData::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
+        AttrData::SymbolRef(p) => p.first().map(|s| String::from(ctx.sym_str(*s).trim_start_matches('@'))),
         _ => None,
     }
 }
@@ -61,7 +61,7 @@ impl Pass for AddComdats {
             .block(top)
             .ops()
             .filter(|&o| {
-                ssa.op(o).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.linkage.as_ref().and_then(|l| l.case_of("llvm.linkage")).is_some_and(|w| matches!(w, "linkonce" | "linkonce_odr")))
+                ssa.op(o).get::<llvm::LLVMFuncOp>().is_some_and(|f| matches!(f.linkage, Some(mlirformat::Linkage::Linkonce | mlirformat::Linkage::LinkonceOdr)))
             })
             .collect();
         if funcs.is_empty() {

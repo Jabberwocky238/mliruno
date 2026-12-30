@@ -25,7 +25,7 @@ use mlirformat::dialects::{llvm, memref};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
-use crate::layout::{agg, ext, is_llvm_ptr, size_align, size_of, struct_layout, Agg, MlirDefaultLayout};
+use crate::layout::{agg, is_llvm_ptr, size_align, size_of, struct_layout, Agg, MlirDefaultLayout};
 use crate::{Pass, PassCx, PassError};
 
 /// 上游 `sroa`
@@ -92,7 +92,7 @@ fn subelements(ctx: &Context, t: Ty) -> Option<BTreeMap<Index, Ty>> {
             return None;
         }
         let dims: Vec<u64> = s.shape.as_deref()?.iter().map(|d| match d {
-            Dim::Static(n) => u64::try_from(n).ok(),
+            Dim::Static(n) => u64::try_from(*n).ok(),
             _ => None,
         }).collect::<Option<_>>()?;
         let n: u64 = dims.iter().product();
@@ -107,7 +107,7 @@ fn subelements(ctx: &Context, t: Ty) -> Option<BTreeMap<Index, Ty>> {
                 c[i] = r % d;
                 r /= d;
             }
-            out.insert(Index::Coords(c), (*s.elem).clone());
+            out.insert(Index::Coords(c), s.elem);
         }
         return Some(out);
     }
@@ -196,7 +196,8 @@ fn slot_of(ssa: &StaticSingleAssignment<'_>, a: OpId) -> Option<Slot> {
 
 /// memset / memcpy 一类：写的范围一定在槽里（上游 `definitelyWritesOnlyWithinSlot`）
 fn writes_within(ssa: &StaticSingleAssignment<'_>, dst: ValueId, len: Option<u64>, ptr: ValueId, size: u64) -> bool {
-    is_llvm_ptr(ssa.value(ptr).ty()) && dst == ptr && len.is_some_and(|l| l <= size)
+    let ctx = ssa.ctx();
+    is_llvm_ptr(ctx, ssa.value(ptr).ty()) && dst == ptr && len.is_some_and(|l| l <= size)
 }
 
 /// 内存内建的（目的，源，长度，volatile）；不是为 `None`
@@ -231,7 +232,7 @@ fn memref_index(ssa: &StaticSingleAssignment<'_>, mem: ValueId, indices: &[Value
     for (&i, d) in indices.iter().zip(shape) {
         let Dim::Static(n) = d else { return None };
         let k = u64::try_from(ssa.const_int(i)?.as_i64()?).ok()?;
-        if k >= u64::try_from(n).ok()? {
+        if k >= u64::try_from(*n).ok()? {
             return None;
         }
         c.push(k);
@@ -245,7 +246,7 @@ fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut
     let op = ssa.op(o);
     let sub0 = || slot.subs.get(&Index::Field(0)).and_then(|t| size_of(ctx, &MlirDefaultLayout, *t));
     if let Some(g) = op.get::<llvm::GEPOp>() {
-        if !is_llvm_ptr(ssa.value(g.base).ty()) || g.base != slot.ptr || !g.dynamic_indices.is_empty() {
+        if !is_llvm_ptr(ctx, ssa.value(g.base).ty()) || g.base != slot.ptr || !g.dynamic_indices.is_empty() {
             return false;
         }
         let Some((i, off)) = gep_offset(ssa, &g).and_then(|off| subslot_access(ctx, slot, off)) else { return false };
@@ -281,7 +282,7 @@ fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut
         }
         let Some(size) = size_of(ctx, &MlirDefaultLayout, slot.elem) else { return false };
         return match src {
-            None => ext(slot.elem).is_some_and(|(n, _)| n.starts_with("llvm.")) && writes_within(ssa, dst, len, slot.ptr, size),
+            None => matches!(ctx.ty_data(slot.elem), TypeData::Extended { name, .. } if ctx.sym_str(*name).starts_with("llvm.")) && writes_within(ssa, dst, len, slot.ptr, size),
             Some(src) => {
                 if dst == src || len != Some(size) {
                     return false;
@@ -567,7 +568,7 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, 
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m.clone() }, At::Before(o));
             } else if let Some(m) = ssa.op(o).get::<llvm::MemsetInlineOp>() {
                 let lt = match ctx.attr_data(m.len) {
-                    AttrData::Int { ty: Some(t), .. } => t.clone(),
+                    AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } => t.clone(),
                     _ => Ty::I64,
                 };
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m.clone() }, At::Before(o));
@@ -601,7 +602,7 @@ fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, 
             Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemcpyInlineOp>() {
             let lt = match ctx.attr_data(m.len) {
-                AttrData::Int { ty: Some(t), .. } => t.clone(),
+                AttrData::Int { ty: Some(t), .. } | AttrData::WideInt { ty: Some(t), .. } => t.clone(),
                 _ => Ty::I64,
             };
             Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m.clone() }, At::Before(o));
@@ -619,7 +620,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
@@ -627,8 +628,9 @@ mod tests {
         ds.add(dialect!(Memref));
         ds.add(dialect!(Func));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(Sroa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

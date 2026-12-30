@@ -8,15 +8,15 @@
 //! - 要换的：元素类型是整数的 `ipowi`、`ctlz`（选项 `convert-ctlz`，缺省开）；指数元素是整数、位宽不小于
 //!   `min-width-of-fpowi-exponent`（缺省 1）的 `fpowi`。
 
+use mlircontext::AttrTrait;
 use crate::consts::Signature;
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, TypeData, Sym, OpId, Ty, ValueId, Context};
+use mlircontext::{AttrData, BlockId, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Scalar, Shaped, Printer};
 use mlirformat::dialects::{arith, cf, func, math, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -184,7 +184,7 @@ fn build_func(rw: &mut Rewriter<'_, '_>, body: BlockId, kind: Kind, name: &str, 
             sym_name: String::from(name),
             function_type: fty.ty(ctx),
             sym_visibility: Some(String::from("private")),
-            attrs: vec![(ctx.sym("llvm.linkage"), linkage)],
+            attrs: vec![(ctx.sym("llvm.linkage"), linkage.attr(ctx))],
             ..Default::default()
         },
         At::End(body),
@@ -195,7 +195,7 @@ fn build_func(rw: &mut Rewriter<'_, '_>, body: BlockId, kind: Kind, name: &str, 
     b.at = At::End(entry);
     match kind {
         Kind::IPowI => ipowi(ctx, &mut b, r, entry, inputs[0], args[0], args[1]),
-        Kind::FPowI => fpowi(ctx, &mut b, r, &inputs[0], &inputs[1], args[0], args[1]),
+        Kind::FPowI => fpowi(ctx, &mut b, r, inputs[0], inputs[1], args[0], args[1]),
         Kind::Ctlz => ctlz(ctx, &mut b, inputs[0], args[0]),
     }
 }
@@ -440,7 +440,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
     // 可伸缩的维拆不开，留着不换
     let Some(dims) = shape.iter().map(|d| if let mlircontext::Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<Vec<i64>>>() else { return };
     let et = elem(ctx, rty);
-    let Some(z) = Scalar::zero(ctx, &et) else { return };
+    let Some(z) = Scalar::zero(ctx, et) else { return };
     let init = Const { ty: rty.clone(), values: vec![z], elements: true };
     let mut acc = rw.create_value(&arith::Constant { value: init.into_attr(ctx), result: rty_id, ..Default::default() }, o);
     let n: i64 = dims.iter().product();

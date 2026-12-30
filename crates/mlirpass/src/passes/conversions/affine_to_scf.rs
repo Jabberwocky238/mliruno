@@ -19,7 +19,7 @@ use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineBin, AffineExpr, AffineMap, AffineSet, Shaped, Const};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -187,7 +187,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
             .iter()
             .map(|&v| {
                 let c = b.ssa.op(b.ssa.value(v).defining_op()?).get::<arith::Constant>()?;
-                if !matches!(ctx.attr_data(c.value), AttrData::Int { .. }) {
+                if !matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. }) {
                     return None;
                 }
                 ctx.attr_data(c.value).as_i64()
@@ -430,8 +430,8 @@ fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
 /// 界的分组 `dense<[1, 2]> : tensor<2xi32>` / 等值的 `dense<1> : tensor<Nxi32>`：每组的表达式个数
 fn groups(ctx: &Context, a: Attr) -> Vec<i64> {
     let AttrData::Builtin { name, body, ty: Some(t) } = ctx.attr_data(a) else { return Vec::new() };
-    let n = Shaped::of(*t, ctx).and_then(|s| s.shape).and_then(|s| s.first()).map_or(0, |d| if let mlircontext::Dim::Static(k) = d { k as usize } else { 0 });
-    let inner = body.trim().trim_start_matches('<').trim_end_matches('>').trim();
+    let n = Shaped::of(*t, ctx).and_then(|s| s.shape).and_then(|s| s.first()).map_or(0, |d| if let mlircontext::Dim::Static(k) = d { *k as usize } else { 0 });
+    let inner = ctx.sym_str(*body).trim().trim_start_matches('<').trim_end_matches('>').trim();
     if ctx.sym_str(*name) != "dense" || inner.is_empty() {
         return Vec::new();
     }

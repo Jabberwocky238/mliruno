@@ -45,33 +45,9 @@ impl AsmTemplate {
 
     fn text(ctx: &Context, a: Attr) -> Option<String> {
         match ctx.attr_data(a) {
-            AttrData::Str { text: lit, .. } => Some(Self::unescape(ctx.sym_str(*lit))),
+            AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
             _ => None,
         }
-    }
-
-    /// MLIR 字符串字面量里的转义：`\n` `\t` `\\` `\"` 与两位十六进制 `\0A`
-    fn unescape(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        let mut it = s.chars().peekable();
-        while let Some(c) = it.next() {
-            if c != '\\' {
-                out.push(c);
-                continue;
-            }
-            match it.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some(a) if a.is_ascii_hexdigit() => {
-                    let b = it.next_if(char::is_ascii_hexdigit);
-                    let v = b.map_or(a.to_digit(16).unwrap_or(0), |b| a.to_digit(16).unwrap_or(0) * 16 + b.to_digit(16).unwrap_or(0));
-                    out.push(char::from_u32(v).unwrap_or('?'));
-                }
-                Some(o) => out.push(o),
-                None => out.push('\\'),
-            }
-        }
-        out
     }
 
     /// 模板里的数字本地标签（`2:`，引用 `2b` 往回找最近的、`2f` 往后找最近的）改成段内唯一的名字 `Lasm<n>_<k>`，

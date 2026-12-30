@@ -3,7 +3,7 @@
 use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, Attr, Context};
+use mlircontext::{OpId, Ty, ValueId, Attr, Context};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, index_ptr, memref_meta, nd_desc, split_mixed, store_load_ok, tensor_desc, to_target_rank};

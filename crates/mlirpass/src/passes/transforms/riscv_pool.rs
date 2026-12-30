@@ -14,7 +14,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, OpId, Ty, ValueId};
 use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12, Symbol};
 use mlircontext::{At, StaticSingleAssignment};
@@ -157,7 +157,7 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
             sym_name: String::from(POOL),
             sym_visibility: Some(String::from("private")),
             type_: TypeCursor::fixed_type(ctx, &alloc::format!("memref<{}x{elem}>", words.len())),
-            initial_value: Some(ctx.attr(AttrData::Builtin { name: "dense".into(), body: alloc::format!("<[{}]>", words.join(", ")).into(), ty: None })),
+            initial_value: Some(ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<[{}]>", words.join(", "))), ty: None })),
             constant: true,
             alignment: Some(ctx.attr(AttrData::int(w as i128, Some(Ty::I64)))),
             ..Default::default()

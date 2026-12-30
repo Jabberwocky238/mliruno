@@ -34,7 +34,7 @@ mod view_types;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Op, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Op, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects;
 
@@ -168,7 +168,7 @@ pub trait Bufferize<'a>: Op {
     }
 
     /// 访问的子集（上游 `SubsetOpInterface::getAccessedHyperrectangularSlice`）
-    fn subset(&self) -> Option<Slice> {
+    fn subset(&self, _ctx: &Context) -> Option<Slice> {
         None
     }
 
@@ -316,7 +316,8 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     }
 
     fn subset(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<Slice> {
-        a.ssa().op(op).get::<T>()?.subset()
+        let ctx = a.ssa().ctx();
+        a.ssa().op(op).get::<T>()?.subset(ctx)
     }
 
     fn whole_destination(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool {

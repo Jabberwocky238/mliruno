@@ -5,14 +5,13 @@
 //! sub-channel 量化把 scale / zero point 做成常量张量，用 `linalg.generic` 按通道（或块）取（无秩张量按通道轴摊平成三维）。
 //! 量化：`x / s (+ z)` 转整数，存储类型带范围时再夹到范围内；反量化：`(q (- z)) * s`。
 
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Sym, Ty, ValueId, Context, AttrTrait, TypeTrait};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context, AttrTrait, TypeTrait};
 use mlirformat::{AffineExpr, AffineMap, Scalar, Shaped};
 use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
@@ -67,7 +66,7 @@ fn statics(dims: &[i64]) -> Vec<Dim> {
 /// 元素换成 `elem`（标量就是 `elem`）
 fn with_elem(ctx: &Context, t: Ty, elem: Ty) -> Ty {
     match Shaped::of(t, ctx) {
-        Some(s) => ctx.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.clone(), elem: elem, extras: Default::default() }),
+        Some(s) => ctx.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Into::into), elem: elem, extras: Default::default() }),
         None => elem.clone(),
     }
 }
@@ -159,9 +158,9 @@ impl<'a> Lower<'_, '_, 'a> {
                 let z = self.int_to_float(z, scale_ty.clone(), q.signed);
                 stored = self.val(&arith::AddF { lhs: scaled, rhs: z, result: in_ty, ..Default::default() });
             }
-            let st = with_elem(ctx, in_ty, &q.storage);
+            let st = with_elem(ctx, in_ty, q.storage);
             let int = if q.signed { self.val(&arith::FPToSI { input: stored, out: st, ..Default::default() }) } else { self.val(&arith::FPToUI { input: stored, out: st, ..Default::default() }) };
-            let Some((lo, hi)) = q.bounds else { return int };
+            let Some((lo, hi)) = q.min.zip(q.max) else { return int };
             let lo = self.constant(ctx.attr(AttrData::int(i128::from(lo), Some(q.storage))), q.storage);
             let hi = self.constant(ctx.attr(AttrData::int(i128::from(hi), Some(q.storage))), q.storage);
             let lo = self.splat(ctx, lo, st, sizes);
@@ -186,7 +185,7 @@ impl<'a> Lower<'_, '_, 'a> {
     /// 无秩张量摊平：`axis` 为 `Some((轴, 长))` 时摊成 `?x长x?`，否则摊成一维；返回摊平后的值与原形状
     fn flatten(&mut self, ctx: &Context, input: ValueId, axis: Option<(usize, i64)>) -> (ValueId, ValueId) {
         let extent = tensor_of(ctx, vec![Dim::Dynamic], Ty::INDEX);
-        let elem = Shaped::of(self.ty(input), ctx).map(|s| s.elem.as_ref().clone()).unwrap_or(Ty::NONE);
+        let elem = Shaped::of(self.ty(input), ctx).map(|s| s.elem).unwrap_or(Ty::NONE);
         let extent = extent;
         let shape = self.val(&shape::ShapeOfOp { arg: input, result: extent, ..Default::default() });
         let (sizes, flat) = match axis {
@@ -209,12 +208,12 @@ impl<'a> Lower<'_, '_, 'a> {
         };
         let st = tensor_of(ctx, vec![Dim::Static(sizes.len() as i64)], Ty::INDEX);
         let s = self.val(&tensor::FromElementsOp { elements: sizes, result: st, ..Default::default() });
-        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: tensor_of(flat, elem), ..Default::default() });
+        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: tensor_of(ctx, flat, elem), ..Default::default() });
         (v, shape)
     }
 
     fn unflatten(&mut self, ctx: &Context, v: ValueId, shape: ValueId) -> ValueId {
-        let elem = Shaped::of(self.ty(v), ctx).map(|s| s.elem.as_ref().clone()).unwrap_or(Ty::NONE);
+        let elem = Shaped::of(self.ty(v), ctx).map(|s| s.elem).unwrap_or(Ty::NONE);
         let t = ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: None, elem: elem, extras: Default::default() });
         self.val(&tensor::ReshapeOp { source: v, shape, result: t, ..Default::default() })
     }
@@ -229,13 +228,13 @@ impl<'a> Lower<'_, '_, 'a> {
     /// 按通道 / 块取 scale 与 zero point 的 `linalg.generic`（`map` 是 scale / zero point 的索引映射）
     fn generic(&mut self, ctx: &Context, q: &UniformQuantized, input: ValueId, scales: ValueId, zeros: ValueId, map: AffineMap) -> ValueId {
         let in_ty = self.ty(input);
-        let rank = Shaped::of(in_ty, ctx).and_then(|s| s.shape.as_ref()).map_or(0, Vec::len) as u32;
+        let rank = Shaped::of(in_ty, ctx).and_then(|s| s.rank()).unwrap_or(0) as u32;
         let elem = if self.quantize { q.storage } else { q.expressed.clone() };
         let sizes = self.dynamic_sizes(ctx, input);
-        let out_ty = with_elem(ctx, in_ty, &elem);
+        let out_ty = with_elem(ctx, in_ty, elem);
         let init = self.val(&tensor::EmptyOp { dynamic_sizes: sizes, result: out_ty, ..Default::default() });
         let id = AffineMap { dims: rank, syms: 0, results: (0..rank).map(AffineExpr::Dim).collect() };
-        let par = crate::consts::raw_attr(ctx, "linalg.iterator_type", "<parallel>");
+        let par = linalg::IteratorType::parallel.attr(ctx);
         let g = self.rw.create_at(
             &linalg::Generic {
                 inputs: vec![input, scales, zeros],
@@ -249,7 +248,7 @@ impl<'a> Lower<'_, '_, 'a> {
         );
         let r = self.rw.ssa().op(g).regions()[0];
         let b = self.rw.add_block(r);
-        let in_elem = Shaped::of(in_ty, ctx).map(|s| s.elem.as_ref().clone()).unwrap_or(Ty::NONE);
+        let in_elem = Shaped::of(in_ty, ctx).map(|s| s.elem).unwrap_or(Ty::NONE);
         let h_ty = in_elem;
         let a_in = self.rw.add_arg(b, h_ty);
         let h_ty = q.expressed;
@@ -269,11 +268,11 @@ impl<'a> Lower<'_, '_, 'a> {
     /// 上游 `convertQuantized`
     fn quantized(&mut self, ctx: &Context, q: &UniformQuantized, input: ValueId) -> Option<ValueId> {
         let unranked = Shaped::of(self.ty(input), ctx).is_some_and(|s| s.shape.is_none());
-        match &q.params {
+        match &q.params() {
             QuantParams::Layer(s, z) => {
                 let (input, shape) = if unranked { let (v, s) = self.flatten(ctx, input, None); (v, Some(s)) } else { (input, None) };
-                let scale = self.constant(Scalar::parse(ctx, s, &q.expressed)?.into_attr(ctx, q.expressed.clone()), q.expressed.clone());
-                let zero = self.constant(ctx.attr(AttrData::int(i128::from(z), Some(q.storage))), q.storage);
+                let scale = self.constant(Scalar::parse(ctx, s, q.expressed)?.into_attr(ctx, q.expressed.clone()), q.expressed.clone());
+                let zero = self.constant(ctx.attr(AttrData::int(i128::from(*z), Some(q.storage))), q.storage);
                 let sizes = self.dynamic_sizes(ctx, input);
                 let r = self.convert(ctx, q, input, &sizes, scale, zero);
                 Some(match shape {
@@ -281,7 +280,7 @@ impl<'a> Lower<'_, '_, 'a> {
                     None => r,
                 })
             }
-            QuantParams::Axis(axis, ps) => {
+            &QuantParams::Axis(axis, ref ps) => {
                 let (input, shape, axis) = if unranked {
                     let (v, s) = self.flatten(ctx, input, Some((axis, ps.len() as i64)));
                     (v, Some(s), 1)
@@ -293,7 +292,7 @@ impl<'a> Lower<'_, '_, 'a> {
                 let zeros: Vec<String> = ps.iter().map(|p| format!("{}", p.1)).collect();
                 let sv = self.dense(ctx, &n, &scales, q.expressed.clone());
                 let zv = self.dense(ctx, &n, &zeros, q.storage);
-                let rank = Shaped::of(self.ty(input), ctx).and_then(|s| s.shape.as_ref()).map_or(0, Vec::len) as u32;
+                let rank = Shaped::of(self.ty(input), ctx).and_then(|s| s.rank()).unwrap_or(0) as u32;
                 let map = AffineMap { dims: rank, syms: 0, results: vec![AffineExpr::Dim(axis as u32)] };
                 let r = self.generic(ctx, q, input, sv, zv, map);
                 Some(match shape {
@@ -307,9 +306,9 @@ impl<'a> Lower<'_, '_, 'a> {
                 }
                 let scales: Vec<String> = ps.iter().map(|p| p.0.clone()).collect();
                 let zeros: Vec<String> = ps.iter().map(|p| format!("{}", p.1)).collect();
-                let sv = self.dense(shape, &scales, q.expressed.clone());
-                let zv = self.dense(shape, &zeros, q.storage);
-                let rank = Shaped::of(self.ty(input), ctx).and_then(|s| s.shape.as_ref()).map_or(0, Vec::len);
+                let sv = self.dense(ctx, shape, &scales, q.expressed.clone());
+                let zv = self.dense(ctx, shape, &zeros, q.storage);
+                let rank = Shaped::of(self.ty(input), ctx).and_then(|s| s.rank()).unwrap_or(0);
                 let mut results = vec![AffineExpr::Const(0); rank];
                 for &(d, size) in blocks {
                     *results.get_mut(d)? = AffineExpr::Dim(d as u32).floor_div(AffineExpr::Const(size));
@@ -325,7 +324,7 @@ impl<'a> Lower<'_, '_, 'a> {
         let input = self.rw.ssa().op(o).operands()[0];
         let result = self.rw.ssa().op(o).results()[0];
         let qty = if self.quantize { self.ty(result) } else { self.ty(input) };
-        let scalar = Shaped::of(qty, ctx).map_or(qty.clone(), |s| s.elem.as_ref().clone());
+        let scalar = Shaped::of(qty, ctx).map_or(qty.clone(), |s| s.elem);
         let Some(q) = UniformQuantized::of(scalar, ctx) else { return false };
         // 本 pass 只展开表达类型是 f16 / bf16 / f32 / f64 的
         if !matches!(ctx.ty_data(q.expressed), TypeData::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64)) {
@@ -338,7 +337,7 @@ impl<'a> Lower<'_, '_, 'a> {
             let s = self.val(&quant::StorageCastOp { input: r, result, ..Default::default() });
             self.rw.replace(o, &[s]);
         } else {
-            let st = with_elem(ctx, qty, &q.storage);
+            let st = with_elem(ctx, qty, q.storage);
             let result = st;
             let stored = self.val(&quant::StorageCastOp { input, result, ..Default::default() });
             let Some(r) = self.quantized(ctx, &q, stored) else { return false };

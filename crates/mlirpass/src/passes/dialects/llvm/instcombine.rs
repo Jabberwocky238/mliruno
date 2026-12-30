@@ -22,7 +22,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{ApInt, Shaped, Const, Scalar};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate, IntegerOverflowFlags, LlvmPtr, LlvmArray};
@@ -143,7 +143,7 @@ impl Bin {
 fn cint128(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<u128> {
     let ctx = ssa.ctx();
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
-    if !matches!(ctx.attr_data(c.value), AttrData::Int { .. }) {
+    if !matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. }) {
         return None;
     }
     Some(ApInt::of_attr(ctx, c.value, ctx.int(128))?.bits())
@@ -2405,7 +2405,7 @@ impl<'a> Rule<'a> for Bitcast {
         }
         // 只折同宽的整数 → f32 / f64
         if !matches!(
-            (r.res, ctx.scalar_int_width(rw.ssa().value(r.arg).ty())),
+            (ctx.ty_data(r.res), ctx.scalar_int_width(rw.ssa().value(r.arg).ty())),
             (TypeData::Float(mlircontext::FloatKind::F64), Some(64)) | (TypeData::Float(mlircontext::FloatKind::F32), Some(32))
         ) {
             return false;
@@ -2524,7 +2524,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
             if x.is::<llvm::AllocaOp>() || x.is::<llvm::AddressOfOp>() {
                 return true;
             }
-            if let Some(g) = x.get::<llvm::GEPOp>().filter(gep_inbounds) {
+            if let Some(g) = x.get::<llvm::GEPOp>().filter(|g| gep_inbounds(ctx, g)) {
                 // inbounds 的 gep 有非零常量偏移时结果一定非空（同 LLVM isKnownNonZero：从 null 出发、偏移非零的 inbounds gep
                 // 是 poison）——BTreeMap 节点 keys 的地址是节点指针 + 360，遍历器的 select(c, null, p) 与 0 比因此折成 c
                 if !null_valid(ssa, o)
@@ -2536,7 +2536,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
                 return known_nonnull(rw, g.base, depth - 1, seen);
             }
             // 带 dereferenceable 的读读出来的指针非空（引用 / Box 的读）
-            if llvm::LoadOp::dereferenceable_of(ssa, o).is_some() && !null_valid(ssa, o) {
+            if ssa.op(o).get::<llvm::LoadOp>().is_some_and(|l| l.dereferenceable.is_some()) && !null_valid(ssa, o) {
                 return true;
             }
             if let Some(sel) = x.get::<llvm::SelectOp>() {
@@ -2606,7 +2606,7 @@ impl<'a> Rule<'a> for GepNull {
         }
         let ssa = rw.ssa();
         let mut p = pi.arg;
-        while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>().filter(gep_inbounds) {
+        while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>().filter(|g| gep_inbounds(ctx, g)) {
             p = g.base;
         }
         if p == pi.arg {
@@ -2744,18 +2744,20 @@ fn register(t: &mut RuleTable) {
 
 #[cfg(test)]
 mod tests {
+    use mlircontext::StaticSingleAssignment;
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
 
     use crate::{InstCombine, PassCx, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

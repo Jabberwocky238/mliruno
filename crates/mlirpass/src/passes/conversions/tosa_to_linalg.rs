@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Sym, Ty, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Scalar, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor, tosa};
 use mlircontext::{At, StaticSingleAssignment};
@@ -58,7 +58,7 @@ const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 /// `#linalg.iterator_type<parallel>` × n
 fn parallel(ctx: &Context, n: usize) -> Attr {
-    let one = crate::consts::raw_attr(ctx, "linalg.iterator_type", "<parallel>");
+    let one = linalg::IteratorType::parallel.attr(ctx);
     ctx.attr(AttrData::Array((vec![one; n]).into()))
 }
 

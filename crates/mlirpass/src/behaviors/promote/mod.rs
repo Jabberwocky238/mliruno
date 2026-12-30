@@ -19,7 +19,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{BlockId, Op, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, Op, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects;
 use mlircontext::{At, StaticSingleAssignment};
 

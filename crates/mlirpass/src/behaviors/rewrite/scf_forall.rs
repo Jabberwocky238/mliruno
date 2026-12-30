@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::{scf, tensor};
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 

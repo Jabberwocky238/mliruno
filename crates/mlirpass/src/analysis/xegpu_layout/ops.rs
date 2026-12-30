@@ -210,7 +210,7 @@ impl LayoutOps for Layout {
 
     fn root_rank(&self) -> usize {
         let r = self.root();
-        [&r.sg_layout, &r.lane_layout, &r.inst_data, &r.sg_data, &r.lane_data].into_iter().find_map(|v| v.as_ref()).map_or(0, Vec::len)
+        [&r.sg_layout, &r.lane_layout, &r.inst_data, &r.sg_data, &r.lane_data].into_iter().find_map(|v| v.as_ref()).map_or(0, |d| d.len())
     }
 
     fn flatten(&self) -> (Self, Vec<i64>) {

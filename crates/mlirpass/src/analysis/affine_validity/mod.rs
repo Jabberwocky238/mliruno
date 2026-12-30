@@ -1,6 +1,6 @@
 //! 值能否作仿射的维 / 符号（上游 `AffineOps.cpp` 的 `isValidSymbol` / `isValidDim` 及其辅助函数）。
 
-use mlircontext::{Context, Dim, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{Context, Dim, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{affine, memref, tensor};
 use mlircontext::{Def, StaticSingleAssignment};

@@ -1,15 +1,14 @@
 //! 各 op 的分发规则（MLIR `WgToSg*` 各 pattern）。每条规则：布局不是工作组级就不动；否则按 `sg_data` 建本子组的
 //! 若干块，记下原值到各块的对应，原 op 留到最后删。
 
+use mlirformat::dialects::vector::CombiningKind;
 use crate::consts::CtxBuild;
 use crate::analysis::{LayoutOps, fixed_vector_dims};
 use crate::consts::IrBuild;
-use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Traits, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, OpId, ShapedKind, Traits, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlircontext::{At, Mapping};
@@ -24,12 +23,12 @@ fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
     Const::ints_of(ctx, a).unwrap_or_default()
 }
 
-fn of(a: Option<Attr>) -> Option<Layout> {
-    a.and_then(Layout::of)
+fn of(ctx: &Context, a: Option<Attr>) -> Option<Layout> {
+    a.and_then(|a| Layout::of(a, ctx))
 }
 
-fn wg(a: Option<Attr>) -> Option<Layout> {
-    of(a).filter(Layout::for_workgroup)
+fn wg(ctx: &Context, a: Option<Attr>) -> Option<Layout> {
+    of(ctx, a).filter(Layout::for_workgroup)
 }
 
 /// 去掉 `sg_layout`、`sg_data` 后的布局属性
@@ -137,7 +136,7 @@ fn nd_offsets(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId, desc: ValueId, st
 fn load_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(l) = c.rw.ssa().op(op).get::<xegpu::LoadNdOp>() else { return false };
     let Some(offs) = nd_offsets(ctx, c, op, l.tensor_desc, l.const_offsets, &l.offsets) else { return false };
-    let layout = drop_sg(ctx, of(l.layout).as_ref());
+    let layout = drop_sg(ctx, of(ctx, l.layout).as_ref());
     let elem = ctx.elem(l.value);
     let mut ps = Vec::new();
     for (d, off) in c.st.pieces(l.tensor_desc).into_iter().zip(offs) {
@@ -162,7 +161,7 @@ fn load_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 fn store_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(s) = c.rw.ssa().op(op).get::<xegpu::StoreNdOp>() else { return false };
     let Some(offs) = nd_offsets(ctx, c, op, s.tensor_desc, s.const_offsets, &s.offsets) else { return false };
-    let layout = drop_sg(ctx, of(s.layout).as_ref());
+    let layout = drop_sg(ctx, of(ctx, s.layout).as_ref());
     for ((v, d), off) in c.st.pieces(s.value).into_iter().zip(c.st.pieces(s.tensor_desc)).zip(offs) {
         let (dynamic, statics) = split_mixed(ctx, &off);
         c.rw.create(&xegpu::StoreNdOp { value: v, tensor_desc: d, offsets: dynamic, const_offsets: statics, layout: layout.clone(), ..s.clone() }, op);
@@ -173,7 +172,7 @@ fn store_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 fn prefetch_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(p) = c.rw.ssa().op(op).get::<xegpu::PrefetchNdOp>() else { return false };
     let Some(offs) = nd_offsets(ctx, c, op, p.tensor_desc, p.const_offsets, &p.offsets) else { return false };
-    let layout = drop_sg(ctx, of(p.layout).as_ref());
+    let layout = drop_sg(ctx, of(ctx, p.layout).as_ref());
     for (d, off) in c.st.pieces(p.tensor_desc).into_iter().zip(offs) {
         let (dynamic, statics) = split_mixed(ctx, &off);
         c.rw.create(&xegpu::PrefetchNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, layout: layout.clone(), ..p.clone() }, op);
@@ -192,10 +191,10 @@ fn dpas_shape(ctx: &Context, c: &Cx<'_, '_, '_>, a: ValueId, b: ValueId) -> Opti
 
 fn dpas(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(d) = c.rw.ssa().op(op).get::<xegpu::DpasOp>() else { return false };
-    if fixed_vector_dims(ctx, d.result).is_none_or(|r| r.len() < 2) || wg(d.layout_cd).is_none() {
+    if fixed_vector_dims(ctx, d.result).is_none_or(|r| r.len() < 2) || wg(ctx, d.layout_cd).is_none() {
         return false;
     }
-    let (Some(la), Some(lb), Some(lc)) = (of(d.layout_a), of(d.layout_b), of(d.layout_cd)) else { return false };
+    let (Some(la), Some(lb), Some(lc)) = (of(ctx, d.layout_a), of(ctx, d.layout_b), of(ctx, d.layout_cd)) else { return false };
     let accs = d.acc.map(|a| c.st.pieces(a));
     let mut i = 0;
     let mut ps = Vec::new();
@@ -225,10 +224,10 @@ fn dpas(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn dpas_mx(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(d) = c.rw.ssa().op(op).get::<xegpu::DpasMxOp>() else { return false };
-    if fixed_vector_dims(ctx, d.result).is_none_or(|r| r.len() < 2) || wg(d.layout_cd).is_none() {
+    if fixed_vector_dims(ctx, d.result).is_none_or(|r| r.len() < 2) || wg(ctx, d.layout_cd).is_none() {
         return false;
     }
-    let ls = [&d.layout_a, &d.layout_b, &d.layout_cd, &d.layout_a_scale, &d.layout_b_scale].map(|x| of(x));
+    let ls = [&d.layout_a, &d.layout_b, &d.layout_cd, &d.layout_a_scale, &d.layout_b_scale].map(|x| of(ctx, *x));
     if ls.iter().any(Option::is_none) {
         return false;
     }
@@ -352,7 +351,7 @@ fn elementwise(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     if operands.len() == 2 && c.pass.ctx().has_trait(d, Traits::IS_COMMUTATIVE) && konst(c, operands[0]) && !konst(c, operands[1]) {
         lists.swap(0, 1);
     }
-    let n = lists.first().map_or(0, Vec::len);
+    let n = lists.first().map_or(0, |d| d.len());
     if lists.iter().any(|l| l.len() != n) {
         return false;
     }
@@ -374,12 +373,12 @@ fn elementwise(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 /// `memref<字节数xi8, 3>`（共享本地内存）
 fn slm_type(ctx: &Context, bytes: i64) -> Ty {
-    ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Dim::from(bytes)].into()), elem: Ty::I8, extras: vec![ctx.integer(3, Ty::I64)].into() })
+    ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Shaped::dim(bytes)].into()), elem: Ty::I8, extras: vec![ctx.integer(3, Ty::I64)].into() })
 }
 
 /// `!xegpu.mem_desc<形状x元素>`
 fn mem_desc_type(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
-    xegpu::MemDesc { shape: shape.to_vec(), elem: elem.to_static(), mem_layout: None }.ty(ctx)
+    xegpu::MemDesc { shape: shape.to_vec(), elem: elem, mem_layout: None }.ty(ctx)
 }
 
 fn elem_bytes(ctx: &Context, t: Ty) -> Option<i64> {
@@ -401,7 +400,7 @@ fn dyn_offsets(ctx: &Context, vs: &[ValueId]) -> (Vec<ValueId>, Attr) {
 
 fn convert_layout(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(cl) = c.rw.ssa().op(op).get::<xegpu::ConvertLayoutOp>() else { return false };
-    let (Some(input), Some(target)) = (wg(Some(cl.input_layout)), wg(Some(cl.target_layout))) else { return false };
+    let (Some(input), Some(target)) = (wg(ctx, Some(cl.input_layout)), wg(ctx, Some(cl.target_layout))) else { return false };
     let res = c.rw.ssa().op(op).results()[0];
     let Some(shape) = fixed_vector_dims(ctx, cl.result) else {
         c.st.set(res, vec![cl.source]);
@@ -515,14 +514,14 @@ fn gathered(ctx: &Context, c: &Cx<'_, '_, '_>, offsets: ValueId, mask: ValueId) 
 
 fn load_gather(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(l) = c.rw.ssa().op(op).get::<xegpu::LoadGatherOp>() else { return false };
-    let Some(layout) = wg(l.layout) else { return false };
+    let Some(layout) = wg(ctx, l.layout) else { return false };
     let Some(shape) = fixed_vector_dims(ctx, l.value) else { return false };
     let Some((os, ms)) = gathered(ctx, c, l.offsets, l.mask) else { return false };
     let nt = ctx.vector(&layout.sg_shape_and_count(&shape).0, ctx.elem(l.value));
     let new_layout = drop_sg(ctx, Some(&layout));
     let mut ps = Vec::new();
     for (o, m) in os.into_iter().zip(ms) {
-        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(l.chunk_size.as_ref())), layout: new_layout.clone(), contiguity: None, value: nt, ..l.clone() };
+        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, l.chunk_size)), layout: new_layout.clone(), contiguity: None, value: nt, ..l.clone() };
         ps.push(c.rw.create_value(&n, op));
     }
     c.st.set(c.rw.ssa().op(op).results()[0], ps);
@@ -531,14 +530,14 @@ fn load_gather(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn store_scatter(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(s) = c.rw.ssa().op(op).get::<xegpu::StoreScatterOp>() else { return false };
-    let Some(layout) = wg(s.layout) else { return false };
+    let Some(layout) = wg(ctx, s.layout) else { return false };
     if fixed_vector_dims(ctx, ty(c, s.value)).is_none() {
         return false;
     }
     let Some((os, ms)) = gathered(ctx, c, s.offsets, s.mask) else { return false };
     let new_layout = drop_sg(ctx, Some(&layout));
     for ((v, o), m) in c.st.pieces(s.value).into_iter().zip(os).zip(ms) {
-        let n = xegpu::StoreScatterOp { value: v, offsets: o, mask: m, chunk_size: Some(chunk_attr(s.chunk_size.as_ref())), layout: new_layout.clone(), contiguity: None, ..s.clone() };
+        let n = xegpu::StoreScatterOp { value: v, offsets: o, mask: m, chunk_size: Some(chunk_attr(ctx, s.chunk_size)), layout: new_layout.clone(), contiguity: None, ..s.clone() };
         c.rw.create(&n, op);
     }
     true
@@ -546,7 +545,7 @@ fn store_scatter(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn load_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(l) = c.rw.ssa().op(op).get::<xegpu::LoadMatrixOp>() else { return false };
-    let Some(layout) = wg(l.layout) else { return false };
+    let Some(layout) = wg(ctx, l.layout) else { return false };
     let Some(shape) = fixed_vector_dims(ctx, l.res) else { return false };
     let orig = mixed(&ints(ctx, l.const_offsets), &l.offsets);
     let Some(offs) = offsets_list(c, op, &layout, &orig, &shape) else { return false };
@@ -563,7 +562,7 @@ fn load_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn store_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(s) = c.rw.ssa().op(op).get::<xegpu::StoreMatrixOp>() else { return false };
-    let Some(layout) = wg(s.layout) else { return false };
+    let Some(layout) = wg(ctx, s.layout) else { return false };
     let Some(shape) = fixed_vector_dims(ctx, ty(c, s.data)) else { return false };
     let orig = mixed(&ints(ctx, s.const_offsets), &s.offsets);
     let Some(offs) = offsets_list(c, op, &layout, &orig, &shape) else { return false };
@@ -621,7 +620,7 @@ fn mask(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 }
 
 /// 按 `kind` 合并（MLIR `makeArithReduction`，用 `createOrFold`）：`acc` 是会被折掉的单位元常量时直接得 `a`
-fn combine(ctx: &Context, c: &mut Cx<'_, '_, '_>, kind: &str, a: ValueId, acc: ValueId, op: OpId) -> Option<ValueId> {
+fn combine(ctx: &Context, c: &mut Cx<'_, '_, '_>, kind: CombiningKind, a: ValueId, acc: ValueId, op: OpId) -> Option<ValueId> {
     let k = c.rw.ssa().value(acc).defining::<arith::Constant>().and_then(|k| Const::of(ctx, k.value));
     if let Some(k) = k.filter(|k| !k.values.is_empty() && k.values.iter().all(|v| *v == k.values[0])) {
         let v = k.values[0];
@@ -629,12 +628,12 @@ fn combine(ctx: &Context, c: &mut Cx<'_, '_, '_>, kind: &str, a: ValueId, acc: V
         let i = v.int();
         let ident = match kind {
             // arith 各 op 的折叠：`addf x, -0.0`、`mulf x, 1.0`、`maximumf x, -inf`、`minimumf x, +inf` 等
-            "add" => f.is_some_and(|x| x == 0.0 && x.is_sign_negative()) || i.is_some_and(|x| x.is_zero()),
-            "mul" => f == Some(1.0) || i.is_some_and(|x| x.is_one()),
-            "maximumf" | "maxnumf" => f == Some(f64::NEG_INFINITY),
-            "minimumf" | "minnumf" => f == Some(f64::INFINITY),
-            "or" | "xor" => i.is_some_and(|x| x.is_zero()),
-            "and" => i.is_some_and(|x| x.is_all_ones()),
+            CombiningKind::add => f.is_some_and(|x| x == 0.0 && x.is_sign_negative()) || i.is_some_and(|x| x.is_zero()),
+            CombiningKind::mul => f == Some(1.0) || i.is_some_and(|x| x.is_one()),
+            CombiningKind::maximumf | CombiningKind::maxnumf => f == Some(f64::NEG_INFINITY),
+            CombiningKind::minimumf | CombiningKind::minnumf => f == Some(f64::INFINITY),
+            CombiningKind::or | CombiningKind::xor => i.is_some_and(|x| x.is_zero()),
+            CombiningKind::and => i.is_some_and(|x| x.is_all_ones()),
             _ => false,
         };
         if ident {
@@ -645,14 +644,14 @@ fn combine(ctx: &Context, c: &mut Cx<'_, '_, '_>, kind: &str, a: ValueId, acc: V
 }
 
 /// 归约的中性元（MLIR `createReductionNeutralValue`）
-fn neutral(ctx: &Context, c: &mut Cx<'_, '_, '_>, ty: Ty, kind: &str, op: OpId) -> Option<ValueId> {
+fn neutral(ctx: &Context, c: &mut Cx<'_, '_, '_>, ty: Ty, kind: CombiningKind, op: OpId) -> Option<ValueId> {
     let elem = ctx.elem(ty);
     let elem = if fixed_vector_dims(ctx, ty).is_some() { elem } else { ty.clone() };
     let lit = match kind {
-        "add" | "xor" | "or" | "maxui" => "0",
-        "mul" | "and" => "1",
-        "minnumf" | "minimumf" => "inf",
-        "maxnumf" | "maximumf" => "-inf",
+        CombiningKind::add | CombiningKind::xor | CombiningKind::or | CombiningKind::maxui => "0",
+        CombiningKind::mul | CombiningKind::and => "1",
+        CombiningKind::minnumf | CombiningKind::minimumf => "inf",
+        CombiningKind::maxnumf | CombiningKind::maximumf => "-inf",
         _ => return None,
     };
     let s = Scalar::parse(ctx, lit, elem)?;
@@ -667,7 +666,7 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Layout::Slice(parent, _) = &layout else { return false };
     let (sg_layout, sg_data) = (parent.sg_layout(), parent.sg_data());
     let Some(src_shape) = fixed_vector_dims(ctx, ty(c, m.source)) else { return false };
-    let Some(kind) = m.kind.case_of("vector.kind").map(String::from) else { return false };
+    let kind = m.kind;
     let red = ints(ctx, m.reduction_dims);
     let srcs = c.st.pieces(m.source);
     let Some(sg_src) = fixed_vector_dims(ctx, ty(c, srcs[0])) else { return false };
@@ -680,7 +679,7 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let elem = if scalar { m.dest.clone() } else { elem };
     let mut locals = Vec::new();
     for &s in &srcs {
-        let Some(n) = neutral(ctx, c, dst, &kind, op) else { return false };
+        let Some(n) = neutral(ctx, c, dst, kind, op) else { return false };
         locals.push(c.rw.create_value(&vector::MultiDimReductionOp { source: s, acc: n, dest: dst, ..m.clone() }, op));
     }
     let cross: Vec<i64> = red.iter().copied().filter(|&d| sg_layout[d as usize] > 1 && sg_data[d as usize] < src_shape[d as usize]).collect();
@@ -688,7 +687,7 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     if cross.is_empty() {
         let mut ps = Vec::new();
         for l in locals {
-            let Some(v) = combine(ctx, c, &kind, l, accs[0], op) else { return false };
+            let Some(v) = combine(ctx, c, kind, l, accs[0], op) else { return false };
             ps.push(v);
         }
         c.st.set(res, ps);
@@ -738,11 +737,11 @@ fn multi_reduction(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets: dynamic, const_offsets: statics, res: lt, ..Default::default() }, op)
         })
         .collect();
-    let Some(n) = neutral(ctx, c, dst, &kind, op) else { return false };
+    let Some(n) = neutral(ctx, c, dst, kind, op) else { return false };
     let mut ps = Vec::new();
     for (i, x) in loaded.into_iter().enumerate() {
         let f = c.rw.create_value(&vector::MultiDimReductionOp { source: x, acc: n, dest: dst, ..m.clone() }, op);
-        let Some(v) = combine(ctx, c, &kind, f, accs[i.min(accs.len() - 1)], op) else { return false };
+        let Some(v) = combine(ctx, c, kind, f, accs[i.min(accs.len() - 1)], op) else { return false };
         ps.push(v);
     }
     c.st.set(res, ps);

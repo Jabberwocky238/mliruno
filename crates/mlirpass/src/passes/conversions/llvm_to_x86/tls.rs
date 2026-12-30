@@ -3,7 +3,7 @@
 //! `lea r, [r + x@TPOFF]`（[`x86::LeaTpoff`]，重定位 `R_X86_64_TPOFF32`）。
 //! 共享库 / PIE 要的 General / Local Dynamic、Initial Exec 还没做（链接器把它们松弛成 Local Exec 的那部分已有）。
 
-use mlircontext::{Attr, AttrData, OpId};
+use mlircontext::{AttrData, OpId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Addr, PcRel, Symbol};
 

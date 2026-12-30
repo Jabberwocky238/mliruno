@@ -45,7 +45,7 @@ pub(crate) fn cold_blocks<'tcx>(tcx: ty::TyCtxt<'tcx>, mir: &'tcx Body<'tcx>) ->
 /// unsize 的源与目标的被指向类型（同 cg_ssa 的 `unsize_ptr`）：指针（`&T`、`*T`、`Box<T>`）直接取；
 /// 同一个结构体（`Arc<T>` → `Arc<dyn Tr>`、`NonNull<T>` …）沿唯一的非 ZST 字段往下找，它的值的表示与那个字段相同；
 /// 模式类型剥掉模式
-pub(crate) fn unsize_pointees<'tcx>(cx: Cx<'tcx>, from: Ty<'tcx>, to: Ty<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
+pub(crate) fn unsize_pointees<'tcx>(cx: Cx<'tcx, '_>, from: Ty<'tcx>, to: Ty<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
     if let (Some(src), Some(dst)) = (from.builtin_deref(true), to.builtin_deref(true)) {
         return Some((src, dst));
     }
@@ -76,7 +76,7 @@ pub(crate) fn unsize_pointees<'tcx>(cx: Cx<'tcx>, from: Ty<'tcx>, to: Ty<'tcx>) 
 }
 
 /// 函数类型 `fty` 的调用约定不是 Rust 内部的（`extern "C"` 等）
-pub(crate) fn foreign_abi<'tcx>(cx: Cx<'tcx>, fty: Ty<'tcx>) -> bool {
+pub(crate) fn foreign_abi<'tcx>(cx: Cx<'tcx, '_>, fty: Ty<'tcx>) -> bool {
     use rustc_abi::ExternAbi;
     matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && !matches!(fty.fn_sig(cx.tcx).abi(), ExternAbi::Rust | ExternAbi::RustCall | ExternAbi::RustCold)
 }

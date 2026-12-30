@@ -7,7 +7,7 @@
 use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{bufferization, cf, memref};
 use mlircontext::{At, Def, StaticSingleAssignment};
 

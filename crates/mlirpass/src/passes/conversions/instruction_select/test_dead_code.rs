@@ -4,18 +4,18 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId};
 use mlirformat::dialects::{builtin, llvm};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{ControlFlowGraph, StaticSingleAssignment};
 use mlirformat::Dialects;
 
 use super::{Split, dead_code};
 
-fn parse<'a>(ctx: &mut Context, src: &'a str) -> (Dialects, StaticSingleAssignment<'_>) {
+fn parse(ctx: &mut Context, src: &str) -> (Dialects, ControlFlowGraph) {
     let mut ds = Dialects::new();
     ds.add(builtin::BuiltinDialect::all());
     ds.add(llvm::LlvmDialect::all());
-    ds.declare_traits(ctx);
-    let ssa = ds.parse(ctx, src, &crate::test_exec()).unwrap();
-    (ds, ssa)
+    ds.declare(ctx);
+    let cfg = ds.parse(ctx, src, &crate::test_exec()).unwrap();
+    (ds, cfg)
 }
 
 fn func(ssa: &StaticSingleAssignment<'_>) -> OpId {
@@ -77,8 +77,10 @@ fn same_as_sweeping_until_nothing_changes() {
             (ds.print(ctx, ssa, false, &crate::test_exec()), ops, uses)
         };
         let mut ctx = Context::new();
-        let (ds, mut a) = parse(&mut ctx, &src);
-        let mut b = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let (ds, mut a_cfg) = parse(&mut ctx, &src);
+        let mut a = StaticSingleAssignment::new(&mut a_cfg);
+        let mut b_cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let mut b = StaticSingleAssignment::new(&mut b_cfg);
         let (fa, fb) = (func(&a), func(&b));
         dead_code(&mut a, fa, removable);
         let rounds = sweep(&mut b, fb);
@@ -94,7 +96,7 @@ fn same_as_sweeping_until_nothing_changes() {
 
 /// 两万条连成一串，末尾没人用：全删掉；中间有一条另有用处：它和它前面的都留着
 #[test]
-fn long_dead_chain(ctx: &Context) {
+fn long_dead_chain() {
     let n = 20_000;
     for used in [None, Some(7)] {
         let mut src = String::from("llvm.func @g(i32)\nllvm.func @f(%v0: i32) {\n");
@@ -106,7 +108,8 @@ fn long_dead_chain(ctx: &Context) {
         }
         src += "  llvm.return\n}\n";
         let mut ctx = Context::new();
-        let (_, mut ssa) = parse(&mut ctx, &src);
+        let (_, mut cfg) = parse(&mut ctx, &src);
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let f = func(&ssa);
         dead_code(&mut ssa, f, removable);
         let left = Split::ops_within(&ssa, f, &[]).into_iter().filter(|&o| removable(ssa.op(o).name())).count();

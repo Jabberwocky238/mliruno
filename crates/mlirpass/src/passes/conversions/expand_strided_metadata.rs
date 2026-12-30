@@ -19,7 +19,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Context, Dim, OpId, Ty, TypeData, ValueId, AttrTrait};
+use mlircontext::{AttrData, Context, Dim, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, arith, memref};
 use mlircontext::{At, StaticSingleAssignment};
@@ -518,7 +518,7 @@ impl<'a> Ex<'_, '_, 'a> {
 /// memref 的形状（动态为 `None`）
 fn shape_of(ctx: &Context, ty: Ty) -> Option<Vec<Option<i64>>> {
     let Some(s) = Shaped::of(ty, ctx) else { return None };
-    Some(s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(n) } else { None }).collect())
+    Some(s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect())
 }
 
 fn identity_layout(ctx: &Context, ty: Ty) -> bool {

@@ -4,7 +4,7 @@
 //! `expm1f(1)` 比正确舍入的值小一个末位），同一份 IR 在不同机器上会折出不同的常量。f32 在 f64 里算好再舍入一次。
 //! 取整、绝对值、`copysign` 对所有能表示的格式精确地算。
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, Context};
+use mlircontext::{Attr, FloatKind, OpId, Ty, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::math;
@@ -12,7 +12,7 @@ use mlirformat::dialects::math;
 use alloc::vec::Vec;
 
 use super::arith::{attr, binary, bool_scalar, filled, konst, min_normal, poisoned, unary};
-use super::{Fold,  Folded};
+use super::{Fold, Folded};
 
 /// f32 / f64 的一元 libm 函数；`skip` 成立的输入不折叠
 fn libm1(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(f64) -> f64, skip: impl Fn(ApFloat) -> bool) -> Option<Vec<Folded>> {

@@ -14,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, FloatKind, OpId, ShapedKind, Signedness, Ty, TypeData, ValueId, Context};
+use mlircontext::{FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, Const, Scalar, Shaped};
 use mlirformat::dialects::{amdgpu, arith, llvm, rocdl, vector};
 use mlircontext::StaticSingleAssignment;
@@ -242,10 +242,10 @@ impl<'a> Rule<'a> for ExtFp8 {
 fn clamp(rw: &mut Rewriter<'_, '_>, out_elem: Ty, source: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let src_ty = ty(rw, source);
-    let (TypeData::Float(src), TypeData::Float(dst)) = (ctx.elem(src_ty).clone(), out_elem) else { return source };
-    let conv = |x: f64| Scalar::Float(ApFloat::from_f64(src, x).expect("源类型能表示"));
-    let min = conv(ApFloat::largest(dst, true).to_f64());
-    let max = conv(ApFloat::largest(dst, false).to_f64());
+    let (TypeData::Float(src), TypeData::Float(dst)) = (ctx.ty_data(ctx.elem(src_ty)), ctx.ty_data(out_elem)) else { return source };
+    let conv = |x: f64| Scalar::Float(ApFloat::from_f64(*src, x).expect("源类型能表示"));
+    let min = conv(ApFloat::largest(*dst, true).to_f64());
+    let max = conv(ApFloat::largest(*dst, false).to_f64());
     let min = constant(rw, min, src_ty, before);
     let max = constant(rw, max, src_ty, before);
     let inf = constant(rw, conv(f64::INFINITY), src_ty, before);

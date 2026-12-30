@@ -8,7 +8,7 @@ use crate::consts::CtxBuild;
 use alloc::string::String;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Sym, OpId};
+use mlircontext::OpId;
 use mlirformat::dialects::builtin;
 use mlircontext::StaticSingleAssignment;
 
@@ -42,10 +42,10 @@ impl Pass for SetLlvmModuleDataLayout {
         let Some(mut m) = ssa.op(root).get::<builtin::ModuleOp>() else {
             return Err(PassError::new(self.name(), "只能跑在 builtin.module 上").at(root));
         };
-        let value = Some(ctx.str_attr(&self.layout.clone()));
-        match m.attrs.iter_mut().find(|a| &*a.name == "llvm.data_layout") {
-            Some(a) => a.value = value,
-            None => m.attrs.push((ctx.sym("llvm.data_layout"), value.unwrap_or(Attr::UNIT))),
+        let value = ctx.str_attr(&self.layout);
+        match m.attrs.iter_mut().find(|a| ctx.sym_str(a.0) == "llvm.data_layout") {
+            Some(a) => a.1 = value,
+            None => m.attrs.push((ctx.sym("llvm.data_layout"), value)),
         }
         ssa.op_mut(root).update(&m).map_err(|e| PassError::new(self.name(), alloc::format!("{e:?}")))?;
         Ok(())

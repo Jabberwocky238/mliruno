@@ -1,6 +1,7 @@
 //! aarch64 选指令与 LLVM 对齐的几处：带序读写用 `ldar` / `stlr`、下标乘加合成 `madd`、分配后的拷贝用 `mov`。
 #![cfg(feature = "dialect-aarch64")]
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::{Context, OpId};
 use mlirformat::{dialect, Dialects};
 use mlirpass::{Aarch64PostRa, Aarch64RegAlloc, LlvmToAarch64, PassCx, PassManager};
@@ -13,14 +14,15 @@ fn asm(sig: &str, body: &str) -> String {
     ds.add(dialect!(Llvm));
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
     let src = format!("module {{\n  llvm.func @f{sig} {{\n{body}  }}\n}}\n");
-    let mut ssa = ds.parse(&ctx, &src, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, &src, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let tops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
     let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
-    ds.print_asm(&ctx, &ssa, ssa.op(f).region(0)).unwrap()
+    ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }
 
 fn load(order: &str, ty: &str) -> String {

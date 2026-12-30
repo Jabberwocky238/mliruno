@@ -2,40 +2,28 @@
 //! `populateEmitCSizeTTypeConversions`：`index` → `!emitc.size_t`）、emitc 类型的判断（`EmitC.cpp` 的 `isSupported*`）、
 //! 按有无符号调整整数类型并插 `emitc.cast`（`ArithToEmitC.cpp` 的 `adaptIntegralTypeSignedness` / `adaptValueType`）。
 
-use mlirformat::{Printer, Shaped};
-use alloc::boxed::Box;
-use alloc::format;
-use alloc::string::String;
+use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, TypeData, AttrData, FloatKind, OpId, ShapedKind, Signedness, Sym, Ty, ValueId, Context};
+use mlircontext::{Dim, TypeData, FloatKind, OpId, ShapedKind, Signedness, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::emitc;
 
 use crate::Rewriter;
 
-/// 名为 `emitc.<name>` 的 emitc 类型，`body` 为尖括号里的原文（含尖括号）
-pub(super) fn emitc_type(ctx: &Context, name: &str, body: Option<String>) -> Ty {
-    crate::consts::raw_type(ctx, &format!("emitc.{name}"), /* body.map(|x| ctx.sym(x)) */ "")
-}
 
 /// `!emitc.size_t`
 pub(super) fn size_t(ctx: &Context) -> Ty {
-    emitc_type(ctx, "size_t", None)
+    emitc::SizeTType.ty(ctx)
 }
 
 /// `!emitc.ptrdiff_t`
 pub(super) fn ptrdiff_t(ctx: &Context) -> Ty {
-    emitc_type(ctx, "ptrdiff_t", None)
-}
-
-/// emitc 类型 `t` 的名字（去掉 `emitc.`）
-fn emitc_name<'t>(t: Ty) -> Option<&'t str> {
-    t.extended()?.name.strip_prefix("emitc.")
+    emitc::PtrDiffTType.ty(ctx)
 }
 
 /// `size_t` / `ssize_t` / `ptrdiff_t`（上游 `isPointerWideType`）
-pub(super) fn is_pointer_wide(t: Ty) -> bool {
-    matches!(emitc_name(t), Some("size_t" | "ssize_t" | "ptrdiff_t"))
+pub(super) fn is_pointer_wide(ctx: &Context, t: Ty) -> bool {
+    emitc::SizeTType::of(t, ctx).is_some() || emitc::SignedSizeTType::of(t, ctx).is_some() || emitc::PtrDiffTType::of(t, ctx).is_some()
 }
 
 /// 上游 `isSupportedIntegerType`：1、8、16、32、64 位整数
@@ -54,15 +42,11 @@ fn is_supported(ctx: &Context, t: Ty) -> bool {
         &TypeData::Index => true,
         TypeData::Integer { .. } => is_supported_int(ctx, t),
         TypeData::Float(_) => is_supported_float(ctx, t),
-        TypeData::Tuple(ts) => ts.iter().all(|t| emitc_name(*t) != Some("array") && is_supported(ctx, *t)),
+        TypeData::Tuple(ts) => ts.iter().all(|t| emitc::ArrayType::of(*t, ctx).is_none() && is_supported(ctx, *t)),
         _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Tensor => {
-            s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_)))) && emitc_name(s.elem) != Some("array") && is_supported(ctx, s.elem)
+            s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_)))) && emitc::ArrayType::of(s.elem, ctx).is_none() && is_supported(ctx, s.elem)
         }
-        TypeData::Extended(_) => match emitc_name(t) {
-            Some("opaque" | "ptr" | "array" | "size_t" | "ssize_t" | "ptrdiff_t") => true,
-            _ => false,
-        },
-        _ => false,
+        _ => is_pointer_wide(ctx, t) || emitc::OpaqueType::of(t, ctx).is_some() || emitc::PointerType::of(t, ctx).is_some() || emitc::ArrayType::of(t, ctx).is_some(),
     }
 }
 
@@ -96,16 +80,15 @@ fn convert(ctx: &Context, t: Ty, size_t_index: bool) -> Option<Ty> {
     {
         // 静态形状、恒等布局、没有长度为 0 的维
         let shape = s.shape.as_ref()?;
-        let dims: Vec<i64> = shape.iter().map(|d| if let Dim::Static(n) = d { Some(n) } else { None }).collect::<Option<_>>()?;
+        let dims: Vec<i64> = shape.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<_>>()?;
         if !s.extras.is_empty() || dims.contains(&0) {
             return None;
         }
         let elem = convert(ctx, s.elem, size_t_index)?;
         if dims.is_empty() {
-            return Some(emitc_type(ctx, "ptr", Some(format!("<{elem}>", elem = Printer::type_text(ctx, elem)))));
+            return Some(emitc::PointerType { pointee: elem }.ty(ctx));
         }
-        let lead: Vec<String> = dims.iter().map(|d| format!("{d}x")).collect();
-        return Some(emitc_type(ctx, "array", Some(format!("<{}{elem}>", lead.concat(), elem = Printer::type_text(ctx, elem)))));
+        return Some(emitc::ArrayType { shape: dims, elem }.ty(ctx));
     }
     is_supported(ctx, t).then(|| t.clone())
 }
@@ -113,10 +96,10 @@ fn convert(ctx: &Context, t: Ty, size_t_index: bool) -> Option<Ty> {
 /// 上游 `adaptIntegralTypeSignedness`：整数改成要的有无符号；`size_t` 与 `ptrdiff_t` 互换；其余原样
 pub(super) fn with_signedness(ctx: &Context, t: Ty, unsigned: bool) -> Ty {
     match ctx.ty_data(t) {
-        TypeData::Integer { signedness, width } if (signedness == Signedness::Unsigned) != unsigned => {
+        TypeData::Integer { signedness, width } if (*signedness == Signedness::Unsigned) != unsigned => {
             ctx.ty(TypeData::Integer { signedness: if unsigned { Signedness::Unsigned } else { Signedness::Signed }, width: *width })
         }
-        _ if is_pointer_wide(t) && (emitc_name(t) == Some("size_t")) != unsigned => {
+        _ if is_pointer_wide(ctx, t) && emitc::SizeTType::of(t, ctx).is_some() != unsigned => {
             if unsigned { size_t(ctx) } else { ptrdiff_t(ctx) }
         }
         _ => t.clone(),

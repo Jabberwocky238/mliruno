@@ -5,7 +5,7 @@ use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Op, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, Op, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 use mlircontext::{At, Def, StaticSingleAssignment};

@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, Sym, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{shard, tensor};
 

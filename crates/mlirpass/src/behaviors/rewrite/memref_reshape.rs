@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::memref;
 
@@ -36,7 +36,7 @@ impl MemReshape {
 
     /// 形状（动态为 `DYNAMIC`）
     fn shape(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
-        Some(Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).collect())
+        Some(Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).copied().collect())
     }
 
     fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Bound], result: Ty, before: OpId) -> ValueId {
@@ -147,7 +147,7 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapse {
                 && !src.contains(&DYNAMIC)
                 && ctx.elem(src_ty) == ctx.elem(r.result)
                 && src.iter().zip(&res).all(|(&a, &b)| a == b || b == DYNAMIC)
-                && Shaped::memref(src_ty, ctx).map(|m| m.memory_space(ctx).cloned()) == Shaped::memref(r.result, ctx).map(|m| m.memory_space(ctx).cloned());
+                && Shaped::memref(src_ty, ctx).map(|m| m.memory_space(ctx)) == Shaped::memref(r.result, ctx).map(|m| m.memory_space(ctx));
             if !compatible {
                 return false;
             }

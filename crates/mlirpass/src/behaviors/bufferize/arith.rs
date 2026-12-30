@@ -1,12 +1,13 @@
 //! arith 方言的可缓冲化（上游 `Arith/Transforms/BufferizableOpInterfaceImpl.cpp`）。
 
+use mlirformat::Printer;
 use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Sym, Ty, TypeData, Context};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, Context};
 use mlirformat::Shaped;
 use mlircontext::At;
 use mlirformat::dialects::{arith, memref};
@@ -53,8 +54,8 @@ impl<'a> Bufferize<'a> for arith::Constant {
             Some(g) => g,
             None => {
                 let s = Shaped::of(*ty, ctx).expect("有秩张量");
-                let dims: Vec<String> = s.shape.iter().flatten().map(|d| match d { Dim::Static(n) | Dim::Scalable(n) => format!("{n}"), Dim::Dynamic => String::from("?") }).collect();
-                let base = format!("__constant_{}x{}", dims.join("x"), s.elem);
+                let dims: Vec<String> = s.shape.into_iter().flatten().map(|d| match d { Dim::Static(n) | Dim::Scalable(n) => format!("{n}"), Dim::Dynamic => String::from("?") }).collect();
+                let base = format!("__constant_{}x{}", dims.join("x"), Printer::type_text(ctx, s.elem));
                 let taken = |n: &str| ssa.block(top).ops().any(|o| ssa.op(o).get::<memref::GlobalOp>().is_some_and(|g| g.sym_name == n));
                 let mut name = base.clone();
                 let mut k = 0;
@@ -62,10 +63,14 @@ impl<'a> Bufferize<'a> for arith::Constant {
                     name = format!("{base}_{k}");
                     k += 1;
                 }
-                let mut memref_ty = BufferAnalysis::memref_of(ctx, *ty, LayoutMap::Identity, None);
-                if let (TypeData::Shaped(m), Some(space)) = (&mut memref_ty, space) {
-                    m.extras.push(space);
-                }
+                let memref_ty = BufferAnalysis::memref_of(ctx, *ty, LayoutMap::Identity, None);
+                let memref_ty = match (Shaped::of(memref_ty, ctx), space) {
+                    (Some(m), Some(space)) => {
+                        let extras: Vec<Attr> = m.extras.iter().copied().chain([space]).collect();
+                        ctx.shaped(Shaped { extras: &extras, ..m })
+                    }
+                    _ => memref_ty,
+                };
                 let g = memref::GlobalOp {
                     sym_name: name,
                     sym_visibility: Some(String::from("private")),
@@ -103,7 +108,7 @@ impl<'a> Bufferize<'a> for arith::IndexCast {
         let ctx = b.rw().ctx();
         let source = b.buffer(ctx, self.input)?;
         let Some(s) = Shaped::of(b.ssa().value(source).ty(), ctx) else { return Err(BufferizeError::from("")) };
-        let out = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: s.shape.clone(), elem: ctx.elem(self.out), extras: s.extras.iter().collect().into() });
+        let out = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: s.shape.map(Into::into), elem: ctx.elem(self.out), extras: s.extras.into() });
         let h = out;
         b.replace_with(ctx, op, &arith::IndexCast { input: source, out: h, ..Default::default() });
         Ok(())
@@ -130,7 +135,7 @@ impl<'a> Bufferize<'a> for arith::Select {
         if t == f {
             return Ok(t);
         }
-        BufferAnalysis::reconcile(ctx, &t, &f).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))
+        BufferAnalysis::reconcile(ctx, t, f).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
@@ -142,7 +147,7 @@ impl<'a> Bufferize<'a> for arith::Select {
         let mut f = b.buffer(ctx, self.false_value)?;
         let (tt, ft) = (b.ssa().value(t).ty(), b.ssa().value(f).ty());
         if tt != ft {
-            let target = BufferAnalysis::reconcile(ctx, &tt, &ft).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))?;
+            let target = BufferAnalysis::reconcile(ctx, tt, ft).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))?;
             if tt != target {
                 t = b.cast(target.clone(), t, op);
             }

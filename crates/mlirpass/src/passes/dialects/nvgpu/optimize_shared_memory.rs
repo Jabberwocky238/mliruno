@@ -2,13 +2,15 @@
 //! 缓冲，读写最内维的下标与次内维的若干位异或，打散到不同 bank，避免冲突。读写只能是 `memref.load/store`、
 //! `vector.load/store`、`nvgpu.ldmatrix`（读）、`nvgpu.device_async_copy`（写）；有 `memref.subview` 时不做。
 
+use mlircontext::AttrTrait;
+use mlirformat::dialects::gpu;
 use crate::consts::CtxBuild;
 use functable::MultiThreadExecutor;
 use mlirformat::{ApInt, Shaped};
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
 use mlircontext::StaticSingleAssignment;
 
@@ -39,11 +41,7 @@ impl NvgpuOptimizeSharedMemory {
 /// 共享内存地址空间（MLIR `NVGPUDialect::hasSharedMemoryAddressSpace`）
 fn shared(ctx: &Context, ty: Ty) -> bool {
     let Some(s) = Shaped::of(ty, ctx).filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
-    match s.memory_space(ctx).map(|x| ctx.attr_data(x)) {
-        Some(a @ AttrData::Int { .. }) => ctx.attr_data(a).as_i64() == Some(3),
-        Some(a) => a.case_of("gpu.address_space") == Some("workgroup"),
-        None => false,
-    }
+    s.memory_space(ctx).is_some_and(|a| ctx.attr_data(a).as_i64() == Some(3) || gpu::AddressSpace::of(a, ctx) == Some(gpu::AddressSpace::workgroup))
 }
 
 fn log2(x: i64) -> i64 {

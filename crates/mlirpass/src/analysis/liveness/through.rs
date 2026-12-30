@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, Ty, ValueId};
 use mlircontext::StaticSingleAssignment;
 
 /// 每个块里穿过而不用的虚拟寄存器各类的个数（块进口活跃、块内没有使用）：占着寄存器，算进压力的底数

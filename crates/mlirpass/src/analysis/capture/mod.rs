@@ -1,7 +1,7 @@
 //! 指针参数会不会被捕获 [`ParamCapture`]（LLVM `FunctionAttrs` 的 `addArgumentAttrs` 的常用部分）：调用结束后函数还留不留着
 //! 这个地址。从已标的出发反复推到不变（被调的先推出来，调用方下一轮接上；互相递归的保守算捕获）。
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
@@ -28,7 +28,8 @@ pub(crate) struct ParamCapture {
 impl ParamCapture {
     /// `funcs`：有函数体的函数（op，名字，入口块参数）；`known`：各函数已经标了的
     pub(crate) fn solve(ssa: &StaticSingleAssignment<'_>, funcs: &[(OpId, String, Vec<ValueId>)], mut known: HashMap<String, Vec<bool>>) -> Self {
-        let is_ptr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| is_llvm_ptr(ssa.value(v).ty());
+        let ctx = ssa.ctx();
+        let is_ptr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| is_llvm_ptr(ctx, ssa.value(v).ty());
         let mut changed_any = Vec::new();
         for _ in 0..MAX_ROUNDS {
             let mut changed = false;
@@ -55,7 +56,7 @@ impl ParamCapture {
 /// 符号引用属性的名字（`@f`）
 pub(crate) fn symbol_ref_name(ctx: &Context, a: Attr) -> Option<String> {
     match ctx.attr_data(a) {
-        AttrData::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
+        AttrData::SymbolRef(p) => p.first().map(|s| String::from(ctx.sym_str(*s).trim_start_matches('@'))),
         AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
         _ => None,
     }
@@ -63,6 +64,7 @@ pub(crate) fn symbol_ref_name(ctx: &Context, a: Attr) -> Option<String> {
 
 /// `v` 的地址在函数里被捕获了（见模块注释）；`known` 查被调函数的参数
 fn captured(ssa: &StaticSingleAssignment<'_>, v: ValueId, known: &HashMap<String, Vec<bool>>) -> bool {
+    let ctx = ssa.ctx();
     let mut work = alloc::vec![v];
     let mut seen = 0usize;
     while let Some(p) = work.pop() {
@@ -99,7 +101,7 @@ fn captured(ssa: &StaticSingleAssignment<'_>, v: ValueId, known: &HashMap<String
                 continue;
             }
             if let Some(args) = llvm::CallOp::callee_operands_of(ssa, u.op) {
-                let Some(callee) = llvm::CallOp::callee_of(ssa, u.op).and_then(symbol_ref_name) else { return true };
+                let Some(callee) = llvm::CallOp::callee_of(ssa, u.op).and_then(|a| symbol_ref_name(ctx, a)) else { return true };
                 let Some(flags) = known.get(&callee) else { return true };
                 let ok = args.iter().enumerate().filter(|&(_, &x)| x == p).all(|(i, _)| flags.get(i).copied().unwrap_or(false));
                 if ok && args.contains(&p) {

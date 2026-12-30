@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, OpId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{Attr, BlockId, Context, IdMap, OpId, Traits, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Dialects;
 
@@ -66,7 +66,7 @@ impl Pass for Sccp {
 }
 
 /// 改写：常量换成物化出的常量 op
-struct Rewrite<'s, 'a> {
+struct Rewrite<'s> {
     ctx: &'s Context,
     dialects: &'s Dialects,
     b: &'s Behaviors,
@@ -76,7 +76,7 @@ struct Rewrite<'s, 'a> {
     made: IdMap<BlockId, Vec<(String, Attr, Ty, ValueId)>>,
 }
 
-impl<'s, 'a> Rewrite<'s, 'a> {
+impl<'s> Rewrite<'s> {
     fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
         let mut work: Vec<BlockId> = Vec::new();
         let push = |ssa: &StaticSingleAssignment<'_>, o: OpId, work: &mut Vec<BlockId>| {
@@ -129,8 +129,8 @@ impl<'s, 'a> Rewrite<'s, 'a> {
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {
             Some(m) => m.3,
             None => {
-                let Some((name, st)) = self.b.fold().materialize(ssa, dialect, *a, ty_id) else { return false };
-                let c = self.dialects.create_state(ssa, name, st, At::Start(ib));
+                let Some(st) = self.b.fold().materialize(ssa, dialect, *a, ty_id) else { return false };
+                let c = self.dialects.create_state(ssa, st, At::Start(ib));
                 if !self.ctx.has_trait(ssa.op(c).data(), Traits::CONSTANT_LIKE) || ssa.op(c).results().len() != 1 {
                     ssa.op_mut(c).erase();
                     return false;
@@ -155,7 +155,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
@@ -163,8 +163,9 @@ mod tests {
         ds.add(dialect!(Cf));
         ds.add(dialect!(Scf));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(Sccp::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

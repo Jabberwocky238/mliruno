@@ -6,12 +6,13 @@
 //!   `amdgpu.buffer_maskedload_needs_mask` 免得再换），其余走 load + select，用 `scf.if` 分开；
 //! - 别的 memref：掩码是广播来的标量 `%p` 时换成 `scf.if %p` 里的整读 / 整写。
 
-use alloc::string::String;
+use mlircontext::AttrTrait;
+use mlirformat::dialects::amdgpu;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Dim, Attr, Sym, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -58,7 +59,7 @@ impl Pass for AmdgpuMaskedloadToLoad {
 /// memref 在 fat raw buffer 地址空间里（MLIR `hasBufferAddressSpace`）
 fn in_buffer(ctx: &Context, ty: Ty) -> bool {
     let Some(s) = Shaped::of(ty, ctx).filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
-    s.memory_space(ctx).is_some_and(|a| a.case_of("amdgpu.address_space") == Some("fat_raw_buffer"))
+    s.memory_space(ctx).is_some_and(|a| amdgpu::AddressSpace::of(a, ctx) == Some(amdgpu::AddressSpace::fat_raw_buffer))
 }
 
 /// 掩码是标量广播来的时给出那个标量（MLIR `matchFullMask`）
@@ -109,7 +110,7 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
 
     fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if r.attrs.iter().any(|a| a.0.as_str() == NEEDS_MASK) {
+        if r.attrs.iter().any(|a| ctx.sym_str(a.0) == NEEDS_MASK) {
             return false;
         }
         let base_ty = rw.ty_of(r.base);

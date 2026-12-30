@@ -1,10 +1,11 @@
 //! llvm 方言整数运算的范围（MLIR 的 llvm 方言没有 InferIntRangeInterface，这里照 arith 的同名运算推：
 //! `llvm.add` 同 `arith.addi` 等；带 nuw / nsw 的照 overflow 标志收紧）。
 
+use mlirformat::dialects::arith;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId};
+use mlircontext::{AttrData, OpId};
 use mlirformat::ApInt;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -56,6 +57,12 @@ impl From<ICmpPredicate> for CmpPred {
 }
 
 /// 整数 / `i1` 常量
+/// llvm 的溢出标志换成 arith 的（范围推导两边共用）
+fn arith_overflow(f: llvm::IntegerOverflowFlags) -> arith::IntegerOverflowFlags {
+    let pairs = [(llvm::IntegerOverflowFlags::nsw, arith::IntegerOverflowFlags::nsw), (llvm::IntegerOverflowFlags::nuw, arith::IntegerOverflowFlags::nuw)];
+    pairs.iter().filter(|(x, _)| f.contains(*x)).fold(arith::IntegerOverflowFlags::none, |acc, (_, y)| acc | *y)
+}
+
 impl<'a> InferIntRange<'a> for llvm::ConstantOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let ctx = ssa.ctx();
@@ -65,7 +72,7 @@ impl<'a> InferIntRange<'a> for llvm::ConstantOp {
         }
         let r = match ctx.attr_data(self.value) {
             AttrData::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
-            AttrData::Int { .. } => ApInt::of_attr(ctx, self.value, ctx.int(w)).map(ConstantIntRanges::constant),
+            AttrData::Int { .. } | AttrData::WideInt { .. } => ApInt::of_attr(ctx, self.value, ctx.int(w)).map(ConstantIntRanges::constant),
             _ => None,
         };
         vec![r.filter(|r| r.width() == w)]
@@ -129,7 +136,7 @@ impl<'a> InferIntRange<'a> for llvm::AddOp {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::add(&a, self.overflow_flags))]
+        vec![Some(ConstantIntRanges::add(&a, arith_overflow(self.overflow_flags)))]
     }
 }
 
@@ -140,7 +147,7 @@ impl<'a> InferIntRange<'a> for llvm::SubOp {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::sub(&a, self.overflow_flags))]
+        vec![Some(ConstantIntRanges::sub(&a, arith_overflow(self.overflow_flags)))]
     }
 }
 
@@ -151,7 +158,7 @@ impl<'a> InferIntRange<'a> for llvm::MulOp {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::mul(&a, self.overflow_flags))]
+        vec![Some(ConstantIntRanges::mul(&a, arith_overflow(self.overflow_flags)))]
     }
 }
 
@@ -162,7 +169,7 @@ impl<'a> InferIntRange<'a> for llvm::ShlOp {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
-        vec![Some(ConstantIntRanges::shl(&a, self.overflow_flags))]
+        vec![Some(ConstantIntRanges::shl(&a, arith_overflow(self.overflow_flags)))]
     }
 }
 

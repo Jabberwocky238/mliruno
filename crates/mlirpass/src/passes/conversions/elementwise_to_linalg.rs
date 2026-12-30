@@ -9,11 +9,10 @@
 
 use functable::MultiThreadExecutor;
 use crate::consts::IrBuild;
-use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Sym, Traits, Ty, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, ShapedKind, Traits, Ty, Context, AttrTrait};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -47,7 +46,7 @@ fn ranked_tensor(ctx: &Context, t: Ty) -> Option<usize> {
     if s.kind != ShapedKind::Tensor {
         return None;
     }
-    s.shape.as_ref().map(Vec::len)
+    s.shape.as_ref().map(|d| d.len())
 }
 
 /// 上游 `isElementwiseMappableOpOnRankedTensors`
@@ -82,14 +81,14 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     let operands = rw.ssa().op(o).operands().to_vec();
     let results = rw.ssa().op(o).results().to_vec();
     let res_tys: Vec<Ty> = results.iter().map(|&r| rw.ssa().value(r).ty().clone()).collect();
-    let Some(rank) = res_tys.first().and_then(ranked_tensor) else { return };
+    let Some(rank) = res_tys.first().and_then(|&t| ranked_tensor(ctx, t)) else { return };
     let rank = rank as u32;
     let id = AffineMap { dims: rank, syms: 0, results: (0..rank).map(mlirformat::AffineExpr::Dim).collect() };
     let scalar = AffineMap { dims: rank, syms: 0, results: Vec::new() };
     let mut maps: Vec<Attr> =
-        operands.iter().map(|&v| (if is_scalar_like(ctx, rw.ssa().value(v).ty()) { &scalar } else { &id }).into_attr(ctx)).collect();
+        operands.iter().map(|&v| (if is_scalar_like(ctx, rw.ssa().value(v).ty()) { &scalar } else { &id }).attr(ctx)).collect();
     maps.extend(res_tys.iter().map(|_| id.attr(ctx)));
-    let par = crate::consts::raw_attr(ctx, "linalg.iterator_type", "<parallel>");
+    let par = linalg::IteratorType::parallel.attr(ctx);
     // 输出
     let before = At::Before(o);
     let mut outputs = Vec::with_capacity(res_tys.len());
@@ -117,7 +116,7 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
         &linalg::Generic {
             inputs: operands.clone(),
             outputs: outputs.clone(),
-            indexing_maps: ctx.attr(AttrData::Array(maps)),
+            indexing_maps: ctx.attr(AttrData::Array(maps.into())),
             iterator_types: ctx.attr(AttrData::Array((vec![par; rank as usize]).into())),
             result_tensors,
             ..Default::default()
@@ -126,7 +125,7 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     );
     let r = rw.ssa().op(g).regions()[0];
     let b = rw.add_block(r);
-    let elem = |t: Ty| Shaped::of(t, ctx).map_or_else(|| t.clone(), |s| (*s.elem).clone());
+    let elem = |t: Ty| Shaped::of(t, ctx).map_or_else(|| t.clone(), |s| s.elem);
     let mut map = Mapping::new();
     for &v in &operands {
         let t = rw.ty_of(v);

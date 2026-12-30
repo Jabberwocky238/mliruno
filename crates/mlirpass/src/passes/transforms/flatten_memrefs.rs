@@ -68,13 +68,10 @@ fn unit_trailing_stride(ctx: &Context, ty: Ty) -> bool {
 
 /// 一维、`strided<[1], offset: off>` 的 memref 类型
 fn flat_type(ctx: &Context, src: Ty, size: i64, offset: i64) -> Ty {
-    let mut t = ctx.tensor(&[size], ctx.elem(src));
-    if let (TypeData::Shaped(n), TypeData::Shaped(s)) = (&mut t, src) {
-        n.kind = ShapedKind::MemRef;
-        n.extras = vec![(StridedLayout { strides: vec![1], offset }).into_attr(ctx)];
-        n.extras.extend(s.memory_space());
-    }
-    t
+    let layout = StridedLayout { strides: vec![1], offset }.attr(ctx);
+    let space = Shaped::of(src, ctx).and_then(|s| s.memory_space(ctx));
+    let extras: Vec<Attr> = core::iter::once(layout).chain(space).collect();
+    ctx.shaped(Shaped { kind: ShapedKind::MemRef, shape: Some(&[Shaped::dim(size)]), elem: ctx.elem(src), extras: &extras })
 }
 
 /// 源 memref 展平成一维、下标线性化（上游 `getFlattenMemrefAndOffset`）：给出（一维 memref，线性下标）
@@ -224,7 +221,7 @@ impl<'a> Rule<'a> for TransferReadFlatten {
     fn rewrite(&self, x: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
-        if !flattenable(ctx, mt) || !transfer_ok(ctx, &x.permutation_map, &x.in_bounds, x.vector, mt) {
+        if !flattenable(ctx, mt) || !transfer_ok(ctx, x.permutation_map, x.in_bounds, x.vector, mt) {
             return false;
         }
         let rank = Shaped::dims_of(x.vector, ctx).map_or(0, |d| d.len());
@@ -242,7 +239,7 @@ impl<'a> Rule<'a> for TransferWriteFlatten {
         let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         let vt = rw.ssa().value(x.value_to_store).ty();
-        if !flattenable(ctx, mt) || !transfer_ok(ctx, &x.permutation_map, &x.in_bounds, vt, mt) {
+        if !flattenable(ctx, mt) || !transfer_ok(ctx, x.permutation_map, x.in_bounds, vt, mt) {
             return false;
         }
         let rank = Shaped::dims_of(vt, ctx).map_or(0, |d| d.len());

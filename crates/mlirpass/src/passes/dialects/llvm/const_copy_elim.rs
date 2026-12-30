@@ -19,6 +19,7 @@
 //! 以及从整数数组的 `constant` 全局量的常量偏移处读整数（`ConstantFoldLoadFromConstPtr`）：读换成常量。定长的字符串比较
 //! 就地展开后（`match name { "eax" => .. }`），字面量那一侧的读就是这样的——原来每个候选都要取字面量的地址再读出来。
 
+use mlirformat::Shaped;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -76,11 +77,8 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
     let mut out = Vec::new();
     let Some(gl) = ssa.op(g).get::<llvm::GlobalOp>().filter(|g| g.constant) else { return out };
     // 初始化要是最终的（同 LLVM 的 hasDefinitiveInitializer）：可被别处替换的链接方式不做
-    let lk = match &gl.linkage {
-        AttrData::Extended { ext, .. } => ext.body.as_deref().unwrap_or("").to_string(),
-        _ => String::new(),
-    };
-    if ["weak", "linkonce", "common", "available_externally", "extern_weak"].iter().any(|k| lk.contains(k)) {
+    use mlirformat::Linkage as Lk;
+    if matches!(gl.linkage, Lk::Weak | Lk::WeakOdr | Lk::Linkonce | Lk::LinkonceOdr | Lk::Common | Lk::AvailableExternally | Lk::ExternWeak) {
         return out;
     }
     let Some(Agg::Struct { packed: true, fields }) = agg(ctx, gl.global_type) else { return out };
@@ -96,7 +94,7 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
         let AttrData::DenseArray { values, .. } = ctx.attr_data(iv.position) else { return Vec::new() };
         let [i] = &values[..] else { return Vec::new() };
         let Some(i) = usize::try_from(*i).ok().filter(|&i| i < fields.len()) else { return Vec::new() };
-        if seen.insert(i) && is_llvm_ptr(fields[i]) {
+        if seen.insert(i) && is_llvm_ptr(ctx, fields[i]) {
             if let Some(f) = ssa.value(iv.value).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)) {
                 out.push((lay.offsets[i] as i64, f));
             }
@@ -130,7 +128,7 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
     for &o in all {
         let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { continue };
         let res = ssa.op(o).results()[0];
-        if !is_llvm_ptr(ssa.value(res).ty()) {
+        if !is_llvm_ptr(ctx, ssa.value(res).ty()) {
             continue;
         }
         let (base, off) = decompose(ssa, addr);
@@ -168,18 +166,19 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
 
 /// 整数数组常量全局量的各项（`dense<[..]> : tensor<N x iK>` 或 `dense<v>`）：（位宽 K, 各项的低 K 位）
 fn int_table(ctx: &Context, g: &llvm::GlobalOp) -> Option<(u32, Vec<u64>)> {
-    let Some(AttrData::Builtin { name, body, ty: Some(TypeData::Shaped(sh)) }) = g.value.map(|x| ctx.attr_data(x)) else { return None };
-    if ctx.sym_str(*name) != "dense" || sh.kind != mlircontext::ShapedKind::Tensor {
+    let Some(AttrData::Builtin { name, body, ty: Some(ty) }) = g.value.map(|x| ctx.attr_data(x)) else { return None };
+    let sh = Shaped::tensor(*ty, ctx)?;
+    if ctx.sym_str(*name) != "dense" {
         return None;
     }
-    let [mlircontext::Dim::Static(n)] = sh.shape.as_deref()? else { return None };
-    let n = n;
-    let TypeData::Integer { width: k, .. } = *sh.elem else { return None };
+    let [mlircontext::Dim::Static(n)] = sh.shape? else { return None };
+    let n = *n;
+    let TypeData::Integer { width: k, .. } = *ctx.ty_data(sh.elem) else { return None };
     if !(1..=64).contains(&k) {
         return None;
     }
     let m = if k == 64 { u64::MAX } else { (1u64 << k) - 1 };
-    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+    let inner = ctx.sym_str(*body).trim().strip_prefix('<')?.strip_suffix('>')?.trim();
     let parse = |t: &str| -> Option<u64> { t.trim().parse::<i64>().ok().map(|v| v as u64 & m).or_else(|| t.trim().parse::<u64>().ok().map(|v| v & m)) };
     let vals: Vec<u64> = match inner.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
         Some(list) => list.split(',').map(parse).collect::<Option<Vec<_>>>()?,
@@ -252,7 +251,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
             AttrData::Type(et) => crate::layout::size_of(ctx, &LlvmLayout::<P64>::new(), *et),
             _ => None,
         };
-        if lw != *k || g.dynamic_indices.len() != 1 || esize != Some(u64::from(k / 8).max(1)) || k % 8 != 0 {
+        if *lw != *k || g.dynamic_indices.len() != 1 || esize != Some(u64::from(k / 8).max(1)) || k % 8 != 0 {
             continue;
         }
         let AttrData::DenseArray { values, .. } = ctx.attr_data(g.raw_constant_indices) else { continue };
@@ -383,13 +382,14 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(ConstantCopyElim::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }

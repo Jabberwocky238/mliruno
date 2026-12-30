@@ -10,7 +10,7 @@ use crate::{in_loop, run};
 /// test.div：除数是非零常量时可推测
 impl Speculate<'_> for Div {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        Speculatability::when(cx.int(self.rhs).is_some_and(|n| n != 0))
+        Speculatability::when(cx.int(cx.ssa().ctx(), self.rhs).is_some_and(|n| n != 0))
     }
 }
 

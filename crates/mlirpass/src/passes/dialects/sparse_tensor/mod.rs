@@ -3,11 +3,11 @@
 mod assembler;
 mod buffer_rewrite;
 
-use mlirformat::{PropValue, Shaped};
+use mlirformat::Shaped;
 pub use assembler::SparseAssembler;
 pub use buffer_rewrite::SparseBufferRewrite;
 
-use mlircontext::{Attr, AttrData, Ty, TypeData, Context};
+use mlircontext::{Ty, Context, AttrTrait};
 use mlirformat::dialects::sparse_tensor::SparseEncoding;
 
 /// 带稀疏编码的有秩张量类型的编码
@@ -16,10 +16,7 @@ fn encoding(ctx: &Context, t: Ty) -> Option<SparseEncoding> {
     if s.kind != mlircontext::ShapedKind::Tensor || s.shape.is_none() {
         return None;
     }
-    s.extras.iter().find_map(|a| match ctx.attr_data(*a) {
-        AttrData::Extended { ext, .. } if &*ext.name == "sparse_tensor.encoding" => SparseEncoding::parse(ext.body.as_deref()?),
-        _ => None,
-    })
+    s.extras.iter().find_map(|a| SparseEncoding::of(*a, ctx))
 }
 
 /// 稀疏存储各数组（位置 / 坐标 / 取值）的形状：打头的 batch 层，再加一维（上游 `getSparseFieldShape`）

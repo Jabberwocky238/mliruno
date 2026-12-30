@@ -19,7 +19,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, func, memref};
 use mlircontext::StaticSingleAssignment;
@@ -279,7 +279,7 @@ impl<'p, 'c> Run<'p, 'c> {
         for (r, found) in equivalents {
             // 属性字典按名字有序
             let a = (ctx.sym("__equivalent_func_args__"), AttrData::Array(found.into_iter().map(|x| ctx.integer(i128::from(x), Ty::I64)).collect()));
-            ssa.op_mut(r).edit(|o, ctx| o.set_attr_sorted(ctx, a.0, a.1));
+            ssa.op_mut(r).edit(|o, ctx| o.set_attr_sorted(ctx, a.0, ctx.attr(a.1)));
         }
     }
 
@@ -417,7 +417,7 @@ impl<'p, 'c> Run<'p, 'c> {
         let set = |v: ValueId| AttrData::Array(state.aliases_of(v).into_iter().map(|a| ctx.str_attr(&name(a))).collect());
         let mut marks: Vec<(OpId, &str, Attr)> = Vec::new();
         for &o in &ops {
-            let results: Vec<Attr> = ssa.op(o).results().iter().filter(|&&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty())).map(|&v| set(v)).collect();
+            let results: Vec<Attr> = ssa.op(o).results().iter().filter(|&&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty())).map(|&v| set(v)).map(|a| ctx.attr(a)).collect();
             if !results.is_empty() {
                 marks.push((o, "__opresult_alias_set_attr__", ctx.attr(AttrData::Array(results.into()))));
             }
@@ -428,13 +428,13 @@ impl<'p, 'c> Run<'p, 'c> {
                 .iter()
                 .map(|&r| {
                     let blocks = ssa.region(r).blocks().iter().map(|&b| {
-                        let args: Vec<Attr> = ssa.block(b).args().iter().filter(|&&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty())).map(|&v| set(v)).collect();
+                        let args: Vec<Attr> = ssa.block(b).args().iter().filter(|&&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty())).map(|&v| set(v)).map(|a| ctx.attr(a)).collect();
                         any |= !args.is_empty();
                         AttrData::Array(args.into())
                     });
                     AttrData::Array(blocks.map(|a| ctx.attr(a)).collect())
                 })
-                .collect();
+                .map(|a| ctx.attr(a)).collect();
             if any {
                 marks.push((o, "__bbarg_alias_set_attr__", ctx.attr(AttrData::Array(regions.into()))));
             }

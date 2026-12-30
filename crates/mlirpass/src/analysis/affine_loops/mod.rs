@@ -167,7 +167,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
             let bad_operand = ssa.op(o).operands().iter().any(|&v| {
                 let t = ssa.value(v).ty();
                 match Shaped::memref(t, ctx) {
-                    Some(m) => !AffineLoops::valid_elem(ctx, m.elem()),
+                    Some(m) => !AffineLoops::valid_elem(ctx, m.elem),
                     None => !AffineLoops::valid_elem(ctx, t),
                 }
             });

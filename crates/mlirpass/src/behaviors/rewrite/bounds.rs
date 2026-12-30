@@ -4,7 +4,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::arith;
 
@@ -94,7 +94,6 @@ pub(super) fn bound_value(rw: &mut Rewriter<'_, '_>, b: Bound, before: OpId) -> 
 
 /// 有符号循环的静态迭代次数
 pub(super) fn trips(rw: &Rewriter<'_, '_>, lb: Bound, ub: Bound, step: Bound) -> Option<u128> {
-    let ctx = rw.ctx();
     let (ssa, fold, ctx) = (rw.ssa(), rw.behaviors().fold(), rw.ctx());
     trip_count(ssa, &|v| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?), lb, ub, step, true)
 }
@@ -107,11 +106,8 @@ pub(super) fn tensor_shape(ctx: &Context, t: Ty) -> Option<Vec<i64>> {
 /// 与 `t` 元素类型、编码相同、形状为 `shape` 的有秩 tensor 类型
 pub(super) fn tensor_like(ctx: &Context, t: Ty, shape: &[i64], keep_encoding: bool) -> Option<Ty> {
     let s = Shaped::of(t, ctx)?;
-    let mut n = ctx.tensor(shape, (*s.elem).clone());
-    if keep_encoding && let Some(ns) = Shaped::of(mut n, ctx) {
-        ns.extras = s.extras.clone();
-    }
-    Some(n)
+    let shape: Vec<mlircontext::Dim> = shape.iter().map(|&n| Shaped::dim(n)).collect();
+    Some(ctx.shaped(Shaped { kind: mlircontext::ShapedKind::Tensor, shape: Some(&shape), elem: s.elem, extras: if keep_encoding { s.extras } else { &[] } }))
 }
 
 /// `target` 是不丢 `source` 里静态信息的有秩 tensor 类型（MLIR 的 `tensor::preservesStaticInformation`）

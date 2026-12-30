@@ -6,13 +6,14 @@
 //! - OpenCL：格式串在地址空间 4，直接 `llvm.call @printf(串, 参数..)`（变参）；
 //! - 未指定运行时：不转。
 
+use mlircontext::TypeTrait;
 use crate::consts::CtxBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId, Context};
+use mlircontext::{AttrData, TypeData, FloatKind, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Cursor;
@@ -53,7 +54,7 @@ impl Module {
         for o in ssa.block(top).ops() {
             if let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() {
                 names.push(g.sym_name.clone());
-                if let (true, Some(AttrData::Str { text: lit, .. })) = (g.constant, &g.value) {
+                if let (true, Some(AttrData::Str { text: lit, .. })) = (g.constant, g.value.map(|x| ctx.attr_data(x))) {
                     let space = g.addr_space.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).map_or(0, |v| v as u32);
                     strings.push((g.sym_name.clone(), String::from(ctx.sym_str(*lit)), space));
                 }
@@ -80,8 +81,8 @@ impl Module {
     fn string(&mut self, b: &mut Build<'_, '_>, text: &str, space: u32) -> (String, usize) {
         let ctx = &b.ssa.ctx().clone();
         let mut s = String::from(text);
-        s.push_str("\\00");
-        let n = decoded_len(&s);
+        s.push('\0');
+        let n = byte_len(&s);
         if let Some((name, _, _)) = self.strings.iter().find(|(_, t, sp)| *t == s && *sp == space) {
             return (name.clone(), n);
         }
@@ -242,8 +243,7 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
         };
         vals.push(v);
     }
-    let tys: Vec<String> = vals.iter().map(|&v| b.ty(v).to_string()).collect();
-    let st = Cursor::fixed_type(ctx, &format!("!llvm.struct<({})>", tys.join(", ")));
+    let st = llvm::LlvmStruct { fields: Some(vals.iter().map(|&v| b.ty(v)).collect()), ..Default::default() }.ty(ctx);
     let h_res = i(ctx, 64);
     let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: h_res, ..Default::default() }, at);
     let h_res = ptr;
@@ -258,8 +258,9 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
 }
 
 /// 字符串字面量原文（带 `\n`、`\0A` 一类转义）解码后的字节数
-fn decoded_len(raw: &str) -> usize {
-    let b = raw.as_bytes();
+fn byte_len(s: &str) -> usize {
+    let quoted = mlirformat::Printer::quoted(s);
+    let b = &quoted.as_bytes()[1..quoted.len() - 1];
     let (mut i, mut n) = (0, 0);
     while i < b.len() {
         if b[i] == b'\\' && i + 1 < b.len() {

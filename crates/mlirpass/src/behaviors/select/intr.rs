@@ -22,7 +22,8 @@ use crate::{Rewriter, RuleTable};
 
 /// 整数位宽（2..=64）
 fn width<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<u32> {
-    E::width_of(rw.ssa().value(v).ty()).filter(|&w| w > 1)
+    let ctx = rw.ctx();
+    E::width_of(ctx, rw.ssa().value(v).ty()).filter(|&w| w > 1)
 }
 
 /// `a & c`（`c` 放不进逻辑立即数时先物化）

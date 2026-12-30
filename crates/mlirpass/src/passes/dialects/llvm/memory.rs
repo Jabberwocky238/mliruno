@@ -19,7 +19,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::{ConstQuery, Shaped};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
@@ -67,7 +67,7 @@ struct HeapWriteOnly;
 fn calls_named(ctx: &Context, c: &llvm::CallOp, suffix: &str) -> bool {
     let Some(AttrData::SymbolRef(path)) = c.callee.map(|x| ctx.attr_data(x)) else { return false };
     let [n] = &path[..] else { return false };
-    n.ends_with(suffix) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()
+    ctx.sym_str(*n).ends_with(suffix) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()
 }
 
 /// 调用 `op` 的被调者是单段符号名且 `f(名字)` 成立：不转换出 CallOp 结构体，给 [`Rule::may_match`] 用（是 [`calls_named`] /
@@ -1006,7 +1006,7 @@ fn split_addr(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> (ValueId, Option<
         AttrData::Type(t) => layout::size_of(ctx, &LlvmLayout::<P64>::new(), *t),
         _ => None,
     };
-    let (Some(size), AttrData::DenseArray { values, .. }) = (size, &g.raw_constant_indices) else { return (b, None, off) };
+    let (Some(size), AttrData::DenseArray { values, .. }) = (size, ctx.attr_data(g.raw_constant_indices)) else { return (b, None, off) };
     if values.len() != 1 {
         return (b, None, off);
     }
@@ -1131,18 +1131,20 @@ pub(super) fn register(t: &mut RuleTable) {
 
 #[cfg(test)]
 mod tests {
+    use mlircontext::StaticSingleAssignment;
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
 
     use crate::{InstCombine, PassCx, PassManager};
 
-    fn run(ctx: &Context, src: &str) -> String {
+    fn run(src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
@@ -1157,11 +1159,12 @@ mod tests {
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let ctx = Context::new();
-        let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let mut cfg = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let ssa = StaticSingleAssignment::new(&mut cfg);
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
         let ret = ssa.block(entry).last_op().unwrap();
-        let root = ssa.value(ssa.op(ret).operand(0)).defining::<super::llvm::OrOp>().unwrap();
+        let root = ssa.value(ssa.op(ret).operands()[0]).defining::<super::llvm::OrOp>().unwrap();
         let leaves = std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, || super::or_leaves(&ssa, &root)).unwrap().join().unwrap());
         // 从左到右：最里面的 %v0 在最前，之后 %b、%a 交替
         let args = ssa.block(entry).args();

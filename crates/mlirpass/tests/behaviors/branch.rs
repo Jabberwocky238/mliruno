@@ -1,7 +1,7 @@
 //! 行为"分支"（Branch）：经 sccp 检验——认得后继操作数才能把块参数算成常量，认得条件才能剪掉不走的边。
 //! 每个用例一个检验点。
 
-use mlircontext::{Attr, AttrData, ValueId};
+use mlircontext::{Attr, AttrData, Context, ValueId};
 use mlirpass::{Branch, Sccp};
 
 use crate::run;
@@ -9,11 +9,11 @@ use crate::test_dialect::CondBr;
 
 /// test.cond_br：后继 0 为真分支、1 为假分支；条件是常量 i1 时走定一边
 impl<'a> Branch<'a> for CondBr {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, _: &Context, i: usize) -> &[ValueId] {
         if i == 0 { &self.true_operands } else { &self.false_operands }
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, _: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.true_operands = vs;
         } else {
@@ -25,8 +25,8 @@ impl<'a> Branch<'a> for CondBr {
         Some(self.condition)
     }
 
-    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
-        match konst(self.condition)? {
+    fn taken_successor(&self, ctx: &Context, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+        match ctx.attr_data(konst(self.condition)?) {
             AttrData::Bool(b) => Some(usize::from(!b)),
             a => Some(usize::from(a.as_i64()? == 0)),
         }

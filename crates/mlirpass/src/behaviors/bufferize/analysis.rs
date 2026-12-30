@@ -2,12 +2,12 @@
 //!
 //! 带着原地分析的结果（[`OneShotState`]）时按分析结果答；不带时（`copy-before-write`）凡是写的操作数都不原地。
 
+use crate::consts::CtxBuild;
 use crate::consts::Signature;
 use crate::BufferizeError;
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{Shaped, StridedLayout, AffineMap};
 use mlirformat::dialects::{bufferization, func, tensor};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -83,7 +83,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         let table = self.ssa.op(call).ancestors().find(|&o| self.ssa.op(o).is::<mlirformat::dialects::builtin::ModuleOp>())?;
         let r = *self.ssa.op(table).regions().first()?;
         let b = *self.ssa.region(r).blocks().first()?;
-        self.ssa.block(b).ops().find(|&o| self.ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == *name))
+        self.ssa.block(b).ops().find(|&o| self.ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == ctx.sym_str(*name)))
     }
 
     /// 调用处的被调函数，已分析完才有（上游 `getFuncOpAnalysisState == Analyzed`）
@@ -104,13 +104,15 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         let buffer = self.function_type_of(ctx, *ty);
         let Some(layout) = ArgAttrs::get(ctx, f, i, "bufferization.buffer_layout") else { return buffer };
         let space = Shaped::of(buffer, ctx).and_then(|s| s.memory_space(ctx));
-        let mut out = Self::memref_of(ctx, *ty, LayoutMap::Identity, space);
+        let out = Self::memref_of(ctx, *ty, LayoutMap::Identity, space);
         // 恒等 affine_map 同上游 `MemRefType::get` 规范成不写布局
-        if let Some(s) = Shaped::of(mut out, ctx) && !AffineMap::of(layout, ctx).is_some_and(|m| m.is_identity())
-        {
-            s.extras.insert(0, layout.clone());
+        if AffineMap::of(layout, ctx).is_some_and(|m| m.is_identity()) {
+            return out;
         }
-        out
+        Shaped::of(out, ctx).map_or(out, |s| {
+            let extras: Vec<Attr> = core::iter::once(layout).chain(s.extras.iter().copied()).collect();
+            ctx.shaped(Shaped { extras: &extras, ..s })
+        })
     }
 
     /// 函数边界上张量类型 `ty` 的缓冲区类型（上游 `functionArgTypeConverterFn`：恒等布局或全动态布局，默认内存空间）
@@ -481,16 +483,16 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         if let Some(shape) = &s.shape
             && layout == LayoutMap::FullyDynamic
         {
-            extras.push((StridedLayout { strides: alloc::vec![Shaped::DYNAMIC; shape.len()], offset: Shaped::DYNAMIC }).into_attr(ctx));
+            extras.push((StridedLayout { strides: alloc::vec![Shaped::DYNAMIC; shape.len()], offset: Shaped::DYNAMIC }).attr(ctx));
         }
         extras.extend(space);
-        ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: s.shape.clone(), elem: s.elem, extras: extras.into() })
+        ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: s.shape.map(Into::into), elem: s.elem, extras: extras.into() })
     }
 
     /// memref 类型对应的张量类型（上游 `getTensorTypeFromMemRefType`）
     pub fn tensor_of(ctx: &Context, ty: Ty) -> Ty {
         let Some(s) = Shaped::of(ty, ctx) else { return ty };
-        ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: s.shape.clone(), elem: s.elem, extras: Default::default() })
+        ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: s.shape.map(Into::into), elem: s.elem, extras: Default::default() })
     }
 
     /// 两个不同的缓冲区类型取哪个（上游 `defaultReconcileBufferTypeMismatch`）：内存空间不同不行；无秩取前者；否则全动态布局

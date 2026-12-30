@@ -13,7 +13,7 @@ use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};

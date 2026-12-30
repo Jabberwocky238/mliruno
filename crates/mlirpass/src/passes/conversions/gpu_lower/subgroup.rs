@@ -11,7 +11,7 @@ use mlircontext::{At, Context, TypeTrait};
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
+use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 use mlirformat::dialects::llvm::{IntegerOverflowFlags, LlvmPtr, LlvmArray, LlvmStruct};
 use mlirformat::Shaped;
@@ -22,11 +22,6 @@ use crate::{Chipset, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(SubgroupId(types, chipset)).add(Broadcast(types)).add(Ballot).add(Shuffle);
-}
-
-fn word<'s>(ctx: &Context, a: Attr) -> &'s str {
-    let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return "" };
-    ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next().unwrap_or("")
 }
 
 struct SubgroupId(LlvmTypes, Chipset);
@@ -43,7 +38,7 @@ impl<'a> Rule<'a> for SubgroupId {
             let tx = Cast::make(rw, op, &rocdl::ThreadIdXOp { range: id_range(rw, op, false, 0, &None), res: Ty::I32, ..Default::default() });
             let ty = Cast::make(rw, op, &rocdl::ThreadIdYOp { range: id_range(rw, op, false, 1, &None), res: Ty::I32, ..Default::default() });
             let tz = Cast::make(rw, op, &rocdl::ThreadIdZOp { range: id_range(rw, op, false, 2, &None), res: Ty::I32, ..Default::default() });
-            let flags = (IntegerOverflowFlags::nsw | IntegerOverflowFlags::nuw);
+            let flags = IntegerOverflowFlags::nsw | IntegerOverflowFlags::nuw;
             let dim = |rw: &mut Rewriter<'_, 'a>, d| {
                 let v = ockl_dim(rw, op, LOCAL_SIZE, d, None, true);
                 let h_res = I32;
@@ -229,8 +224,8 @@ impl<'a> Rule<'a> for Broadcast {
         let ctx = rw.ctx();
         let ty = self.0.convert(ctx, r.result);
         let src = Cast::to(rw, r.src, ty, op);
-        let lane = match (word(ctx, &r.broadcast_type), &r.lane[..]) {
-            ("specific_lane", [lane]) => Some(*lane),
+        let lane = match (r.broadcast_type, &r.lane[..]) {
+            (gpu::BroadcastType::specific_lane, [lane]) => Some(*lane),
             _ => None,
         };
         let read = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
@@ -299,16 +294,16 @@ impl<'a> Rule<'a> for Shuffle {
         let add = Cast::make(rw, op, &llvm::AddOp { lhs: src, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
         let h_res = I32;
         let limit = Cast::make(rw, op, &llvm::AndOp { lhs: add, rhs: neg, res: h_res, ..Default::default() });
-        let dst = match word(ctx, &r.mode) {
-            "up" => {
+        let dst = match r.mode {
+            gpu::ShuffleMode::up => {
                 let h_res = I32;
                 Cast::make(rw, op, &llvm::SubOp { lhs: src, rhs: r.offset, overflow_flags: none, res: h_res, ..Default::default() })
             }
-            "down" => {
+            gpu::ShuffleMode::down => {
                 let h_res = I32;
                 Cast::make(rw, op, &llvm::AddOp { lhs: src, rhs: r.offset, overflow_flags: none, res: h_res, ..Default::default() })
             }
-            "xor" => {
+            gpu::ShuffleMode::xor => {
                 let h_res = I32;
                 Cast::make(rw, op, &llvm::XOrOp { lhs: src, rhs: r.offset, res: h_res, ..Default::default() })
             }

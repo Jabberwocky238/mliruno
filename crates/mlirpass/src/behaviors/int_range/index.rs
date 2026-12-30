@@ -5,7 +5,7 @@ use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, Context};
+use mlircontext::{OpId, Ty, Context};
 use mlirformat::ApInt;
 use mlirformat::dialects::index::{self, IndexCmpPredicate};
 use mlircontext::StaticSingleAssignment;

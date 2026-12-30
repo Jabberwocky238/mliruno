@@ -10,7 +10,7 @@
 //!   `f64` 与通用寄存器之间不能 `fmv`，常量用 `fcvt.d.s` / `fcvt.d.w`（`f32` 或 32 位整数能精确表示的）或常量池。
 
 use crate::passes::RvXlen;
-use mlircontext::{Attr, AttrData, OpId, ValueId, Ty, Context};
+use mlircontext::{Attr, OpId, ValueId, Ty, Context};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
@@ -162,7 +162,7 @@ pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '
             let mut e = Emit::<X>::new(rw, op);
             let Some(x) = e.get(ctx, arg) else { return false };
             let (lo, hi) = f64_to_pair(ctx, &mut e, x);
-            e.replace_pair(op, lo, hi);
+            e.replace_pair(ctx, op, lo, hi);
             return true;
         }
     }
@@ -185,8 +185,8 @@ pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '
 }
 
 /// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`FpWidth::const_bits`](crate::behaviors::FpWidth::const_bits)）
-pub(super) fn const_bits(a: Attr, fw: FpWidth) -> Option<i64> {
-    let b = fw.const_bits(a)?;
+pub(super) fn const_bits(ctx: &Context, a: Attr, fw: FpWidth) -> Option<i64> {
+    let b = fw.const_bits(ctx, a)?;
     Some(match fw {
         FpWidth::F64 => b,
         FpWidth::F32 => i64::from(b as i32),
@@ -209,13 +209,13 @@ pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, 
     let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(ctx, lhs), e.get(ctx, rhs)) else { return false };
-    let v = min_max_value(&mut e, fw, k, max, a, b);
+    let v = min_max_value(ctx, &mut e, fw, k, max, a, b);
     Cast::replace(e.rw, op, &[v]);
     true
 }
 
 /// [`fmin_max`] 的值；`a`、`b` 已在寄存器里
-pub(super) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, k: MinMax, max: bool, a: ValueId, b: ValueId) -> ValueId {
+pub(super) fn min_max_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, k: MinMax, max: bool, a: ValueId, b: ValueId) -> ValueId {
     let (rs1, rs2) = (a, b);
     let m = match (fw, max) {
         (FpWidth::F32, false) => e.v(&riscv::FminS { rs1, rs2, ..Default::default() }),
@@ -232,7 +232,7 @@ pub(super) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth,
                 (e.v(&riscv::FeqS { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqS { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }))
             };
             let ord = e.and(oa, ob);
-            select_value(e, if fw == FpWidth::F64 { Class::F64 } else { Class::F32 }, ord, m, nan)
+            select_value(ctx, e, if fw == FpWidth::F64 { Class::F64 } else { Class::F32 }, ord, m, nan)
         }
     }
 }

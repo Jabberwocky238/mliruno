@@ -37,7 +37,7 @@ impl<'a> Rule<'a> for DelinearizeAsAffine {
             rw.replace(op, &results);
             return true;
         };
-        if vty.is_scalable() {
+        if vty.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_)))) {
             return false;
         }
         let mut u = VectorUnroll::new(rw, op, ty.clone());

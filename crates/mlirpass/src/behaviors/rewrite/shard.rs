@@ -11,7 +11,7 @@ use mlirformat::{Const, Printer};
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
+use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::shard;
 
 use crate::behaviors::region_branch::Bound;

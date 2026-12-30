@@ -1,15 +1,14 @@
 //! ub 方言的折叠与常量物化（MLIR `UBOps.cpp`）：`ub.poison` 的值是它的属性，整个是 poison 的值物化成 `ub.poison`。
 
 use crate::consts::CtxBuild;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty, Context};
+use mlircontext::{Attr, OpId, Ty, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::ub;
 
-use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Fold,  Folded, Materialize};
+use super::{Fold, Folded, Materialize};
 
 /// 整个值都是 poison：`#ub.poison`
 pub(super) fn poison(ctx: &Context) -> Attr {
@@ -17,8 +16,8 @@ pub(super) fn poison(ctx: &Context) -> Attr {
 }
 
 impl<'a> Fold<'a> for ub::PoisonOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.value.clone().unwrap_or_else(poison))])
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        Some(vec![Folded::Attr(self.value.clone().unwrap_or_else(|| poison(ssa.ctx())))])
     }
 }
 

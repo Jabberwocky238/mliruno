@@ -14,11 +14,14 @@ mod contract;
 mod slm;
 mod transfer;
 
+use mlircontext::AttrTrait;
+use mlirformat::dialects::gpu;
+use mlirformat::dialects::xevm;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref, xegpu};
 use mlircontext::StaticSingleAssignment;
@@ -108,27 +111,23 @@ fn int_or_float(ctx: &Context, t: Ty) -> bool {
 
 /// `!xegpu.tensor_desc<..>`（数组长 1、全局内存；`boundary_check` 默认 true，为 false 时写出）
 fn tensor_desc(ctx: &Context, shape: &[i64], elem: Ty, boundary_check: bool) -> Ty {
-    xegpu::TensorDesc { shape: shape.to_vec(), elem: elem.to_static(), slm: false, array_length: 1, boundary_check, layout: None }.ty(ctx)
+    xegpu::TensorDesc { shape: shape.to_vec(), elem: elem, slm: false, array_length: 1, boundary_check, layout: None }.ty(ctx)
 }
 
 /// `!xegpu.mem_desc<..>`
 fn mem_desc(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
-    xegpu::MemDesc { shape: shape.to_vec(), elem: elem.to_static(), mem_layout: None }.ty(ctx)
+    xegpu::MemDesc { shape: shape.to_vec(), elem: elem, mem_layout: None }.ty(ctx)
 }
 
 /// 共享内存（MLIR `XeGPUDialect::isSharedMemory`）：地址空间 3、`#xegpu.memory_space<slm>`、`#xevm.addr_space<shared>`、
 /// `#gpu.address_space<workgroup>`
 fn shared_memory(ctx: &Context, ty: Ty) -> bool {
     let Some(m) = Shaped::memref(ty, ctx) else { return false };
-    match m.memory_space() {
-        None => false,
-        Some(a @ AttrData::Int { .. }) => a.as_i64() == Some(3),
-        Some(AttrData::Extended { ext, .. }) => {
-            let body = ext.body.as_deref().unwrap_or("");
-            matches!((&*ext.name, body.trim()), ("xegpu.memory_space", "<slm>") | ("xevm.addr_space", "<shared>") | ("gpu.address_space", "<workgroup>"))
-        }
-        _ => false,
-    }
+    let Some(a) = m.memory_space(ctx) else { return false };
+    ctx.attr_data(a).as_i64() == Some(3)
+        || xegpu::MemorySpace::of(a, ctx) == Some(xegpu::MemorySpace::slm)
+        || xevm::AddrSpace::of(a, ctx) == Some(xevm::AddrSpace::shared)
+        || gpu::AddressSpace::of(a, ctx) == Some(gpu::AddressSpace::workgroup)
 }
 
 /// `src` 的 `extract_strided_metadata`，返回 (op 的结果：基址, 偏移, 大小.., 步长..)

@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Sym, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{shard, tensor};
 use mlircontext::StaticSingleAssignment;

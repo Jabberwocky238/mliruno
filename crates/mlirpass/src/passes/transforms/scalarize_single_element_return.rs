@@ -171,13 +171,13 @@ fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, in
     let e = rw.create(&tensor::ExtractOp { tensor, indices, result: result_ty, ..Default::default() }, before);
     let v = rw.ssa().op(e).results()[0];
     let consts: Vec<Option<Attr>> = rw.ssa().op(e).operands().iter().map(|&x| behaviors.fold().constant_attr(rw.ctx(), rw.ssa(), x)).collect();
-    let refs: Vec<Option<Attr>> = consts.iter().map(Option::as_ref).collect();
+    let refs: Vec<Option<Attr>> = consts.iter().copied().collect();
     let Some(folded) = behaviors.fold().fold_with(rw.ctx(), rw.ssa(), e, &refs) else { return v };
     let new = match folded.first() {
         Some(Folded::Value(x)) => *x,
         Some(Folded::Attr(a)) => {
-            let Some((name, st)) = behaviors.fold().materialize(rw.ssa(), "tensor", *a, result_ty) else { return v };
-            let c = rw.create_state(name, st, At::Before(before));
+            let Some(st) = behaviors.fold().materialize(rw.ssa(), "tensor", *a, result_ty) else { return v };
+            let c = rw.create_state(st, At::Before(before));
             rw.ssa().op(c).results()[0]
         }
         None => return v,
@@ -205,8 +205,8 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, re
         let s = extract(rw, behaviors, t, indices.clone(), elem.clone(), r);
         rw.update(r, &func::Return { operands: vec![s], ..ret });
     }
-    let Some(ft) = Signature::of(ctx, fo.function_type).cloned() else { return };
-    fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.clone(), results: vec![elem.clone()] });
+    let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
+    fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.clone().into(), results: vec![elem].into() });
     rw.update(f, &fo);
     for &c in calls {
         let Some(call) = rw.ssa().op(c).get::<func::Call>() else { continue };

@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, Attr, StaticSingleAssignment, Context};
+use mlircontext::{OpId, Ty, ValueId, Attr, StaticSingleAssignment, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
@@ -227,7 +227,8 @@ impl<'s, 'a, X: RvXlen, W: IntForm> FISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn fminimum(&mut self, max: bool, fw: FpWidth, a: ValueId, b: ValueId) -> Option<ValueId> {
-        Some(min_max_value(&mut self.e, fw, MinMax::Imum, max, a, b))
+        let ctx = self.e.rw.ctx();
+        Some(min_max_value(ctx, &mut self.e, fw, MinMax::Imum, max, a, b))
     }
 
     /// 同 `float.rs` 的常量（`fmv`；RV32 的 `f64` 经 `fcvt` 或常量池）
@@ -318,8 +319,9 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
 
     /// 两半（见 `emit.rs` 的 `replace_pair`：物理寄存器里的半先拷到虚拟寄存器）
     fn replace_many(&mut self, op: OpId, parts: &[ValueId]) {
+        let ctx = self.e.rw.ctx();
         match *parts {
-            [lo, hi] => self.e.replace_pair(op, lo, hi),
+            [lo, hi] => self.e.replace_pair(ctx, op, lo, hi),
             _ => Cast::replace_many(self.e.rw, op, parts),
         }
     }
@@ -425,7 +427,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         self.e.const_wide(ctx, v)
     }
 
-    fn const_int(&self, v: ValueId) -> Option<i64> {
+    fn const_int(&self, _: &Context, v: ValueId) -> Option<i64> {
         let ctx = self.e.rw.ctx();
         self.e.const_int(ctx, v)
     }
@@ -594,7 +596,8 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn clz(&mut self, a: ValueId) -> ValueId {
-        clz(&mut self.e, a)
+        let ctx = self.e.rw.ctx();
+        clz(ctx, &mut self.e, a)
     }
 
     fn ctz(&mut self, a: ValueId) -> ValueId {

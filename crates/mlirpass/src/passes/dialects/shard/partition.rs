@@ -7,7 +7,6 @@
 //! - 函数类型改成入口块参数与 `return` 操作数的类型。
 
 use mlirformat::Shaped;
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -201,7 +200,7 @@ fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, 
     let operands: Vec<ValueId> = ssa.op(op).operands().iter().map(|&v| p.mapped(v)).collect();
     let (os, rs) = (operand_shardings(ssa, op), result_shardings(ssa, op));
     let results = ssa.op(op).results().to_vec();
-    let new = match table.partition(p, op, &operands, &os, &rs) {
+    let new = match table.partition(ctx, p, op, &operands, &os, &rs) {
         Some(r) => r.map_err(|m| fail(op, m))?,
         // 没有分区实现：全复制（上游 partitionFullyReplicatedOperation）
         None => {

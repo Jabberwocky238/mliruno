@@ -4,7 +4,7 @@ use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, memref, tensor};
 
@@ -73,7 +73,7 @@ impl<'a> Bufferize<'a> for tensor::EmptyOp {
         true
     }
 
-    fn result_writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
+    fn result_writes(&self, _: &Context, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
         false
     }
 
@@ -134,7 +134,7 @@ impl<'a> Bufferize<'a> for tensor::FromElementsOp {
         let ctx = b.rw().ctx();
         let r = b.ssa().op(op).results()[0];
         let shape: Vec<i64> = match Shaped::tensor(self.result, ctx).and_then(|t| t.shape) {
-            Some(d) => d.iter().map(|x| if let Dim::Static(n) = x { n } else { 0 }).collect(),
+            Some(d) => d.iter().map(|x| if let Dim::Static(n) = x { n } else { &0 }).copied().collect(),
             None => return Err(BufferizeError::from("")),
         };
         let t = b.allocate_tensor(ctx, r, false, op)?;
@@ -222,7 +222,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
         let elem = ctx.elem(self.result).clone();
         // 恒等布局、无内存空间（上游：有内存空间的未实现）
         let Some(ts) = Shaped::of(ctx.tensor(&shape, elem), ctx) else { return Err(BufferizeError::from("")) };
-        let memref_ty = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlircontext::ShapedKind::MemRef, ..ts }));
+        let memref_ty = ctx.shaped(Shaped { kind: mlircontext::ShapedKind::MemRef, ..ts });
         let buffer_ty = memref_ty;
         let dst = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
         let dim = ctx.attr_data(self.dim).as_i64().ok_or_else(|| BufferizeError::from(""))? as usize;
@@ -242,7 +242,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
             sizes[dim] = size;
             let strides = alloc::vec![Ofr::C(1); rank];
             let st = |xs: &[Ofr]| xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect::<Vec<i64>>();
-            let result = ViewTypes::subview(ctx, &memref_ty, &st(&offsets), &st(&sizes), &st(&strides), &in_shape).ok_or_else(|| BufferizeError::from(""))?;
+            let result = ViewTypes::subview(ctx, memref_ty, &st(&offsets), &st(&sizes), &st(&strides), &in_shape).ok_or_else(|| BufferizeError::from(""))?;
             let (offs, static_offsets) = Ofr::split(ctx, &offsets);
             let (szs, static_sizes) = Ofr::split(ctx, &sizes);
             let (strs, static_strides) = Ofr::split(ctx, &strides);

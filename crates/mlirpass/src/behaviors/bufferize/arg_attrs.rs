@@ -21,14 +21,14 @@ impl<'f> ArgAttrs<'f> {
     pub(crate) fn get<'x>(ctx: &Context, f: &'x FuncOp, i: usize, name: &str) -> Option<Attr> {
         let Some(AttrData::Array(ds)) = f.arg_attrs.map(|x| ctx.attr_data(x)) else { return None };
         let Some(AttrData::Dict(d)) = ds.get(i).map(|x| ctx.attr_data(*x)) else { return None };
-        d.iter().find(|a| a.0 == ctx.sym(name))?.1.as_ref()
+        d.iter().find(|a| a.0 == ctx.sym(name)).map(|a| a.1)
     }
 
     /// 各参数的字典，补齐到参数个数
     fn dicts(&mut self, ctx: &Context) -> Vec<Vec<(Sym, Attr)>> {
         let n = Signature::of(ctx, self.f.function_type).map_or(0, |t| t.inputs.len());
         let mut out: Vec<Vec<(Sym, Attr)>> = match self.f.arg_attrs.take().map(|x| ctx.attr_data(x)) {
-            Some(AttrData::Array(ds)) => ds.into_iter().map(|d| if let AttrData::Dict(d) = ctx.attr_data(*d) { d } else { Vec::new().into() }).collect(),
+            Some(AttrData::Array(ds)) => ds.into_iter().map(|d| if let AttrData::Dict(d) = ctx.attr_data(*d) { d.to_vec() } else { Vec::new() }).collect(),
             _ => Vec::new(),
         };
         out.resize_with(n.max(out.len()), Vec::new);
@@ -40,7 +40,7 @@ impl<'f> ArgAttrs<'f> {
         let mut ds = self.dicts(ctx);
         let d = &mut ds[i];
         d.retain(|a| a.0 != ctx.sym(name));
-        let at = d.iter().position(|a| &a.0 > name).unwrap_or(d.len());
+        let at = d.iter().position(|a| ctx.sym_str(a.0) > name).unwrap_or(d.len());
         d.insert(at, (ctx.sym(&alloc::string::String::from(name)), value));
         self.f.arg_attrs = ctx.dicts(ds);
     }
@@ -48,11 +48,11 @@ impl<'f> ArgAttrs<'f> {
     /// 去掉各参数的属性 `name`；返回有没有去掉
     pub(crate) fn remove(&mut self, ctx: &Context, name: &str) -> bool {
         let mut ds = self.dicts(ctx);
-        let before: usize = ds.iter().map(Vec::len).sum();
+        let before: usize = ds.iter().map(|d| d.len()).sum();
         for d in &mut ds {
             d.retain(|a| a.0 != ctx.sym(name));
         }
-        let after: usize = ds.iter().map(Vec::len).sum();
+        let after: usize = ds.iter().map(|d| d.len()).sum();
         self.f.arg_attrs = ctx.dicts(ds);
         before != after
     }

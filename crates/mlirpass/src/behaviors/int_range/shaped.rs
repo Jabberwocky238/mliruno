@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{ApInt, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{memref, tensor};

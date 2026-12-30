@@ -5,7 +5,8 @@
 
 use std::num::NonZeroUsize;
 
-use mliruno::context::Context;
+use mliruno::context::{Context, StaticSingleAssignment};
+use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::aarch64::Aarch64 as Isa;
 use mliruno::format::dialects::builtin::BuiltinDialect;
@@ -91,13 +92,14 @@ fn darwin_calls() {
     ds.add(BuiltinDialect::all());
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = one_thread();
-    let mut ssa = ds.parse(&ctx, IR, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, IR, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LlvmToAarch64::darwin()).add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    let top = ssa.top();
-    let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
-    let body = ssa.region(ssa.op(module).region(0)).blocks()[0];
+    let top = ssa.cfg().top();
+    let module = ssa.block(top).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
+    let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();
     let obj = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module::new(&ds, &ctx, &ssa, body));
     let mut jit = JitEngine::new(Aarch64::new()).unwrap();

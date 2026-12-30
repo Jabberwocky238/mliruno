@@ -7,7 +7,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{self, LlvmStruct, LlvmPtr};
 
@@ -28,7 +28,7 @@ pub(super) fn struct_body(ctx: &Context, t: Ty) -> Option<Vec<Ty>> {
 
 /// 标量类型的寄存器约束字母
 fn scalar_reg(ctx: &Context, t: Ty) -> Option<char> {
-    use mlircontext::{FloatKind, Signedness::Signless};
+    use mlircontext::Signedness::Signless;
     Some(match ctx.ty_data(t) {
         TypeData::Integer { signedness: Signless, width: 1 } => 'b',
         TypeData::Integer { signedness: Signless, width: 16 } => 'h',
@@ -53,16 +53,15 @@ fn reg_of_type(ctx: &Context, t: Ty) -> Option<char> {
     if lanes <= 1 {
         return scalar_reg(ctx, e);
     }
-    let es = e.to_string();
     let widened = match lanes {
-        2 if es == "f16" || es == "bf16" => TypeData::Float(mlircontext::FloatKind::F32),
-        2 if float && eb == 8 => TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 16 },
-        4 if !float && eb == 8 => Ty::I32,
-        4 if float && eb == 8 => TypeData::Float(mlircontext::FloatKind::F32),
-        4 if float && eb == 4 => Ty::I16,
+        2 if matches!(e, Ty::F16 | Ty::BF16) => ctx.ty(TypeData::Float(mlircontext::FloatKind::F32)),
+        2 if float && eb == 8 => ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 16 }),
+        4 if !float && eb == 8 => ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 32 }),
+        4 if float && eb == 8 => ctx.ty(TypeData::Float(mlircontext::FloatKind::F32)),
+        4 if float && eb == 4 => ctx.ty(TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 16 }),
         _ => e.clone(),
     };
-    scalar_reg(ctx, &widened)
+    scalar_reg(ctx, widened)
 }
 
 /// 生成器的状态

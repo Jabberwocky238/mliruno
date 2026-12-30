@@ -11,7 +11,7 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Op, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlircontext::{Attr, AttrData, Op, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped, StridedLayout};
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlircontext::{At, Mapping};
@@ -80,12 +80,10 @@ fn identity_layout(ctx: &Context, m: &Shaped<'_>) -> bool {
 /// 与 `ty` 同元素类型（memref 同内存空间）、形状为 `shape`、不带编码与布局的类型
 fn reshaped(ctx: &Context, ty: Ty, shape: &[i64]) -> Option<Ty> {
     let s = Shaped::of(ty, ctx)?;
-    let mut n = ctx.tensor(shape, (*s.elem).clone());
-    if let (Some(m), TypeData::Shaped(ns)) = (Shaped::memref(ty, ctx), &mut n) {
-        ns.kind = s.kind;
-        ns.extras = m.memory_space().cloned().into_iter().collect();
-    }
-    Some(n)
+    let Some(m) = Shaped::memref(ty, ctx) else { return Some(ctx.tensor(shape, s.elem)) };
+    let shape: Vec<mlircontext::Dim> = shape.iter().map(|&n| Shaped::dim(n)).collect();
+    let space = m.memory_space(ctx);
+    Some(ctx.shaped(Shaped { shape: Some(&shape), extras: space.as_slice(), ..m }))
 }
 
 /// 全 0 / 全 1 的静态数组
@@ -142,11 +140,12 @@ fn rank_reducing_subview(rw: &mut Rewriter<'_, '_>, operand: ValueId, ty: Ty, ta
     }
     // 每组保留第一个非 1 的维，全是 1 时保留最后一维
     let kept: Vec<usize> = groups.iter().map(|g| g.iter().copied().find(|&d| shape[d] != 1).unwrap_or(*g.last().expect("组非空"))).collect();
-    let layout = (StridedLayout { strides: kept.iter().map(|&d| strides[d]).collect(), offset: 0 }).into_attr(ctx);
-    let mut result = reshaped(ctx, ty, target)?;
-    if let Some(s) = Shaped::of(mut result, ctx) {
-        s.extras.insert(0, layout);
-    }
+    let layout = (StridedLayout { strides: kept.iter().map(|&d| strides[d]).collect(), offset: 0 }).attr(ctx);
+    let result = reshaped(ctx, ty, target)?;
+    let result = Shaped::of(result, ctx).map_or(result, |s| {
+        let extras: Vec<Attr> = core::iter::once(layout).chain(s.extras.iter().copied()).collect();
+        ctx.shaped(Shaped { extras: &extras, ..s })
+    });
     let sizes = mixed_sizes(rw, operand, &mut At::Before(before));
     let (sizes, static_sizes) = split(ctx, &sizes);
     Some(rw.create_value(
@@ -248,7 +247,7 @@ impl<'a> Rule<'a> for DropUnitDims {
     fn rewrite(&self, g: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let slices = self.0;
-        let Some(maps) = linalg::NamedParts::maps_of(ctx, &g.indexing_maps) else { return false };
+        let Some(maps) = linalg::NamedParts::maps_of(ctx, g.indexing_maps) else { return false };
         let AttrData::Array(iterators) = ctx.attr_data(g.iterator_types) else { return false };
         let operands: Vec<ValueId> = g.inputs.iter().chain(&g.outputs).copied().collect();
         if maps.is_empty() || maps.len() != operands.len() {
@@ -490,11 +489,11 @@ impl<'a> Rule<'a> for MoveInitOperandsToInput {
         if g.inputs.iter().chain(&g.outputs).any(|&v| Shaped::memref(rw.ssa().value(v).ty(), ctx).is_some()) {
             return false;
         }
-        let Some(names) = g.iterator_names() else { return false };
-        if names.iter().any(|n| n != "parallel") {
+        let AttrData::Array(iterators) = ctx.attr_data(g.iterator_types) else { return false };
+        if iterators.iter().any(|&i| linalg::IteratorType::of(i, ctx) != Some(linalg::IteratorType::parallel)) {
             return false;
         }
-        let Some(maps) = linalg::NamedParts::maps_of(ctx, &g.indexing_maps) else { return false };
+        let Some(maps) = linalg::NamedParts::maps_of(ctx, g.indexing_maps) else { return false };
         let Some(&block) = rw.ssa().region(g.region).blocks().first() else { return false };
         let args = rw.ssa().block(block).args().to_vec();
         let n_in = g.inputs.len();

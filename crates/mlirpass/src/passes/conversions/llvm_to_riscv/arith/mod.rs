@@ -22,7 +22,6 @@ mod memref;
 mod wide;
 
 use crate::passes::RvXlen;
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use mlircontext::{TypeData, OpId, Ty};

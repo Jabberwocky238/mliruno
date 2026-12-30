@@ -296,9 +296,9 @@ impl IntRangeTable {
 
     /// 推导用的位宽：内建的（[`ConstantIntRanges::storage_width`]），或方言登记的；不推导为 0
     pub fn width(&self, ctx: &Context, ty: Ty) -> u32 {
-        match ty {
-            TypeData::Extended(e) => self.widths.iter().find(|(n, _)| *n == &*e.name).map_or(0, |&(_, w)| w),
-            t => ConstantIntRanges::storage_width(ctx, t),
+        match ctx.ty_data(ty) {
+            TypeData::Extended { name, .. } => self.widths.iter().find(|(n, _)| *n == ctx.sym_str(*name)).map_or(0, |&(_, w)| w),
+            _ => ConstantIntRanges::storage_width(ctx, ty),
         }
     }
 

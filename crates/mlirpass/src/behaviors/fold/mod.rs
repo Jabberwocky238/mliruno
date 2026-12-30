@@ -35,7 +35,6 @@ pub(in crate::behaviors) use arith::{float_to_int, has_flags, int_to_float};
 pub(in crate::behaviors) use vector::mask_format;
 use ub::poison;
 
-use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -117,8 +116,8 @@ pub trait FoldHandler: Send + Sync {
 }
 
 pub trait MaterializeHandler: Send + Sync {
-    /// (完整 op 名, 状态)
-    fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<(String, Operation)>;
+    /// 物化出的常量 op（还没放进 IR）
+    fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Operation>;
 }
 
 impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
@@ -139,13 +138,11 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
             let konst = |v: ValueId| ssa.value(v).defining_op().and_then(|d| table.constant_ref(ctx, ssa, d));
             // 操作数不多时放在栈上，不分配
             let r = if operands.len() <= SMALL {
-                let held: [Option<Cow<'_, Attr>>; SMALL] = core::array::from_fn(|i| operands.get(i).and_then(|&v| konst(v)));
-                let consts: [Option<Attr>; SMALL] = core::array::from_fn(|i| held[i].as_deref());
-                fold_consts(&t, ssa, op, &consts[..operands.len()])
+                let held: [Option<Attr>; SMALL] = core::array::from_fn(|i| operands.get(i).and_then(|&v| konst(v)));
+                fold_consts(&t, ssa, op, &held[..operands.len()])
             } else {
-                let held: Vec<Option<Cow<'_, Attr>>> = operands.iter().map(|&v| konst(v)).collect();
-                let consts: Vec<Option<Attr>> = held.iter().map(|c| c.as_deref()).collect();
-                fold_consts(&t, ssa, op, &consts)
+                let held: Vec<Option<Attr>> = operands.iter().map(|&v| konst(v)).collect();
+                fold_consts(&t, ssa, op, &held)
             };
             debug_assert!(may || matches!(r, Ok(None)), "预判折不动，却折动了");
             match r {
@@ -165,9 +162,9 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
 }
 
 impl<T: for<'a> Materialize<'a>> MaterializeHandler for Typed<T> {
-    fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<(String, Operation)> {
+    fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Operation> {
         let t = T::materialize(ssa, value, ty)?;
-        Some((Typed::<T>::name(), t.state(ssa.ctx())))
+        Some(t.to_op(ssa.ctx()))
     }
 }
 
@@ -368,7 +365,7 @@ impl FoldTable {
 
     /// `ConstantLike` 的 op `op` 的值
     pub fn constant_value(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Attr> {
-        self.constant_ref(ctx, ssa, op).map(|c| c.into_owned())
+        self.constant_ref(ctx, ssa, op)
     }
 
     /// 值 `v` 由常量 op（`ConstantLike`）定义时它的值（MLIR 的 `m_Constant`），复制出来
@@ -385,31 +382,31 @@ impl FoldTable {
     /// 值 `v` 由常量 op 定义、是整数标量时它的值（同 `constant_of(..)` 再 `Const::scalar_int`）；整数字面量直接解析，不分配
     pub fn scalar_int_of(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ApInt> {
         let a = self.constant_ref(ctx, ssa, ssa.value(v).defining_op()?)?;
-        match ctx.attr_data(*a) {
-            x @ AttrData::Int { ty: Some(ty), .. } => ApInt::of_attr(ctx, *x, ty),
-            a => Const::of(ctx, a)?.scalar_int(ctx),
+        match ctx.attr_data(a) {
+            AttrData::Int { ty: Some(ty), .. } | AttrData::WideInt { ty: Some(ty), .. } => ApInt::of_attr(ctx, a, *ty),
+            _ => Const::of(ctx, a)?.scalar_int(ctx),
         }
     }
 
-    /// 同 [`Self::constant_value`]，尽量借用 IR 里的属性：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、
-    /// 写了值的 ub.poison）不复制、也不转换成结构体；否则用它的折叠算出来。要留到改 IR 之后的值自己 `into_owned()`
-    pub fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> Option<Cow<'s, Attr>> {
+    /// 同 [`Self::constant_value`]：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、写了值的 ub.poison）
+    /// 不转换成结构体；否则用它的折叠算出来
+    pub fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> Option<Attr> {
         let o = ssa.op(op).data();
         if !ctx.has_trait(o, Traits::CONSTANT_LIKE) || !o.operands().is_empty() {
             return None;
         }
         let h = self.folds.get(ctx.sym_str(o.name()))?;
         if let Some(v) = o.prop_or_attr(ssa.ctx(), "value") {
-            return Some(Cow::Borrowed(&v));
+            return Some(v);
         }
-        match h.fold_alone(ssa, op)?.as_mut_slice() {
-            [Folded::Attr(a)] => Some(Cow::Owned(core::mem::replace(a, ctx.attr(AttrData::Unit)))),
+        match h.fold_alone(ssa, op)?[..] {
+            [Folded::Attr(a)] => Some(a),
             _ => None,
         }
     }
 
     /// 常量值 `value`、类型 `ty`、由方言 `dialect` 的 op 折叠而来：做成常量 op 的 (完整 op 名, 状态)
-    pub fn materialize<'a>(&self, ssa: &StaticSingleAssignment<'_>, dialect: &str, value: Attr, ty: Ty) -> Option<(String, Operation)> {
+    pub fn materialize<'a>(&self, ssa: &StaticSingleAssignment<'_>, dialect: &str, value: Attr, ty: Ty) -> Option<Operation> {
         self.constants.all(dialect).iter().find_map(|h| h.state(ssa, value, ty))
     }
 

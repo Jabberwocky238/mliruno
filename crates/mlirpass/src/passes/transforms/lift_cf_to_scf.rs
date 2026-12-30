@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, Ty, TypeData, ValueId, Context};
+use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
 use mlircontext::{At, StaticSingleAssignment};
@@ -277,7 +277,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
 
     fn single_entry(&mut self, ctx: &Context, edges: &[Edge]) -> Mux {
         let succs: Vec<BlockId> = edges.iter().map(|&e| self.succ(e)).collect();
-        let m = self.mux_create(&succs, &[]);
+        let m = self.mux_create(ctx, &succs, &[]);
         for &e in edges {
             self.redirect(ctx, &m, e, &[]);
         }
@@ -291,7 +291,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
     fn same_return(&self, a: OpId, b: OpId) -> bool {
         let (x, y) = (self.ssa().op(a), self.ssa().op(b));
         let tys = |o: OpId| -> Vec<Ty> { self.ssa().op(o).operands().iter().map(|&v| self.ty(v)).collect() };
-        x.name() == y.name() && x.attrs() == y.attrs() && x.results().len() == y.results().len() && x.regions().len() == y.regions().len() && x.successors().len() == y.successors().len() && tys(a) == tys(b)
+        x.name() == y.name() && x.data().attrs() == y.data().attrs() && x.results().len() == y.results().len() && x.regions().len() == y.regions().len() && x.successors().len() == y.successors().len() && tys(a) == tys(b)
     }
 
     fn combine_exit(&mut self, ctx: &Context, ret: OpId) {
@@ -439,7 +439,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         succs.extend(exits.iter().map(|&e| self.succ(e)));
         let s0 = self.switch_value(ctx, 0);
         let flag_ty = self.ty(s0);
-        let m = self.mux_create(&succs, &[flag_ty]);
+        let m = self.mux_create(ctx, &succs, &[flag_ty]);
         let latch = m.block;
         let exit = self.new_block_after(latch);
         let header = self.succ(backs[0]);
@@ -460,7 +460,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         } else {
             // 没有出口：造一个不可达的 `func.return`（结果都是 poison），并入返回出口
             // poison 就地建在出口块里（上游直接调接口的 `getUndefValue`，不走入口处的缓存）
-            let ops: Vec<ValueId> = self.results.iter().map(|t| { let result = t; self.b.value(&ub::PoisonOp { *result, ..Default::default() }, At::End(exit)) }).collect();
+            let ops: Vec<ValueId> = self.results.iter().map(|t| { let result = t; self.b.value(&ub::PoisonOp { result: *result, ..Default::default() }, At::End(exit)) }).collect();
             let ret = self.b.op(&func::Return { operands: ops, ..Default::default() }, At::End(exit));
             self.combine_exit(ctx, ret);
         }

@@ -3,6 +3,7 @@
 //! （shufflevector、bitcast、zext / sext），用例钉住选中的是哪条。
 #![cfg(all(feature = "dialect-aarch64", feature = "dialect-x86"))]
 
+use mlircontext::StaticSingleAssignment;
 use std::fmt::Write as _;
 
 use mlircontext::Context;
@@ -246,7 +247,7 @@ fn check<P: Pass + 'static>(dialect: &str, expected: &str, pass: impl Fn() -> P)
     ds.add(Aarch64::default());
     ds.add(X86::<Bits64>::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::from(std::num::NonZeroUsize::MIN);
     let op = |l: &str| {
         // 结果名之后（没有结果就是行首）的 op 名，通用写法带引号
@@ -261,7 +262,8 @@ fn check<P: Pass + 'static>(dialect: &str, expected: &str, pass: impl Fn() -> P)
     let (mut got, mut full) = (Vec::with_capacity(cases.len()), String::new());
     for c in &cases {
         let ir = c.ir();
-        let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap_or_else(|e| panic!("{}：{e:?}\n{ir}", c.name));
+        let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap_or_else(|e| panic!("{}：{e:?}\n{ir}", c.name));
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let ops = match PassManager::new().add(pass()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec) {
             Ok(_) => {
                 let out = ds.print(&ctx, &ssa, false, &exec);

@@ -10,11 +10,10 @@
 
 use mlirformat::Const;
 use crate::consts::CtxBuild;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId};
+use mlircontext::{Attr, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
 

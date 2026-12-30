@@ -1,6 +1,7 @@
 //! 返回的聚合里没填过的字段不占指令：不清零、不拷贝，返回指令也不读那个寄存器
 #![cfg(all(feature = "dialect-aarch64", feature = "dialect-x86", feature = "dialect-riscv"))]
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::dialects::{aarch64::Aarch64, riscv::{Riscv, Rv64}, x86::{Bits64, X86}};
 use mlirformat::{dialect, Dialects};
@@ -16,13 +17,14 @@ fn select(pass: impl Pass + 'static, body: &str) -> usize {
     ds.add(X86::<Bits64>::default());
     ds.add(Riscv::<Rv64>::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
     let ir = format!("llvm.func @f(%a: i64) -> !llvm.struct<(i64, i64)> {{\n  %u = llvm.mlir.undef : !llvm.struct<(i64, i64)>\n{body}\n}}\n");
-    let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let func = ssa.block(ssa.cfg().top()).ops().next().unwrap();
-    let entry = ssa.region(ssa.op(func).region(0)).blocks()[0];
+    let entry = ssa.region(ssa.op(func).regions()[0]).blocks()[0];
     ssa.block(entry).ops().count()
 }
 

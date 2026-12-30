@@ -5,7 +5,7 @@ use crate::consts::CtxBuild;
 use crate::behaviors::MemEffects;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{arith, tensor};
 use mlircontext::{At, Mapping};

@@ -8,7 +8,7 @@
 //! 同上游是部分转换（arith 合法，只动上面这些 op；新建的这些 op 接着展开），不顺带折叠。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlircontext::StaticSingleAssignment;
@@ -213,11 +213,11 @@ impl B<'_, '_, '_> {
         self.rw.create_value(&arith::TruncI { input, out: out, ..Default::default() }, self.at)
     }
 
-    fn extf(&mut self, out: Ty, input: ValueId, fastmath: Option<Attr>) -> ValueId {
+    fn extf(&mut self, out: Ty, input: ValueId, fastmath: Option<arith::FastMathFlags>) -> ValueId {
         self.rw.create_value(&arith::ExtF { input, out: out, fastmath, ..Default::default() }, self.at)
     }
 
-    fn truncf(&mut self, out: Ty, input: ValueId, roundingmode: Option<arith::RoundingMode>, fastmath: Option<Attr>) -> ValueId {
+    fn truncf(&mut self, out: Ty, input: ValueId, roundingmode: Option<arith::RoundingMode>, fastmath: Option<arith::FastMathFlags>) -> ValueId {
         self.rw.create_value(&arith::TruncF { input, out: out, roundingmode, fastmath, ..Default::default() }, self.at)
     }
 
@@ -238,8 +238,8 @@ impl B<'_, '_, '_> {
 }
 
 /// fastmath 含 `nnan`（`fast` 也含）
-fn no_nan(fm: &Option<Attr>) -> bool {
-    fm.as_ref().is_some_and(|a| a.fastmath_flag("nnan"))
+fn no_nan(fm: Option<arith::FastMathFlags>) -> bool {
+    fm.is_some_and(|f| f.contains(arith::FastMathFlags::nnan))
 }
 
 // ---------------------------------------------------------------- 整数除法
@@ -451,7 +451,7 @@ impl<'a> Rule<'a> for ExtFExpand {
             let c23 = b.int(i32, 23);
             let exti = b.extui(i32.clone(), bitcast);
             let mut bits = b.shli(exti, c23);
-            if !no_nan(&r.fastmath) {
+            if !no_nan(r.fastmath) {
                 let f8_nan = b.int(i8, 0xff);
                 let f32_nan = b.int(i32, 0xffff_ffff);
                 let is_nan = b.cmpi(CmpIPredicate::eq, bitcast, f8_nan);
@@ -460,9 +460,9 @@ impl<'a> Rule<'a> for ExtFExpand {
             let mut v = b.bitcast(f32, bits);
             let w = ok.bits();
             if w < 32 {
-                v = b.truncf(out.clone(), v, None, r.fastmath.clone());
+                v = b.truncf(out.clone(), v, None, r.fastmath);
             } else if w > 32 {
-                v = b.extf(out.clone(), v, r.fastmath.clone());
+                v = b.extf(out.clone(), v, r.fastmath);
             }
             return b.done(v);
         }
@@ -543,9 +543,9 @@ impl<'a> Rule<'a> for TruncFExpand {
             let f32 = b.like(in_ty, Ty::F32);
             let w = ik.bits();
             let input = if w < 32 {
-                b.extf(f32, r.input, r.fastmath.clone())
+                b.extf(f32, r.input, r.fastmath)
             } else if w > 32 {
-                b.truncf(f32, r.input, None, r.fastmath.clone())
+                b.truncf(f32, r.input, None, r.fastmath)
             } else {
                 r.input
             };
@@ -620,28 +620,28 @@ impl<'a> Rule<'a> for TruncFExpand {
 // ---------------------------------------------------------------- 带缩放的转换
 
 /// 缩放因子位宽 ≥ 16 时先截成 f8E8M0FNU；之后必须是 f8E8M0FNU
-fn scale_to_e8m0(ctx: &Context, b: &mut B<'_, '_, '_>, scale: ValueId, fastmath: &Option<Attr>) -> Option<ValueId> {
+fn scale_to_e8m0(ctx: &Context, b: &mut B<'_, '_, '_>, scale: ValueId, fastmath: Option<arith::FastMathFlags>) -> Option<ValueId> {
     let ty = b.ty(scale);
     let k = ctx.ty_data(ctx.elem(ty)).float()?;
     if k.bits() >= 16 {
-        let t = b.like(&ty, TypeData::Float(FloatKind::F8E8M0FNU));
-        return Some(b.truncf(t, scale, None, fastmath.clone()));
+        let t = b.like(ty, ctx.ty(TypeData::Float(FloatKind::F8E8M0FNU)));
+        return Some(b.truncf(t, scale, None, fastmath));
     }
     (k == FloatKind::F8E8M0FNU).then_some(scale)
 }
 
 /// fastmath 含 `contract`（`fast` 也含）
-fn contract(fm: &Option<Attr>) -> bool {
-    fm.as_ref().is_some_and(|a| a.fastmath_flag("contract"))
+fn contract(fm: Option<arith::FastMathFlags>) -> bool {
+    fm.is_some_and(|f| f.contains(arith::FastMathFlags::contract))
 }
 
 /// 把截成 f8E8M0FNU 的缩放因子再扩回 `to`。f8E8M0 的展开打开时这个 `extf` 本身非法，上游合法化它之前先折叠：
 /// `extf(truncf(x))` 在 `x` 正是 `to` 类型、两边都带 `contract` 时就是 `x`
-fn scale_back(b: &mut B<'_, '_, '_>, o: ExpandOptions, orig: ValueId, scale: ValueId, to: Ty, fm: &Option<Attr>) -> ValueId {
+fn scale_back(b: &mut B<'_, '_, '_>, o: ExpandOptions, orig: ValueId, scale: ValueId, to: Ty, fm: Option<arith::FastMathFlags>) -> ValueId {
     if o.f8e8m0 && scale != orig && b.ty(orig) == to && contract(fm) {
         return orig;
     }
-    b.extf(to, scale, fm.clone())
+    b.extf(to, scale, fm)
 }
 
 struct ScalingExtFExpand(ExpandOptions);
@@ -657,12 +657,12 @@ impl<'a> Rule<'a> for ScalingExtFExpand {
         if ctx.ty_data(ctx.elem(scale_ty)).float().is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
             return false;
         }
-        let Some(scale) = scale_to_e8m0(ctx, &mut b, r.scale, &r.fastmath) else { return false };
-        let scale_ext = scale_back(&mut b, self.0, r.scale, scale, out.clone(), &r.fastmath);
-        let input_ext = b.extf(out.clone(), r.input, r.fastmath.clone());
+        let Some(scale) = scale_to_e8m0(ctx, &mut b, r.scale, r.fastmath) else { return false };
+        let scale_ext = scale_back(&mut b, self.0, r.scale, scale, out.clone(), r.fastmath);
+        let input_ext = b.extf(out.clone(), r.input, r.fastmath);
         let result = out.clone();
         let h = result;
-        let v = b.rw.create_value(&arith::MulF { lhs: input_ext, rhs: scale_ext, fastmath: r.fastmath.clone(), result: h, ..Default::default() }, op);
+        let v = b.rw.create_value(&arith::MulF { lhs: input_ext, rhs: scale_ext, fastmath: r.fastmath, result: h, ..Default::default() }, op);
         b.done(v)
     }
 }
@@ -680,12 +680,12 @@ impl<'a> Rule<'a> for ScalingTruncFExpand {
         if ctx.ty_data(ctx.elem(scale_ty)).float().is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
             return false;
         }
-        let Some(scale) = scale_to_e8m0(ctx, &mut b, r.scale, &r.fastmath) else { return false };
+        let Some(scale) = scale_to_e8m0(ctx, &mut b, r.scale, r.fastmath) else { return false };
         let in_ty = b.ty(r.input);
-        let scale = scale_back(&mut b, self.0, r.scale, scale, in_ty.clone(), &r.fastmath);
+        let scale = scale_back(&mut b, self.0, r.scale, scale, in_ty.clone(), r.fastmath);
         let h = in_ty;
-        let div = b.rw.create_value(&arith::DivF { lhs: r.input, rhs: scale, fastmath: r.fastmath.clone(), result: h, ..Default::default() }, op);
-        let v = b.truncf(out.clone(), div, r.roundingmode, r.fastmath.clone());
+        let div = b.rw.create_value(&arith::DivF { lhs: r.input, rhs: scale, fastmath: r.fastmath, result: h, ..Default::default() }, op);
+        let v = b.truncf(out.clone(), div, r.roundingmode, r.fastmath);
         b.done(v)
     }
 }

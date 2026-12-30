@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId, Ty, Context};
+use mlircontext::{AttrData, OpId, ValueId, Ty, Context};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size};
 

@@ -19,7 +19,7 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, ValueId, TypeData, Context};
+use mlircontext::{AttrData, BlockId, OpId, ValueId, Context};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
@@ -201,7 +201,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         // 变参调用：固定参数的个数取自 `var_callee_type`
         let mut fixed = match r.var_callee_type.map(|x| ctx.attr_data(x)) {
             None => usize::MAX,
-            Some(AttrData::Type(TypeData::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
+            Some(AttrData::Type(t)) => match var_fixed(ctx, *t) {
                 Some(n) => n,
                 None => return false,
             },
@@ -274,7 +274,7 @@ fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X
     {
         let mut e = Emit::<X>::new(rw, op);
         for (_, lt, off) in &leaves {
-            let Some(xs) = load_scalar(&mut e, lt, slot, *off) else { return false };
+            let Some(xs) = load_scalar(ctx, &mut e, lt, slot, *off) else { return false };
             parts.push(xs);
         }
     }
@@ -305,7 +305,7 @@ pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hid
         let mut e = Emit::<X>::new(rw, op);
         for (x, lt, off) in stores {
             let Some(xs) = e.parts(ctx, x) else { return false };
-            if store_scalar(&mut e, &lt, &xs, hidden, off).is_none() {
+            if store_scalar(ctx, &mut e, &lt, &xs, hidden, off).is_none() {
                 return false;
             }
         }
@@ -405,7 +405,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
             let t = e.addi(p, size - 1);
             p = e.andi(t, -size);
         }
-        let Some(xs) = load_scalar(&mut e, &ty, p, 0) else { return false };
+        let Some(xs) = load_scalar(ctx, &mut e, &ty, p, 0) else { return false };
         let next = e.addi(p, size);
         store_ptr(&mut e, next, ap);
         if xs.len() == 2 {
@@ -579,7 +579,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         };
         let fixed = match r.var_callee_type.map(|x| ctx.attr_data(x)) {
             None => usize::MAX,
-            Some(AttrData::Type(TypeData::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
+            Some(AttrData::Type(t)) => match var_fixed(ctx, *t) {
                 Some(n) => n,
                 None => return false,
             },

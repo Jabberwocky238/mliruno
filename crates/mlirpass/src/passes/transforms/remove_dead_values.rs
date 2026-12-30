@@ -24,7 +24,7 @@ use crate::consts::Signature;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, ValueId};
 use mlirformat::dialects::{func, ub};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Dialects;
@@ -240,7 +240,7 @@ impl Collect<'_, '_, '_> {
             let Some(vs) = l.b.branch().operands(ssa, o, i) else { return };
             forwarded.push(vs);
         }
-        let fixed = operands.len().saturating_sub(forwarded.iter().map(Vec::len).sum());
+        let fixed = operands.len().saturating_sub(forwarded.iter().map(|d| d.len()).sum());
         if operands[..fixed].iter().any(|&v| !self.live(v)) {
             self.list.ops.push(o);
             return;
@@ -333,13 +333,14 @@ impl Cleanup {
                     ssa.block_mut(entry).erase_arg(i);
                 }
             }
-            if let Some(t) = Signature::of(ctx, mut fo.function_type) {
+            if let Some(mut t) = Signature::of(ctx, fo.function_type) {
                 t.inputs = keep(&t.inputs, dead_args);
                 t.results = keep(&t.results, dead_rets);
+                fo.function_type = t.ty(ctx);
             }
             for (attrs, mask) in [(&mut fo.arg_attrs, dead_args), (&mut fo.res_attrs, dead_rets)] {
-                if let Some(AttrData::Array(xs)) = attrs {
-                    *xs = keep(xs, mask).into();
+                if let Some(AttrData::Array(xs)) = attrs.map(|a| ctx.attr_data(a)) {
+                    *attrs = Some(ctx.attr(AttrData::Array(keep(xs, mask).into())));
                 }
             }
             let _ = ssa.op_mut(*f).update(&fo);

@@ -10,7 +10,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ValueId, AttrTrait};
+use mlircontext::{Attr, OpId, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Const};
 use mlirformat::dialects::{affine, arith};
 
@@ -136,7 +136,7 @@ fn simplify_bound(rw: &Rewriter<'_, '_>, map: Attr, operands: &[ValueId], lower:
     let mut m = m.simplified();
     // 上游 `foldLoopBounds`：全是常量时取一个
     if ops.is_empty() && m.results.len() > 1 {
-        let cs: Option<Vec<i64>> = m.results.iter().map(|r| if let AffineExpr::Const(c) = r { Some(c) } else { None }).copied().collect();
+        let cs: Option<Vec<i64>> = m.results.iter().map(|r| if let AffineExpr::Const(c) = r { Some(*c) } else { None }).collect();
         if let Some(cs) = cs {
             let pick = if lower { cs.iter().max() } else { cs.iter().min() };
             if let Some(&c) = pick {

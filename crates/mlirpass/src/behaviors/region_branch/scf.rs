@@ -1,11 +1,10 @@
 //! scf 方言的 region 分支（MLIR `SCF.cpp` 里各 op 的 `getSuccessorRegions` 等）
 
 use mlirformat::dialects::arith::IntegerOverflowFlags;
-use alloc::borrow::Cow;
 use smallvec::smallvec;
 use core::ops::Range;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::{Const, Shaped, ApInt};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, scf};
@@ -13,7 +12,7 @@ use mlirformat::dialects::{arith, scf};
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
 
 /// 常量 `i1` 的值（`BoolAttr`）
-fn bool_const(ctx: &Context, a: Option<Cow<'_, Attr>>) -> Option<bool> {
+fn bool_const(ctx: &Context, a: Option<Attr>) -> Option<bool> {
     let k = Const::of(ctx, a?)?;
     if k.elements || Shaped::int_width_of(k.ty, ctx)?.0 != 1 {
         return None;
@@ -34,7 +33,7 @@ pub(crate) fn static_trip_count(cx: &BranchCx<'_, '_>, f: &scf::For) -> Option<u
 }
 
 /// 静态迭代次数（MLIR 的 `constantTripCount`，带 `computeUbMinusLb`）；`konst` 给出常量值
-pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn Fn(ValueId) -> Option<Cow<'c, Attr>>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
+pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn Fn(ValueId) -> Option<Attr>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
     let ctx = ssa.ctx();
     // 位宽与是否 index：静态界是 index
     let kind = |b: Bound| match b {
@@ -53,9 +52,9 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn F
         Bound::Value(v) => {
             let a = konst(v)?;
             // 整数字面量直接解析，不做出 `Const`（不分配）
-            if let x @ AttrData::Int { ty: Some(ty), .. } = ctx.attr_data(*a) {
+            if let AttrData::Int { ty: Some(ty), .. } | AttrData::WideInt { ty: Some(ty), .. } = ctx.attr_data(a) {
                 Shaped::int_width_of(ctx.elem(*ty), ctx)?;
-                return Some(ApInt::of_attr(ctx, *x, ty)?.unsigned() & mask);
+                return Some(ApInt::of_attr(ctx, a, *ty)?.unsigned() & mask);
             }
             let k = Const::of(ctx, a)?;
             Shaped::int_width_of(ctx.elem(k.ty), ctx)?;

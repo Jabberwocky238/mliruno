@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId, AttrTrait, Context};
+use mlircontext::{AttrData, OpId, RegionId, Ty, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::{affine, arith, linalg, memref, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -88,9 +88,9 @@ impl LinalgToLoops {
     fn structured(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Structured> {
         let ctx = ssa.ctx();
         let s = if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
-            let maps = linalg::NamedParts::maps_of(ctx, &g.indexing_maps)?;
+            let maps = linalg::NamedParts::maps_of(ctx, g.indexing_maps)?;
             let iters = match ctx.attr_data(g.iterator_types) {
-                AttrData::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
+                AttrData::Array(xs) => xs.iter().map(|x| linalg::IteratorType::of(*x, ctx) == Some(linalg::IteratorType::parallel)).collect(),
                 _ => return None,
             };
             Structured { inputs: g.inputs, outputs: g.outputs, maps, iters, region: g.region }

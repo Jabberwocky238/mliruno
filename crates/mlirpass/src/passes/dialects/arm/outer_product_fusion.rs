@@ -11,11 +11,10 @@
 //!   好让外积的操作数直接是扩展（优先级 1024，同 MLIR）。
 
 use crate::consts::CtxBuild;
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, arm, vector};
 use mlircontext::StaticSingleAssignment;
@@ -87,25 +86,21 @@ impl Ext {
 
 /// `t`（向量）换成元素类型 `elem`
 fn with_elem(ctx: &Context, t: Ty, elem: Ty) -> Ty {
-    let mut t = t.clone();
-    if let Some(s) = Shaped::of(mut t, ctx) {
-        s.elem = Box::new(elem.clone());
-    }
-    t
+    Shaped::with_elem(t, elem, ctx)
 }
 
 /// `vector.interleave` 的结果类型：最后一维翻倍
 fn interleaved(ctx: &Context, t: Ty) -> Ty {
-    let mut t = t.clone();
-    if let Some(s) = Shaped::of(mut t, ctx) && let Some(d) = s.shape.as_mut().and_then(|v| v.last_mut())
-    {
+    let Some(s) = Shaped::of(t, ctx) else { return t };
+    let mut shape = s.shape.unwrap_or_default().to_vec();
+    if let Some(d) = shape.last_mut() {
         *d = match *d {
             Dim::Static(n) => Dim::Static(2 * n),
             Dim::Scalable(n) => Dim::Scalable(2 * n),
             Dim::Dynamic => Dim::Dynamic,
         };
     }
-    t
+    ctx.shaped(Shaped { shape: s.shape.map(|_| &*shape), ..s })
 }
 
 /// 在 `before` 前交错 `a`、`b`
@@ -118,8 +113,8 @@ fn interleave(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -
 }
 
 /// 外积是不是减（`kind<sub>`；缺省是加）
-fn is_sub(kind: &Option<Attr>) -> bool {
-    kind.as_ref().is_some_and(|k| k.enum_word() == Some("sub"))
+fn is_sub(kind: &Option<arm::CombiningKind>) -> bool {
+    *kind == Some(arm::CombiningKind::sub)
 }
 
 /// 一条外积里合并要用的东西
@@ -183,10 +178,10 @@ impl<'a> Rule<'a> for Fuse2Way {
         let both = |res: Ty, input: Ty, e: Ext| op1.fits(ssa, res, input, e, e) && op2.fits(ssa, res, input, e, e);
         let (f32_tile, i32_tile) = (scalable(ctx, &[4, 4], Ty::F32), scalable(ctx, &[4, 4], Ty::I32));
         let i16_vec = scalable(ctx, &[4], Ty::I16);
-        let ok = both(&f32_tile, &scalable(ctx, &[4], Ty::F16), Ext::F)
-            || both(&f32_tile, &scalable(ctx, &[4], Ty::BF16), Ext::F)
-            || both(&i32_tile, &i16_vec, Ext::SI)
-            || both(&i32_tile, &i16_vec, Ext::UI);
+        let ok = both(f32_tile, scalable(ctx, &[4], Ty::F16), Ext::F)
+            || both(f32_tile, scalable(ctx, &[4], Ty::BF16), Ext::F)
+            || both(i32_tile, i16_vec, Ext::SI)
+            || both(i32_tile, i16_vec, Ext::UI);
         if !ok {
             return false;
         }
@@ -229,7 +224,7 @@ impl<'a> Rule<'a> for Fuse4Way {
         let ints = [(Ext::SI, Ext::SI), (Ext::UI, Ext::UI), (Ext::SI, Ext::UI), (Ext::UI, Ext::SI)];
         let (i32_tile, i8_vec) = (scalable(ctx, &[4, 4], Ty::I32), scalable(ctx, &[4], Ty::I8));
         let (i64_tile, i16_vec) = (scalable(ctx, &[2, 2], Ty::I64), scalable(ctx, &[2], Ty::I16));
-        let ok = ints.iter().any(|&(l, r)| all(&i32_tile, &i8_vec, l, r) || all(&i64_tile, &i16_vec, l, r));
+        let ok = ints.iter().any(|&(l, r)| all(i32_tile, i8_vec, l, r) || all(i64_tile, i16_vec, l, r));
         if !ok {
             return false;
         }
@@ -274,7 +269,7 @@ impl<'a> Rule<'a> for SwapExtract {
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(v) = Shaped::vector(r.result, ctx) else { return false };
-        if v.scalable_dims().iter().filter(|&&s| s).count() != 1 {
+        if v.shape.unwrap_or_default().iter().filter(|d| matches!(d, Dim::Scalable(_))).count() != 1 {
             return false;
         }
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };

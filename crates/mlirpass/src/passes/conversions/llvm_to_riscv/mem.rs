@@ -40,7 +40,7 @@ pub(super) fn address<X: RvXlen>(ctx: &Context, e: &Emit<'_, '_, '_, X>, v: Valu
 pub(super) fn fences(ctx: &Context, o: Option<AtomicOrdering>, scope: Option<Attr>, load: bool) -> (Option<(u8, u8)>, Option<(u8, u8)>) {
     const R: u8 = 2;
     const W: u8 = 1;
-    if matches!(scope.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if &*lit == "singlethread") {
+    if matches!(scope.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if ctx.sym_str(*lit) == "singlethread") {
         return (None, None);
     }
     match (o, load) {
@@ -77,7 +77,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
             let Some(addr) = e.get(ctx, r.addr) else { return false };
             let mut parts = Vec::with_capacity(leaves.len());
             for (_, lt, off) in &leaves {
-                let Some(xs) = load_scalar(&mut e, lt, addr, *off) else { return false };
+                let Some(xs) = load_scalar(ctx, &mut e, lt, addr, *off) else { return false };
                 parts.push(xs);
             }
             let res = r.res.clone();
@@ -111,7 +111,7 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
             for ((_, lt, off), x) in leaves.iter().zip(xs) {
                 let Some(x) = x else { continue };
                 let Some(parts) = e.parts(ctx, x) else { return false };
-                if store_scalar(&mut e, lt, &parts, addr, *off).is_none() {
+                if store_scalar(ctx, &mut e, lt, &parts, addr, *off).is_none() {
                     return false;
                 }
             }

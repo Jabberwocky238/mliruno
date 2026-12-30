@@ -1,9 +1,9 @@
 //! 行为"分区"（Partition）：经 shard-partition 检验——登记了才按分片切结果类型，没登记的全复制。
 //! 每个用例一个检验点。
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{Context, OpId, ValueId};
 use mlirformat::AffineMap;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirpass::{IteratorType, Partition, PartitionTable, Partitioner, ShardPartition, Shared, Sharding, trivially_shardable};
 
 use crate::run;
@@ -19,8 +19,8 @@ impl<'a> Partition<'a> for Clamp {
         vec![AffineMap::identity(1), AffineMap::identity(1)]
     }
 
-    fn partition(&self, p: &mut Partitioner<'_, 'a>, op: OpId, _: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String> {
-        Ok(trivially_shardable(p, op, result_shardings))
+    fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, 'a>, op: OpId, _: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String> {
+        Ok(trivially_shardable(ctx, p, op, result_shardings))
     }
 }
 

@@ -5,6 +5,7 @@
 //! 8 位元素、宽 32 的块按 16 位元素、个数减半处理。名字为
 //! `_Z<长度>intel_sub_group_2d_block_<种类>_<位宽>b_<高>r<宽>x<块数>cPU3AS1viiiDv2_i[P<元素>]`。
 
+use super::cache::Levels;
 use mlirformat::Shaped;
 use crate::consts::IrBuild;
 use alloc::format;
@@ -12,13 +13,13 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use crate::passes::conversions::Build;
 use super::cache::Annotator;
-use super::{FuncAttrs, device_call, ext, type_mangling};
+use super::{FuncAttrs, device_call, type_mangling};
 
 fn int(ctx: &Context, a: Attr) -> i64 {
     ctx.attr_data(a).as_i64().unwrap_or(0)
@@ -38,7 +39,7 @@ struct Block2d {
     width: i64,
     height: i64,
     v_blocks: i64,
-    cc: Option<Attr>,
+    cc: Levels,
 }
 
 enum Kind {
@@ -57,13 +58,13 @@ fn i32t() -> Ty {
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let ctx = &b.ssa.ctx().clone();
     let (blk, kind) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoad2dOp>() {
-        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: int(ctx, r.v_blocks), cc: r.cache_control.clone() };
+        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: int(ctx, r.v_blocks), cc: r.cache_control.map_or_else(Levels::default, Levels::load) };
         (blk, Kind::Load(r.res.clone(), flag(ctx, r.pack_register), flag(ctx, r.transpose)))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStore2dOp>() {
-        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: 1, cc: r.cache_control.clone() };
+        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: 1, cc: r.cache_control.map_or_else(Levels::default, Levels::store) };
         (blk, Kind::Store(r.stored_val))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockPrefetch2dOp>() {
-        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: int(ctx, r.v_blocks), cc: r.cache_control.clone() };
+        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: int(ctx, r.v_blocks), cc: r.cache_control.map_or_else(Levels::default, Levels::load) };
         (blk, Kind::Prefetch)
     } else {
         return false;
@@ -128,7 +129,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     } else {
         name.push_str("prefetch");
         params = vec![(0, "llvm.nonnull")];
-        fa = FuncAttrs { no_unwind: true, mem: Some(ext(ctx, "llvm.memory_effects", "<other = none, argMem = read, inaccessibleMem = none, errnoMem = none, targetMem0 = none, targetMem1 = none>")), ..Default::default() };
+        fa = FuncAttrs { no_unwind: true, mem: Some(llvm::MemoryEffects { argMem: llvm::ModRefInfo::read, ..Default::default() }), ..Default::default() };
     }
     let name = format!("{name}_{}b_{}r{}x{}c", blk.elem_bits, blk.height, blk.width, blk.v_blocks);
     let p = if dst.is_some() { "P" } else { "" };

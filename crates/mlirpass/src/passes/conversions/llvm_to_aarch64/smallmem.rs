@@ -3,7 +3,7 @@
 //! 复制全部先读再全部写（重叠的 memmove 也对）。8 字节起的按字宽展开在公共规则里。
 
 use alloc::vec::Vec;
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, OpId, ValueId};
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;

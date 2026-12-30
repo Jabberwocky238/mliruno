@@ -93,7 +93,8 @@ impl BlockNumbering {
     pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, block: BlockId) -> Self {
         let mut at = ssa.block(block).args().len();
         let mut order = IdMap::default();
-        for (o, d) in ssa.block(block).op_data() {
+        for o in ssa.block(block).ops() {
+            let d = ssa.op(o).data();
             let n = d.results().len();
             if n > 0 {
                 order.insert(o, at);

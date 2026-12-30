@@ -13,7 +13,7 @@ use crate::behaviors::{Full, IntForm, Word};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId, AttrData, Attr, StaticSingleAssignment, Context};
+use mlircontext::{Dim, Op, OpId, ShapedKind, Ty, TypeData, ValueId, AttrData, Attr, StaticSingleAssignment, Context, TypeTrait};
 use mlirformat::dialects::x86::{self, Addr, Disp, EncVariant, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::{Reg, ApInt, Shaped};
 
@@ -68,13 +68,13 @@ impl Class {
             &TypeData::Index => Some(Self::X(64)),
             &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
             &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
-            TypeData::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(64)),
+            _ if mlirformat::dialects::llvm::LlvmPtr::of(t, ctx).is_some() => Some(Self::X(64)),
             _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
                 let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-                let n = u32::try_from(n).ok()?;
+                let n = u32::try_from(*n).ok()?;
                 let (bits, float) = match ctx.ty_data(s.elem) {
                     TypeData::Integer { width: 1, .. } => (128 / n.max(1), false),
-                    TypeData::Integer { width, .. } => (width, false),
+                    TypeData::Integer { width, .. } => (*width, false),
                     &TypeData::Float(mlircontext::FloatKind::F32) => (32, true),
                     &TypeData::Float(mlircontext::FloatKind::F64) => (64, true),
                     _ => return None,
@@ -103,7 +103,7 @@ impl Class {
     /// 虚拟寄存器类型
     pub(super) fn virt(self, ctx: &Context) -> Ty {
         match self {
-            Self::X(_) => XV.into(),
+            Self::X(_) => XV.ty(ctx),
             Self::F32 | Self::F64 | Self::V { .. } => VV.ty(ctx),
         }
     }
@@ -234,7 +234,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
         {
             return Some(alloc::vec![lo, hi]);
         }
-        let g: Ty = XV.into();
+        let g: Ty = XV.ty(ctx);
         let at = self.at;
         Some(Cast::to_many(self.rw, v, &[g.clone(), g], at))
     }
@@ -386,8 +386,8 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         // 转换前已是同一类的寄存器值（物理寄存器的拷贝等）：直接用
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
-            && let (TypeData::Extended(a), TypeData::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
-            && a.name == b.name
+            && let (TypeData::Extended { name: a, .. }, TypeData::Extended { name: b, .. }) = (ctx.ty_data(self.rw.ssa().value(input).ty()), ctx.ty_data(virt))
+            && a == b
         {
             return Some(input);
         }
@@ -416,7 +416,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if !is_wide(ctx, c.res) {
             return None;
         }
-        if !matches!(ctx.attr_data(c.value), AttrData::Int { .. }) {
+        if !matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. }) {
             return None;
         }
         // 按 128 位读（负数、超出 i128 的无符号写法都按 2^128 回绕）
@@ -881,7 +881,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
         let ctx = self.rw.ctx();
         let x = self.get(v)?;
-        let x = match Self::width_of(self.rw.ssa().value(v).ty()) {
+        let x = match Self::width_of(ctx, self.rw.ssa().value(v).ty()) {
             Some(w) if w < 64 => self.sext(x, w),
             _ => x,
         };

@@ -7,7 +7,7 @@ use crate::consts::ConstQuery;
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, vector, xegpu, xevm};
@@ -27,11 +27,11 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     }
     let (tdesc, offsets, kind) = if let Some(r) = b.ssa.op(o).get::<xegpu::LoadNdOp>() {
         let tr = r.transpose.as_ref().and_then(|a| Const::ints_of(ctx, *a)).is_some_and(|t| t.first() == Some(&1));
-        (r.tensor_desc, mixed(Some(&r.const_offsets), &r.offsets), Kind::Load { res: r.value.clone(), packed: r.packed, transpose: tr, cc: load_cc(&r.l1_hint, &r.l3_hint) })
+        (r.tensor_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Kind::Load { res: r.value.clone(), packed: r.packed, transpose: tr, cc: load_cc(r.l1_hint, r.l3_hint) })
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::StoreNdOp>() {
-        (r.tensor_desc, mixed(Some(&r.const_offsets), &r.offsets), Kind::Store { val: { let n = c.operand(b, r.value); if Shaped::of(b.ty(n), ctx).and_then(|s| s.shape).is_none() { r.value } else { n } }, cc: store_cc(&r.l1_hint, &r.l3_hint) })
+        (r.tensor_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Kind::Store { val: { let n = c.operand(b, r.value); if Shaped::of(b.ty(n), ctx).and_then(|s| s.shape).is_none() { r.value } else { n } }, cc: store_cc(r.l1_hint, r.l3_hint) })
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::PrefetchNdOp>() {
-        (r.tensor_desc, mixed(Some(&r.const_offsets), &r.offsets), Kind::Prefetch { cc: load_cc(&r.l1_hint, &r.l3_hint) })
+        (r.tensor_desc, mixed(ctx, Some(r.const_offsets), &r.offsets), Kind::Prefetch { cc: load_cc(r.l1_hint, r.l3_hint) })
     } else {
         return false;
     };
@@ -44,9 +44,9 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
 }
 
 enum Kind {
-    Load { res: Ty, packed: bool, transpose: bool, cc: Attr },
-    Store { val: ValueId, cc: Attr },
-    Prefetch { cc: Attr },
+    Load { res: Ty, packed: bool, transpose: bool, cc: xevm::LoadCacheControl },
+    Store { val: ValueId, cc: xevm::StoreCacheControl },
+    Prefetch { cc: xevm::LoadCacheControl },
 }
 
 fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescOp) -> bool {
@@ -56,7 +56,7 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let i32t = Ty::I32;
     let payload_ty = vec_of(ctx, 8, i32t.clone());
     let h_result = payload_ty;
-    let mut payload = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: "dense".into(), body: "<0>".into(), ty: Some(payload_ty.clone()) }), result: h_result, ..Default::default() }, at);
+    let mut payload = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0>"), ty: Some(payload_ty.clone()) }), result: h_result, ..Default::default() }, at);
     let memref = Shaped::memref(src_ty, ctx);
     let mut base = c.operand(b, r.source);
     if memref.is_none() && b.ty(base) != Ty::I64 {
@@ -68,7 +68,7 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
             let Some((st, _)) = m.strides_and_offset(ctx) else { return false };
             (dims.into_iter().map(Ofr::Const).collect::<Vec<_>>(), st.into_iter().map(Ofr::Const).collect::<Vec<_>>())
         }
-        _ => (mixed(r.const_shape.as_ref(), &r.shape), mixed(r.const_strides.as_ref(), &r.strides)),
+        _ => (mixed(ctx, r.const_shape, &r.shape), mixed(ctx, r.const_strides, &r.strides)),
     };
     let rank = sizes.len();
     let res = b.ssa.op(o).results()[0];
@@ -132,7 +132,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     } else if ebits % 8 != 0 {
         return false;
     }
-    let ptr_t = ptr_ty(td);
+    let ptr_t = ptr_ty(ctx, td);
     let i32t = Ty::I32;
     if rank >= 2 {
         let ebs = b.int_const(ctx, 32, ebits / 8, at);

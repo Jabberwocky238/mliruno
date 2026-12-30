@@ -12,7 +12,7 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
 }
 
 fn is(ctx: &Context, t: Ty, k: FloatKind) -> bool {
-    matches!(ctx.ty_data(t), TypeData::Float(x) if x == k)
+    matches!(ctx.ty_data(t), TypeData::Float(x) if *x == k)
 }
 
 /// 布尔属性：真为 `true`，假不写（缺省就是假）
@@ -65,7 +65,7 @@ fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
     if let TypeData::Integer { width, .. } = ctx.ty_data(ctx.elem(t))
         && width <= &8
     {
-        let words = (n * i64::from(width) + 31) / 32;
+        let words = (n * i64::from(*width) + 31) / 32;
         let to = if words > 1 { ctx.vector(&[words], I32) } else { I32 };
         return bitcast(rw, op, v, to);
     }
@@ -108,7 +108,7 @@ impl<'a> Rule<'a> for Dot {
             } else {
                 return false;
             }
-        } else if let (TypeData::Integer { width, .. }, TypeData::Integer { .. }, true) = (&ae, &be, ctx.ty_data(dest).is_int(32)) {
+        } else if let (TypeData::Integer { width, .. }, TypeData::Integer { .. }, true) = (ctx.ty_data(ae), ctx.ty_data(be), ctx.ty_data(dest).is_int(32)) {
             let w = *width;
             if ua != ub {
                 if !dot8(c) {
@@ -259,7 +259,7 @@ impl<'a> Rule<'a> for Wmma {
         }
         let (a, sa) = wmma_input(rw, op, a, ao, r.unsigned_a);
         let (b, sb) = wmma_input(rw, op, b, bo, r.unsigned_b);
-        let (sign_a, sign_b) = (sa.and_then(flag), sb.and_then(flag));
+        let (sign_a, sign_b) = (sa.and_then(|b| flag(ctx, b)), sb.and_then(|b| flag(ctx, b)));
         let opsel = flag(ctx, subword != 0);
         let clamp = flag(ctx, r.clamp);
         let res = raw_out.clone();

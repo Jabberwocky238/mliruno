@@ -31,7 +31,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Sym, OpId};
+use mlircontext::{Attr, OpId};
 use mlirformat::dialects::{func, gpu};
 use mlircontext::StaticSingleAssignment;
 

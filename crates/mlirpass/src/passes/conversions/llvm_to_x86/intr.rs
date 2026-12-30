@@ -62,7 +62,7 @@ impl<'a> Rule<'a> for X86Intrinsic {
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
-        let Some(name) = lit.strip_prefix("llvm.x86.") else { return false };
+        let Some(name) = ctx.sym_str(*lit).strip_prefix("llvm.x86.") else { return false };
         if r.results.len() != 1 || r.args.len() < 2 {
             return false;
         }

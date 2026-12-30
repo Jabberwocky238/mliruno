@@ -5,7 +5,8 @@
 use std::num::NonZeroUsize;
 
 use functable::MultiThreadExecutor;
-use mliruno::context::Context;
+use mliruno::context::{Context, StaticSingleAssignment};
+use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::dialects::{aarch64::Aarch64, builtin::BuiltinDialect, func::{FuncDialect, FuncOp}, llvm::LlvmDialect, riscv::{Riscv, Rv64}, x86::X86};
 use mliruno::format::{Dialect, Dialects};
 use mliruno::pass::{Aarch64RegAlloc, DeadSlotElim, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, PostRaForward, PreRegAlloc, RegAllocOnly, RiscvRegAlloc, X86RegAlloc};
@@ -109,7 +110,7 @@ fn dialects(target: impl Dialect + 'static) -> (Dialects, Context) {
     ds.add(BuiltinDialect::all());
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     (ds, ctx)
 }
 
@@ -119,10 +120,11 @@ fn asm(target: impl Dialect + 'static, passes: fn(&str) -> PassManager) -> Vec<S
     MODES
         .iter()
         .map(|mode| {
-            let mut ssa = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            let mut cfg = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            let mut ssa = StaticSingleAssignment::new(&mut cfg);
             passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{mode}: {e}"));
-            let f = ssa.block(ssa.top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>() && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).unwrap();
-            ds.print_asm(&ctx, &ssa, ssa.op(f).region(0)).unwrap_or_else(|e| panic!("{mode}: {e}"))
+            let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>() && !ssa.region(ssa.op(o).regions()[0]).blocks().is_empty()).unwrap();
+            ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap_or_else(|e| panic!("{mode}: {e}"))
         })
         .collect()
 }
@@ -186,10 +188,11 @@ mod run {
     fn same_result_in_every_mode() {
         let (ds, ctx) = dialects(<Isa>::default());
         for mode in MODES {
-            let mut ssa = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            let mut cfg = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            let mut ssa = StaticSingleAssignment::new(&mut cfg);
             passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{mode}: {e}"));
-            let module = ssa.block(ssa.top()).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
-            let body = ssa.region(ssa.op(module).region(0)).blocks()[0];
+            let module = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
+            let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];
             let b = ObjectBuilder::new();
             let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(&ds, &ctx, &ssa, body));
             let mut jit = JitEngine::new(arch()).unwrap();

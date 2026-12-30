@@ -1,6 +1,7 @@
 //! 装进 64 位寄存器的非负小常数用 32 位形式 `mov r32, imm32`（5 字节），不用 7 字节的 `mov r64, imm32`。
 #![cfg(feature = "dialect-x86")]
 
+use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::dialects::{func::FuncOp, x86::X86};
 use mlirformat::{Dialects, dialect};
@@ -15,12 +16,13 @@ fn ret_const(k: i64) -> String {
     ds.add(dialect!(Llvm));
     ds.add(<X86>::default());
     let mut ctx = Context::new();
-    ds.declare_traits(&mut ctx);
+    ds.declare(&mut ctx);
     let exec = functable::MultiThreadExecutor::default();
-    let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut cfg = ds.parse(&ctx, &ir, &exec).unwrap();
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
-    ds.print_asm(&ctx, &ssa, ssa.op(f).region(0)).unwrap()
+    ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }
 
 /// 正例：0 到 2^31 - 1 写 32 位寄存器（高 32 位由处理器清零）

@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineMap, Const, Shaped};
 use mlirformat::dialects::arith;
 use mlircontext::StaticSingleAssignment;

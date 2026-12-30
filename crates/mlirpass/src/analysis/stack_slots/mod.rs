@@ -4,7 +4,7 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, IdSet, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{IdMap, IdSet, OpId, RegionId, Ty, ValueId};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{AccessKind, AccessSize};
 
@@ -23,7 +23,6 @@ pub(crate) struct Accesses {
 
 impl Accesses {
     pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, region: RegionId, cx: PassCx<'_>, is_sp: impl Fn(Ty) -> bool) -> Self {
-        let ctx = cx.ctx();
         let (dialects, ctx) = (cx.dialects(), cx.ctx());
         let mut r = Self { of: IdMap::default(), bases: Vec::new(), sps: IdSet::default() };
         for o in ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()) {

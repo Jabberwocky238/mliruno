@@ -5,7 +5,7 @@ use crate::consts::CtxBuild;
 use crate::analysis::LayoutOps;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, Context, TypeTrait};
+use mlircontext::{OpId, TypeData, Context, TypeTrait};
 use mlirformat::{Shaped, Const};
 use mlirformat::dialects::xegpu::TensorDesc;
 

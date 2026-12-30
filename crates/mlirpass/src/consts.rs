@@ -5,13 +5,16 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, Context, Dim, Op, ShapedKind, Sym, Ty, TypeData, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, llvm};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 /// 常量查询在数据层（mlirformat），这里只取个短路径
 pub(crate) use mlirformat::ConstQuery;
 
 /// 在 [`Context`] 上建常用的类型与属性
 pub(crate) trait CtxBuild {
+    /// 按各字段建形状类型：改一个形状类型时写 `ctx.shaped(Shaped { elem, ..s })`
+    fn shaped(&self, s: Shaped<'_>) -> Ty;
+
     /// 有秩张量；动态维为 [`Shaped::DYNAMIC`]
     fn tensor(&self, dims: &[i64], elem: Ty) -> Ty;
 
@@ -56,6 +59,10 @@ impl CtxBuild for Context {
     fn scalable_vector(&self, dims: &[i64], scalable: &[bool], elem: Ty) -> Ty {
         let dim = |(i, &n): (usize, &i64)| if scalable.get(i) == Some(&true) { Dim::Scalable(n) } else { Dim::Static(n) };
         self.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(dims.iter().enumerate().map(dim).collect()), elem, extras: Default::default() })
+    }
+
+    fn shaped(&self, s: Shaped<'_>) -> Ty {
+        self.ty(TypeData::Shaped { kind: s.kind, shape: s.shape.map(Into::into), elem: s.elem, extras: s.extras.into() })
     }
 
     fn integer(&self, v: i128, ty: Ty) -> Attr {
@@ -122,23 +129,14 @@ impl Signature {
     }
 }
 
-/// 迁移用：按「名字、尖括号正文」建的方言属性，都要换成方言的属性结构体
-#[deprecated(note = "换成方言的属性结构体")]
+/// 按写法建方言属性：只给 mlirformat 里还没有结构体的几种（`emitc.opaque`、`llvm.mmra_tag`、`llvm.poison`、`llvm.undef`、
+/// `ub.poison`、`nvvm` / `rocdl` / `xevm` 的 `target`）
 pub(crate) fn raw_attr(ctx: &Context, name: &str, body: &str) -> Attr {
-    mlirformat::Cursor::parse_attr(ctx, &alloc::format!("#{name}{body}")).unwrap_or(Attr::UNIT)
-}
-
-/// 迁移用，同 [`raw_attr`]
-#[deprecated(note = "换成方言的类型结构体")]
-pub(crate) fn raw_type(ctx: &Context, name: &str, body: &str) -> Ty {
-    mlirformat::Cursor::parse_type(ctx, &alloc::format!("!{name}{body}")).unwrap_or(Ty::NONE)
+    mlirformat::Cursor::parse_attr(ctx, &alloc::format!("#{name}{body}")).expect("正文是本 crate 自己拼的，写法固定")
 }
 
 /// 改 IR 的句柄（[`crate::Rewriter`]、转换用的 `Build`）上新建常量
 pub(crate) trait IrBuild<'a> {
-    /// 读 IR
-    fn ir(&self) -> &StaticSingleAssignment<'_>;
-
     /// 在 `at` 处新建单结果 op `t`，返回它的结果
     fn new_value<T: Op>(&mut self, t: &T, at: At) -> ValueId;
 
@@ -159,7 +157,7 @@ pub(crate) trait IrBuild<'a> {
         let ty = ctx.int(w);
         let low = if w >= 64 { v } else { v & ((1u64 << w) - 1) };
         let value = if w == 1 {
-            AttrData::Bool(low & 1 == 1)
+            ctx.attr(AttrData::Bool(low & 1 == 1))
         } else {
             let signed = if w >= 64 { low as i64 } else { ((low << (64 - w)) as i64) >> (64 - w) };
             ctx.attr(AttrData::int(i128::from(signed), Some(ty.clone())))
@@ -169,10 +167,6 @@ pub(crate) trait IrBuild<'a> {
 }
 
 impl<'a> IrBuild<'a> for crate::Rewriter<'_, 'a> {
-    fn ir(&self) -> &StaticSingleAssignment<'_> {
-        self.ssa()
-    }
-
     fn new_value<T: Op>(&mut self, t: &T, at: At) -> ValueId {
         let o = self.create_at(t, at);
         self.ssa().op(o).results()[0]
