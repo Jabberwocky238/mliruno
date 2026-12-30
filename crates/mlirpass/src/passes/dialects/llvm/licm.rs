@@ -18,6 +18,7 @@ use mlirformat::Reg;
 use crate::consts::CtxBuild;
 use core::marker::PhantomData;
 use alloc::vec::Vec;
+use core::cell::LazyCell;
 
 use functable::Executor;
 use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, ValueId};
@@ -447,10 +448,8 @@ fn hoist<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &C
     // 按支配树先序走：定义先于使用，提出去的 op 的结果接着算作循环外
     for b in cfg.dom_order(&l.body) {
         let ops: Vec<OpId> = ssa.block(cfg.blocks[b]).ops().collect();
+        let always = LazyCell::new(|| always_runs(cfg, l, b));
         for o in ops {
-            if !hoistable(ssa, mem, o) && !mem.load_hoistable(ssa, o, &writes, always_runs(cfg, l, b)) {
-                continue;
-            }
             let invariant = ssa.op(o).operands().iter().all(|&v| {
                 let def = match ssa.value(v).defining_op() {
                     Some(d) => block_in(ssa, d, r),
@@ -461,7 +460,8 @@ fn hoist<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &C
                 };
                 def.and_then(|d| cfg.index(d)).is_some_and(|d| !l.contains(d))
             });
-            if invariant && !(is_cmp(ssa, o) && cmp_stays(ssa, mem, r, cfg, l, o)) {
+            // 先看操作数变不变：它便宜，读能不能提要与循环里的写逐个比
+            if invariant && (hoistable(ssa, mem, o) || mem.load_hoistable(ssa, o, &writes, *always)) && !(is_cmp(ssa, o) && cmp_stays(ssa, mem, r, cfg, l, o)) {
                 ssa.op_mut(o).move_to(At::Before(term));
                 moved = true;
             }

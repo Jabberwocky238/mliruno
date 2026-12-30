@@ -14,7 +14,7 @@
 //! its design.
 
 use crate::ssa::validate_ssa;
-use crate::{Function, Machine, PReg, RegAllocError, RegClass, VecExt};
+use crate::{Function, Machine, PReg, RegAllocError, RegClass, RegallocOptions, VecExt};
 mod data_structures;
 pub(crate) use data_structures::{u64_key, VRegIndex};
 pub(crate) use data_structures::Ctx;
@@ -86,12 +86,12 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         Self { func, env, ctx }
     }
 
-    pub(crate) fn init(&mut self) -> Result<(), RegAllocError> {
+    pub(crate) fn init(&mut self, coalesce_stats: bool) -> Result<(), RegAllocError> {
         self.create_pregs_and_vregs();
         self.compute_liveness()?;
         self.build_liveranges()?;
         self.fixup_multi_fixed_vregs();
-        self.merge_vreg_bundles();
+        self.merge_vreg_bundles(coalesce_stats);
         self.queue_bundles();
         Ok(())
     }
@@ -111,16 +111,16 @@ pub fn run<F: Function, M: Machine>(
     func: &F,
     mach_env: &M,
     ctx: &mut Ctx,
-    enable_ssa_checker: bool,
+    options: &RegallocOptions,
 ) -> Result<(), RegAllocError> {
     ctx.cfginfo.init(func, &mut ctx.cfginfo_ctx)?;
 
-    if enable_ssa_checker {
+    if options.validate_ssa {
         validate_ssa(func, &ctx.cfginfo)?;
     }
 
     let mut env = Env::new(func, mach_env, ctx);
-    env.init()?;
+    env.init(options.coalesce_stats)?;
 
     let mut edits = env.run()?;
 

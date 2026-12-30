@@ -1695,7 +1695,7 @@ pub fn run<F: Function>(
     match options.algorithm {
         Algorithm::Ion => {
             let mut ctx = Ctx::default();
-            ion::run(func, env, &mut ctx, options.validate_ssa)?;
+            ion::run(func, env, &mut ctx, options)?;
             Ok(ctx.output)
         }
         Algorithm::Fastalloc => fastalloc::run(func, env, options.validate_ssa),
@@ -1717,6 +1717,9 @@ pub struct RegallocOptions {
 
     /// The register allocation algorithm to be used.
     pub algorithm: Algorithm,
+
+    /// 统计块参数与实参的合并（[`Output::coalesce`]、[`Output::coalesce_fails`]）：只作诊断，每个合不上的对要两两比区间，缺省不做
+    pub coalesce_stats: bool,
 }
 
 

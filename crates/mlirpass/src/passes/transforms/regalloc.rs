@@ -392,10 +392,13 @@ pub(super) fn run<I: Isa>(exec: &(impl Executor + Sync), ssa: &mut StaticSingleA
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
     let funcs = funcs(ssa, op);
+    // 诊断（MLIRUNO_COALESCE_STATS，不改产物）：每个函数分配前块参数与实参合并的计数 [合上, 重叠, 约束, 复杂度]（unoalloc
+    // `Output::coalesce`），往 stderr 打一行
+    let stats = std::env::var_os("MLIRUNO_COALESCE_STATS").is_some();
     let mut pending = Vec::with_capacity(funcs.len());
     for &f in &funcs {
         let r = ssa.op(f).regions()[0];
-        pending.push(Func::new(ssa, dialects, r, isa, &branches).prepare(ctx, algorithm)?);
+        pending.push(Func::new(ssa, dialects, r, isa, &branches).prepare(ctx, RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, coalesce_stats: stats })?);
     }
     let mut outs: Vec<_> = pending.iter().map(|_| None).collect();
     exec.scope(|s| {
@@ -403,9 +406,6 @@ pub(super) fn run<I: Isa>(exec: &(impl Executor + Sync), ssa: &mut StaticSingleA
             s.execute(move || *out = Some(job.allocate()), None);
         }
     });
-    // 诊断（MLIRUNO_COALESCE_STATS，不改产物）：每个函数分配前块参数与实参合并的计数 [合上, 重叠, 约束, 复杂度]（unoalloc
-    // `Output::coalesce`），往 stderr 打一行
-    let stats = std::env::var_os("MLIRUNO_COALESCE_STATS").is_some();
     for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs.into_iter().flatten()) {
         if stats && let Ok(o) = &out {
             let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name).unwrap_or_default();
@@ -562,7 +562,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 准备：建帧要的几步与拆边，到 [`Prog`] 建好为止（改本函数的 SSA；可省的优化在 `pre_regalloc.rs`）；交出不借 SSA 的状态和分配的输入
-    fn prepare(mut self, ctx: &Context, algorithm: Algorithm) -> Result<(Parked, Job), String> {
+    fn prepare(mut self, ctx: &Context, opts: RegallocOptions) -> Result<(Parked, Job), String> {
         // unoalloc 只从入口块起看块，到不了的块里的值它不认识
         erase_unreachable_blocks(self.cx.ssa, &[self.region], &IdSet::default());
         let regs = self.isa.regs(ctx, false);
@@ -583,7 +583,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         split_edges(&mut self.cx, self.isa, self.branches, self.region)?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
-        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm };
         let env = regs.env::<I>(&self.isa.tuples());
         let retry = self.isa.addr_scratch().map(|(c, n, limit)| (regs.without(c, n).env::<I>(&self.isa.tuples()), limit, self.used));
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, .. } = self;

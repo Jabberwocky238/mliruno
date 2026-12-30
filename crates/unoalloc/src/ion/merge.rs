@@ -234,7 +234,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         MERGED
     }
 
-    pub fn merge_vreg_bundles(&mut self) {
+    pub fn merge_vreg_bundles(&mut self, stats: bool) {
         // Create a bundle for every vreg, initially.
         trace!("merge_vreg_bundles: creating vreg bundles");
         for vreg in 0..self.vregs.len() {
@@ -373,53 +373,59 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 to_bundle.index()
             );
             let why = self.merge_bundles_why(from_bundle, to_bundle);
-            self.ctx.output.coalesce[why] += 1;
-            if why != MERGED {
-                // 诊断明细：第一处重叠的两段各属哪个 vreg
-                let mut clash = [u32::MAX, u32::MAX];
-                'find: for a in &self.bundles[from_bundle].ranges {
-                    for b in &self.bundles[to_bundle].ranges {
-                        if a.range.overlaps(&b.range) {
-                            clash = [self.ranges[a.index].vreg.raw_u32(), self.ranges[b.index].vreg.raw_u32()];
-                            break 'find;
-                        }
-                    }
-                }
-                let o = &self.blockparam_outs[i];
-                let rec = [o.from_block.raw_u32(), o.to_block.raw_u32(), from_vreg.raw_u32(), to_vreg.raw_u32(), why as u32, clash[0], clash[1]];
-                self.ctx.output.coalesce_fails.push(rec);
-            }
-            if why == OVERLAP {
-                // 诊断：按定义点分（SSA 里两个值的活跃区间相交，必有一个在另一个的定义处活着）：
-                // [4] 块参数（旧值）在实参（新值）定义处还活着；[5] 实参在块参数定义处（后继块入口）还活着
-                let BlockparamOut { to_block, .. } = self.blockparam_outs[i];
-                let def_of = |v: VRegIndex| -> Option<ProgPoint> {
-                    let b = self.vregs[v].blockparam;
-                    if b.is_valid() {
-                        return Some(self.cfginfo.block_entry[b.index()]);
-                    }
-                    self.vregs[v].ranges.iter().flat_map(|e| self.ranges[e.index].uses.iter()).find(|u| u.operand.kind() == OperandKind::Def).map(|u| u.pos)
-                };
-                let live_at = |v: VRegIndex, p: ProgPoint| self.vregs[v].ranges.iter().any(|e| e.range.contains_point(p));
-                let old_at_new = def_of(from_vreg).is_some_and(|d| live_at(to_vreg, d));
-                let new_at_old = live_at(from_vreg, self.cfginfo.block_entry[to_block.index()]);
-                self.ctx.output.coalesce[4] += u32::from(old_at_new);
-                self.ctx.output.coalesce[5] += u32::from(new_at_old);
-                // 这一对 vreg 自己的区间不相交：冲突来自先合进两边 bundle 的别的成员（组间冲突）
-                let pair = self.vregs[from_vreg].ranges.iter().any(|a| self.vregs[to_vreg].ranges.iter().any(|b| a.range.overlaps(&b.range)));
-                if !pair {
-                    self.ctx.output.coalesce[6] += 1;
-                    // 实参的 bundle 里已有同一个块（to_block）的另一个块参数
-                    let sibling = self.bundles[from_bundle].ranges.iter().any(|e| {
-                        let w = self.ranges[e.index].vreg;
-                        w != to_vreg && self.vregs[w].blockparam == to_block
-                    });
-                    self.ctx.output.coalesce[7] += u32::from(sibling);
-                }
+            if stats {
+                self.record_coalesce(i, from_bundle, to_bundle, why);
             }
         }
 
         trace!("done merging bundles");
+    }
+
+    /// 记下第 `i` 个块参数对的合并结果 `why`（[`RegallocOptions::coalesce_stats`](crate::RegallocOptions::coalesce_stats)）
+    fn record_coalesce(&mut self, i: usize, from_bundle: LiveBundleIndex, to_bundle: LiveBundleIndex, why: usize) {
+        let BlockparamOut { from_vreg, to_vreg, from_block, to_block } = self.blockparam_outs[i];
+        self.ctx.output.coalesce[why] += 1;
+        if why != MERGED {
+            // 诊断明细：第一处重叠的两段各属哪个 vreg
+            let mut clash = [u32::MAX, u32::MAX];
+            'find: for a in &self.bundles[from_bundle].ranges {
+                for b in &self.bundles[to_bundle].ranges {
+                    if a.range.overlaps(&b.range) {
+                        clash = [self.ranges[a.index].vreg.raw_u32(), self.ranges[b.index].vreg.raw_u32()];
+                        break 'find;
+                    }
+                }
+            }
+            let rec = [from_block.raw_u32(), to_block.raw_u32(), from_vreg.raw_u32(), to_vreg.raw_u32(), why as u32, clash[0], clash[1]];
+            self.ctx.output.coalesce_fails.push(rec);
+        }
+        if why == OVERLAP {
+            // 诊断：按定义点分（SSA 里两个值的活跃区间相交，必有一个在另一个的定义处活着）：
+            // [4] 块参数（旧值）在实参（新值）定义处还活着；[5] 实参在块参数定义处（后继块入口）还活着
+            let def_of = |v: VRegIndex| -> Option<ProgPoint> {
+                let b = self.vregs[v].blockparam;
+                if b.is_valid() {
+                    return Some(self.cfginfo.block_entry[b.index()]);
+                }
+                self.vregs[v].ranges.iter().flat_map(|e| self.ranges[e.index].uses.iter()).find(|u| u.operand.kind() == OperandKind::Def).map(|u| u.pos)
+            };
+            let live_at = |v: VRegIndex, p: ProgPoint| self.vregs[v].ranges.iter().any(|e| e.range.contains_point(p));
+            let old_at_new = def_of(from_vreg).is_some_and(|d| live_at(to_vreg, d));
+            let new_at_old = live_at(from_vreg, self.cfginfo.block_entry[to_block.index()]);
+            self.ctx.output.coalesce[4] += u32::from(old_at_new);
+            self.ctx.output.coalesce[5] += u32::from(new_at_old);
+            // 这一对 vreg 自己的区间不相交：冲突来自先合进两边 bundle 的别的成员（组间冲突）
+            let pair = self.vregs[from_vreg].ranges.iter().any(|a| self.vregs[to_vreg].ranges.iter().any(|b| a.range.overlaps(&b.range)));
+            if !pair {
+                self.ctx.output.coalesce[6] += 1;
+                // 实参的 bundle 里已有同一个块（to_block）的另一个块参数
+                let sibling = self.bundles[from_bundle].ranges.iter().any(|e| {
+                    let w = self.ranges[e.index].vreg;
+                    w != to_vreg && self.vregs[w].blockparam == to_block
+                });
+                self.ctx.output.coalesce[7] += u32::from(sibling);
+            }
+        }
     }
 
     pub fn compute_bundle_prio(&self, bundle: LiveBundleIndex) -> u32 {

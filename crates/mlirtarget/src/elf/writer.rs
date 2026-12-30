@@ -16,6 +16,7 @@
 
 use functable::Executor;
 use crate::Arch;
+use std::collections::HashMap;
 use std::io::SeekFrom;
 
 use super::{ElfArch, ElfReloc};
@@ -179,14 +180,18 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
 
         // ---- 各节的 ELF 重定位，顺带收集要生成的局部标签 ----
         let mut labels: Vec<(usize, u64)> = Vec::new();
+        // 标签 → 在 `labels` 里的下标
+        let mut label_at: HashMap<(usize, u64), usize> = HashMap::new();
         let mut relocs: Vec<Vec<(ElfReloc, RelocTarget)>> = Vec::with_capacity(obj.sections.len());
         for s in &obj.sections {
             let mut rs = Vec::new();
             for r in &s.relocs {
-                if let RelocTarget::Here(sec, off) = r.target
-                    && !labels.contains(&(sec.index(), off))
-                {
-                    labels.push((sec.index(), off));
+                if let RelocTarget::Here(sec, off) = r.target {
+                    let key = (sec.index(), off);
+                    label_at.entry(key).or_insert_with(|| {
+                        labels.push(key);
+                        labels.len() - 1
+                    });
                 }
                 for e in a.relocs(r)? {
                     rs.push((e, r.target));
@@ -280,7 +285,7 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
         let first_global = syms.iter().position(|s| s.bind != 0 && !s.name.is_empty()).unwrap_or(syms.len()) as u32;
         let target_index = |t: RelocTarget| match t {
             RelocTarget::Symbol(id) => symbol_index[id.index()],
-            RelocTarget::Here(sec, off) => label_index[labels.iter().position(|&l| l == (sec.index(), off)).expect("已收集的标签")],
+            RelocTarget::Here(sec, off) => label_index[label_at[&(sec.index(), off)]],
         };
 
         // ---- 写 ----

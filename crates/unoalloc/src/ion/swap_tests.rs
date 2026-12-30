@@ -189,7 +189,7 @@ fn hopeless_swaps_really_fail() {
     for seed in 1..=3000 {
         let g = Prog::random(seed);
         let mut ctx = Ctx::default();
-        if let Err(e) = run(&g, &env, &mut ctx, true) {
+        if let Err(e) = run(&g, &env, &mut ctx, &crate::RegallocOptions { validate_ssa: true, ..Default::default() }) {
             panic!("第 {} 个程序：{:?}", seed, e);
         }
         // 每个寄存器操作数都分到了寄存器
