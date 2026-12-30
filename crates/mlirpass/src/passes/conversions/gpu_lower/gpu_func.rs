@@ -60,10 +60,6 @@ fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
     }
 }
 
-fn unit(ctx: &Context, name: &str) -> (Sym, Attr) {
-    (ctx.sym(name), ctx.attr(AttrData::Unit))
-}
-
 fn named(ctx: &Context, name: &str, v: Attr) -> (Sym, Attr) {
     (ctx.sym(name), v)
 }
@@ -122,7 +118,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                         At::Before(o),
                     );
                     let pty = t.ptr_in(ctx, WORKGROUP_SPACE);
-                    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&gname)]).into())), res: pty, ..Default::default() }, at);
+                    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&gname), res: pty, ..Default::default() }, at);
                     let zero = ctx.dense_array(32, &[0, 0]);
                     b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(arr)), res: pty, ..Default::default() }, at)
                 } else {
@@ -158,10 +154,10 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
             attrs.push(named(ctx, "gpu.known_cluster_size", *a));
         }
         if g.kernel {
-            attrs.push(unit(ctx, "gpu.kernel"));
+            attrs.push(ctx.unit_attr("gpu.kernel"));
             match v {
                 Vendor::Rocdl(_) => {
-                    attrs.push(unit(ctx, "rocdl.kernel"));
+                    attrs.push(ctx.unit_attr("rocdl.kernel"));
                     if let Some(a) = &block {
                         attrs.push(named(ctx, "rocdl.reqd_work_group_size", *a));
                         let flat: i64 = ints(ctx, *a).iter().product();
@@ -169,7 +165,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     }
                 }
                 Vendor::Nvvm => {
-                    attrs.push(unit(ctx, "nvvm.kernel"));
+                    attrs.push(ctx.unit_attr("nvvm.kernel"));
                     if let Some(a) = &block {
                         attrs.push(named(ctx, "nvvm.maxntid", *a));
                     }

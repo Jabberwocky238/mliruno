@@ -25,8 +25,7 @@ impl ResolveShapedTypeResultDims {
         let mut rules = RuleTable::new();
         Reifier::register_resolve(&mut rules);
         rules.add(IterArgsToInitArgs);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         let name = if ranked_only { "resolve-ranked-shaped-type-result-dims" } else { "resolve-shaped-type-result-dims" };
         Self { name, driver }
     }

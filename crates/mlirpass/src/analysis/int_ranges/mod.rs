@@ -214,7 +214,7 @@ impl Solver<'_, '_> {
         }
         if let Some(parent) = ssa.op(o).parent_op()
             && self.b.region().is_terminator(ssa, o)
-            && self.b.region().covers(ssa, parent)
+            && self.b.region().is_branch_op(ssa, parent)
         {
             return self.visit_terminator(parent, o);
         }

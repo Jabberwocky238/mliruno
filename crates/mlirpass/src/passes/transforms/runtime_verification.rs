@@ -347,7 +347,7 @@ impl Gen<'_, '_, '_> {
             let eq = self.cmpi(CmpIPredicate::eq, sd, rd);
             self.assert(eq, &alloc::format!("size mismatch of dim {i}"));
         }
-        let Some((strides, offset)) = crate::behaviors::MemRefCast::strides_offset(ctx, x.dest) else { return };
+        let Some((strides, offset)) = crate::behaviors::strides_and_offset(ctx, x.dest) else { return };
         if offset != i64::MIN {
             let so = self.rw.ssa().op(md).results()[1];
             let ro = self.index(offset);

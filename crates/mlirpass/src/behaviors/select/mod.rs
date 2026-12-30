@@ -38,7 +38,7 @@ pub(crate) use ctrl::{branch, pass_args, jump, switch_prepare, switch_clusters, 
 pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
 pub(crate) use wide::{hi_zero, wide_result};
-pub(crate) use cmp::{IntCmp, int_compare, cond_branch_condition};
+pub(crate) use cmp::{IntCmp, int_compare, cond_branch_condition, unsigned_predicate};
 pub(crate) use ctrl::three_way_part;
 
 pub(crate) use fmath::FRound;
@@ -97,6 +97,27 @@ impl<'a, T: ISelTarget, O: Select<'a> + mlircontext::Op> Rule<'a> for SelectRule
         let mut e = self.target.emit(rw, op);
         r.select(op, &mut e)
     }
+}
+
+/// op `O` 按 `f` 给出的 [`Select`] 选：选法相同的另一个 op，或几个 op 共用、带着各自参数的一段选法
+struct SelectAs<T, O, F> {
+    target: T,
+    f: F,
+    _o: PhantomData<fn() -> O>,
+}
+
+impl<'a, T: ISelTarget, O: mlircontext::Op, D: Select<'a>, F: Fn(&O) -> D + Send + Sync> Rule<'a> for SelectAs<T, O, F> {
+    type Root = O;
+
+    fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mut e = self.target.emit(rw, op);
+        (self.f)(r).select(op, &mut e)
+    }
+}
+
+/// 登记：op `O` 按 `f` 给出的 [`Select`] 选
+fn select_as<T: ISelTarget, O: mlircontext::Op + 'static, D: for<'a> Select<'a>>(t: &mut crate::RuleTable, target: T, f: impl Fn(&O) -> D + Send + Sync + 'static) {
+    t.add(SelectAs { target, f, _o: PhantomData });
 }
 
 /// 调库函数时结果放在哪类寄存器

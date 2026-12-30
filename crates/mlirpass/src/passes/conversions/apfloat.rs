@@ -17,7 +17,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{AttrData, FloatKind, TypeData, OpId, Signedness, Ty, ValueId, Context};
+use mlircontext::{AttrData, FloatKind, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{arith, func, math, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -178,10 +178,6 @@ fn semantics(k: FloatKind) -> i64 {
     }
 }
 
-fn int(ctx: &Context, w: u32) -> Ty {
-    ctx.ty(TypeData::Integer { signedness: Signedness::Signless, width: w })
-}
-
 /// 整数 / 浮点（或其向量）且不超过 64 位（上游 `checkPreconditions`）
 fn supported(ctx: &Context, t: Ty) -> bool {
     matches!(ctx.ty_data(ctx.elem(t)), TypeData::Integer { .. } | TypeData::Float(_)) && ctx.bit_width(ctx.elem(t)).is_some_and(|w| w <= 64)
@@ -234,9 +230,9 @@ impl Lower<'_, '_, '_> {
     fn bits(&mut self, x: ValueId) -> ValueId {
         let ctx = self.rw.ctx();
         let w = ctx.bit_width(self.rw.ssa().value(x).ty()).unwrap_or(64);
-        let out_ty = int(ctx, w);
+        let out_ty = ctx.int(w);
         let b = self.rw.new_value(&arith::Bitcast { input: x, out: out_ty, ..Default::default() }, self.at);
-        let out_ty = int(ctx, 64);
+        let out_ty = ctx.int(64);
         self.rw.new_value(&arith::ExtUI { input: b, out: out_ty, ..Default::default() }, self.at)
     }
 
@@ -244,7 +240,7 @@ impl Lower<'_, '_, '_> {
     fn from_bits(&mut self, x: ValueId, ty: Ty) -> ValueId {
         let ctx = self.rw.ctx();
         let w = ctx.bit_width(ty).unwrap_or(64);
-        let out_ty = int(ctx, w);
+        let out_ty = ctx.int(w);
         let t = self.rw.new_value(&arith::TruncI { input: x, out: out_ty, ..Default::default() }, self.at);
         self.rw.new_value(&arith::Bitcast { input: t, out: ty, ..Default::default() }, self.at)
     }
@@ -255,7 +251,7 @@ impl Lower<'_, '_, '_> {
             TypeData::Float(k) => semantics(*k),
             _ => 0,
         };
-        self.constant(k, int(ctx, 32))
+        self.constant(k, ctx.int(32))
     }
 
     /// 标量：各操作数、结果的标量类型 → 结果
@@ -266,7 +262,7 @@ impl Lower<'_, '_, '_> {
                 let mut args: Vec<ValueId> = xs.iter().map(|&x| self.bits(x)).collect();
                 let s = self.sem(res);
                 args.insert(0, s);
-                let r = self.call(&alloc::format!("_mlir_apfloat_{name}"), args, int(ctx, 64));
+                let r = self.call(&alloc::format!("_mlir_apfloat_{name}"), args, ctx.int(64));
                 self.from_bits(r, res)
             }
             Kind::Convert => {
@@ -274,16 +270,16 @@ impl Lower<'_, '_, '_> {
                 let b = self.bits(xs[0]);
                 let si = self.sem(in_ty);
                 let so = self.sem(res);
-                let r = self.call("_mlir_apfloat_convert", vec![si, so, b], int(ctx, 64));
+                let r = self.call("_mlir_apfloat_convert", vec![si, so, b], ctx.int(64));
                 self.from_bits(r, res)
             }
             Kind::ToInt(unsigned) => {
                 let in_ty = self.rw.ty_of(xs[0]);
                 let b = self.bits(xs[0]);
                 let si = self.sem(in_ty);
-                let w = self.constant(i64::from(ctx.bit_width(res).unwrap_or(64)), int(ctx, 32));
-                let u = self.constant(i64::from(*unsigned), int(ctx, 1));
-                let r = self.call("_mlir_apfloat_convert_to_int", vec![si, w, u, b], int(ctx, 64));
+                let w = self.constant(i64::from(ctx.bit_width(res).unwrap_or(64)), ctx.int(32));
+                let u = self.constant(i64::from(*unsigned), ctx.int(1));
+                let r = self.call("_mlir_apfloat_convert_to_int", vec![si, w, u, b], ctx.int(64));
                 self.rw.new_value(&arith::TruncI { input: r, out: res, ..Default::default() }, self.at)
             }
             Kind::FromInt(unsigned) => {
@@ -291,15 +287,15 @@ impl Lower<'_, '_, '_> {
                 let mut b = xs[0];
                 if in_w < 64 {
                     b = if *unsigned {
-                        self.rw.new_value(&arith::ExtUI { input: b, out: int(ctx, 64), ..Default::default() }, self.at)
+                        self.rw.new_value(&arith::ExtUI { input: b, out: ctx.int(64), ..Default::default() }, self.at)
                     } else {
-                        self.rw.new_value(&arith::ExtSI { input: b, out: int(ctx, 64), ..Default::default() }, self.at)
+                        self.rw.new_value(&arith::ExtSI { input: b, out: ctx.int(64), ..Default::default() }, self.at)
                     };
                 }
                 let so = self.sem(res);
-                let w = self.constant(i64::from(in_w), int(ctx, 32));
-                let u = self.constant(i64::from(*unsigned), int(ctx, 1));
-                let r = self.call("_mlir_apfloat_convert_from_int", vec![so, w, u, b], int(ctx, 64));
+                let w = self.constant(i64::from(in_w), ctx.int(32));
+                let u = self.constant(i64::from(*unsigned), ctx.int(1));
+                let r = self.call("_mlir_apfloat_convert_from_int", vec![so, w, u, b], ctx.int(64));
                 self.from_bits(r, res)
             }
             Kind::Compare(pred) => {
@@ -307,7 +303,7 @@ impl Lower<'_, '_, '_> {
                 let l = self.bits(xs[0]);
                 let r = self.bits(xs[1]);
                 let s = self.sem(ty);
-                let c = self.call("_mlir_apfloat_compare", vec![s, l, r], int(ctx, 8));
+                let c = self.call("_mlir_apfloat_compare", vec![s, l, r], ctx.int(8));
                 self.compare(*pred, c)
             }
             Kind::Is(name) => {
@@ -350,7 +346,7 @@ impl Lower<'_, '_, '_> {
     /// 上游的 `checkResults`：第一个比对，再与其余的（递归）相或
     fn check(&mut self, c: ValueId, vals: &[i64]) -> ValueId {
         let ctx = self.rw.ctx();
-        let k = self.constant(vals[0], int(ctx, 8));
+        let k = self.constant(vals[0], ctx.int(8));
         let first = self.rw.new_value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: c, rhs: k, result: Ty::I1, ..Default::default() }, self.at);
         if vals.len() == 1 {
             return first;
@@ -362,13 +358,13 @@ impl Lower<'_, '_, '_> {
 
 /// 函数名与参数类型（声明用）
 fn signature(ctx: &Context, kind: &Kind, n: usize) -> (String, Vec<Ty>, Ty) {
-    let (i1, i32_, i64_) = (Ty::I1, int(ctx, 32), int(ctx, 64));
+    let (i1, i32_, i64_) = (Ty::I1, ctx.int(32), ctx.int(64));
     match kind {
         Kind::Float(name) => (alloc::format!("_mlir_apfloat_{name}"), core::iter::once(i32_).chain(core::iter::repeat_n(i64_, n)).collect(), i64_),
         Kind::Convert => (String::from("_mlir_apfloat_convert"), vec![i32_, i32_, i64_], i64_),
         Kind::ToInt(_) => (String::from("_mlir_apfloat_convert_to_int"), vec![i32_, i32_, i1, i64_], i64_),
         Kind::FromInt(_) => (String::from("_mlir_apfloat_convert_from_int"), vec![i32_, i32_, i1, i64_], i64_),
-        Kind::Compare(_) => (String::from("_mlir_apfloat_compare"), vec![i32_, i64_, i64_], int(ctx, 8)),
+        Kind::Compare(_) => (String::from("_mlir_apfloat_compare"), vec![i32_, i64_, i64_], ctx.int(8)),
         Kind::Is(name) => (alloc::format!("_mlir_apfloat_is{name}"), vec![i32_, i64_], i1),
     }
 }

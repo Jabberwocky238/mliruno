@@ -7,11 +7,11 @@
 //! 编号 31 的 live-in：入口块里**第一个** `!aarch64.x<31>` 参数是进入函数时的 `sp`，其余的是零寄存器
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
 
-use mlirformat::{Reg, ApInt, Shaped};
+use mlirformat::Reg;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, Op, OpId, ShapedKind, Ty, TypeData, ValueId, AttrData, Attr, StaticSingleAssignment, Context, TypeTrait};
+use mlircontext::{Op, OpId, Ty, TypeData, ValueId, Attr, StaticSingleAssignment, Context};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
 use crate::behaviors::{AnyExt, Dest, Features, Full, IntForm, ISel, KnownBits, Ret, Test, Word};
@@ -21,6 +21,7 @@ use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
 use crate::passes::conversions::Cast;
+pub(super) use crate::passes::conversions::reg_class::{Class, is_mask, is_wide, wide_const};
 use crate::layout::LlvmTy;
 use crate::Rewriter;
 
@@ -33,83 +34,18 @@ pub(super) const XV: Gpr = Gpr { wide: true, num: None };
 /// 零寄存器 / sp 的编号
 pub(super) const R31: u8 = 31;
 
-/// 寄存器类
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Class {
-    /// 通用寄存器，值的位宽（指针为 64）
-    X(u32),
-    /// 浮点寄存器：单精度 / 双精度
-    F32,
-    F64,
-    /// 向量（一个 `v` 寄存器）：每道 `lane` 位，`float` 为浮点道，共 `bits` 位（`i1` 向量是比较结果的掩码，道宽 = 128 / 道数）。
-    /// `bits` < 128 的是短向量（循环向量化里比最宽的道窄的值，SPEC 12.20）：放在寄存器低位，只做读写与加宽 / 截断
-    V { lane: u32, float: bool, bits: u32 },
+/// 类 `c` 的虚拟寄存器类型
+pub(super) fn virt(ctx: &Context, c: Class) -> Ty {
+    let size = match c {
+        Class::X(_) => return XV.ty(ctx),
+        Class::F32 => FpSize::S,
+        Class::F64 => FpSize::D,
+        Class::V { .. } => FpSize::Q,
+    };
+    Fpr { size, num: None }.ty(ctx)
 }
 
 impl Class {
-    /// llvm 类型放在哪类寄存器；放不下（向量、聚合、`i128` …）为 `None`
-    pub(super) fn of(ctx: &Context, t: Ty) -> Option<Self> {
-        match ctx.ty_data(t) {
-            TypeData::Integer { width, .. } if width <= &64 => Some(Self::X(*width)),
-            &TypeData::Index => Some(Self::X(64)),
-            &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
-            &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
-            _ if mlirformat::dialects::llvm::LlvmPtr::of(t, ctx).is_some() => Some(Self::X(64)),
-            _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
-                let [Dim::Static(n)] = s.shape? else { return None };
-                let n = u32::try_from(*n).ok()?;
-                let (bits, float) = match ctx.ty_data(s.elem) {
-                    TypeData::Integer { width: 1, .. } => (128 / n.max(1), false),
-                    TypeData::Integer { width, .. } => (*width, false),
-                    &TypeData::Float(mlircontext::FloatKind::F32) => (32, true),
-                    &TypeData::Float(mlircontext::FloatKind::F64) => (64, true),
-                    _ => return None,
-                };
-                let total = bits * n;
-                let short = matches!(ctx.ty_data(s.elem), TypeData::Integer { width: 1, .. }) && total != 128;
-                (matches!(bits, 8 | 16 | 32 | 64) && matches!(total, 16 | 32 | 64 | 128) && !short).then_some(Self::V { lane: bits, float, bits: total })
-            }
-            _ => None,
-        }
-    }
-
-    /// llvm 类型占的各个寄存器：标量一个；`i128` 两个 `x`（低半、高半，同 LLVM 类型合法化的 `ExpandInteger`）
-    pub(super) fn parts(ctx: &Context, t: Ty) -> Option<Vec<Self>> {
-        match Self::of(ctx, t) {
-            Some(c) => Some(alloc::vec![c]),
-            None if is_wide(ctx, t) => Some(alloc::vec![Self::X(64), Self::X(64)]),
-            None => None,
-        }
-    }
-
-    /// 虚拟寄存器类型
-    pub(super) fn virt(self, ctx: &Context) -> Ty {
-        match self {
-            Self::X(_) => XV.ty(ctx),
-            Self::F32 => Fpr { size: FpSize::S, num: None }.ty(ctx),
-            Self::F64 => Fpr { size: FpSize::D, num: None }.ty(ctx),
-            Self::V { .. } => Fpr { size: FpSize::Q, num: None }.ty(ctx),
-        }
-    }
-
-    /// 调用约定的分类
-    pub(super) const fn abi(self) -> mlirformat::AbiClass {
-        match self {
-            Self::X(w) => mlirformat::AbiClass::Int(w),
-            Self::F32 => mlirformat::AbiClass::F32,
-            Self::F64 => mlirformat::AbiClass::F64,
-            Self::V { bits, .. } => mlirformat::AbiClass::Vec(bits),
-        }
-    }
-
-    /// 整数位宽；浮点为 `None`
-    pub(super) const fn width(self) -> Option<u32> {
-        match self {
-            Self::X(w) => Some(w),
-            _ => None,
-        }
-    }
-
     /// 标量浮点的大小（向量为 `None`）
     pub(super) const fn fp(self) -> Option<FpSize> {
         match self {
@@ -134,21 +70,6 @@ impl Class {
     pub(super) const fn is_vec(self) -> bool {
         matches!(self, Self::V { .. })
     }
-
-    /// 标量浮点（不含向量）
-    pub(super) const fn is_float(self) -> bool {
-        matches!(self, Self::F32 | Self::F64)
-    }
-}
-
-/// `i1` 向量（寄存器里每道展开成全 0 / 全 1，内存里是按位压紧的，不能直接存取）
-pub(super) fn is_mask(ctx: &Context, t: Ty) -> bool {
-    Shaped::of(t, ctx).is_some_and(|s| s.kind == ShapedKind::Vector && matches!(ctx.ty_data(s.elem), TypeData::Integer { width: 1, .. }))
-}
-
-/// `i128`：放在一对 `x` 寄存器里（见 `conversions/isel/wide.rs`）
-pub(super) fn is_wide(ctx: &Context, t: Ty) -> bool {
-    matches!(ctx.ty_data(t), TypeData::Integer { width: 128, .. })
 }
 
 /// 浮点虚拟寄存器
@@ -1004,7 +925,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn get(&mut self, v: ValueId) -> Option<ValueId> {
         let ctx = self.rw.ctx();
         let c = Class::of(ctx, self.rw.ssa().value(v).ty())?;
-        let virt = c.virt(ctx);
+        let virt = virt(ctx, c);
         // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器）：直接用，免得留下转不掉的 物理 → llvm → 虚拟
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
@@ -1059,16 +980,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
     fn const_wide(&self, v: ValueId) -> Option<i128> {
-        let ctx = self.rw.ctx();
-        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        if !is_wide(ctx, c.res) {
-            return None;
-        }
-        if !matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. }) {
-            return None;
-        }
-        // 按 128 位读（负数、超出 i128 的无符号写法都按 2^128 回绕）
-        Some(ApInt::of_attr(ctx, c.value, ctx.int(128))?.signed())
+        wide_const(self.rw.ssa(), v)
     }
 
     /// 零寄存器

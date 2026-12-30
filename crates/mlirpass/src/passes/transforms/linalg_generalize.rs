@@ -13,6 +13,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use functable::Executor;
+use crate::consts::CtxBuild;
 use mlircontext::{AttrData, Op, OpId, RegionId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::linalg::{self, NamedStructured};
@@ -113,8 +114,7 @@ impl LinalgGeneralize {
 
     /// 用给定的表（外置方言登记自己的命名 op）
     pub fn with_table(table: GeneralizeTable) -> Self {
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = RuleTable::new();
+        let driver = Canonicalize::with_rules(RuleTable::new());
         Self { table, driver }
     }
 }
@@ -153,7 +153,7 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o
     let g = linalg::Generic {
         inputs: p.inputs,
         outputs: p.outputs,
-        indexing_maps: ctx.attr(AttrData::Array(maps.iter().map(|m| m.attr(ctx)).collect())),
+        indexing_maps: ctx.affine_maps(&maps),
         iterator_types: ctx.attr(AttrData::Array(iterators)),
         result_tensors: p.result_tensors,
         ..Default::default()

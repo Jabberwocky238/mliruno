@@ -86,6 +86,11 @@ impl Alias {
     pub fn equivalent(value: ValueId) -> Self {
         Self { value, relation: Relation::Equivalent, definite: true }
     }
+
+    /// 只与 `op` 的第一个结果别名，一定等价
+    fn result(a: &BufferAnalysis<'_, '_>, op: OpId) -> Vec<Self> {
+        alloc::vec![Self::equivalent(a.ssa().op(op).results()[0])]
+    }
 }
 
 /// 行为"可缓冲化"：按具体 op 实现。`i` 是张量操作数在 op 全部操作数里的下标

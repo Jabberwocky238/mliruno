@@ -17,22 +17,35 @@ use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::tosa;
 
-use super::{Fold, FoldTable, Folded, Materialize};
+use super::{Fold, FoldTable, Folded, Materialize, value};
 
 impl FoldTable {
     /// tosa 方言的折叠与常量物化
     pub(super) fn tosa(&mut self) -> &mut Self {
-        self.add::<tosa::ConstOp>().add::<tosa::ConstShapeOp>().add::<tosa::ArgmaxOp>().add::<tosa::TransposeOp>();
-        self.add::<tosa::AddOp>().add::<tosa::SubOp>().add::<tosa::MulOp>().add::<tosa::IntdivOp>();
-        self.add::<tosa::GreaterOp>().add::<tosa::GreaterEqualOp>().add::<tosa::EqualOp>().add::<tosa::CastOp>();
-        self.add::<tosa::ReduceAllOp>().add::<tosa::ReduceAnyOp>().add::<tosa::ReduceMaxOp>();
-        self.add::<tosa::ReduceMinOp>().add::<tosa::ReduceProductOp>().add::<tosa::ReduceSumOp>();
-        self.add::<tosa::ReshapeOp>().add::<tosa::PadOp>().add::<tosa::ResizeOp>().add::<tosa::ReverseOp>().add::<tosa::SliceOp>();
-        self.add::<tosa::SelectOp>().add::<tosa::TileOp>().add::<tosa::NegateOp>().add::<tosa::AbsOp>().add::<tosa::ReciprocalOp>();
-        self.add::<tosa::DimOp>().add::<tosa::ConcatShapeOp>().add::<tosa::SliceShapeOp>();
-        self.add::<tosa::AddShapeOp>().add::<tosa::SubShapeOp>().add::<tosa::MulShapeOp>().add::<tosa::DivCeilShapeOp>();
-        self.add::<tosa::DivFloorShapeOp>().add::<tosa::ModShapeOp>().add::<tosa::MaxShapeOp>().add::<tosa::MinShapeOp>();
-        self.add::<tosa::Exp2ShapeOp>().add::<tosa::Log2CeilShapeOp>().add::<tosa::Log2FloorShapeOp>();
+        self.add::<tosa::ArgmaxOp>().add::<tosa::TransposeOp>().add::<tosa::AddOp>().add::<tosa::SubOp>().add::<tosa::MulOp>();
+        self.add::<tosa::IntdivOp>().add::<tosa::EqualOp>().add::<tosa::CastOp>().add::<tosa::ReshapeOp>().add::<tosa::PadOp>();
+        self.add::<tosa::ResizeOp>().add::<tosa::ReverseOp>().add::<tosa::SliceOp>().add::<tosa::SelectOp>().add::<tosa::TileOp>();
+        self.add::<tosa::NegateOp>().add::<tosa::AbsOp>().add::<tosa::ReciprocalOp>().add::<tosa::DimOp>().add::<tosa::ConcatShapeOp>();
+        self.add::<tosa::SliceShapeOp>().add::<tosa::Exp2ShapeOp>().add::<tosa::Log2CeilShapeOp>();
+        self.on(|o: &tosa::ConstOp, _, _| Some(vec![Folded::Attr(o.values)]));
+        self.on(|o: &tosa::ConstShapeOp, _, _| Some(vec![Folded::Attr(o.values)]));
+        self.on(|o: &tosa::GreaterOp, ssa, c| binary::<CmpF<false, false>>(ssa.ctx(), &elems(ssa.ctx(), c, 0)?, &elems(ssa.ctx(), c, 1)?, o.output, false));
+        self.on(|o: &tosa::GreaterEqualOp, ssa, c| binary::<CmpF<true, false>>(ssa.ctx(), &elems(ssa.ctx(), c, 0)?, &elems(ssa.ctx(), c, 1)?, o.output, false));
+        self.on(|o: &tosa::ReduceAllOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+        self.on(|o: &tosa::ReduceAnyOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+        self.on(|o: &tosa::ReduceMaxOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+        self.on(|o: &tosa::ReduceMinOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+        self.on(|o: &tosa::ReduceProductOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+        self.on(|o: &tosa::ReduceSumOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+        self.on(|o: &tosa::AddShapeOp, ssa, _| shape_binary::<AddF>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::SubShapeOp, ssa, _| shape_binary::<SubF>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::MulShapeOp, ssa, _| shape_binary::<MulF>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::DivCeilShapeOp, ssa, _| shape_binary::<ShapeDivF<true>>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::DivFloorShapeOp, ssa, _| shape_binary::<ShapeDivF<false>>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::ModShapeOp, ssa, _| shape_binary::<ModF>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::MaxShapeOp, ssa, _| shape_binary::<MaxF>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::MinShapeOp, ssa, _| shape_binary::<MinF>(ssa, o.input1, o.input2));
+        self.on(|o: &tosa::Log2FloorShapeOp, ssa, _| shape_unary(ssa, o.input, |v| (v.signed() > 0).then(|| ApInt::new(v.width, i128::from(v.log2())))));
         self.materialize_with::<tosa::ConstShapeOp>("tosa");
         self.materialize_with::<tosa::ConstOp>("tosa");
         self
@@ -77,10 +90,6 @@ fn attr(ctx: &Context, k: Const) -> Folded {
 /// `ty` 形状的 splat 常量
 fn splat(ctx: &Context, ty: Ty, v: Scalar) -> Folded {
     attr(ctx, Const::splat(v, ty))
-}
-
-fn value(v: ValueId) -> Option<Vec<Folded>> {
-    Some(vec![Folded::Value(v)])
 }
 
 /// 类型相同就取输入（`foldToInputIfTypeMatches`）
@@ -275,18 +284,6 @@ fn binary<B: Binary>(ctx: &Context, lhs: &Const, rhs: &Const, ret: Ty, dense: bo
 
 // ---------------------------------------------------------------- 常量
 
-impl<'a> Fold<'a> for tosa::ConstOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.values)])
-    }
-}
-
-impl<'a> Fold<'a> for tosa::ConstShapeOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.values)])
-    }
-}
-
 // ---------------------------------------------------------------- 逐元素
 
 impl<'a> Fold<'a> for tosa::AddOp {
@@ -426,20 +423,6 @@ impl<'a> Fold<'a> for tosa::IntdivOp {
     }
 }
 
-impl<'a> Fold<'a> for tosa::GreaterOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        binary::<CmpF<false, false>>(ctx, &elems(ctx, c, 0)?, &elems(ctx, c, 1)?, self.output, false)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::GreaterEqualOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        binary::<CmpF<true, false>>(ctx, &elems(ctx, c, 0)?, &elems(ctx, c, 1)?, self.output, false)
-    }
-}
-
 impl<'a> Fold<'a> for tosa::EqualOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
@@ -523,48 +506,12 @@ fn reduce(ssa: &StaticSingleAssignment<'_>, input: ValueId, axis: Attr, output: 
     (shape.is_empty() || shape.get(axis) == Some(&1)).then(|| vec![Folded::Value(input)])
 }
 
-impl<'a> Fold<'a> for tosa::ReduceAllOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, self.axis, self.output)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::ReduceAnyOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, self.axis, self.output)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::ReduceMaxOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, self.axis, self.output)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::ReduceMinOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, self.axis, self.output)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::ReduceProductOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, self.axis, self.output)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::ReduceSumOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, self.axis, self.output)
-    }
-}
-
 // ---------------------------------------------------------------- 形状类
 
 /// `tosa.const_shape` 给出的元素常量
 fn shape_const<'a>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Const> {
     let ctx = ssa.ctx();
-    let c = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<tosa::ConstShapeOp>())?;
+    let c = ssa.value(v).defining::<tosa::ConstShapeOp>()?;
     Const::elements(ctx, c.values)
 }
 
@@ -599,7 +546,7 @@ impl<'a> Fold<'a> for tosa::ReshapeOp {
 
     /// `reshape(reshape(x))` → `reshape(x)`
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
-        let inner = ssa.value(self.input1).defining_op().and_then(|d| ssa.op(d).get::<tosa::ReshapeOp>())?;
+        let inner = ssa.value(self.input1).defining::<tosa::ReshapeOp>()?;
         Some(Self { input1: inner.input1, ..self.clone() })
     }
 }
@@ -731,9 +678,7 @@ impl<'a> Fold<'a> for tosa::TransposeOp {
 /// 零点常量为 0
 fn zero_point_is_zero(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
     let ctx = ssa.ctx();
-    ssa.value(v)
-        .defining_op()
-        .and_then(|d| ssa.op(d).get::<tosa::ConstOp>())
+    ssa.value(v).defining::<tosa::ConstOp>()
         .and_then(|c| Const::elements(ctx, c.values))
         .is_some_and(|k| k.is_splat() && is_zero(k.at(0)))
 }
@@ -741,7 +686,7 @@ fn zero_point_is_zero(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
 impl<'a> Fold<'a> for tosa::NegateOp {
     /// `negate(negate(x))`，四个零点都是常量 0：取 x
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let inner = ssa.value(self.input1).defining_op().and_then(|d| ssa.op(d).get::<tosa::NegateOp>())?;
+        let inner = ssa.value(self.input1).defining::<tosa::NegateOp>()?;
         let zps = [self.input1_zp, self.output_zp, inner.input1_zp, inner.output_zp];
         if !zps.iter().all(|&z| zero_point_is_zero(ssa, z)) {
             return None;
@@ -803,24 +748,6 @@ fn shape_unary(ssa: &StaticSingleAssignment<'_>, a: ValueId, f: impl Fn(ApInt) -
     Some(vec![attr(ctx, Const { ty, values, elements: true })])
 }
 
-impl<'a> Fold<'a> for tosa::AddShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<AddF>(ssa, self.input1, self.input2)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::SubShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<SubF>(ssa, self.input1, self.input2)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::MulShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<MulF>(ssa, self.input1, self.input2)
-    }
-}
-
 /// 形状除法：左边非负、右边为正才折
 struct ShapeDivF<const CEIL: bool>;
 impl<const CEIL: bool> Binary for ShapeDivF<CEIL> {
@@ -832,36 +759,6 @@ impl<const CEIL: bool> Binary for ShapeDivF<CEIL> {
     }
     fn float(_: ApFloat, _: ApFloat) -> Option<Scalar> {
         None
-    }
-}
-
-impl<'a> Fold<'a> for tosa::DivCeilShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<ShapeDivF<true>>(ssa, self.input1, self.input2)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::DivFloorShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<ShapeDivF<false>>(ssa, self.input1, self.input2)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::ModShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<ModF>(ssa, self.input1, self.input2)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::MaxShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<MaxF>(ssa, self.input1, self.input2)
-    }
-}
-
-impl<'a> Fold<'a> for tosa::MinShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_binary::<MinF>(ssa, self.input1, self.input2)
     }
 }
 
@@ -882,12 +779,6 @@ impl<'a> Fold<'a> for tosa::Log2CeilShapeOp {
                 ApInt::new(v.width, i128::from(if v.is_power_of_two() { floor } else { floor + 1 }))
             })
         })
-    }
-}
-
-impl<'a> Fold<'a> for tosa::Log2FloorShapeOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shape_unary(ssa, self.input, |v| (v.signed() > 0).then(|| ApInt::new(v.width, i128::from(v.log2()))))
     }
 }
 

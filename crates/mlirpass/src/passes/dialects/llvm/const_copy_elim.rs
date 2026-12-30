@@ -20,7 +20,7 @@
 //! 就地展开后（`match name { "eax" => .. }`），字面量那一侧的读就是这样的——原来每个候选都要取字面量的地址再读出来。
 
 use mlirformat::Shaped;
-use crate::consts::IrBuild;
+use crate::consts::{CtxBuild, IrBuild};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -138,7 +138,7 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
         if ssa.op(o).get::<llvm::LoadOp>().is_none_or(|l| l.volatile_ || l.ordering.is_some_and(|x| x != llvm::AtomicOrdering::NotAtomic)) {
             continue;
         }
-        let a = llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&f)]).into())), res: ssa.value(res).ty(), ..Default::default() };
+        let a = llvm::AddressOfOp { global_name: ctx.symbol_ref(&f), res: ssa.value(res).ty(), ..Default::default() };
         let new = Build::new(ssa, cx.dialects()).value(&a, At::Before(o));
         ssa.value_mut(res).replace_all_uses(new);
         ssa.op_mut(o).erase();
@@ -154,7 +154,7 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
         }
         let Some(f) = ssa.value(fp).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)).filter(|f| funcs.contains(f)) else { continue };
         let Some(mut d) = ssa.op(o).get::<llvm::CallOp>() else { continue };
-        d.callee = Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&f)]).into())));
+        d.callee = Some(ctx.symbol_ref(&f));
         d.callee_operands.remove(0);
         let new = Build::new(ssa, cx.dialects()).op(&d, At::Before(o));
         let (olds, news) = (ssa.op(o).results().to_vec(), ssa.op(new).results().to_vec());
@@ -258,15 +258,14 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
         }
         // 每一项扩展到比较的位宽再比
         let wm = if w >= &64 { u64::MAX } else { (1u64 << w) - 1 };
-        let sx = |v: u64, from: u32| -> i64 { if from >= 64 { v as i64 } else { ((v << (64 - from)) as i64) >> (64 - from) } };
         let widen = |v: u64| -> u64 {
             match ext {
-                Some(true) => sx(v, *k) as u64 & wm,
+                Some(true) => crate::analysis::sext(v, *k) as u64 & wm,
                 _ => v & wm,
             }
         };
         let eval = |a: u64| -> bool {
-            let (sa, sb) = (sx(a, *w), sx(rc & wm, *w));
+            let (sa, sb) = (crate::analysis::sext(a, *w), crate::analysis::sext(rc & wm, *w));
             let (ua, ub) = (a, rc & wm);
             match c.predicate {
                 P::Eq => ua == ub,

@@ -38,7 +38,7 @@ fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op:
         let (ssa, fold, ctx, table) = (rw.ssa(), rw.behaviors().fold(), rw.ctx(), rw.behaviors().region());
         let konst = |v: ValueId| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?);
         let cx = BranchCx::new(ssa, &konst, false);
-        if table.covers(ssa, op) {
+        if table.is_branch_op(ssa, op) {
             root.operand_inputs(table, &cx, op).map(|map| Rc::new(Branches { inv: invert(&map), map }))
         } else {
             None
@@ -340,7 +340,7 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for InlineRegionBranch<T> {
 
     fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let table = rw.behaviors().region();
-        if !table.covers(rw.ssa(), op) || !root.inlinable() || !rw.ctx().has_trait(rw.ssa().op(op).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
+        if !table.is_branch_op(rw.ssa(), op) || !root.inlinable() || !rw.ctx().has_trait(rw.ssa().op(op).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return false;
         }
         let Some(path) = single_path(rw, root, op) else { return false };

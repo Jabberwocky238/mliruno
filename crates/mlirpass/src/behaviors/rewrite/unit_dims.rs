@@ -16,8 +16,8 @@ use mlirformat::{AffineExpr, AffineMap, Shaped, StridedLayout};
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlircontext::{At, Mapping};
 
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{DYNAMIC, bound_int, fold_constants, index_constant, mixed, split};
+use crate::passes::Ofr;
+use super::bounds::{DYNAMIC, bound_int, fold_constants, index_constant};
 use super::tensor_reshape::groups_attr;
 use super::{Rewriter, Rule, RuleTable};
 
@@ -46,14 +46,14 @@ fn put<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, t: &T, at: &mut At) -> ValueId {
 }
 
 /// 各维大小，动态的建 `tensor.dim` / `memref.dim`（MLIR 的 `getMixedSizes`）
-fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Bound> {
+fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Ofr> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
     let is_memref = Shaped::memref(ty, ctx).is_some();
     let mut out = Vec::new();
     for (i, d) in Shaped::dims_of(ty, ctx).unwrap_or_default().into_iter().enumerate() {
         if d != DYNAMIC {
-            out.push(Bound::Index(d));
+            out.push(Ofr::C(d));
             continue;
         }
         let index = put(rw, &arith::Constant { value: ctx.integer(i as i128, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at);
@@ -62,7 +62,7 @@ fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Bound>
         } else {
             put(rw, &tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, at)
         };
-        out.push(Bound::Value(dim));
+        out.push(Ofr::V(dim));
     }
     out
 }
@@ -117,7 +117,7 @@ fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], g
     }
     let rank = Shaped::dims_of(ty, ctx).unwrap_or_default().len();
     let sizes = mixed_sizes(rw, operand, &mut At::Before(before));
-    let (sizes, static_sizes) = split(ctx, &sizes);
+    let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
     Some(rw.create_value(
         &tensor::ExtractSliceOp { source: operand, sizes, static_offsets: ones(ctx, rank, 0), static_sizes, static_strides: ones(ctx, rank, 1), result, ..Default::default() },
         before,
@@ -146,7 +146,7 @@ fn rank_reducing_subview(rw: &mut Rewriter<'_, '_>, operand: ValueId, ty: Ty, ta
         ctx.shaped(Shaped { extras: &extras, ..s })
     });
     let sizes = mixed_sizes(rw, operand, &mut At::Before(before));
-    let (sizes, static_sizes) = split(ctx, &sizes);
+    let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
     Some(rw.create_value(
         &memref::SubViewOp { source: operand, sizes, static_offsets: ones(ctx, rank, 0), static_sizes, static_strides: ones(ctx, rank, 1), result, ..Default::default() },
         before,
@@ -158,13 +158,13 @@ fn expand_shape(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, groups: &[V
     let ctx = rw.ctx();
     let src_sizes = mixed_sizes(rw, src, &mut At::Before(before));
     let out = Shaped::dims_of(result, ctx).unwrap_or_default();
-    let mut shape = vec![Bound::Index(1); out.len()];
+    let mut shape = vec![Ofr::C(1); out.len()];
     for (g, dims) in groups.iter().enumerate() {
         for &d in dims {
-            shape[d] = if out[d] == DYNAMIC { src_sizes[g] } else { Bound::Index(out[d]) };
+            shape[d] = if out[d] == DYNAMIC { src_sizes[g] } else { Ofr::C(out[d]) };
         }
     }
-    let (output_shape, static_output_shape) = split(ctx, &shape);
+    let (output_shape, static_output_shape) = Ofr::split(ctx, &shape);
     rw.create_value(&tensor::ExpandShapeOp { src, output_shape, reassociation: groups_attr(ctx, groups), static_output_shape, result, ..Default::default() }, before)
 }
 
@@ -178,7 +178,7 @@ fn expand_value(rw: &mut Rewriter<'_, '_>, result: ValueId, orig_dest: ValueId, 
     if slices {
         let rank = Shaped::dims_of(orig, ctx).unwrap_or_default().len();
         let sizes = mixed_sizes(rw, orig_dest, &mut At::Before(before));
-        let (sizes, static_sizes) = split(ctx, &sizes);
+        let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
         return Some(rw.create_value(
             &tensor::InsertSliceOp { source: result, dest: orig_dest, sizes, static_offsets: ones(ctx, rank, 0), static_sizes, static_strides: ones(ctx, rank, 1), result: orig, ..Default::default() },
             before,
@@ -392,10 +392,10 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         let Some(pad_value) = constant_padding_value(rw, p) else { return false };
         let src_shape = Shaped::dims_of(src_ty, ctx).unwrap_or_default();
         let res_shape = Shaped::dims_of(p.result, ctx).unwrap_or_default();
-        let low = mixed(ctx, p.static_low, &p.low);
-        let high = mixed(ctx, p.static_high, &p.high);
+        let low = Ofr::mixed_attr(ctx, p.static_low, &p.low);
+        let high = Ofr::mixed_attr(ctx, p.static_high, &p.high);
         let rank = src_shape.len();
-        let zero = |rw: &Rewriter<'_, '_>, b: Bound| bound_int(rw, b) == Some(0);
+        let zero = |rw: &Rewriter<'_, '_>, b: Ofr| bound_int(rw, b) == Some(0);
         let mut unit = vec![false; rank];
         let (mut new_shape, mut new_res, mut new_low, mut new_high) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for d in 0..rank {
@@ -417,8 +417,8 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         // 建 op 时常量值记成静态的（MLIR `dispatchIndexOpFoldResults`）
         fold_constants(rw, &mut new_low, false, false);
         fold_constants(rw, &mut new_high, false, false);
-        let (low_v, static_low) = split(ctx, &new_low);
-        let (high_v, static_high) = split(ctx, &new_high);
+        let (low_v, static_low) = Ofr::split(ctx, &new_low);
+        let (high_v, static_high) = Ofr::split(ctx, &new_high);
         let pad = tensor::PadOp { source, low: low_v, high: high_v, static_low, static_high, nofold: p.nofold, result, ..Default::default() };
         let new = rw.create(&pad, op);
         let region = rw.ssa().op(new).regions()[0];
@@ -434,20 +434,20 @@ impl<'a> Rule<'a> for DropPadUnitDims {
             let mut n_unit = 0;
             for d in 0..rank {
                 if unit[d] {
-                    sizes.push(Bound::Index(1));
+                    sizes.push(Ofr::C(1));
                     n_unit += 1;
                     continue;
                 }
                 let k = d - n_unit;
                 if new_res[k] == DYNAMIC {
                     let index = index_constant(rw, k as i64, op);
-                    sizes.push(Bound::Value(rw.create_value(&tensor::DimOp { source: new_result, index, result: Ty::INDEX, ..Default::default() }, op)));
+                    sizes.push(Ofr::V(rw.create_value(&tensor::DimOp { source: new_result, index, result: Ty::INDEX, ..Default::default() }, op)));
                 } else {
-                    sizes.push(Bound::Index(new_res[k]));
+                    sizes.push(Ofr::C(new_res[k]));
                 }
             }
-            let shape: Vec<i64> = sizes.iter().map(|b| if let Bound::Index(k) = b { *k } else { DYNAMIC }).collect();
-            let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|b| if let Bound::Value(v) = b { Some(*v) } else { None }).collect();
+            let shape: Vec<i64> = sizes.iter().map(|b| if let Ofr::C(k) = b { *k } else { DYNAMIC }).collect();
+            let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|b| if let Ofr::V(v) = b { Some(*v) } else { None }).collect();
             rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: ctx.tensor(&shape, elem), ..Default::default() }, op)
         } else {
             rw.ssa().op(op).results()[0]
@@ -516,7 +516,7 @@ impl<'a> Rule<'a> for MoveInitOperandsToInput {
             };
             let sizes = mixed_sizes(rw, v, &mut at);
             let ty = rw.ty_of(v);
-            let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|b| if let Bound::Value(x) = b { Some(*x) } else { None }).collect();
+            let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|b| if let Ofr::V(x) = b { Some(*x) } else { None }).collect();
             let shape: Vec<i64> = Shaped::dims_of(ty, ctx).unwrap_or_default();
             let result = ctx.tensor(&shape, ctx.elem(ty));
             outputs[i] = put(rw, &tensor::EmptyOp { dynamic_sizes, result, ..Default::default() }, &mut at);
@@ -615,8 +615,8 @@ impl<'a> Rule<'a> for RankReducedExtractSlice {
             return false;
         }
         // 推出的结果形状（静态大小）去掉单位维到组数
-        let sizes = mixed(ctx, s.static_sizes, &s.sizes);
-        let inferred: Vec<i64> = sizes.iter().map(|b| if let Bound::Index(k) = b { *k } else { DYNAMIC }).collect();
+        let sizes = Ofr::mixed_attr(ctx, s.static_sizes, &s.sizes);
+        let inferred: Vec<i64> = sizes.iter().map(|b| if let Ofr::C(k) = b { *k } else { DYNAMIC }).collect();
         let reduced = rank_reduced(ctx, &inferred, inferred.len() - groups.len(), ctx.elem(s.result));
         let slice = tensor::ExtractSliceOp { result: reduced, ..s.clone() };
         let new = rw.create_value(&slice, op);

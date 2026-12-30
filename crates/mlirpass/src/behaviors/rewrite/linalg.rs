@@ -59,7 +59,7 @@ pub(super) fn register_fill(t: &mut RuleTable) {
 
 /// `v` 由 `linalg.fill` 给出时取（填充值, init）
 fn fill_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
-    let f = rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<linalg::Fill>())?;
+    let f = rw.ssa().value(v).defining::<linalg::Fill>()?;
     let p = f.parts(rw.ssa());
     Some((*p.inputs.first()?, *p.outputs.first()?))
 }

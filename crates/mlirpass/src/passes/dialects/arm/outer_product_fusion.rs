@@ -30,8 +30,7 @@ impl Default for ArmSmeOuterProductFusion {
     fn default() -> Self {
         let mut rules = RuleTable::new();
         rules.add(SwapExtract).add(SwapScalableExtract).add(Fuse2Way).add(Fuse4Way);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }

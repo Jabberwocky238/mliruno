@@ -19,6 +19,7 @@ mod shaped;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
+use core::marker::PhantomData;
 
 use mlircontext::{Op, OpId, Ty, TypeData, Context};
 use mlirformat::ApInt;
@@ -187,6 +188,16 @@ impl ConstantIntRanges {
         Self::from_signed(self.smin.sext(w), self.smax.sext(w))
     }
 
+    /// 位宽变大时扩展、变小时截断（上游 `makeLikeDest`）
+    fn resize(&self, w: u32, signed: bool) -> Self {
+        match self.width().cmp(&w) {
+            Ordering::Less if signed => self.ext_si(w),
+            Ordering::Less => self.ext_ui(w),
+            Ordering::Greater => self.trunc(w),
+            Ordering::Equal => *self,
+        }
+    }
+
     /// 截断（上游 `truncRange`）
     pub fn trunc(&self, w: u32) -> Self {
         let roll = self.umin.lshr(w) != self.umax.lshr(w);
@@ -239,6 +250,49 @@ impl<T: for<'a> InferIntRange<'a>> Handler for Typed<T> {
         let t = ssa.op(op).get::<T>()?;
         Some(t.narrow(ssa, op, args, truth))
     }
+}
+
+/// 单结果 op `T` 的一项：推法 `f` 登记时给，不收紧操作数（只有一行推法的 op 用它，不各写一份 [`InferIntRange`]）
+struct ByFn<T, F> {
+    f: F,
+    _o: PhantomData<fn() -> T>,
+}
+
+impl<T: Op, F> Handler for ByFn<T, F>
+where
+    F: Fn(&T, &StaticSingleAssignment<'_>, OpId, &[Option<ConstantIntRanges>]) -> Option<ConstantIntRanges> + Send + Sync,
+{
+    fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
+        let t = ssa.op(op).get::<T>()?;
+        Some(vec![(self.f)(&t, ssa, op, args)])
+    }
+
+    fn narrow(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<ConstantIntRanges>], _: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
+        Some(Vec::new())
+    }
+}
+
+/// 登记单结果 op `T` 的推法 `f`
+fn by_fn<T: Op + 'static>(
+    t: &mut Table<dyn Handler>,
+    f: impl Fn(&T, &StaticSingleAssignment<'_>, OpId, &[Option<ConstantIntRanges>]) -> Option<ConstantIntRanges> + Send + Sync + 'static,
+) {
+    t.push(Typed::<T>::name(), Box::new(ByFn { f, _o: PhantomData }));
+}
+
+/// 登记 op `T`：操作数的范围都知道时由 `f` 推出结果的（上游 `defaultInferResultRanges` 一类）
+fn by_args<T: Op + 'static>(t: &mut Table<dyn Handler>, f: impl Fn(&T, &[ConstantIntRanges]) -> ConstantIntRanges + Send + Sync + 'static) {
+    by_fn(t, move |o, _, _, args| Some(f(o, &all(args)?)));
+}
+
+/// 登记位宽转换 op `T`：`f` 把唯一的操作数的范围转到结果的位宽
+fn by_cast<T: Op + 'static>(t: &mut Table<dyn Handler>, f: impl Fn(&ConstantIntRanges, u32) -> ConstantIntRanges + Send + Sync + 'static) {
+    by_fn(t, move |_: &T, ssa, op, args| args[0].map(|r| f(&r, result_width(ssa, op))));
+}
+
+/// `op` 的结果的存储位宽（[`ConstantIntRanges::storage_width`]）
+fn result_width(ssa: &StaticSingleAssignment<'_>, op: OpId) -> u32 {
+    ConstantIntRanges::storage_width(ssa.ctx(), ssa.value(ssa.op(op).results()[0]).ty())
 }
 
 impl<T: for<'a> InferIntRange<'a> + 'static> Entry<T> for dyn Handler {

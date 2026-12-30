@@ -53,8 +53,7 @@ impl AffineExpandIndexOps {
     }
 
     fn with(rules: RuleTable, as_affine: bool) -> Self {
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver, as_affine }
     }
 }

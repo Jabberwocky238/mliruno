@@ -16,7 +16,7 @@
 //!
 //! 指针的宽度不在 IR 里（没有数据布局），由类型参数给（`ScalarReplacementOfAggregates::<P64>` / `<P32>`，uno-opt 选项 `ptr-bits`，缺省 64）。
 
-use crate::consts::CtxBuild;
+use super::vec_build::{byte_gep, int_const};
 use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -222,7 +222,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, mi
             continue;
         };
         let mut b = Build::new(ssa, cx.dialects());
-        let n = int64(&mut b, i64::from(width / 8), place);
+        let n = int_const(&mut b, Ty::I64, i64::from(width / 8), place);
         if both {
             b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: ctx.attr(AttrData::Bool(false)), ..Default::default() }, place);
         } else {
@@ -661,7 +661,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     let at = At::Before(*op);
                     for p in parts.iter().filter(|p| p.start < off + len && *off < p.end) {
                         let (s, e) = (p.start.max(*off), p.end.min(off + len));
-                        let q = offset(&mut b, *other, s - off, at);
+                        let q = byte_gep(&mut b, *other, (s - off) as i64, at);
                         match &p.ty {
                             Some(pt) if (s, e) == (p.start, p.end) => {
                                 let ptr = p.ptr.expect("新槽");
@@ -674,7 +674,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                                 let mut c = s;
                                 while c < e {
                                     let k = [4u64, 2, 1].into_iter().find(|&k| c + k <= e && (c - p.start) % k == 0).unwrap_or(1);
-                                    let qc = offset(&mut b, *other, c - off, at);
+                                    let qc = byte_gep(&mut b, *other, (c - off) as i64, at);
                                     if *dst {
                                         let h_res = ctx.int(k as u32 * 8);
                                         let x = b.value(&llvm::LoadOp { addr: qc, alignment: align_attr(ctx, 1), res: h_res, ..Default::default() }, at);
@@ -689,7 +689,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             }
                             _ => {
                                 let (ours, _) = inside(&mut b, p, s, at);
-                                let n = int64(&mut b, (e - s) as i64, at);
+                                let n = int_const(&mut b, Ty::I64, (e - s) as i64, at);
                                 let (d, sr) = if *dst { (ours, q) } else { (q, ours) };
                                 b.op(&llvm::MemcpyOp { dst: d, src: sr, len: n, is_volatile: ctx.attr(AttrData::Bool(false)), ..Default::default() }, at);
                             }
@@ -714,7 +714,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                         let ptr = p.ptr.expect("新槽");
                         let len = p.end - p.start;
                         for (before, at) in [(true, At::Before(*op)), (false, after)] {
-                            let q = offset(&mut b, slot, p.start, at);
+                            let q = byte_gep(&mut b, slot, p.start as i64, at);
                             let qa = orig_align.min(low_bit(p.start));
                             let (from, to, fa, ta) = if before { (ptr, q, p.align, qa) } else { (q, ptr, qa, p.align) };
                             match &p.ty {
@@ -723,7 +723,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                                     b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ctx, ta), ..Default::default() }, at);
                                 }
                                 None => {
-                                    let n = int64(&mut b, len as i64, at);
+                                    let n = int_const(&mut b, Ty::I64, len as i64, at);
                                     b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: ctx.attr(AttrData::Bool(false)), ..Default::default() }, at);
                                 }
                             }
@@ -744,7 +744,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             continue;
                         }
                         let (ours, _) = inside(&mut b, p, s, at);
-                        let n = int64(&mut b, (e - s) as i64, at);
+                        let n = int_const(&mut b, Ty::I64, (e - s) as i64, at);
                         let byte = match val {
                             Fill::Const(c) => b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((*c as i8) as i128, Some(Ty::I8))), res: mlircontext::Ty::I8, ..Default::default() }, at),
                             Fill::Value(x) => *x,
@@ -789,7 +789,7 @@ fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
 fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at: At) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
     if let Some((lane, ety)) = vector_lane(ctx, p, at_byte, n) {
-        let k = int64(b, lane, at);
+        let k = int_const(b, Ty::I64, lane, at);
         return b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety, ..Default::default() }, at);
     }
     let w = ((p.end - p.start) * 8) as u32;
@@ -807,7 +807,7 @@ fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at:
         let vt = p.ty.expect("向量分区");
         let ptr = p.ptr.expect("新槽");
         let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(ctx, p.align), res: vt, ..Default::default() }, at);
-        let k = int64(b, lane, at);
+        let k = int_const(b, Ty::I64, lane, at);
         let v = b.value(&llvm::InsertElementOp { vector: cur, value: x, position: k, res: vt, ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(ctx, p.align), ..Default::default() }, at);
         return;
@@ -900,35 +900,10 @@ fn in_cycle(ssa: &StaticSingleAssignment<'_>, b: BlockId, avoid: &IdSet<BlockId>
     false
 }
 
-/// `i64` 常量
-fn int64(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(Ty::I64))), res: mlircontext::Ty::I64, ..Default::default() }, at)
-}
-
-/// 指针 `p` 加 `d` 字节
-fn offset(b: &mut Build<'_, '_>, p: ValueId, d: u64, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    if d == 0 {
-        return p;
-    }
-    let res = b.ty(p);
-    b.value(
-        &llvm::GEPOp {
-            base: p,
-            raw_constant_indices: ctx.dense_array(32, &[d]),
-            elem_type: ctx.attr(AttrData::Type(Ty::I8)),
-            res,
-            ..Default::default()
-        },
-        at,
-    )
-}
-
 /// 分区 `p` 里原偏移 `off` 处的地址与它的对齐
 fn inside(b: &mut Build<'_, '_>, p: &Part, off: u64, at: At) -> (ValueId, u64) {
     let d = off - p.start;
-    (offset(b, p.ptr.expect("新槽"), d, at), p.align.min(low_bit(d)))
+    (byte_gep(b, p.ptr.expect("新槽"), d as i64, at), p.align.min(low_bit(d)))
 }
 
 /// 同宽标量之间的转换（整数 / 浮点 / 指针）
@@ -975,7 +950,7 @@ fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: Ty, c: u8, at: At) -> Option<Val
                 for _ in 0..size {
                     x = (x << 8) | u64::from(c);
                 }
-                if w < 64 { ((x << (64 - w)) as i64) >> (64 - w) } else { x as i64 }
+                crate::analysis::sext(x, w)
             };
             let int = ctx.int(w);
             let v = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(x), Some(int))), res: int, ..Default::default() }, at);

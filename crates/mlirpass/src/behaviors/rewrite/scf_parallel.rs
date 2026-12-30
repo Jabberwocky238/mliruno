@@ -6,7 +6,7 @@ use mlircontext::{OpId, ValueId, Ty};
 use mlirformat::dialects::scf;
 use mlircontext::{At, Mapping};
 
-use crate::behaviors::region_branch::Bound;
+use crate::passes::Ofr;
 use super::bounds::trips;
 use super::{Rewriter, Rule, RuleTable};
 
@@ -34,7 +34,7 @@ impl<'a> Rule<'a> for ParallelOpSingleOrZeroIterationDimsFolder {
         let (mut lbs, mut ubs, mut steps) = (Vec::new(), Vec::new(), Vec::new());
         for (i, &iv) in ivs.iter().enumerate().take(r.lower_bound.len()) {
             let (lb, ub, step) = (r.lower_bound[i], r.upper_bound[i], r.step[i]);
-            match trips(rw, Bound::Value(lb), Bound::Value(ub), Bound::Value(step)) {
+            match trips(rw, Ofr::V(lb), Ofr::V(ub), Ofr::V(step)) {
                 Some(0) => {
                     rw.replace(op, &r.init_vals);
                     return true;

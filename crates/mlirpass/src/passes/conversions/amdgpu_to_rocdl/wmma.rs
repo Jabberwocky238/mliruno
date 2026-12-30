@@ -3,16 +3,12 @@
 use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, bitcast, int, make};
+use super::{I32, bitcast, is, make};
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(Dot(types, chipset)).add(Wmma(types, chipset));
-}
-
-fn is(ctx: &Context, t: Ty, k: FloatKind) -> bool {
-    matches!(ctx.ty_data(t), TypeData::Float(x) if *x == k)
 }
 
 /// 布尔属性：真为 `true`，假不写（缺省就是假）
@@ -173,7 +169,7 @@ fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: Ty, unsigne
         _ => None,
     };
     let bits = ctx.element_count(t).unwrap_or(0) as u32 * w;
-    let to = if bits <= 32 { int(ctx, bits) } else { ctx.vector(&[i64::from(bits / 32)], I32) };
+    let to = if bits <= 32 { ctx.int(bits) } else { ctx.vector(&[i64::from(bits / 32)], I32) };
     let mut x = if rw.ty_of(v) == to { v } else { bitcast(rw, op, v, to) };
     if bits < 32 {
         x = make(rw, op, &llvm::ZExtOp { arg: x, res: I32, ..Default::default() });
@@ -183,7 +179,7 @@ fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: Ty, unsigne
 
 /// bf16 向量换成同长 i16 向量（WMMA 在 gfx1250 之前用 i16 表示 bf16）
 fn bf16_to_i16(ctx: &Context, t: Ty) -> Option<Ty> {
-    is(ctx, ctx.elem(t), FloatKind::BF16).then(|| ctx.vector(&[ctx.element_count(t).unwrap_or(0) as i64], int(ctx, 16)))
+    is(ctx, ctx.elem(t), FloatKind::BF16).then(|| ctx.vector(&[ctx.element_count(t).unwrap_or(0) as i64], ctx.int(16)))
 }
 
 /// `amdgpu.wmma` → `rocdl.wmma.*`（RDNA3 / RDNA4，MLIR `wmmaOpToIntrinsicRDNA`）

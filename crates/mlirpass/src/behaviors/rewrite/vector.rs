@@ -1407,6 +1407,31 @@ impl<'a> Rule<'a> for InterleaveDeinterleaveFolder {
 }
 
 
+/// 遮罩全真换成 `load`，全假换成 `pass_thru`
+fn masked_load(rw: &mut Rewriter<'_, '_>, op: OpId, mask: ValueId, pass_thru: ValueId, load: impl FnOnce() -> vector::LoadOp) -> bool {
+    match mask_format(rw.ssa(), mask) {
+        Some(true) => {
+            rw.replace_with(op, &load());
+        }
+        Some(false) => rw.replace(op, &[pass_thru]),
+        None => return false,
+    }
+    true
+}
+
+/// 遮罩全真换成 `store`，全假删掉
+fn masked_store(rw: &mut Rewriter<'_, '_>, op: OpId, mask: ValueId, store: impl FnOnce() -> vector::StoreOp) -> bool {
+    match mask_format(rw.ssa(), mask) {
+        Some(true) => {
+            rw.create(&store(), op);
+            rw.erase(op);
+        }
+        Some(false) => rw.erase(op),
+        None => return false,
+    }
+    true
+}
+
 /// 遮罩全真的 `maskedload` → `load`；全假 → passthru。MLIR `MaskedLoadFolder`
 struct MaskedLoadFolder;
 
@@ -1414,14 +1439,7 @@ impl<'a> Rule<'a> for MaskedLoadFolder {
     type Root = vector::MaskedLoadOp;
 
     fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw.ssa(), r.mask) {
-            Some(true) => {
-                rw.replace_with(op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result, ..Default::default() });
-            }
-            Some(false) => rw.replace(op, &[r.pass_thru]),
-            None => return false,
-        }
-        true
+        masked_load(rw, op, r.mask, r.pass_thru, || vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result, ..Default::default() })
     }
 }
 
@@ -1432,14 +1450,7 @@ impl<'a> Rule<'a> for ExpandLoadFolder {
     type Root = vector::ExpandLoadOp;
 
     fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw.ssa(), r.mask) {
-            Some(true) => {
-                rw.replace_with(op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result, ..Default::default() });
-            }
-            Some(false) => rw.replace(op, &[r.pass_thru]),
-            None => return false,
-        }
-        true
+        masked_load(rw, op, r.mask, r.pass_thru, || vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result, ..Default::default() })
     }
 }
 
@@ -1450,15 +1461,7 @@ impl<'a> Rule<'a> for MaskedStoreFolder {
     type Root = vector::MaskedStoreOp;
 
     fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw.ssa(), r.mask) {
-            Some(true) => {
-                rw.create(&vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() }, op);
-                rw.erase(op);
-            }
-            Some(false) => rw.erase(op),
-            None => return false,
-        }
-        true
+        masked_store(rw, op, r.mask, || vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() })
     }
 }
 
@@ -1469,15 +1472,7 @@ impl<'a> Rule<'a> for CompressStoreFolder {
     type Root = vector::CompressStoreOp;
 
     fn rewrite(&self, r: &vector::CompressStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw.ssa(), r.mask) {
-            Some(true) => {
-                rw.create(&vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() }, op);
-                rw.erase(op);
-            }
-            Some(false) => rw.erase(op),
-            None => return false,
-        }
-        true
+        masked_store(rw, op, r.mask, || vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() })
     }
 }
 

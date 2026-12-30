@@ -52,6 +52,7 @@ mod test_tensor;
 
 use alloc::boxed::Box;
 use core::any::Any;
+use core::marker::PhantomData;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -86,6 +87,31 @@ pub trait Rule<'a>: Send + Sync {
     /// 约 2.4%）。默认为真
     fn may_match(&self, _ssa: &StaticSingleAssignment<'_>, _op: OpId) -> bool {
         true
+    }
+}
+
+/// 改写由函数 `F` 给的规则，根是 `T`（见 [`op_rule`]）
+pub(crate) struct OpRule<T, F, const B: u16 = 1> {
+    f: F,
+    _t: PhantomData<fn() -> T>,
+}
+
+/// 只是拿根的字段调一次共用函数的规则：登记时写成闭包，不各写一个类型
+pub(crate) fn op_rule<T: Op, F: Fn(&T, OpId, &mut Rewriter<'_, '_>) -> bool + Send + Sync>(f: F) -> OpRule<T, F> {
+    OpRule { f, _t: PhantomData }
+}
+
+/// 同 [`op_rule`]，优先级为 `B`
+fn op_rule_of<const B: u16, T: Op, F: Fn(&T, OpId, &mut Rewriter<'_, '_>) -> bool + Send + Sync>(f: F) -> OpRule<T, F, B> {
+    OpRule { f, _t: PhantomData }
+}
+
+impl<'a, T: Op, F: Fn(&T, OpId, &mut Rewriter<'_, '_>) -> bool + Send + Sync, const B: u16> Rule<'a> for OpRule<T, F, B> {
+    type Root = T;
+    const BENEFIT: u16 = B;
+
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        (self.f)(r, op, rw)
     }
 }
 

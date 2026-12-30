@@ -10,13 +10,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, OpId, Signedness, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Signedness, Ty, TypeData, ValueId, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{arith, tensor, tosa};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Lowering;
+use crate::passes::Ofr;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// tosa 的形状类 op → tensor
@@ -78,34 +79,19 @@ pub(super) fn dim(rw: &mut Rewriter<'_, '_>, v: ValueId, d: usize, before: OpId)
     rw.create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
 }
 
-/// 静态大小或值
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Size {
-    C(i64),
-    V(ValueId),
-}
-
-impl Size {
-    fn value(self, rw: &mut Rewriter<'_, '_>, before: OpId) -> ValueId {
-        match self {
-            Size::V(v) => v,
-            Size::C(k) => index(rw, k, before),
-        }
+/// 常量建成 `index`，值照用
+fn value(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {
+    match x {
+        Ofr::V(v) => v,
+        Ofr::C(k) => index(rw, k, before),
     }
 }
 
 /// 各维大小，动态的建 `tensor.dim`（MLIR `tensor::getMixedSizes`）
-fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Vec<Size> {
+fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Vec<Ofr> {
     let ctx = rw.ctx();
     let shape = shape_of(ctx, rw.ty_of(v));
-    shape.iter().enumerate().map(|(d, &k)| if k == DYNAMIC { Size::V(dim(rw, v, d, before)) } else { Size::C(k) }).collect()
-}
-
-/// 拆成动态值与静态数组
-fn split(ctx: &Context, xs: &[Size]) -> (Vec<ValueId>, Attr) {
-    let dynamic = xs.iter().filter_map(|x| if let Size::V(v) = x { Some(*v) } else { None }).collect();
-    let statics: Vec<i64> = xs.iter().map(|x| if let Size::C(k) = x { *k } else { DYNAMIC }).collect();
-    (dynamic, ctx.dense_i64(&statics))
+    shape.iter().enumerate().map(|(d, &k)| if k == DYNAMIC { Ofr::V(dim(rw, v, d, before)) } else { Ofr::C(k) }).collect()
 }
 
 /// 类型不同才建 `tensor.cast`（`createOrFold`）
@@ -255,18 +241,18 @@ fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> Va
     let out = shape_of(ctx, to);
     let groups = collapse_groups(&out, &shape_of(ctx, from));
     let in_sizes = mixed_sizes(rw, input, before);
-    let shape: Vec<Size> = if in_sizes.is_empty() {
-        vec![Size::C(1); out.len()]
+    let shape: Vec<Ofr> = if in_sizes.is_empty() {
+        vec![Ofr::C(1); out.len()]
     } else if !out.contains(&DYNAMIC) {
-        out.iter().map(|&k| Size::C(k)).collect()
+        out.iter().map(|&k| Ofr::C(k)).collect()
     } else {
-        let mut shape: Vec<Size> = out.iter().map(|&k| Size::C(k)).collect();
+        let mut shape: Vec<Ofr> = out.iter().map(|&k| Ofr::C(k)).collect();
         for (g, group) in groups.iter().enumerate() {
             let Some(&dyn_dim) = group.iter().find(|&&d| out[d] == DYNAMIC) else { continue };
             let product: i64 = group.iter().filter(|&&d| out[d] != DYNAMIC).map(|&d| out[d]).product();
-            let Size::V(size) = in_sizes[g] else { continue };
+            let Ofr::V(size) = in_sizes[g] else { continue };
             let c = index(rw, product, before);
-            shape[dyn_dim] = Size::V(if product == 1 { size } else { rw.create_value(&arith::DivSI { lhs: size, rhs: c, result: Ty::INDEX, ..Default::default() }, before) });
+            shape[dyn_dim] = Ofr::V(if product == 1 { size } else { rw.create_value(&arith::DivSI { lhs: size, rhs: c, result: Ty::INDEX, ..Default::default() }, before) });
         }
         shape
     };
@@ -278,7 +264,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: Ty, before: OpId) -> Va
     {
         return c.src;
     }
-    let (output_shape, static_output_shape) = split(ctx, &shape);
+    let (output_shape, static_output_shape) = Ofr::split(ctx, &shape);
     rw.create_value(&tensor::ExpandShapeOp { src: input, output_shape, reassociation: groups_attr(ctx, &groups), static_output_shape, result: to, ..Default::default() }, before)
 }
 
@@ -431,15 +417,15 @@ impl<'a> Rule<'a> for Concat {
         let Some(&first) = c.input1.first() else { return false };
         let axis_value = index(rw, axis as i64, op);
         let mut sizes = mixed_sizes(rw, first, op);
-        let mut offsets = vec![Size::C(0), sizes[axis]];
+        let mut offsets = vec![Ofr::C(0), sizes[axis]];
         for &arg in &c.input1[1..] {
             let k = shape_of(ctx, rw.ty_of(arg))[axis];
-            let size = if k == DYNAMIC { Size::V(rw.create_value(&tensor::DimOp { source: arg, index: axis_value, result: Ty::INDEX, ..Default::default() }, op)) } else { Size::C(k) };
+            let size = if k == DYNAMIC { Ofr::V(rw.create_value(&tensor::DimOp { source: arg, index: axis_value, result: Ty::INDEX, ..Default::default() }, op)) } else { Ofr::C(k) };
             let total = match (*offsets.last().expect("非空"), size) {
-                (Size::C(a), Size::C(b)) => Size::C(a + b),
+                (Ofr::C(a), Ofr::C(b)) => Ofr::C(a + b),
                 (cur, size) => {
-                    let (l, r) = (cur.value(rw, op), size.value(rw, op));
-                    Size::V(rw.create_value(&arith::AddI { lhs: l, rhs: r, result: Ty::INDEX, ..Default::default() }, op))
+                    let (l, r) = (value(rw, cur, op), value(rw, size, op));
+                    Ofr::V(rw.create_value(&arith::AddI { lhs: l, rhs: r, result: Ty::INDEX, ..Default::default() }, op))
                 }
             };
             offsets.push(total);
@@ -448,16 +434,16 @@ impl<'a> Rule<'a> for Concat {
         let mut dynamic_sizes = Vec::new();
         for i in 0..rank {
             if result_shape[i] == DYNAMIC {
-                dynamic_sizes.push(sizes[i].value(rw, op));
+                dynamic_sizes.push(value(rw, sizes[i], op));
             }
         }
         let mut result = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: c.output, ..Default::default() }, op);
         for (&arg, &offset) in c.input1.iter().zip(&offsets) {
             let arg_sizes = mixed_sizes(rw, arg, op);
-            let mut offs = vec![Size::C(0); rank];
+            let mut offs = vec![Ofr::C(0); rank];
             offs[axis] = offset;
-            let (offsets_v, static_offsets) = split(ctx, &offs);
-            let (sizes_v, static_sizes) = split(ctx, &arg_sizes);
+            let (offsets_v, static_offsets) = Ofr::split(ctx, &offs);
+            let (sizes_v, static_sizes) = Ofr::split(ctx, &arg_sizes);
             let ty = rw.ty_of(result);
             result = rw.create_value(
                 &tensor::InsertSliceOp {

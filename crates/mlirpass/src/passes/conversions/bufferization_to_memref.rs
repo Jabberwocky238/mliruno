@@ -64,7 +64,7 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
             let space = Shaped::of(output, ctx).and_then(|s| s.memory_space(ctx));
             let alloc_ty = BufferAnalysis::memref_of(ctx, output, LayoutMap::Identity, space);
             // 恒等布局的分配要能 cast 成结果类型（步长、偏移两边都静态时得相等），否则同上游转不了
-            let compatible = match (crate::behaviors::MemRefCast::strides_offset(ctx, alloc_ty), crate::behaviors::MemRefCast::strides_offset(ctx, output)) {
+            let compatible = match (crate::behaviors::strides_and_offset(ctx, alloc_ty), crate::behaviors::strides_and_offset(ctx, output)) {
                 (Some((sa, oa)), Some((sb, ob))) => {
                     let ok = |a: i64, b: i64| a == b || a == i64::MIN || b == i64::MIN;
                     ok(oa, ob) && sa.len() == sb.len() && sa.iter().zip(&sb).all(|(&a, &b)| ok(a, b))

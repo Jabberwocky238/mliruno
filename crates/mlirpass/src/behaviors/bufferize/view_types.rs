@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, Dim, ShapedKind, Ty, TypeData, Context, AttrTrait};
 use mlirformat::{Shaped, StridedLayout, AffineMap};
 
-use super::memref_cast::MemRefCast;
 
 /// 视图类 op 的结果类型
 pub(crate) struct ViewTypes;
@@ -80,7 +79,7 @@ impl ViewTypes {
 
     /// `memref.subview` 的结果类型，降秩到 `result_shape`
     pub(crate) fn subview(ctx: &Context, src: Ty, offsets: &[i64], sizes: &[i64], strides: &[i64], result_shape: &[i64]) -> Option<Ty> {
-        let (src_strides, src_offset) = MemRefCast::strides_offset(ctx, src)?;
+        let (src_strides, src_offset) = crate::behaviors::strides_and_offset(ctx, src)?;
         let mut offset = src_offset;
         for (&o, &s) in offsets.iter().zip(&src_strides) {
             offset = Self::add(offset, Self::mul(o, s));
@@ -111,7 +110,7 @@ impl ViewTypes {
     /// `memref.transpose` 的结果类型（上游 `inferTransposeResultType`）：形状与步长按 `perm` 重排（结果第 i 维取源的
     /// 第 `perm[i]` 维），偏移不变
     pub(crate) fn transposed(ctx: &Context, src: Ty, perm: &[usize]) -> Option<Ty> {
-        let (strides, offset) = MemRefCast::strides_offset(ctx, src)?;
+        let (strides, offset) = crate::behaviors::strides_and_offset(ctx, src)?;
         let shape = Self::shape(ctx, src)?;
         let new_shape: Vec<i64> = perm.iter().map(|&p| shape[p]).collect();
         let new_strides: Vec<i64> = perm.iter().map(|&p| strides[p]).collect();
@@ -120,7 +119,7 @@ impl ViewTypes {
 
     /// 上游 `computeCollapsedLayoutMap(strict = true)`：各组连续时折叠后的跨步布局
     fn collapsed_layout(ctx: &Context, src: Ty, groups: &[Vec<usize>]) -> Option<StridedLayout> {
-        let (strides, offset) = MemRefCast::strides_offset(ctx, src)?;
+        let (strides, offset) = crate::behaviors::strides_and_offset(ctx, src)?;
         let shape = Self::shape(ctx, src)?;
         let mut out = Vec::with_capacity(groups.len());
         for g in groups {
@@ -172,7 +171,7 @@ impl ViewTypes {
         if Self::identity(ctx, src) {
             return Some(Self::memref(ctx, src, result_shape, None));
         }
-        let (strides, offset) = MemRefCast::strides_offset(ctx, src)?;
+        let (strides, offset) = crate::behaviors::strides_and_offset(ctx, src)?;
         let mut rev = Vec::with_capacity(result_shape.len());
         let mut at = result_shape.len();
         for (g, &s) in groups.iter().zip(&strides).rev() {

@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{Const, Shaped, Printer};
 use mlirformat::dialects::{llvm, vector};
 use mlirformat::dialects::llvm::{IntegerOverflowFlags, LlvmArray};
@@ -85,9 +85,8 @@ impl VectorToLlvm {
         rules.add(ExpandLoad(t)).add(CompressStore(t)).add(Broadcast(t)).add(ScalableInsert(t)).add(ScalableExtract(t));
         rules.add(MaskedReduction(t)).add(Interleave(t)).add(Deinterleave(t)).add(FromElements(t)).add(ToElements(t)).add(Step(t));
         rules.add(TransferReadToLoad(None)).add(TransferWriteToStore(None));
-        let mut pre = Canonicalize::new().top_down(false);
         let intr = LlvmIntr { contract: opts.contract_to_llvm_intr, transpose: opts.transpose_to_llvm_intr };
-        *pre.rules_mut() = prelowering(opts.force_32bit_vector_indices, intr);
+        let pre = Canonicalize::with_rules(prelowering(opts.force_32bit_vector_indices, intr)).top_down(false);
         Self { pre: Some(pre), lowering: Lowering::partial(rules, &["vector"]), types }
     }
 
@@ -194,7 +193,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
                 },
                 At::Start(top),
             );
-            let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&gname)]).into())), res: t.ptr(ctx), ..Default::default() }, at);
+            let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&gname), res: t.ptr(ctx), ..Default::default() }, at);
             let g = b.value(
                 &llvm::GEPOp {
                     base: addr,
@@ -266,7 +265,7 @@ fn call(b: &mut super::Build<'_, '_>, name: &str, args: &[ValueId], at: mlircont
     b.op(
         &llvm::CallOp {
             callee_operands: args.to_vec(),
-            callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
+            callee: Some(ctx.symbol_ref(name)),
             op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
             ..Default::default()
         },
@@ -307,22 +306,8 @@ fn unescape(s: &str) -> Vec<u8> {
 
 /// 向量类型的形状（全部维大小，可伸缩维取基数）与是否可伸缩；不是向量为 `None`
 fn vshape(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, bool)> {
-    let s = Shaped::vector(ty, ctx)?;
-    let mut scalable = false;
-    let dims = s
-        .shape
-        .as_ref()?
-        .iter()
-        .map(|d| match d {
-            Dim::Static(n) => Some(*n),
-            Dim::Scalable(n) => {
-                scalable = true;
-                Some(*n)
-            }
-            Dim::Dynamic => None,
-        })
-        .collect::<Option<Vec<i64>>>()?;
-    Some((dims, scalable))
+    let (dims, scalable) = ctx.vector_shape(ty)?;
+    Some((dims, scalable.contains(&true)))
 }
 
 fn rank(ctx: &Context, ty: Ty) -> Option<usize> {
@@ -1141,7 +1126,7 @@ impl<'a> Rule<'a> for ExpandLoad {
         let mask = Cast::operand(rw, t, r.mask, op);
         let passthru = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
-        let align = explicit_align(ctx, &r.alignment).unwrap_or(1);
+        let align = r.alignment.and_then(|x| ctx.attr_data(x).as_i64()).unwrap_or(1);
         Cast::replace_with(rw, op, &llvm::MaskedExpandLoadOp { ptr: p, mask, passthru, arg_attrs: ptr_align_attrs(ctx, align, 0, 3), res: vty, ..Default::default() })
     }
 }
@@ -1159,17 +1144,10 @@ impl<'a> Rule<'a> for CompressStore {
         let mask = Cast::operand(rw, t, r.mask, op);
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
-        let align = explicit_align(ctx, &r.alignment).unwrap_or(1);
+        let align = r.alignment.and_then(|x| ctx.attr_data(x).as_i64()).unwrap_or(1);
         rw.create(&llvm::MaskedCompressStoreOp { value, ptr: p, mask, arg_attrs: ptr_align_attrs(ctx, align, 1, 3), ..Default::default() }, op);
         rw.replace(op, &[]);
         true
-    }
-}
-
-fn explicit_align(ctx: &Context, a: &Option<Attr>) -> Option<i64> {
-    match a.map(|x| ctx.attr_data(x)) {
-        Some(a @ AttrData::Int { .. }) => a.as_i64(),
-        _ => None,
     }
 }
 

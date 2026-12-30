@@ -180,10 +180,7 @@ impl<'a> Bufferize<'a> for tensor::InsertOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i != 1 {
-            return Vec::new();
-        }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        if i == 1 { Alias::result(a, op) } else { Vec::new() }
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {

@@ -2,6 +2,7 @@
 //! 改写占位符，生成 `llvm.inline_asm`，再把结果接回原 op。
 
 use mlirformat::Shaped;
+use crate::passes::conversions::llvm_struct::literal_fields;
 use crate::consts::CtxBuild;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -19,11 +20,6 @@ pub(super) enum Mod {
     Read,
     Write,
     ReadWrite,
-}
-
-/// 字面、不 packed 的 `!llvm.struct<(a, b)>` 的各成员类型
-pub(super) fn struct_body(ctx: &Context, t: Ty) -> Option<Vec<Ty>> {
-    LlvmStruct::of(t, ctx).filter(|s| s.name.is_none() && !s.packed)?.fields
 }
 
 /// 标量类型的寄存器约束字母
@@ -87,7 +83,7 @@ impl Ptx {
             Mod::Write => "=",
             Mod::ReadWrite => "+",
         };
-        if let Some(fields) = struct_body(ctx, ty) {
+        if let Some(fields) = literal_fields(ctx, ty) {
             if m == Mod::Write {
                 self.has_result = true;
             }
@@ -197,7 +193,7 @@ impl Ptx {
             return;
         }
         let st = b.ty(outs[0]);
-        let fields = struct_body(ctx, st).unwrap_or_default();
+        let fields = literal_fields(ctx, st).unwrap_or_default();
         let unpacked: Vec<ValueId> = fields.into_iter().enumerate().map(|(i, t)| {
             b.value(&llvm::ExtractValueOp { container: outs[0], position: ctx.dense_array(64, &[i as i64]), res: t, ..Default::default() }, at)
         }).collect();

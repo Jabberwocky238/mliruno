@@ -12,10 +12,11 @@ use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
+use super::range_split::outside;
 use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
-use mlircontext::{At, Def, Mapping, StaticSingleAssignment, Use};
+use mlircontext::{At, Mapping, StaticSingleAssignment, Use};
 
 use crate::passes::conversions::Build;
 
@@ -87,16 +88,6 @@ fn unswitch_one(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionI
         }
     }
     false
-}
-
-/// `v` 在循环外定义（或是循环外块的参数）
-fn outside(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, v: mlircontext::ValueId) -> bool {
-    let b = match ssa.value(v).def() {
-        Def::Arg(b, _) => Some(b),
-        Def::Result(o, _) => ssa.op(o).parent_block(),
-        Def::Forward(_) => None,
-    };
-    b.and_then(|b| cfg.index(b)).is_some_and(|i| !l.contains(i))
 }
 
 /// 循环里定义的值（块参数、op 结果）在循环外有直接的用处（拆开后出口多了前驱，这些值不再支配用处）

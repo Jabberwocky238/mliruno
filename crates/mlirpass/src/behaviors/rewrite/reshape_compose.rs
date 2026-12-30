@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use mlircontext::OpId;
 
-use crate::behaviors::region_branch::Bound;
+use crate::passes::Ofr;
 use super::bounds::index_constant;
 use super::tensor_reshape::muli_nsw;
 use super::Rewriter;
@@ -38,22 +38,22 @@ impl ReshapeCompose {
 
     /// 合成后 expand 的输出形状：按 collapse 的分组 `cg` 把原输出形状 `orig` 组内相乘（动态的用 `arith.muli nsw`，
     /// 常量部分最后乘上）
-    pub(super) fn collapsed_shape(rw: &mut Rewriter<'_, '_>, orig: &[Bound], cg: &[Vec<usize>], before: OpId) -> Option<Vec<Bound>> {
+    pub(super) fn collapsed_shape(rw: &mut Rewriter<'_, '_>, orig: &[Ofr], cg: &[Vec<usize>], before: OpId) -> Option<Vec<Ofr>> {
         let mut shape = Vec::with_capacity(cg.len());
         for g in cg {
             let mut stat: i64 = 1;
             let mut dynamic = Vec::new();
             for &i in g {
                 match *orig.get(i)? {
-                    Bound::Index(k) => stat = stat.saturating_mul(k),
-                    Bound::Value(v) => match rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) {
+                    Ofr::C(k) => stat = stat.saturating_mul(k),
+                    Ofr::V(v) => match rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) {
                         Some(k) => stat = stat.saturating_mul(k),
                         None => dynamic.push(v),
                     },
                 }
             }
             let Some((&first, rest)) = dynamic.split_first() else {
-                shape.push(Bound::Index(stat));
+                shape.push(Ofr::C(stat));
                 continue;
             };
             let mut acc = first;
@@ -64,7 +64,7 @@ impl ReshapeCompose {
                 let c = index_constant(rw, stat, before);
                 acc = muli_nsw(rw, acc, c, before);
             }
-            shape.push(Bound::Value(acc));
+            shape.push(Ofr::V(acc));
         }
         Some(shape)
     }

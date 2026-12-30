@@ -33,9 +33,7 @@ impl Default for VectorToAmx {
     fn default() -> Self {
         let mut rules = RuleTable::new();
         rules.add(ContractionToAmx);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
-        Self { driver }
+        Self { driver: Canonicalize::with_rules(rules) }
     }
 }
 
@@ -171,7 +169,7 @@ impl Emit<'_, '_, '_> {
         let rank = Shaped::of(mty, ctx).and_then(|s| s.shape)?.len();
         let mut sizes = vec![1i64; rank - vshape.len()];
         sizes.extend_from_slice(vshape);
-        let consts: Vec<Option<i64>> = indices.iter().map(|&v| self.rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| attr_i64(ctx, c.value))).collect();
+        let consts: Vec<Option<i64>> = indices.iter().map(|&v| self.rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| ctx.attr_data(c.value).as_i64())).collect();
         let offs: Vec<i64> = consts.iter().map(|c| c.unwrap_or(Shaped::DYNAMIC)).collect();
         let dyn_offs: Vec<ValueId> = indices.iter().zip(&consts).filter(|(_, c)| c.is_none()).map(|(&v, _)| v).collect();
         let ones = vec![1i64; rank];
@@ -187,13 +185,6 @@ impl Emit<'_, '_, '_> {
         };
         let v = self.rw.create_value(&sub, self.before);
         if packed { self.collapse_last(v) } else { Some(v) }
-    }
-}
-
-fn attr_i64(ctx: &Context, a: Attr) -> Option<i64> {
-    match ctx.attr_data(a) {
-        a @ AttrData::Int { .. } => a.as_i64(),
-        _ => None,
     }
 }
 

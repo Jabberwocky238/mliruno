@@ -10,18 +10,18 @@
 //! - `dealloc`：要释放的去重（条件取或）、保留的去重、没有要释放的换成 `false`、条件恒假的去掉、
 //!   `extract_strided_metadata` 的源是分配时直接释放源、只被它用的分配连同这一项删掉。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{At, Dim, OpId, Ty, ValueId};
+use mlircontext::{Dim, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 
 use crate::behaviors::bufferize::{BufferCast, MemRefCast};
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
-use crate::behaviors::region_branch::Bound;
-use super::bounds::bound_int;
+use crate::passes::Ofr;
+use super::bounds::{bool_constant, bound_int};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -128,10 +128,6 @@ impl DeallocUpdate {
         let n = rw.create(&bufferization::DeallocOp { memrefs, conditions, retained, updated_conditions, ..Default::default() }, before);
         rw.ssa().op(n).results().to_vec()
     }
-
-    pub(super) fn constant_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
-        rw.int_const(rw.ctx(), 1, i64::from(b), At::Before(before))
-    }
 }
 
 struct ReplaceStaticShapeDims;
@@ -153,7 +149,7 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
                 continue;
             }
             let Some(&v) = sizes.next() else { return false };
-            match bound_int(rw, Bound::Value(v)) {
+            match bound_int(rw, Ofr::V(v)) {
                 Some(n) if n >= 0 => *d = Dim::Static(n),
                 _ => dynamic.push(v),
             }
@@ -175,7 +171,7 @@ impl<'a> Rule<'a> for FoldDimOfAllocTensorOp {
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(a) = rw.ssa().value(r.source).defining::<bufferization::AllocTensorOp>() else { return false };
-        let Some(i) = bound_int(rw, Bound::Value(r.index)) else { return false };
+        let Some(i) = bound_int(rw, Ofr::V(r.index)) else { return false };
         let Some(shape) = Shaped::of(a.result, ctx).and_then(|s| s.shape).map(<[Dim]>::to_vec) else { return false };
         let Ok(i) = usize::try_from(i) else { return false };
         if i >= shape.len() || !matches!(shape[i], Dim::Dynamic) {
@@ -375,7 +371,7 @@ impl<'a> Rule<'a> for EraseEmptyDealloc {
         if !r.memrefs.is_empty() {
             return false;
         }
-        let f = DeallocUpdate::constant_bool(rw, false, op);
+        let f = bool_constant(rw, false, op);
         let n = rw.ssa().op(op).results().len();
         rw.replace(op, &alloc::vec![f; n]);
         true
@@ -390,7 +386,7 @@ impl<'a> Rule<'a> for EraseAlwaysFalseDealloc {
     fn rewrite(&self, r: &bufferization::DeallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (mut memrefs, mut conditions) = (Vec::new(), Vec::new());
         for (&m, &c) in r.memrefs.iter().zip(&r.conditions) {
-            if bound_int(rw, Bound::Value(c)) != Some(0) {
+            if bound_int(rw, Ofr::V(c)) != Some(0) {
                 memrefs.push(m);
                 conditions.push(c);
             }

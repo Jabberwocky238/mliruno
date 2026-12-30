@@ -32,8 +32,7 @@ impl FoldMemRefAliasOps {
         transfer::register(&mut rules);
         copy::register(&mut rules);
         rules.add(subview::SubViewOfSubView);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }

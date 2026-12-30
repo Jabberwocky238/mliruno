@@ -6,21 +6,16 @@
 
 use mlirformat::Const;
 use crate::behaviors::{branch, from_read, icmp, in_logic_tree, int_compare, int_cond, logic_of, pass_args, split_root, AnyExt, HighBits, Test, cond_branch_condition};
-use mlircontext::{OpId, Ty, ValueId, Context};
+use mlircontext::{OpId, ValueId, Context};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::llvm::ICmpPredicate;
 
 use crate::behaviors::{ISel as _, IntCmp};
-use super::emit::{Class, Emit};
+use super::emit::Emit;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
-
-/// 放在通用寄存器里的整数 / 指针的位宽
-fn width(ctx: &Context, t: Ty) -> Option<u32> {
-    Class::of(ctx, t).and_then(Class::width)
-}
 
 /// 条件链的叶子：只用一次的 32 / 64 位整数比较；或 8 / 16 位的 eq / ne / 无符号比较，左边是读出的值（[`from_read`]：
 /// `ldrb` / `ldrh` 已零扩展）、右边是常量——零扩展后按 32 位比与按位宽比结果相同（同 LLVM 对 `ldrb` 出的字节
@@ -34,7 +29,7 @@ fn chain_leaf(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
         return None;
     }
     let c = int_compare(ssa, ssa.value(v).defining_op()?)?;
-    match width(ctx, ssa.value(c.lhs).ty()) {
+    match A64::width_of(ctx, ssa.value(c.lhs).ty()) {
         Some(32 | 64) => Some(c),
         Some(w @ (8 | 16)) => (matches!(c.predicate, P::Eq | P::Ne | P::Ult | P::Ule | P::Ugt | P::Uge)
             && AnyExt::anyext(w)
@@ -78,7 +73,7 @@ fn emit_chain(ctx: &Context, e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<(Va
     let (t, l) = if chain_leaf(e.rw(), y).is_some() { (x, y) } else { (y, x) };
     let (flags, c) = emit_chain(ctx, e, t)?;
     let lc = chain_leaf(e.rw(), l)?;
-    let w = width(ctx, e.rw().ssa().value(lc.lhs).ty())?;
+    let w = A64::width_of(ctx, e.rw().ssa().value(lc.lhs).ty())?;
     let mut a = e.get(lc.lhs)?;
     // 窄叶子（[`chain_leaf`]）：零扩展到 32 位比（读出时多半已零扩展，否则补一条），常量按位宽截断
     let narrow = w < 32;

@@ -12,6 +12,7 @@ use mlirformat::{ApInt, Const, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::memref;
 
+use crate::passes::Ofr;
 use super::arith::konst;
 use super::{Fold, Folded};
 
@@ -27,7 +28,7 @@ fn ranked(ctx: &Context, ty: Ty) -> bool {
 /// MLIR `foldMemRefCast`：`v` 由 `memref.cast` 得来、且 cast 的源不是无秩 memref 时，cast 的源
 pub(super) fn cast_source(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ValueId> {
     let ctx = ssa.ctx();
-    let c = ssa.op(ssa.value(v).defining_op()?).get::<memref::CastOp>()?;
+    let c = ssa.value(v).defining::<memref::CastOp>()?;
     ranked(ctx, ssa.value(c.source).ty()).then_some(c.source)
 }
 
@@ -39,7 +40,7 @@ pub(crate) fn strides_and_offset(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, i64
 /// MLIR `CastOp::canFoldIntoConsumerOp`：有秩之间、元素与秩相同、都是 strided 形式，且 cast 不让大小 / 偏移 / 步长更静态
 pub(crate) fn cast_foldable_into_consumer(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ValueId> {
     let ctx = ssa.ctx();
-    let c = ssa.op(ssa.value(v).defining_op()?).get::<memref::CastOp>()?;
+    let c = ssa.value(v).defining::<memref::CastOp>()?;
     let (src, dst) = (ssa.value(c.source).ty(), ssa.value(v).ty());
     if !ranked(ctx, src) || !ranked(ctx, dst) || ctx.elem(src) != ctx.elem(dst) {
         return None;
@@ -73,7 +74,7 @@ impl MemRefCastFold<'_, '_> {
 impl<'a> Fold<'a> for memref::AssumeAlignmentOp {
     /// `assume_alignment(assume_alignment(x, a), a)` → 内层的结果
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let inner = ssa.op(ssa.value(self.memref).defining_op()?).get::<memref::AssumeAlignmentOp>()?;
+        let inner = ssa.value(self.memref).defining::<memref::AssumeAlignmentOp>()?;
         (inner.alignment == self.alignment).then(|| alloc::vec![Folded::Value(self.memref)])
     }
 }
@@ -172,7 +173,7 @@ impl<'a> Fold<'a> for memref::ExtractStridedMetadataOp {
     /// 源类型里静态的偏移 / 大小 / 步长结果换成常量（这里由规范化规则做）：还有这样的用处时先不吞 cast，免得丢了静态信息
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let ctx = ssa.ctx();
-        let c = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::CastOp>()?;
+        let c = ssa.value(self.source).defining::<memref::CastOp>()?;
         let ty = ssa.value(self.source).ty();
         let rank = self.sizes.len();
         let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &Shaped::DYNAMIC }).copied().collect();
@@ -193,7 +194,7 @@ impl<'a> Fold<'a> for memref::ExpandShapeOp {
         if ssa.value(self.src).ty() == res {
             return Some(alloc::vec![Folded::Value(self.src)]);
         }
-        let inv = ssa.op(ssa.value(self.src).defining_op()?).get::<memref::CollapseShapeOp>()?;
+        let inv = ssa.value(self.src).defining::<memref::CollapseShapeOp>()?;
         (ssa.value(inv.src).ty() == res).then(|| alloc::vec![Folded::Value(inv.src)])
     }
 }
@@ -205,21 +206,9 @@ impl<'a> Fold<'a> for memref::CollapseShapeOp {
         if ssa.value(self.src).ty() == res {
             return Some(alloc::vec![Folded::Value(self.src)]);
         }
-        let inv = ssa.op(ssa.value(self.src).defining_op()?).get::<memref::ExpandShapeOp>()?;
+        let inv = ssa.value(self.src).defining::<memref::ExpandShapeOp>()?;
         (ssa.value(inv.src).ty() == res).then(|| alloc::vec![Folded::Value(inv.src)])
     }
-}
-
-/// 静态 / 动态混写的一维（`static_sizes` 里 `Dim::DYNAMIC` 处依次取动态值），比较同 MLIR 的 `OpFoldResult`：
-/// 静态比数，动态比是不是同一个值
-#[derive(PartialEq, Eq)]
-enum Mixed {
-    Static(i64),
-    Value(ValueId)}
-
-fn mixed(ctx: &Context, statics: Attr, dynamic: &[ValueId]) -> Option<Vec<Mixed>> {
-    let mut it = dynamic.iter();
-    Const::ints_of(ctx, statics)?.into_iter().map(|s| if s == Shaped::DYNAMIC { it.next().map(|&v| Mixed::Value(v)) } else { Some(Mixed::Static(s)) }).collect()
 }
 
 impl<'a> Fold<'a> for memref::SubViewOp {
@@ -235,7 +224,7 @@ impl<'a> Fold<'a> for memref::SubViewOp {
         if same && static_shape && static_layout {
             return Some(alloc::vec![Folded::Value(self.source)]);
         }
-        let inner = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::SubViewOp>()?;
+        let inner = ssa.value(self.source).defining::<memref::SubViewOp>()?;
         // 动态的偏移 / 步长按常量操作数认（同 MLIR `isZeroInteger` / `isOneInteger`）；操作数次序：源、偏移、大小、步长
         let all = |statics: Attr, first: usize, want: i64| -> Option<bool> {
             let mut k = first;
@@ -250,7 +239,7 @@ impl<'a> Fold<'a> for memref::SubViewOp {
         };
         let zero_offsets = all(self.static_offsets, 1, 0)?;
         let unit_strides = all(self.static_strides, 1 + self.offsets.len() + self.sizes.len(), 1)?;
-        let same_sizes = mixed(ctx, self.static_sizes, &self.sizes)? == mixed(ctx, inner.static_sizes, &inner.sizes)?;
+        let same_sizes = Ofr::mixed_attr(ctx, self.static_sizes, &self.sizes) == Ofr::mixed_attr(ctx, inner.static_sizes, &inner.sizes);
         (zero_offsets && unit_strides && same_sizes && same).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
@@ -289,7 +278,7 @@ impl<'a> Fold<'a> for memref::MemorySpaceCastOp {
 
     /// `memory_space_cast(memory_space_cast(v))` → `memory_space_cast(v)`
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
-        let parent = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::MemorySpaceCastOp>()?;
+        let parent = ssa.value(self.source).defining::<memref::MemorySpaceCastOp>()?;
         Some(Self { source: parent.source, dest: ssa.value(ssa.op(op).results()[0]).ty(), ..self.clone() })
     }
 }

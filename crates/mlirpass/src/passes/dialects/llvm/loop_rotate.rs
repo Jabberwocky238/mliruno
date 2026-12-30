@@ -222,7 +222,7 @@ fn plus(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, q: ValueId, d: i64
     let ptr = is_llvm_ptr(ctx, res);
     let mut b = Build::new(ssa, cx.dialects());
     if ptr {
-        return b.value(&llvm::GEPOp { base: q, raw_constant_indices: ctx.dense_array(32, &[d]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), res, ..Default::default() }, at);
+        return super::vec_build::byte_gep(&mut b, q, d, at);
     }
     let rhs = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(d as i128, Some(res))), res, ..Default::default() }, at);
     b.value(&llvm::AddOp { lhs: q, rhs, res, ..Default::default() }, at)
@@ -305,7 +305,7 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionI
             };
             let Some(k) = k else { continue };
             // 常量要支配比较（挪 q 到比较之前时）
-            let k_ok = !same || ssa.op(other).operands().iter().all(|&v| v == p || ssa.value(v).defining_op().and_then(|d| ssa.op(d).parent_block()).is_some_and(|db| db != b) || ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).parent_block() == Some(b) && before(ssa, d, o)));
+            let k_ok = !same || ssa.op(other).operands().iter().all(|&v| v == p || ssa.value(v).defining_op().and_then(|d| ssa.op(d).parent_block()).is_some_and(|db| db != b) || ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).parent_block() == Some(b) && ssa.op(d).is_before(o)));
             if !k_ok {
                 continue;
             }
@@ -318,8 +318,8 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionI
         let ty_id = ssa.value(q).ty();
         let ty = ssa.value(q).ty().clone();
         let w = ctx.scalar_int_width(ty).unwrap_or(64);
-        let lit = if w >= 64 { nc as i64 } else { ((nc << (64 - w)) as i64) >> (64 - w) };
-        if ssa.op(step).parent_block() == ssa.op(ic_op).parent_block() && !before(ssa, step, ic_op) {
+        let lit = crate::analysis::sext(nc, w);
+        if ssa.op(step).parent_block() == ssa.op(ic_op).parent_block() && !ssa.op(step).is_before(ic_op) {
             ssa.op_mut(step).detach();
             ssa.op_mut(step).insert(At::Before(ic_op));
         }
@@ -331,20 +331,6 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionI
         ssa.value_mut(old).replace_all_uses(nic);
         ssa.op_mut(ic_op).erase();
     }
-}
-
-/// 同一块里 `a` 在 `b` 之前
-fn before(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
-    let Some(blk) = ssa.op(a).parent_block() else { return false };
-    for o in ssa.block(blk).ops() {
-        if o == a {
-            return true;
-        }
-        if o == b {
-            return false;
-        }
-    }
-    false
 }
 
 /// 下标归纳变量换成指针归纳变量（LLVM LSR 的主体）：头参数 i 回边上传 i + 1，循环里 `gep base[i]` 或 `gep base[i + inv]`

@@ -7,6 +7,7 @@ mod llvm;
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use core::marker::PhantomData;
 
 use mlircontext::{Op, OpId, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
@@ -64,6 +65,36 @@ impl<T: for<'a> Widen<'a>> WidenHandler for Typed<T> {
     }
 }
 
+/// op `T` 的三个行为由函数给：道、向量版的结构体、归约（见 [`WidenTable::on`] / [`WidenTable::reducible`]）
+struct ByFn<T, L, W, R> {
+    lanes: L,
+    wide: W,
+    reduction: R,
+    _o: PhantomData<fn() -> T>,
+}
+
+impl<T: Op, L, W, R> WidenHandler for ByFn<T, L, W, R>
+where
+    L: Fn(&T, &StaticSingleAssignment<'_>, OpId) -> Option<Lanes> + Send + Sync,
+    W: Fn(&T, &[ValueId], Ty) -> T + Send + Sync,
+    R: Fn(&T) -> Option<(Reduction, ValueId, ValueId)> + Send + Sync,
+{
+    fn lanes(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Lanes> {
+        (self.lanes)(&ssa.op(op).get::<T>()?, ssa, op)
+    }
+
+    fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
+        let state = (self.wide)(&ssa.op(op).get::<T>()?, xs, res).to_op(ssa.ctx());
+        let o = ssa.create(state);
+        ssa.op_mut(o).insert(at);
+        Some(ssa.op(o).results()[0])
+    }
+
+    fn reduction(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)> {
+        (self.reduction)(&ssa.op(op).get::<T>()?)
+    }
+}
+
 impl<T: for<'a> Widen<'a> + 'static> Entry<T> for dyn WidenHandler {
     fn entry() -> Box<Self> {
         Box::new(Typed::<T>::new())
@@ -88,6 +119,25 @@ impl WidenTable {
     pub fn add<T: for<'a> Widen<'a> + 'static>(&mut self) -> &mut Self {
         self.ops.add::<T>();
         self
+    }
+
+    /// 登记 op `T`（不能作归约）：`lanes` 见 [`Widen::lanes`]，`wide` 由操作数与结果类型给出向量版的结构体
+    fn on<T: Op + 'static>(
+        &mut self,
+        lanes: impl Fn(&T, &StaticSingleAssignment<'_>, OpId) -> Option<Lanes> + Send + Sync + 'static,
+        wide: impl Fn(&T, &[ValueId], Ty) -> T + Send + Sync + 'static,
+    ) {
+        self.ops.push(Typed::<T>::name(), Box::new(ByFn { lanes, wide, reduction: |_: &T| None, _o: PhantomData }));
+    }
+
+    /// 同 [`WidenTable::on`]，还能作循环归约（见 [`Widen::reduction`]）
+    fn reducible<T: Op + 'static>(
+        &mut self,
+        lanes: impl Fn(&T, &StaticSingleAssignment<'_>, OpId) -> Option<Lanes> + Send + Sync + 'static,
+        wide: impl Fn(&T, &[ValueId], Ty) -> T + Send + Sync + 'static,
+        reduction: impl Fn(&T) -> (Reduction, ValueId, ValueId) + Send + Sync + 'static,
+    ) {
+        self.ops.push(Typed::<T>::name(), Box::new(ByFn { lanes, wide, reduction: move |o: &T| Some(reduction(o)), _o: PhantomData }));
     }
 
     /// 登记过

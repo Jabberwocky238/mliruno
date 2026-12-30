@@ -15,8 +15,8 @@ pub(super) fn register(t: &mut RuleTable) {
 /// `v` 由 neg(create(a, b)) 定义时取出 (a, b)
 fn neg_of_create(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
     let ssa = rw.ssa();
-    let neg = ssa.op(ssa.value(v).defining_op()?).get::<complex::NegOp>()?;
-    let create = ssa.op(ssa.value(neg.complex).defining_op()?).get::<complex::CreateOp>()?;
+    let neg = ssa.value(v).defining::<complex::NegOp>()?;
+    let create = ssa.value(neg.complex).defining::<complex::CreateOp>()?;
     Some((create.real, create.imaginary))
 }
 
@@ -84,7 +84,7 @@ impl<'a> Rule<'a> for MergeArithBitcast {
 
     fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(inner) = ssa.value(r.input).defining_op().and_then(|d| ssa.op(d).get::<complex::BitcastOp>()) else {
+        let Some(inner) = ssa.value(r.input).defining::<complex::BitcastOp>() else {
             return false;
         };
         rw.replace_with(op, &complex::BitcastOp { operand: inner.operand, result: r.out, ..Default::default() })

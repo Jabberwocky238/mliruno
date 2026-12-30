@@ -41,8 +41,7 @@ pub struct LinalgToLoops {
 
 impl LinalgToLoops {
     pub fn new(kind: LoopKind) -> Self {
-        let mut tidy = Canonicalize::new();
-        *tidy.rules_mut() = RuleTable::new();
+        let tidy = Canonicalize::with_rules(RuleTable::new());
         Self { kind, table: GeneralizeTable::upstream(), behaviors: Behaviors::upstream(), tidy }
     }
 }

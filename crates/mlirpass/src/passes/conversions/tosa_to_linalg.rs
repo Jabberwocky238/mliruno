@@ -20,6 +20,7 @@ use mlirformat::dialects::{arith, linalg, tensor, tosa};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Lowering;
+use super::arith_expand::B as Body;
 use super::tosa_to_tensor::{const_shape, dim};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -63,14 +64,6 @@ fn parallel(ctx: &Context, n: usize) -> Attr {
     ctx.attr(AttrData::Array((vec![one; n]).into()))
 }
 
-fn identity(n: u32) -> AffineMap {
-    AffineMap { dims: n, syms: 0, results: (0..n).map(AffineExpr::Dim).collect() }
-}
-
-fn maps(ctx: &Context, ms: &[AffineMap]) -> Attr {
-    ctx.attr(AttrData::Array(ms.iter().map(|m| m.attr(ctx)).collect()))
-}
-
 /// 只有批维（第 0 维）动态时取 `tensor.dim v, 0`（`checkHasDynamicBatchDims`）；其余维动态返回 `None`
 fn dynamic_batch(rw: &mut Rewriter<'_, '_>, values: &[ValueId], output: Ty, before: OpId) -> Option<Vec<ValueId>> {
     let ctx = rw.ctx();
@@ -84,12 +77,6 @@ fn dynamic_batch(rw: &mut Rewriter<'_, '_>, values: &[ValueId], output: Ty, befo
         return None;
     }
     Some(vec![dim(rw, values[0], 0, before)])
-}
-
-/// 在某个 op 之前逐个建 op 的游标（函数体里放在 `linalg.yield` 之前）
-struct Body<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
-    at: OpId,
 }
 
 impl<'a> Body<'_, '_, 'a> {
@@ -113,30 +100,6 @@ impl<'a> Body<'_, '_, 'a> {
 
     fn linalg_index(&mut self, ctx: &Context, d: i64) -> ValueId {
         self.rw.create_value(&linalg::IndexOp { dim: ctx.integer(i128::from(d), Ty::I64), result: Ty::INDEX, ..Default::default() }, self.at)
-    }
-
-    fn ty(&self, v: ValueId) -> Ty {
-        self.rw.ty_of(v)
-    }
-
-    fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let result = self.ty(lhs);
-        self.rw.create_value(&arith::MulI { lhs, rhs, result, ..Default::default() }, self.at)
-    }
-
-    fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let result = self.ty(lhs);
-        self.rw.create_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, self.at)
-    }
-
-    fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let result = self.ty(lhs);
-        self.rw.create_value(&arith::SubI { lhs, rhs, result, ..Default::default() }, self.at)
-    }
-
-    fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let result = self.ty(lhs);
-        self.rw.create_value(&arith::ShLI { lhs, rhs, result, ..Default::default() }, self.at)
     }
 
     fn floordivsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -196,11 +159,6 @@ impl<'a> Body<'_, '_, 'a> {
 
     fn cmpi_sge(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         self.rw.create_value(&arith::CmpI { predicate: arith::CmpIPredicate::sge, lhs, rhs, result: mlircontext::Ty::I1, ..Default::default() }, self.at)
-    }
-
-    fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
-        let result = self.ty(true_value);
-        self.rw.create_value(&arith::Select { condition, true_value, false_value, result, ..Default::default() }, self.at)
     }
 
     fn extract(&mut self, ctx: &Context, t: ValueId, indices: Vec<ValueId>) -> ValueId {
@@ -325,7 +283,7 @@ impl<'a> Rule<'a> for MaterializeResizeBroadcast {
         let g = linalg::Generic {
             inputs: vec![collapsed],
             outputs: vec![init],
-            indexing_maps: maps(ctx, &[AffineMap { dims: 4, syms: 0, results: in_exprs }, identity(4)]),
+            indexing_maps: ctx.affine_maps(&[AffineMap { dims: 4, syms: 0, results: in_exprs }, AffineMap::identity(4)]),
             iterator_types: parallel(ctx, 4),
             result_tensors: vec![r.output],
             ..Default::default()
@@ -369,7 +327,7 @@ impl<'a> Rule<'a> for ResizeUnary {
         let g = linalg::Generic {
             inputs: vec![collapsed],
             outputs: vec![init],
-            indexing_maps: maps(ctx, &[identity(2), identity(2)]),
+            indexing_maps: ctx.affine_maps(&[AffineMap::identity(2), AffineMap::identity(2)]),
             iterator_types: parallel(ctx, 2),
             result_tensors: vec![generic_ty],
             ..Default::default()
@@ -420,7 +378,7 @@ impl<'a> Rule<'a> for GenericResize {
         let g = linalg::Generic {
             inputs: Vec::new(),
             outputs: vec![init],
-            indexing_maps: maps(ctx, &[identity(4)]),
+            indexing_maps: ctx.affine_maps(&[AffineMap::identity(4)]),
             iterator_types: parallel(ctx, 4),
             result_tensors: vec![r.output],
             ..Default::default()

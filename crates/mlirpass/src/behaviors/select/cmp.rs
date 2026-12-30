@@ -7,12 +7,31 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::{arith, cf, index};
 
+use crate::behaviors::CmpPred;
+
 /// 整数比较：左边、右边、谓词（llvm 的谓词）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IntCmp {
     pub(crate) lhs: ValueId,
     pub(crate) rhs: ValueId,
     pub(crate) predicate: ICmpPredicate,
+}
+
+impl From<CmpPred> for ICmpPredicate {
+    fn from(p: CmpPred) -> Self {
+        match p {
+            CmpPred::Eq => Self::Eq,
+            CmpPred::Ne => Self::Ne,
+            CmpPred::Slt => Self::Slt,
+            CmpPred::Sle => Self::Sle,
+            CmpPred::Sgt => Self::Sgt,
+            CmpPred::Sge => Self::Sge,
+            CmpPred::Ult => Self::Ult,
+            CmpPred::Ule => Self::Ule,
+            CmpPred::Ugt => Self::Ugt,
+            CmpPred::Uge => Self::Uge,
+        }
+    }
 }
 
 /// 整数比较的 op
@@ -28,37 +47,13 @@ impl IntCompare<'_> for llvm::ICmpOp {
 
 impl IntCompare<'_> for arith::CmpI {
     fn int_cmp(&self) -> IntCmp {
-        let predicate = match self.predicate {
-            arith::CmpIPredicate::eq => ICmpPredicate::Eq,
-            arith::CmpIPredicate::ne => ICmpPredicate::Ne,
-            arith::CmpIPredicate::slt => ICmpPredicate::Slt,
-            arith::CmpIPredicate::sle => ICmpPredicate::Sle,
-            arith::CmpIPredicate::sgt => ICmpPredicate::Sgt,
-            arith::CmpIPredicate::sge => ICmpPredicate::Sge,
-            arith::CmpIPredicate::ult => ICmpPredicate::Ult,
-            arith::CmpIPredicate::ule => ICmpPredicate::Ule,
-            arith::CmpIPredicate::ugt => ICmpPredicate::Ugt,
-            arith::CmpIPredicate::uge => ICmpPredicate::Uge,
-        };
-        IntCmp { lhs: self.lhs, rhs: self.rhs, predicate }
+        IntCmp { lhs: self.lhs, rhs: self.rhs, predicate: CmpPred::from(self.predicate).into() }
     }
 }
 
 impl IntCompare<'_> for index::CmpOp {
     fn int_cmp(&self) -> IntCmp {
-        let predicate = match self.pred {
-            index::IndexCmpPredicate::eq => ICmpPredicate::Eq,
-            index::IndexCmpPredicate::ne => ICmpPredicate::Ne,
-            index::IndexCmpPredicate::slt => ICmpPredicate::Slt,
-            index::IndexCmpPredicate::sle => ICmpPredicate::Sle,
-            index::IndexCmpPredicate::sgt => ICmpPredicate::Sgt,
-            index::IndexCmpPredicate::sge => ICmpPredicate::Sge,
-            index::IndexCmpPredicate::ult => ICmpPredicate::Ult,
-            index::IndexCmpPredicate::ule => ICmpPredicate::Ule,
-            index::IndexCmpPredicate::ugt => ICmpPredicate::Ugt,
-            index::IndexCmpPredicate::uge => ICmpPredicate::Uge,
-        };
-        IntCmp { lhs: self.lhs, rhs: self.rhs, predicate }
+        IntCmp { lhs: self.lhs, rhs: self.rhs, predicate: CmpPred::from(self.pred).into() }
     }
 }
 
@@ -134,4 +129,15 @@ pub(crate) fn choice(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Choic
         return Some(s.choice(ssa.ctx()));
     }
     o.get::<arith::Select>().map(|s| s.choice(ssa.ctx()))
+}
+
+/// 有符号谓词换成无符号的，其余原样
+pub(crate) fn unsigned_predicate(p: ICmpPredicate) -> ICmpPredicate {
+    match p {
+        ICmpPredicate::Slt => ICmpPredicate::Ult,
+        ICmpPredicate::Sle => ICmpPredicate::Ule,
+        ICmpPredicate::Sgt => ICmpPredicate::Ugt,
+        ICmpPredicate::Sge => ICmpPredicate::Uge,
+        p => p,
+    }
 }

@@ -932,7 +932,7 @@ impl Inline {
         let mut copies: Vec<(OpId, bool)> = Vec::new();
         if is_llvm {
             let f = ssa.op(target).get::<llvm::LLVMFuncOp>()?;
-            let noalias: Vec<bool> = (0..operands.len()).map(|i| arg_has(ctx, &f.arg_attrs, i, "llvm.noalias")).collect();
+            let noalias: Vec<bool> = (0..operands.len()).map(|i| crate::analysis::arg_has(ctx, f.arg_attrs, i, "llvm.noalias")).collect();
             if noalias.iter().any(|&n| n) {
                 for (i, o) in operands.iter_mut().enumerate() {
                     if byval_args.contains(&i) {
@@ -1203,13 +1203,6 @@ fn arg_attr<'a>(ctx: &Context, attrs: &Option<Attr>, i: usize, name: &str) -> Op
     let Some(AttrData::Array(all)) = attrs.map(|x| ctx.attr_data(x)) else { return None };
     let Some(AttrData::Dict(d)) = all.get(i).map(|x| ctx.attr_data(*x)) else { return None };
     d.iter().find(|n| ctx.sym_str(n.0) == name).map(|n| n.1)
-}
-
-/// 第 `i` 个参数有没有属性 `name`（含 `llvm.noalias` 这种没有值的）
-fn arg_has(ctx: &Context, attrs: &Option<Attr>, i: usize, name: &str) -> bool {
-    let Some(AttrData::Array(all)) = attrs.map(|x| ctx.attr_data(x)) else { return false };
-    let Some(AttrData::Dict(d)) = all.get(i).map(|x| ctx.attr_data(*x)) else { return false };
-    d.iter().any(|n| ctx.sym_str(n.0) == name)
 }
 
 fn int_of(ctx: &Context, a: Attr) -> Option<u64> {

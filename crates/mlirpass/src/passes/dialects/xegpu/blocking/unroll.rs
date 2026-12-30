@@ -13,7 +13,8 @@ use mlirformat::{Const, Shaped, Scalar};
 use mlircontext::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
 
-use crate::passes::dialects::xegpu::common::{addi, index, mixed, split_mixed, Ofr};
+use crate::passes::dialects::xegpu::common::{addi, index, mixed};
+use crate::passes::affine_apply::Ofr;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use crate::Rewriter;
 use crate::behaviors::{vector_combine, ViewTypes};
@@ -267,7 +268,7 @@ pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let layout = drop_inst(ctx, &l.layout);
     let mut out = Vec::new();
     for (d, offs) in parts {
-        let (dynamic, statics) = split_mixed(ctx, &offs);
+        let (dynamic, statics) = Ofr::split(ctx, &offs);
         let n = xegpu::LoadNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, value, layout, ..l.clone() };
         out.push(rw.create_value(&n, op));
     }
@@ -290,7 +291,7 @@ pub(super) fn store_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile
     }
     let layout = drop_inst(ctx, &s.layout);
     for ((d, offs), v) in parts.into_iter().zip(values) {
-        let (dynamic, statics) = split_mixed(ctx, &offs);
+        let (dynamic, statics) = Ofr::split(ctx, &offs);
         let n = xegpu::StoreNdOp { value: v, tensor_desc: d, offsets: dynamic, const_offsets: statics, layout, ..s.clone() };
         rw.create(&n, op);
     }
@@ -308,7 +309,7 @@ pub(super) fn prefetch_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
     let layout = drop_inst(ctx, &p.layout);
     for (d, offs) in parts {
-        let (dynamic, statics) = split_mixed(ctx, &offs);
+        let (dynamic, statics) = Ofr::split(ctx, &offs);
         rw.create(&xegpu::PrefetchNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, layout, ..p.clone() }, op);
     }
     st.done.push(op);
@@ -625,7 +626,7 @@ fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId
             full[skip + k] = add(rw, *b, o, op);
         }
     }
-    split_mixed(ctx, &full)
+    Ofr::split(ctx, &full)
 }
 
 /// `load_matrix` 逐块

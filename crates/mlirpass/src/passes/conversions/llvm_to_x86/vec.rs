@@ -26,59 +26,21 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
-use mlirformat::Const;
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::llvm::{self, FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::x86::{self, Gpr, Size};
 
-use crate::behaviors::ISel as _;
+use crate::behaviors::{FBin, ISel as _};
 use crate::passes::conversions::Cast;
+use crate::passes::conversions::vec_rule::{Red, VConstant, VExtShort, VExtract, VTruncShort, VZero, VecRule, VecSelect, VecTarget, const_lanes, count, int_lanes, lanes, pack, register_reduce, short_lanes, shuffle_mask, splat_bits};
 use super::emit::{Class, Emit, VV, XV, is_mask};
+use super::isel::X86;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 32 位虚拟通用寄存器（`movd` / `pextrw` 的结果）
 const XD: Gpr = Gpr { size: Size::D, num: None };
 
-/// 向量类型的（道宽, 浮点道）；不是 128 位向量为 `None`
-fn lanes(ctx: &Context, t: Ty) -> Option<(u32, bool)> {
-    match Class::of(ctx, t)? {
-        Class::V { lane, float, bits: 128 } => Some((lane, float)),
-        _ => None,
-    }
-}
-
-/// 道数
-const fn count(lane: u32) -> u32 {
-    128 / lane
-}
-
-/// 每道 `lane` 位的各道值（低位在前）拼成 128 位
-fn pack(lane: u32, vals: &[u128]) -> u128 {
-    let m = if lane == 128 { u128::MAX } else { (1u128 << lane) - 1 };
-    vals.iter().enumerate().fold(0, |acc, (i, &v)| acc | ((v & m) << (lane * i as u32)))
-}
-
-/// 各道都是 `v` 的 128 位
-fn splat_bits(lane: u32, v: u128) -> u128 {
-    pack(lane, &alloc::vec![v; count(lane) as usize])
-}
-
-/// 128 位常量装进 xmm
-fn const128(e: &mut Emit<'_, '_, '_>, bits: u128) -> ValueId {
-    let lo = e.li(bits as u64 as i64);
-    let lo = e.v(&x86::MovqRg { src1: lo, dst: VV, ..Default::default() });
-    let hi = (bits >> 64) as u64;
-    if hi == 0 {
-        return lo;
-    }
-    let hi = if hi == bits as u64 { lo } else {
-        let h = e.li(hi as i64);
-        e.v(&x86::MovqRg { src1: h, dst: VV, ..Default::default() })
-    };
-    e.v(&x86::PunpcklqdqRr { src1: lo, src2: hi, dst: VV, ..Default::default() })
-}
-
-/// `v`（已转换）是 [`const128`] 装出的常量时的 128 位值（`movq xmm, r` 接 `mov r, imm`，或两个这样的 `punpcklqdq`）
+/// `v`（已转换）是 [`VecTarget::const128`] 装出的常量时的 128 位值（`movq xmm, r` 接 `mov r, imm`，或两个这样的 `punpcklqdq`）
 fn const_bits(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u128> {
     let ssa = e.rw.ssa();
     let half = |x: ValueId| -> Option<u64> {
@@ -141,32 +103,7 @@ fn splat(e: &mut Emit<'_, '_, '_>, x: ValueId, lane: u32, float: bool) -> ValueI
     }
 }
 
-/// 第 `i` 道取出成标量（按值的约定：整数在通用寄存器里、高位不定义，`i1` 为 0 / 1，浮点在 xmm 的第 0 道）
-fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: bool, i: u32) -> ValueId {
-    let x = match (lane, float) {
-        (32, true) => return pshufd(e, v, [i, 1, 2, 3]),
-        (64, true) => return if i == 0 { v } else { pshufd(e, v, [2, 3, 2, 3]) },
-        (64, false) => {
-            let t = if i == 0 { v } else { pshufd(e, v, [2, 3, 2, 3]) };
-            e.v(&x86::MovqGr { src1: t, dst: XV, ..Default::default() })
-        }
-        (32, false) => {
-            let t = pshufd(e, v, [i, 1, 2, 3]);
-            e.v(&x86::MovdGr { src1: t, dst: XD, ..Default::default() })
-        }
-        (16, _) => e.v(&x86::PextrwGri { src1: v, imm: i64::from(i), dst: XD, ..Default::default() }),
-        _ => {
-            let mut w = e.v(&x86::PextrwGri { src1: v, imm: i64::from(i / 2), dst: XD, ..Default::default() });
-            if i % 2 == 1 {
-                w = e.lshr(w, 8);
-            }
-            w
-        }
-    };
-    if mask { e.and_imm(x, 1) } else { x }
-}
-
-/// 第 `i` 道换成标量 `s`（约定同 [`extract`]；`i1` 是 0 / 1）
+/// 第 `i` 道换成标量 `s`（约定同 [`VecTarget::extract`]；`i1` 是 0 / 1）
 fn insert(e: &mut Emit<'_, '_, '_>, v: ValueId, s: ValueId, lane: u32, float: bool, mask: bool, i: u32) -> ValueId {
     let s = if mask { e.neg(s) } else { s };
     match lane {
@@ -199,27 +136,15 @@ fn insert(e: &mut Emit<'_, '_, '_>, v: ValueId, s: ValueId, lane: u32, float: bo
             let sp = splat(e, s, lane, float);
             let mut sel = alloc::vec![0u128; count(lane) as usize];
             sel[i as usize] = u128::MAX;
-            let m = const128(e, pack(lane, &sel));
+            let m = X86::const128(e, pack(lane, &sel));
             blend(e, m, sp, v)
         }
     }
 }
 
-/// 常量 `v` 的各道（按道宽截断的位）；不是常量为 `None`
-fn const_lanes(ctx: &Context, e: &Emit<'_, '_, '_>, v: ValueId, lane: u32) -> Option<Vec<u128>> {
-    let c = e.rw.ssa().value(v).defining::<llvm::ConstantOp>()?;
-    let k = Const::of(ctx, c.value)?;
-    (0..count(lane) as usize)
-        .map(|i| {
-            let s = k.at(i);
-            s.int().map(|x| x.bits()).or_else(|| s.float().map(|f| u128::from(f.bits)))
-        })
-        .collect()
-}
-
 /// 均匀的常量移位量：整向量常量，或标量常量的铺满（`shufflevector(insertelement(_, c, 0), 全 0)`，循环向量化这样铺）
 fn const_shift(ctx: &Context, e: &Emit<'_, '_, '_>, v: ValueId, lane: u32) -> Option<i64> {
-    let s = match const_lanes(ctx, e, v, lane) {
+    let s = match const_lanes(ctx, e.rw.ssa(), v, lane) {
         Some(ls) => {
             let s = *ls.first()?;
             ls.iter().all(|&x| x == s).then_some(s)?
@@ -251,17 +176,21 @@ enum IBin {
     Xor,
 }
 
-fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let Some((lane, false)) = lanes(ctx, res) else { return false };
-    if k == IBin::Mul && lane == 8 {
-        return false;
+impl VecSelect for IBin {
+    type Args = [ValueId; 2];
+
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
+        let ctx = rw.ctx();
+        let Some((lane, false)) = lanes(ctx, res) else { return false };
+        if self == IBin::Mul && lane == 8 {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some(src1), Some(src2)) = (e.get(lhs), e.get(rhs)) else { return false };
+        let v = ivec(&mut e, self, lane, src1, src2);
+        Cast::replace(e.rw, op, &[v]);
+        true
     }
-    let mut e = Emit::new(rw, op);
-    let (Some(src1), Some(src2)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let v = ivec(&mut e, k, lane, src1, src2);
-    Cast::replace(e.rw, op, &[v]);
-    true
 }
 
 /// 道宽 `lane` 的整数二元运算（两个源已在 xmm 里；`i8` 乘不在此）
@@ -304,72 +233,6 @@ fn ivec(e: &mut Emit<'_, '_, '_>, k: IBin, lane: u32, src1: ValueId, src2: Value
     }
 }
 
-/// 整数二元运算的规则：根是 llvm op `T`
-struct VInt<T> {
-    k: IBin,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> VInt<T> {
-    const fn new(k: IBin) -> Self {
-        Self { k, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a> Rule<'a> for VInt<llvm::AddOp> {
-    type Root = llvm::AddOp;
-
-    fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ibinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VInt<llvm::SubOp> {
-    type Root = llvm::SubOp;
-
-    fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ibinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VInt<llvm::MulOp> {
-    type Root = llvm::MulOp;
-
-    fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ibinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VInt<llvm::AndOp> {
-    type Root = llvm::AndOp;
-
-    fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ibinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VInt<llvm::OrOp> {
-    type Root = llvm::OrOp;
-
-    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ibinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VInt<llvm::XOrOp> {
-    type Root = llvm::XOrOp;
-
-    fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ibinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
 /// 移位
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shift {
@@ -383,8 +246,8 @@ fn shift_lanes(e: &mut Emit<'_, '_, '_>, k: Shift, lane: u32, a: ValueId, s: Val
     let n = count(lane);
     let mut xs = Vec::with_capacity(n as usize);
     for i in 0..n {
-        let x = extract(e, a, lane, false, false, i);
-        let c = extract(e, s, lane, false, false, i);
+        let x = X86::extract(e, a, lane, false, false, i);
+        let c = X86::extract(e, s, lane, false, false, i);
         xs.push(match k {
             Shift::Shl => e.shl_var(x, c),
             Shift::LShr => e.lshr_var(x, c),
@@ -408,148 +271,64 @@ fn shift_lanes(e: &mut Emit<'_, '_, '_>, k: Shift, lane: u32, a: ValueId, s: Val
     e.v(&x86::PunpcklqdqRr { src1: vs[0], src2: vs[1], dst: VV, ..Default::default() })
 }
 
-fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, k: Shift, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let Some((lane, false)) = lanes(ctx, res) else { return false };
-    if lane == 8 || (k == Shift::AShr && lane == 64) {
-        return false;
-    }
-    let mut e = Emit::new(rw, op);
-    let Some(src1) = e.get(lhs) else { return false };
-    let Some(imm) = const_shift(ctx, &e, rhs, lane) else {
-        let Some(s) = e.get(rhs) else { return false };
-        let v = shift_lanes(&mut e, k, lane, src1, s);
+impl VecSelect for Shift {
+    type Args = [ValueId; 2];
+
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
+        let ctx = rw.ctx();
+        let Some((lane, false)) = lanes(ctx, res) else { return false };
+        if lane == 8 || (self == Shift::AShr && lane == 64) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(src1) = e.get(lhs) else { return false };
+        let Some(imm) = const_shift(ctx, &e, rhs, lane) else {
+            let Some(s) = e.get(rhs) else { return false };
+            let v = shift_lanes(&mut e, self, lane, src1, s);
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        };
+        let dst = VV;
+        let v = match (self, lane) {
+            (Shift::Shl, 16) => e.v(&x86::PsllwRi { src1, imm, dst, ..Default::default() }),
+            (Shift::Shl, 32) => e.v(&x86::PslldRi { src1, imm, dst, ..Default::default() }),
+            (Shift::Shl, _) => e.v(&x86::PsllqRi { src1, imm, dst, ..Default::default() }),
+            (Shift::LShr, 16) => e.v(&x86::PsrlwRi { src1, imm, dst, ..Default::default() }),
+            (Shift::LShr, 32) => e.v(&x86::PsrldRi { src1, imm, dst, ..Default::default() }),
+            (Shift::LShr, _) => e.v(&x86::PsrlqRi { src1, imm, dst, ..Default::default() }),
+            (Shift::AShr, 16) => e.v(&x86::PsrawRi { src1, imm, dst, ..Default::default() }),
+            (Shift::AShr, _) => e.v(&x86::PsradRi { src1, imm, dst, ..Default::default() }),
+        };
         Cast::replace(e.rw, op, &[v]);
-        return true;
-    };
-    let dst = VV;
-    let v = match (k, lane) {
-        (Shift::Shl, 16) => e.v(&x86::PsllwRi { src1, imm, dst, ..Default::default() }),
-        (Shift::Shl, 32) => e.v(&x86::PslldRi { src1, imm, dst, ..Default::default() }),
-        (Shift::Shl, _) => e.v(&x86::PsllqRi { src1, imm, dst, ..Default::default() }),
-        (Shift::LShr, 16) => e.v(&x86::PsrlwRi { src1, imm, dst, ..Default::default() }),
-        (Shift::LShr, 32) => e.v(&x86::PsrldRi { src1, imm, dst, ..Default::default() }),
-        (Shift::LShr, _) => e.v(&x86::PsrlqRi { src1, imm, dst, ..Default::default() }),
-        (Shift::AShr, 16) => e.v(&x86::PsrawRi { src1, imm, dst, ..Default::default() }),
-        (Shift::AShr, _) => e.v(&x86::PsradRi { src1, imm, dst, ..Default::default() }),
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-/// 移位的规则：根是 llvm op `T`
-struct VShift<T> {
-    k: Shift,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> VShift<T> {
-    const fn new(k: Shift) -> Self {
-        Self { k, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a> Rule<'a> for VShift<llvm::ShlOp> {
-    type Root = llvm::ShlOp;
-
-    fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        shift(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VShift<llvm::LShrOp> {
-    type Root = llvm::LShrOp;
-
-    fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        shift(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VShift<llvm::AShrOp> {
-    type Root = llvm::AShrOp;
-
-    fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        shift(rw, op, self.k, r.lhs, r.rhs, res)
+        true
     }
 }
 
 /// 浮点二元运算
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FBin {
-    Add,
-    Sub,
-    Mul,
-    Div,
-}
+#[derive(Clone, Copy)]
+struct VFloat(FBin);
 
-fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let Some((lane, true)) = lanes(ctx, res) else { return false };
-    let mut e = Emit::new(rw, op);
-    let (Some(src1), Some(src2)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let dst = VV;
-    let v = match (k, lane) {
-        (FBin::Add, 32) => e.v(&x86::AddpsRr { src1, src2, dst, ..Default::default() }),
-        (FBin::Add, _) => e.v(&x86::AddpdRr { src1, src2, dst, ..Default::default() }),
-        (FBin::Sub, 32) => e.v(&x86::SubpsRr { src1, src2, dst, ..Default::default() }),
-        (FBin::Sub, _) => e.v(&x86::SubpdRr { src1, src2, dst, ..Default::default() }),
-        (FBin::Mul, 32) => e.v(&x86::MulpsRr { src1, src2, dst, ..Default::default() }),
-        (FBin::Mul, _) => e.v(&x86::MulpdRr { src1, src2, dst, ..Default::default() }),
-        (FBin::Div, 32) => e.v(&x86::DivpsRr { src1, src2, dst, ..Default::default() }),
-        (FBin::Div, _) => e.v(&x86::DivpdRr { src1, src2, dst, ..Default::default() }),
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
+impl VecSelect for VFloat {
+    type Args = [ValueId; 2];
 
-/// 浮点二元运算的规则：根是 llvm op `T`
-struct VFloat<T> {
-    k: FBin,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> VFloat<T> {
-    const fn new(k: FBin) -> Self {
-        Self { k, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a> Rule<'a> for VFloat<llvm::FAddOp> {
-    type Root = llvm::FAddOp;
-
-    fn rewrite(&self, r: &llvm::FAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fbinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VFloat<llvm::FSubOp> {
-    type Root = llvm::FSubOp;
-
-    fn rewrite(&self, r: &llvm::FSubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fbinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VFloat<llvm::FMulOp> {
-    type Root = llvm::FMulOp;
-
-    fn rewrite(&self, r: &llvm::FMulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fbinary(rw, op, self.k, r.lhs, r.rhs, res)
-    }
-}
-
-impl<'a> Rule<'a> for VFloat<llvm::FDivOp> {
-    type Root = llvm::FDivOp;
-
-    fn rewrite(&self, r: &llvm::FDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fbinary(rw, op, self.k, r.lhs, r.rhs, res)
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [lhs, rhs]: [ValueId; 2], res: Ty) -> bool {
+        let ctx = rw.ctx();
+        let Some((lane, true)) = lanes(ctx, res) else { return false };
+        let mut e = Emit::new(rw, op);
+        let (Some(src1), Some(src2)) = (e.get(lhs), e.get(rhs)) else { return false };
+        let dst = VV;
+        let v = match (self.0, lane) {
+            (FBin::Add, 32) => e.v(&x86::AddpsRr { src1, src2, dst, ..Default::default() }),
+            (FBin::Add, _) => e.v(&x86::AddpdRr { src1, src2, dst, ..Default::default() }),
+            (FBin::Sub, 32) => e.v(&x86::SubpsRr { src1, src2, dst, ..Default::default() }),
+            (FBin::Sub, _) => e.v(&x86::SubpdRr { src1, src2, dst, ..Default::default() }),
+            (FBin::Mul, 32) => e.v(&x86::MulpsRr { src1, src2, dst, ..Default::default() }),
+            (FBin::Mul, _) => e.v(&x86::MulpdRr { src1, src2, dst, ..Default::default() }),
+            (FBin::Div, 32) => e.v(&x86::DivpsRr { src1, src2, dst, ..Default::default() }),
+            (FBin::Div, _) => e.v(&x86::DivpdRr { src1, src2, dst, ..Default::default() }),
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
     }
 }
 
@@ -564,7 +343,7 @@ impl<'a> Rule<'a> for VFNeg {
         let Some((lane, true)) = lanes(ctx, r.res) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(a) = e.get(r.operand) else { return false };
-        let m = const128(&mut e, splat_bits(lane, 1u128 << (lane - 1)));
+        let m = X86::const128(&mut e, splat_bits(lane, 1u128 << (lane - 1)));
         Cast::replace_with(e.rw, op, &x86::XorpsRr { src1: a, src2: m, dst: VV, ..Default::default() })
     }
 }
@@ -597,7 +376,7 @@ impl<'a> Rule<'a> for VICmp {
         };
         let gt = |e: &mut Emit<'_, '_, '_>, src1: ValueId, src2: ValueId| gt_mask(e, lane, false, src1, src2);
         if matches!(r.predicate, P::Ugt | P::Uge | P::Ult | P::Ule) {
-            let s = const128(&mut e, splat_bits(lane, 1u128 << (lane - 1)));
+            let s = X86::const128(&mut e, splat_bits(lane, 1u128 << (lane - 1)));
             a = e.v(&x86::PxorRr { src1: a, src2: s, dst, ..Default::default() });
             b = e.v(&x86::PxorRr { src1: b, src2: s, dst, ..Default::default() });
         }
@@ -627,7 +406,7 @@ impl<'a> Rule<'a> for VICmp {
 fn gt_mask(e: &mut Emit<'_, '_, '_>, lane: u32, unsigned: bool, a: ValueId, b: ValueId) -> ValueId {
     let (mut a, mut b) = (a, b);
     if unsigned {
-        let s = const128(e, splat_bits(lane, 1u128 << (lane - 1)));
+        let s = X86::const128(e, splat_bits(lane, 1u128 << (lane - 1)));
         a = e.v(&x86::PxorRr { src1: a, src2: s, dst: VV, ..Default::default() });
         b = e.v(&x86::PxorRr { src1: b, src2: s, dst: VV, ..Default::default() });
     }
@@ -639,71 +418,33 @@ fn gt_mask(e: &mut Emit<'_, '_, '_>, lane: u32, unsigned: bool, a: ValueId, b: V
 }
 
 /// `llvm.intr.smax` / `smin` / `umax` / `umin`（向量）：比较后合并
-struct VMinMax<T> {
+#[derive(Clone, Copy)]
+struct MinMax {
     unsigned: bool,
     max: bool,
-    _t: core::marker::PhantomData<fn() -> T>,
 }
 
-impl<T> VMinMax<T> {
-    const fn new(unsigned: bool, max: bool) -> Self {
-        Self { unsigned, max, _t: core::marker::PhantomData }
-    }
-}
+impl VecSelect for MinMax {
+    type Args = [ValueId; 2];
 
-fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool, max: bool, a: ValueId, b: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let Some((lane, false)) = lanes(ctx, res) else { return false };
-    if lane == 64 || is_mask(ctx, res) {
-        return false;
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [a, b]: [ValueId; 2], res: Ty) -> bool {
+        let ctx = rw.ctx();
+        let Some((lane, false)) = lanes(ctx, res) else { return false };
+        if lane == 64 || is_mask(ctx, res) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
+        let v = minmax_vec(&mut e, self.unsigned, self.max, lane, x, y);
+        Cast::replace(e.rw, op, &[v]);
+        true
     }
-    let mut e = Emit::new(rw, op);
-    let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
-    let v = minmax_vec(&mut e, unsigned, max, lane, x, y);
-    Cast::replace(e.rw, op, &[v]);
-    true
 }
 
 /// 道宽 `lane`（不是 64）的最大 / 最小：比较后合并
 fn minmax_vec(e: &mut Emit<'_, '_, '_>, unsigned: bool, max: bool, lane: u32, x: ValueId, y: ValueId) -> ValueId {
     let m = gt_mask(e, lane, unsigned, x, y);
     if max { blend(e, m, x, y) } else { blend(e, m, y, x) }
-}
-
-impl<'a> Rule<'a> for VMinMax<llvm::SMaxOp> {
-    type Root = llvm::SMaxOp;
-
-    fn rewrite(&self, r: &llvm::SMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, res)
-    }
-}
-
-impl<'a> Rule<'a> for VMinMax<llvm::SMinOp> {
-    type Root = llvm::SMinOp;
-
-    fn rewrite(&self, r: &llvm::SMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, res)
-    }
-}
-
-impl<'a> Rule<'a> for VMinMax<llvm::UMaxOp> {
-    type Root = llvm::UMaxOp;
-
-    fn rewrite(&self, r: &llvm::UMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, res)
-    }
-}
-
-impl<'a> Rule<'a> for VMinMax<llvm::UMinOp> {
-    type Root = llvm::UMinOp;
-
-    fn rewrite(&self, r: &llvm::UMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, res)
-    }
 }
 
 /// `cmpps` / `cmppd` 的谓词：（imm, 是否对调两个操作数）；要两次比较的（`one`、`ueq`）与 `false` / `true` 为 `None`
@@ -747,9 +488,9 @@ impl<'a> Rule<'a> for VFCmp {
         };
         use FCmpPredicate as P;
         let v = match r.predicate {
-            P::False => const128(&mut e, 0),
+            P::False => X86::const128(&mut e, 0),
             P::True => {
-                let z = const128(&mut e, 0);
+                let z = X86::const128(&mut e, 0);
                 ones(&mut e, z)
             }
             P::One => {
@@ -812,7 +553,7 @@ fn mask_bits(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, w: u32) -> bool 
     }
     let mut e = Emit::new(rw, op);
     let zero = |e: &Emit<'_, '_, '_>, v: ValueId| {
-        e.rw.ssa().value(v).defining::<llvm::ZeroOp>().is_some() || const_lanes(ctx, e, v, lane).is_some_and(|l| l.iter().all(|&x| x == 0))
+        e.rw.ssa().value(v).defining::<llvm::ZeroOp>().is_some() || const_lanes(ctx, e.rw.ssa(), v, lane).is_some_and(|l| l.iter().all(|&x| x == 0))
     };
     let src = match e.rw.ssa().value(arg).defining::<llvm::ICmpOp>() {
         Some(c) if c.predicate == ICmpPredicate::Slt && zero(&e, c.rhs) => c.lhs,
@@ -876,155 +617,93 @@ impl<'a> Rule<'a> for VBitcast {
     }
 }
 
-/// 整数向量 → 浮点向量（道数相同）：先加宽到 32 位（短向量逐级 punpckl，见 [`widen`]）再 `cvtdq2ps`（4 × f32）/
+/// 整数向量 → 浮点向量（道数相同）：先加宽到 32 位（短向量逐级 punpckl，见 [`VecTarget::widen`]）再 `cvtdq2ps`（4 × f32）/
 /// `cvtdq2pd`（2 × f64，读低 2 道）。SSE2 没有 32 / 64 位无符号与 64 位整数的转换：不转（vector_op 答否）
-fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let (Some((l, n)), Some((fl, true))) = (int_lanes(ctx, rw.ssa().value(arg).ty()), lanes(ctx, res)) else { return false };
-    if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !signed) {
-        return false;
+#[derive(Clone, Copy)]
+struct IToF {
+    signed: bool,
+}
+
+impl VecSelect for IToF {
+    type Args = [ValueId; 1];
+
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+        let ctx = rw.ctx();
+        let (Some((l, n)), Some((fl, true))) = (int_lanes(ctx, rw.ssa().value(arg).ty()), lanes(ctx, res)) else { return false };
+        if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !self.signed) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(x) = e.get(arg) else { return false };
+        let x = if l < 32 {
+            let Some(x) = X86::widen(&mut e, x, l, 32, self.signed) else { return false };
+            x
+        } else {
+            x
+        };
+        let v = if fl == 32 { e.v(&x86::Cvtdq2psRr { src1: x, dst: VV, ..Default::default() }) } else { e.v(&x86::Cvtdq2pdRr { src1: x, dst: VV, ..Default::default() }) };
+        Cast::replace(e.rw, op, &[v]);
+        true
     }
-    let mut e = Emit::new(rw, op);
-    let Some(x) = e.get(arg) else { return false };
-    let x = if l < 32 {
-        let Some(x) = widen(&mut e, x, l, 32, signed) else { return false };
-        x
-    } else {
-        x
-    };
-    let v = if fl == 32 { e.v(&x86::Cvtdq2psRr { src1: x, dst: VV, ..Default::default() }) } else { e.v(&x86::Cvtdq2pdRr { src1: x, dst: VV, ..Default::default() }) };
-    Cast::replace(e.rw, op, &[v]);
-    true
 }
 
 /// 浮点向量 → 整数向量（道数相同，向零舍入）：`cvttps2dq`（4 × f32）/ `cvttpd2dq`（2 × f64，写低 2 道）得 32 位，
-/// 更窄的再截（见 [`narrow`]；无符号的值在 i32 的正数范围里，有符号转换也对）。32 位无符号、64 位整数不转
-fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let (Some((fl, true)), Some((l, n))) = (lanes(ctx, rw.ssa().value(arg).ty()), int_lanes(ctx, res)) else { return false };
-    if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !signed) {
-        return false;
-    }
-    let mut e = Emit::new(rw, op);
-    let Some(a) = e.get(arg) else { return false };
-    let x = if fl == 32 { e.v(&x86::Cvttps2dqRr { src1: a, dst: VV, ..Default::default() }) } else { e.v(&x86::Cvttpd2dqRr { src1: a, dst: VV, ..Default::default() }) };
-    let v = if l < 32 {
-        let Some(v) = narrow(&mut e, x, 32, l) else { return false };
-        v
-    } else {
-        x
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-/// llvm.sitofp / uitofp（向量）
-struct VIToFP<T> {
+/// 更窄的再截（见 [`VecTarget::narrow`]；无符号的值在 i32 的正数范围里，有符号转换也对）。32 位无符号、64 位整数不转
+#[derive(Clone, Copy)]
+struct FToI {
     signed: bool,
-    _t: core::marker::PhantomData<fn() -> T>,
 }
 
-impl<T> VIToFP<T> {
-    const fn new(signed: bool) -> Self {
-        Self { signed, _t: core::marker::PhantomData }
-    }
-}
+impl VecSelect for FToI {
+    type Args = [ValueId; 1];
 
-impl<'a> Rule<'a> for VIToFP<llvm::SIToFPOp> {
-    type Root = llvm::SIToFPOp;
-
-    fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        int_to_fp(rw, op, self.signed, r.arg, res)
-    }
-}
-
-impl<'a> Rule<'a> for VIToFP<llvm::UIToFPOp> {
-    type Root = llvm::UIToFPOp;
-
-    fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        int_to_fp(rw, op, self.signed, r.arg, res)
-    }
-}
-
-/// llvm.fptosi / fptoui（向量）
-struct VFPToI<T> {
-    signed: bool,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> VFPToI<T> {
-    const fn new(signed: bool) -> Self {
-        Self { signed, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a> Rule<'a> for VFPToI<llvm::FPToSIOp> {
-    type Root = llvm::FPToSIOp;
-
-    fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fp_to_int(rw, op, self.signed, r.arg, res)
-    }
-}
-
-impl<'a> Rule<'a> for VFPToI<llvm::FPToUIOp> {
-    type Root = llvm::FPToUIOp;
-
-    fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fp_to_int(rw, op, self.signed, r.arg, res)
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+        let ctx = rw.ctx();
+        let (Some((fl, true)), Some((l, n))) = (lanes(ctx, rw.ssa().value(arg).ty()), int_lanes(ctx, res)) else { return false };
+        if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !self.signed) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(a) = e.get(arg) else { return false };
+        let x = if fl == 32 { e.v(&x86::Cvttps2dqRr { src1: a, dst: VV, ..Default::default() }) } else { e.v(&x86::Cvttpd2dqRr { src1: a, dst: VV, ..Default::default() }) };
+        let v = if l < 32 {
+            let Some(v) = X86::narrow(&mut e, x, 32, l) else { return false };
+            v
+        } else {
+            x
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
     }
 }
 
 /// llvm.sext / zext：`i1` 向量 → 同道数的整数向量（道宽相同：掩码就是符号扩展；零扩展再逻辑右移）
-struct VExtMask<T> {
+#[derive(Clone, Copy)]
+struct ExtMask {
     zero: bool,
-    _t: core::marker::PhantomData<fn() -> T>,
 }
 
-impl<T> VExtMask<T> {
-    const fn new(zero: bool) -> Self {
-        Self { zero, _t: core::marker::PhantomData }
-    }
-}
+impl VecSelect for ExtMask {
+    type Args = [ValueId; 1];
 
-fn ext_mask(rw: &mut Rewriter<'_, '_>, op: OpId, zero: bool, arg: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let from = rw.ssa().value(arg).ty();
-    let Some((lane, false)) = lanes(ctx, res) else { return false };
-    if !is_mask(ctx, from) || lanes(ctx, from) != Some((lane, false)) || (zero && lane == 8) {
-        return false;
-    }
-    let mut e = Emit::new(rw, op);
-    let Some(m) = e.get(arg) else { return false };
-    let imm = i64::from(lane - 1);
-    let v = match (zero, lane) {
-        (false, _) => m,
-        (true, 16) => e.v(&x86::PsrlwRi { src1: m, imm, dst: VV, ..Default::default() }),
-        (true, 32) => e.v(&x86::PsrldRi { src1: m, imm, dst: VV, ..Default::default() }),
-        (true, _) => e.v(&x86::PsrlqRi { src1: m, imm, dst: VV, ..Default::default() }),
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-impl<'a> Rule<'a> for VExtMask<llvm::SExtOp> {
-    type Root = llvm::SExtOp;
-
-    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ext_mask(rw, op, self.zero, r.arg, res)
-    }
-}
-
-impl<'a> Rule<'a> for VExtMask<llvm::ZExtOp> {
-    type Root = llvm::ZExtOp;
-
-    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ext_mask(rw, op, self.zero, r.arg, res)
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [arg]: [ValueId; 1], res: Ty) -> bool {
+        let ctx = rw.ctx();
+        let from = rw.ssa().value(arg).ty();
+        let Some((lane, false)) = lanes(ctx, res) else { return false };
+        if !is_mask(ctx, from) || lanes(ctx, from) != Some((lane, false)) || (self.zero && lane == 8) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(m) = e.get(arg) else { return false };
+        let imm = i64::from(lane - 1);
+        let v = match (self.zero, lane) {
+            (false, _) => m,
+            (true, 16) => e.v(&x86::PsrlwRi { src1: m, imm, dst: VV, ..Default::default() }),
+            (true, 32) => e.v(&x86::PsrldRi { src1: m, imm, dst: VV, ..Default::default() }),
+            (true, _) => e.v(&x86::PsrlqRi { src1: m, imm, dst: VV, ..Default::default() }),
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
     }
 }
 
@@ -1060,91 +739,6 @@ impl<'a> Rule<'a> for FMulAdd {
             _ => return false,
         };
         Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
-/// llvm.mlir.constant（向量）
-struct VConstant;
-
-impl<'a> Rule<'a> for VConstant {
-    type Root = llvm::ConstantOp;
-
-    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        let Some((lane, _)) = lanes(ctx, r.res) else { return false };
-        let mut e = Emit::new(rw, op);
-        let res = e.rw.ssa().op(op).results()[0];
-        let Some(mut ls) = const_lanes(ctx, &e, res, lane) else { return false };
-        // `i1` 向量：每道 0 / 1 展开成全 0 / 全 1
-        if is_mask(ctx, r.res) {
-            ls.iter_mut().for_each(|x| *x = if *x & 1 == 1 { u128::MAX } else { 0 });
-        }
-        let v = const128(&mut e, pack(lane, &ls));
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
-/// llvm.mlir.zero / poison / undef（向量）：全 0
-struct VZero<T>(core::marker::PhantomData<fn() -> T>);
-
-impl<T> VZero<T> {
-    const fn new() -> Self {
-        Self(core::marker::PhantomData)
-    }
-}
-
-fn vzero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty) -> bool {
-    let ctx = rw.ctx();
-    if lanes(ctx, ty).is_none() {
-        return false;
-    }
-    let mut e = Emit::new(rw, op);
-    let v = const128(&mut e, 0);
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-impl<'a> Rule<'a> for VZero<llvm::ZeroOp> {
-    type Root = llvm::ZeroOp;
-
-    fn rewrite(&self, r: &llvm::ZeroOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        vzero(rw, op, r.res)
-    }
-}
-
-impl<'a> Rule<'a> for VZero<llvm::PoisonOp> {
-    type Root = llvm::PoisonOp;
-
-    fn rewrite(&self, r: &llvm::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        vzero(rw, op, r.res)
-    }
-}
-
-impl<'a> Rule<'a> for VZero<llvm::UndefOp> {
-    type Root = llvm::UndefOp;
-
-    fn rewrite(&self, r: &llvm::UndefOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        vzero(rw, op, r.res)
-    }
-}
-
-/// llvm.extractelement（常量下标）
-struct VExtract;
-
-impl<'a> Rule<'a> for VExtract {
-    type Root = llvm::ExtractElementOp;
-
-    fn rewrite(&self, r: &llvm::ExtractElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        let ty = rw.ty_of(r.vector);
-        let Some((lane, float)) = lanes(ctx, ty) else { return false };
-        let mut e = Emit::new(rw, op);
-        let Some(i) = e.const_int(ctx, r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
-        let Some(v) = e.get(r.vector) else { return false };
-        let x = extract(&mut e, v, lane, float, is_mask(ctx, ty), i);
-        Cast::replace(e.rw, op, &[x]);
         true
     }
 }
@@ -1207,7 +801,7 @@ impl<'a> Rule<'a> for VInsert {
                 let m = if lane == 128 { u128::MAX } else { (1u128 << lane) - 1 };
                 let sh = lane * i;
                 let bits = (b & !(m << sh)) | (((k as u128) & m) << sh);
-                let x = const128(&mut e, bits);
+                let x = X86::const128(&mut e, bits);
                 Cast::replace(e.rw, op, &[x]);
                 return true;
             }
@@ -1217,12 +811,6 @@ impl<'a> Rule<'a> for VInsert {
         Cast::replace(e.rw, op, &[x]);
         true
     }
-}
-
-/// `shufflevector` 的掩码（`-1` 为不定，取 `None`）
-fn shuffle_mask(ctx: &Context, a: Attr) -> Option<Vec<Option<u32>>> {
-    let AttrData::DenseArray { values, .. } = ctx.attr_data(a) else { return None };
-    Some(values.iter().map(|&k| u32::try_from(k).ok()).collect())
 }
 
 /// llvm.shufflevector（两个源与结果是同一种 128 位向量）
@@ -1269,7 +857,7 @@ impl<'a> Rule<'a> for VShuffle {
                 let pa = pshufd(&mut e, a, pick(0));
                 let pb = pshufd(&mut e, b, pick(1));
                 let sel: Vec<u128> = m32.iter().map(|k| if k.is_none_or(|k| k < 4) { u128::from(u32::MAX) } else { 0 }).collect();
-                let m = const128(&mut e, pack(32, &sel));
+                let m = X86::const128(&mut e, pack(32, &sel));
                 blend(&mut e, m, pa, pb)
             }
         } else {
@@ -1281,30 +869,13 @@ impl<'a> Rule<'a> for VShuffle {
                     continue;
                 }
                 let (s, j) = if k < n { (a, k) } else { (b, k - n) };
-                let x = extract(&mut e, s, lane, false, false, j);
+                let x = X86::extract(&mut e, s, lane, false, false, j);
                 v = insert(&mut e, v, x, lane, false, false, i as u32);
             }
             v
         };
         Cast::replace(e.rw, op, &[v]);
         true
-    }
-}
-
-/// 短向量的（道宽, 道数）：xmm 低位、不到 128 位的整数向量（SPEC 12.20）；其余为 `None`
-fn short_lanes(ctx: &Context, t: Ty) -> Option<(u32, u32)> {
-    match Class::of(ctx, t)? {
-        Class::V { lane, float: false, bits } if bits < 128 && !is_mask(ctx, t) => Some((lane, bits / lane)),
-        _ => None,
-    }
-}
-
-/// 向量的（道宽, 道数）：整向量或短向量（整数、非掩码）
-fn int_lanes(ctx: &Context, t: Ty) -> Option<(u32, u32)> {
-    match lanes(ctx, t) {
-        Some((lane, false)) if !is_mask(ctx, t) => Some((lane, count(lane))),
-        Some(_) => None,
-        None => short_lanes(ctx, t),
     }
 }
 
@@ -1353,288 +924,171 @@ fn unpack_lo(e: &mut Emit<'_, '_, '_>, lane: u32, a: ValueId, b: ValueId) -> Opt
     })
 }
 
-/// 各道从 `from` 位逐级加宽到 `to` 位（同 LLVM 的 SSE2 展开）：零扩展与 0 交错；符号扩展与 `pcmpgt(0, x)` 的符号掩码交错
-fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32, signed: bool) -> Option<ValueId> {
-    // 零向量不用 `pxor v, v`：pxor 是两地址、绑定 v，v 之后还要用就得先 `movaps` 拷一份再清零（kern::ops::bounds 每级加宽一对）；
-    // const128(0) 不读 v，`mov r, 0` 可重做
-    let zero = const128(e, 0);
-    let (mut x, mut l) = (v, from);
-    while l < to {
-        let hi = if signed {
-            match l {
-                8 => e.v(&x86::PcmpgtbRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
-                16 => e.v(&x86::PcmpgtwRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
-                32 => e.v(&x86::PcmpgtdRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
-                _ => return None,
-            }
-        } else {
-            zero
-        };
-        x = unpack_lo(e, l, x, hi)?;
-        l *= 2;
-    }
-    Some(x)
-}
+/// 向量归约（循环向量化的收尾，出循环时做一次）：两两折半——高半挪到低处（64 / 32 位一步 `pshufd`，
+/// 16 / 8 位一步在 32 / 16 位单元里逻辑右移），与自身合并，最后取第 0 道（同 LLVM 的 SSE2 展开）。
+/// `i8` 乘、`i64` 最值没有指令，不做；`i1` 向量只做与 / 或 / 异或
+impl VecSelect for Red<IBin> {
+    type Args = [ValueId; 1];
 
-/// 各道从 `from` 位逐级截到 `to` 位、放进低位（同 LLVM 的 SSE2 展开）：16 → 8 `pand` 0xff 后 `packuswb`；
-/// 32 → 16 `pslld` / `psrad` 16 符号扩展低半后 `packssdw`；64 → 32 `pshufd` 取偶数个 32 位
-fn narrow(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32) -> Option<ValueId> {
-    let (mut x, mut l) = (v, from);
-    while l > to {
-        x = match l {
-            16 => {
-                let m = const128(e, splat_bits(16, 0xff));
-                let t = e.v(&x86::PandRr { src1: x, src2: m, dst: VV, ..Default::default() });
-                e.v(&x86::PackuswbRr { src1: t, src2: t, dst: VV, ..Default::default() })
-            }
-            32 => {
-                let t = e.v(&x86::PslldRi { src1: x, imm: 16, dst: VV, ..Default::default() });
-                let t = e.v(&x86::PsradRi { src1: t, imm: 16, dst: VV, ..Default::default() });
-                e.v(&x86::PackssdwRr { src1: t, src2: t, dst: VV, ..Default::default() })
-            }
-            64 => pshufd(e, x, [0, 2, 2, 3]),
-            _ => return None,
-        };
-        l /= 2;
-    }
-    Some(x)
-}
-
-/// `zext` / `sext`（道数不变、道加宽，源是短向量）
-fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let ctx = rw.ctx();
-    let from = rw.ty_of(arg);
-    let (Some((l, n)), Some((r, m))) = (short_lanes(ctx, from), int_lanes(ctx, res)) else { return false };
-    if n != m || r <= l {
-        return false;
-    }
-    let mut e = Emit::new(rw, op);
-    let Some(x) = e.get(arg) else { return false };
-    let Some(v) = widen(&mut e, x, l, r, signed) else { return false };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-/// 短向量的加宽：根是 `zext` / `sext`
-struct VExtShort<T> {
-    signed: bool,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> VExtShort<T> {
-    const fn new(signed: bool) -> Self {
-        Self { signed, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a> Rule<'a> for VExtShort<llvm::ZExtOp> {
-    type Root = llvm::ZExtOp;
-
-    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ext_short(rw, op, self.signed, r.arg, res)
-    }
-}
-
-impl<'a> Rule<'a> for VExtShort<llvm::SExtOp> {
-    type Root = llvm::SExtOp;
-
-    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        ext_short(rw, op, self.signed, r.arg, res)
-    }
-}
-
-/// `trunc`（道数不变、道变窄，结果是短向量）
-struct VTruncShort;
-
-impl<'a> Rule<'a> for VTruncShort {
-    type Root = llvm::TruncOp;
-
-    fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn select(self, rw: &mut Rewriter<'_, '_>, op: OpId, [v]: [ValueId; 1], _: Ty) -> bool {
         let ctx = rw.ctx();
-        let from = rw.ty_of(r.arg);
-        let (Some((l, n)), Some((t, m))) = (int_lanes(ctx, from), short_lanes(ctx, r.res)) else { return false };
-        if n != m || t >= l {
-            return false;
+        let ty = rw.ty_of(v);
+        let Some((lane, false)) = lanes(ctx, ty) else { return false };
+        let mask = is_mask(ctx, ty);
+        match self {
+            Red::Int(IBin::Mul) if lane == 8 || mask => return false,
+            Red::MinMax { .. } if lane == 64 || mask => return false,
+            Red::Int(IBin::Add | IBin::Sub) if mask => return false,
+            _ => {}
         }
         let mut e = Emit::new(rw, op);
-        let Some(x) = e.get(r.arg) else { return false };
-        let Some(v) = narrow(&mut e, x, l, t) else { return false };
-        Cast::replace(e.rw, op, &[v]);
+        let Some(mut x) = e.get(v) else { return false };
+        let mut half = 64;
+        while half >= lane {
+            let t = match half {
+                64 => pshufd(&mut e, x, [2, 3, 2, 3]),
+                32 => pshufd(&mut e, x, [1, 1, 1, 1]),
+                16 => e.v(&x86::PsrldRi { src1: x, imm: 16, dst: VV, ..Default::default() }),
+                _ => e.v(&x86::PsrlwRi { src1: x, imm: 8, dst: VV, ..Default::default() }),
+            };
+            x = match self {
+                Red::Int(b) => ivec(&mut e, b, lane, x, t),
+                Red::MinMax { unsigned, max } => minmax_vec(&mut e, unsigned, max, lane, x, t),
+            };
+            half /= 2;
+        }
+        let r = X86::extract(&mut e, x, lane, false, mask, 0);
+        Cast::replace(e.rw, op, &[r]);
         true
     }
 }
 
-/// `llvm.intr.vector.reduce.*` 的种类
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Red {
-    Int(IBin),
-    MinMax { unsigned: bool, max: bool },
-}
-
-/// 向量归约（循环向量化的收尾，出循环时做一次）：两两折半——高半挪到低处（64 / 32 位一步 `pshufd`，
-/// 16 / 8 位一步在 32 / 16 位单元里逻辑右移），与自身合并，最后取第 0 道（同 LLVM 的 SSE2 展开）。
-/// `i8` 乘、`i64` 最值没有指令，不做；`i1` 向量只做与 / 或 / 异或
-fn reduce(rw: &mut Rewriter<'_, '_>, op: OpId, k: Red, v: ValueId) -> bool {
-    let ctx = rw.ctx();
-    let ty = rw.ty_of(v);
-    let Some((lane, false)) = lanes(ctx, ty) else { return false };
-    let mask = is_mask(ctx, ty);
-    match k {
-        Red::Int(IBin::Mul) if lane == 8 || mask => return false,
-        Red::MinMax { .. } if lane == 64 || mask => return false,
-        Red::Int(IBin::Add | IBin::Sub) if mask => return false,
-        _ => {}
-    }
-    let mut e = Emit::new(rw, op);
-    let Some(mut x) = e.get(v) else { return false };
-    let mut half = 64;
-    while half >= lane {
-        let t = match half {
-            64 => pshufd(&mut e, x, [2, 3, 2, 3]),
-            32 => pshufd(&mut e, x, [1, 1, 1, 1]),
-            16 => e.v(&x86::PsrldRi { src1: x, imm: 16, dst: VV, ..Default::default() }),
-            _ => e.v(&x86::PsrlwRi { src1: x, imm: 8, dst: VV, ..Default::default() }),
+impl VecTarget for X86 {
+    /// 128 位常量装进 xmm
+    fn const128(e: &mut Emit<'_, '_, '_>, bits: u128) -> ValueId {
+        let lo = e.li(bits as u64 as i64);
+        let lo = e.v(&x86::MovqRg { src1: lo, dst: VV, ..Default::default() });
+        let hi = (bits >> 64) as u64;
+        if hi == 0 {
+            return lo;
+        }
+        let hi = if hi == bits as u64 { lo } else {
+            let h = e.li(hi as i64);
+            e.v(&x86::MovqRg { src1: h, dst: VV, ..Default::default() })
         };
-        x = match k {
-            Red::Int(b) => ivec(&mut e, b, lane, x, t),
-            Red::MinMax { unsigned, max } => minmax_vec(&mut e, unsigned, max, lane, x, t),
+        e.v(&x86::PunpcklqdqRr { src1: lo, src2: hi, dst: VV, ..Default::default() })
+    }
+
+    /// 第 `i` 道取出成标量（按值的约定：整数在通用寄存器里、高位不定义，`i1` 为 0 / 1，浮点在 xmm 的第 0 道）
+    fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: bool, i: u32) -> ValueId {
+        let x = match (lane, float) {
+            (32, true) => return pshufd(e, v, [i, 1, 2, 3]),
+            (64, true) => return if i == 0 { v } else { pshufd(e, v, [2, 3, 2, 3]) },
+            (64, false) => {
+                let t = if i == 0 { v } else { pshufd(e, v, [2, 3, 2, 3]) };
+                e.v(&x86::MovqGr { src1: t, dst: XV, ..Default::default() })
+            }
+            (32, false) => {
+                let t = pshufd(e, v, [i, 1, 2, 3]);
+                e.v(&x86::MovdGr { src1: t, dst: XD, ..Default::default() })
+            }
+            (16, _) => e.v(&x86::PextrwGri { src1: v, imm: i64::from(i), dst: XD, ..Default::default() }),
+            _ => {
+                let mut w = e.v(&x86::PextrwGri { src1: v, imm: i64::from(i / 2), dst: XD, ..Default::default() });
+                if i % 2 == 1 {
+                    w = e.lshr(w, 8);
+                }
+                w
+            }
         };
-        half /= 2;
+        if mask { e.and_imm(x, 1) } else { x }
     }
-    let r = extract(&mut e, x, lane, false, mask, 0);
-    Cast::replace(e.rw, op, &[r]);
-    true
-}
 
-/// 向量归约的规则：根是 llvm op `T`
-struct VReduce<T> {
-    k: Red,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> VReduce<T> {
-    const fn new(k: Red) -> Self {
-        Self { k, _t: core::marker::PhantomData }
+    /// 各道从 `from` 位逐级加宽到 `to` 位（同 LLVM 的 SSE2 展开）：零扩展与 0 交错；符号扩展与 `pcmpgt(0, x)` 的符号掩码交错
+    fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32, signed: bool) -> Option<ValueId> {
+        // 零向量不用 `pxor v, v`：pxor 是两地址、绑定 v，v 之后还要用就得先 `movaps` 拷一份再清零（kern::ops::bounds 每级加宽一对）；
+        // const128(0) 不读 v，`mov r, 0` 可重做
+        let zero = X86::const128(e, 0);
+        let (mut x, mut l) = (v, from);
+        while l < to {
+            let hi = if signed {
+                match l {
+                    8 => e.v(&x86::PcmpgtbRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
+                    16 => e.v(&x86::PcmpgtwRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
+                    32 => e.v(&x86::PcmpgtdRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
+                    _ => return None,
+                }
+            } else {
+                zero
+            };
+            x = unpack_lo(e, l, x, hi)?;
+            l *= 2;
+        }
+        Some(x)
     }
-}
 
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceAddOp> {
-    type Root = llvm::VectorReduceAddOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceMulOp> {
-    type Root = llvm::VectorReduceMulOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceMulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceAndOp> {
-    type Root = llvm::VectorReduceAndOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceAndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceOrOp> {
-    type Root = llvm::VectorReduceOrOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceXorOp> {
-    type Root = llvm::VectorReduceXorOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceXorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceSMaxOp> {
-    type Root = llvm::VectorReduceSMaxOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceSMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceSMinOp> {
-    type Root = llvm::VectorReduceSMinOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceSMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceUMaxOp> {
-    type Root = llvm::VectorReduceUMaxOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceUMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
-    }
-}
-
-impl<'a> Rule<'a> for VReduce<llvm::VectorReduceUMinOp> {
-    type Root = llvm::VectorReduceUMinOp;
-
-    fn rewrite(&self, r: &llvm::VectorReduceUMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reduce(rw, op, self.k, r.in_)
+    /// 各道从 `from` 位逐级截到 `to` 位、放进低位（同 LLVM 的 SSE2 展开）：16 → 8 `pand` 0xff 后 `packuswb`；
+    /// 32 → 16 `pslld` / `psrad` 16 符号扩展低半后 `packssdw`；64 → 32 `pshufd` 取偶数个 32 位
+    fn narrow(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32) -> Option<ValueId> {
+        let (mut x, mut l) = (v, from);
+        while l > to {
+            x = match l {
+                16 => {
+                    let m = X86::const128(e, splat_bits(16, 0xff));
+                    let t = e.v(&x86::PandRr { src1: x, src2: m, dst: VV, ..Default::default() });
+                    e.v(&x86::PackuswbRr { src1: t, src2: t, dst: VV, ..Default::default() })
+                }
+                32 => {
+                    let t = e.v(&x86::PslldRi { src1: x, imm: 16, dst: VV, ..Default::default() });
+                    let t = e.v(&x86::PsradRi { src1: t, imm: 16, dst: VV, ..Default::default() });
+                    e.v(&x86::PackssdwRr { src1: t, src2: t, dst: VV, ..Default::default() })
+                }
+                64 => pshufd(e, x, [0, 2, 2, 3]),
+                _ => return None,
+            };
+            l /= 2;
+        }
+        Some(x)
     }
 }
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add)))
-        .add(VReduce::<llvm::VectorReduceMulOp>::new(Red::Int(IBin::Mul)))
-        .add(VReduce::<llvm::VectorReduceAndOp>::new(Red::Int(IBin::And)))
-        .add(VReduce::<llvm::VectorReduceOrOp>::new(Red::Int(IBin::Or)))
-        .add(VReduce::<llvm::VectorReduceXorOp>::new(Red::Int(IBin::Xor)))
-        .add(VReduce::<llvm::VectorReduceSMaxOp>::new(Red::MinMax { unsigned: false, max: true }))
-        .add(VReduce::<llvm::VectorReduceSMinOp>::new(Red::MinMax { unsigned: false, max: false }))
-        .add(VReduce::<llvm::VectorReduceUMaxOp>::new(Red::MinMax { unsigned: true, max: true }))
-        .add(VReduce::<llvm::VectorReduceUMinOp>::new(Red::MinMax { unsigned: true, max: false }));
-    t.add(VExtShort::<llvm::ZExtOp>::new(false)).add(VExtShort::<llvm::SExtOp>::new(true)).add(VTruncShort);
-    t.add(VInt::<llvm::AddOp>::new(IBin::Add));
-    t.add(VInt::<llvm::SubOp>::new(IBin::Sub));
-    t.add(VInt::<llvm::MulOp>::new(IBin::Mul));
-    t.add(VInt::<llvm::AndOp>::new(IBin::And));
-    t.add(VInt::<llvm::OrOp>::new(IBin::Or));
-    t.add(VInt::<llvm::XOrOp>::new(IBin::Xor));
-    t.add(VShift::<llvm::ShlOp>::new(Shift::Shl));
-    t.add(VShift::<llvm::LShrOp>::new(Shift::LShr));
-    t.add(VShift::<llvm::AShrOp>::new(Shift::AShr));
-    t.add(VFloat::<llvm::FAddOp>::new(FBin::Add));
-    t.add(VFloat::<llvm::FSubOp>::new(FBin::Sub));
-    t.add(VFloat::<llvm::FMulOp>::new(FBin::Mul));
-    t.add(VFloat::<llvm::FDivOp>::new(FBin::Div));
+    register_reduce(t, [IBin::Add, IBin::Mul, IBin::And, IBin::Or, IBin::Xor]);
+    t.add(VecRule::<llvm::ZExtOp, _>::new(VExtShort { target: X86, signed: false }))
+        .add(VecRule::<llvm::SExtOp, _>::new(VExtShort { target: X86, signed: true }))
+        .add(VecRule::<llvm::TruncOp, _>::new(VTruncShort(X86)));
+    t.add(VecRule::<llvm::AddOp, _>::new(IBin::Add));
+    t.add(VecRule::<llvm::SubOp, _>::new(IBin::Sub));
+    t.add(VecRule::<llvm::MulOp, _>::new(IBin::Mul));
+    t.add(VecRule::<llvm::AndOp, _>::new(IBin::And));
+    t.add(VecRule::<llvm::OrOp, _>::new(IBin::Or));
+    t.add(VecRule::<llvm::XOrOp, _>::new(IBin::Xor));
+    t.add(VecRule::<llvm::ShlOp, _>::new(Shift::Shl));
+    t.add(VecRule::<llvm::LShrOp, _>::new(Shift::LShr));
+    t.add(VecRule::<llvm::AShrOp, _>::new(Shift::AShr));
+    t.add(VecRule::<llvm::FAddOp, _>::new(VFloat(FBin::Add)));
+    t.add(VecRule::<llvm::FSubOp, _>::new(VFloat(FBin::Sub)));
+    t.add(VecRule::<llvm::FMulOp, _>::new(VFloat(FBin::Mul)));
+    t.add(VecRule::<llvm::FDivOp, _>::new(VFloat(FBin::Div)));
     t.add(VFNeg);
     t.add(VICmp);
     t.add(VFCmp);
     t.add(VSelect);
     t.add(VBitcast);
-    t.add(VIToFP::<llvm::SIToFPOp>::new(true)).add(VIToFP::<llvm::UIToFPOp>::new(false));
-    t.add(VFPToI::<llvm::FPToSIOp>::new(true)).add(VFPToI::<llvm::FPToUIOp>::new(false));
-    t.add(VExtMask::<llvm::SExtOp>::new(false));
-    t.add(VExtMask::<llvm::ZExtOp>::new(true));
+    t.add(VecRule::<llvm::SIToFPOp, _>::new(IToF { signed: true })).add(VecRule::<llvm::UIToFPOp, _>::new(IToF { signed: false }));
+    t.add(VecRule::<llvm::FPToSIOp, _>::new(FToI { signed: true })).add(VecRule::<llvm::FPToUIOp, _>::new(FToI { signed: false }));
+    t.add(VecRule::<llvm::SExtOp, _>::new(ExtMask { zero: false }));
+    t.add(VecRule::<llvm::ZExtOp, _>::new(ExtMask { zero: true }));
     t.add(FMulAdd);
-    t.add(VMinMax::<llvm::SMaxOp>::new(false, true));
-    t.add(VMinMax::<llvm::SMinOp>::new(false, false));
-    t.add(VMinMax::<llvm::UMaxOp>::new(true, true));
-    t.add(VMinMax::<llvm::UMinOp>::new(true, false));
-    t.add(VConstant);
-    t.add(VZero::<llvm::ZeroOp>::new());
-    t.add(VZero::<llvm::PoisonOp>::new());
-    t.add(VZero::<llvm::UndefOp>::new());
-    t.add(VExtract);
+    t.add(VecRule::<llvm::SMaxOp, _>::new(MinMax { unsigned: false, max: true }));
+    t.add(VecRule::<llvm::SMinOp, _>::new(MinMax { unsigned: false, max: false }));
+    t.add(VecRule::<llvm::UMaxOp, _>::new(MinMax { unsigned: true, max: true }));
+    t.add(VecRule::<llvm::UMinOp, _>::new(MinMax { unsigned: true, max: false }));
+    t.add(VConstant(X86));
+    t.add(VecRule::<llvm::ZeroOp, _>::new(VZero(X86)));
+    t.add(VecRule::<llvm::PoisonOp, _>::new(VZero(X86)));
+    t.add(VecRule::<llvm::UndefOp, _>::new(VZero(X86)));
+    t.add(VExtract(X86));
     t.add(VInsert);
     t.add(VShuffle);
     t.add(VSubvector);

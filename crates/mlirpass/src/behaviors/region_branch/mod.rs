@@ -12,7 +12,7 @@ mod affine;
 mod memref;
 mod scf;
 
-pub(crate) use self::scf::{Bound, trip_count};
+pub(crate) use self::scf::trip_count;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -83,8 +83,13 @@ pub trait RegionBranch<'a>: Op {
         0..0
     }
 
-    /// `to` 的后继输入：入口块参数（`Region`）或 op 结果（`Parent`）中的位置
-    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize>;
+    /// `to` 的后继输入：入口块参数（`Region`）或 op 结果（`Parent`）中的位置。缺省：region 没有，回到 op 之后的是全部结果
+    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
+        match to {
+            Successor::Region(_) => 0..0,
+            Successor::Parent => 0..ssa.op(op).results().len(),
+        }
+    }
 
     /// op 每执行一次，每个 region 都至多执行一次（MLIR `getRegionInvocationBounds` 的上界都 ≤ 1）
     fn regions_at_most_once(&self) -> bool {
@@ -129,6 +134,14 @@ pub trait RegionBranch<'a>: Op {
             }
         }
         Some(out)
+    }
+}
+
+/// for 一类循环的后继输入：入口块除归纳变量（第 0 个）外的参数，或全部结果
+fn loop_inputs(ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
+    match to {
+        Successor::Region(_) => 1..ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
+        Successor::Parent => 0..ssa.op(op).results().len(),
     }
 }
 
@@ -268,17 +281,12 @@ impl RegionBranchTable {
             Point::Terminator(t) => Some((t, self.terminator_handler(ssa, t)?.successor_operands(ssa, t, to)?))}
     }
 
-    /// `op` 登记了（规则拿着已转换好的结构体时，用它确认 op 参与 region 分支）
-    pub(crate) fn covers(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
-        self.op_handler(ssa, op).is_some()
-    }
-
     /// `t` 是登记了的终结符
     pub(crate) fn is_terminator(&self, ssa: &StaticSingleAssignment<'_>, t: OpId) -> bool {
         self.terminator_handler(ssa, t).is_some()
     }
 
-    /// `op` 登记了 region 分支（上游 `RegionBranchOpInterface`）
+    /// `op` 登记了 region 分支（上游 `RegionBranchOpInterface`；规则拿着已转换好的结构体时，用它确认 op 参与 region 分支）
     pub(crate) fn is_branch_op(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.op_handler(ssa, op).is_some()
     }

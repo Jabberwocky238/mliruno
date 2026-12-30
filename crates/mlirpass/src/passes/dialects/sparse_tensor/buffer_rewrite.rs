@@ -30,8 +30,7 @@ impl SparseBufferRewrite {
     pub fn new(enable_buffer_initialization: bool) -> Self {
         let mut t = RuleTable::new();
         t.add(PushBack { init: enable_buffer_initialization });
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = t;
+        let driver = Canonicalize::with_rules(t);
         Self { driver }
     }
 }

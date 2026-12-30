@@ -11,7 +11,8 @@
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId, Context, AttrTrait};
+use crate::consts::CtxBuild;
+use mlircontext::{Attr, Sym, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -71,10 +72,6 @@ fn has_label(ctx: &Context, a: &(Sym, Attr)) -> bool {
     ctx.sym_str(a.0) == PEELED || ctx.sym_str(a.0) == PARTIAL
 }
 
-fn label(ctx: &Context, name: &'static str) -> (Sym, Attr) {
-    (ctx.sym(name), ctx.attr(AttrData::Unit))
-}
-
 /// 上游 `ForLoopPeelingPattern`
 struct Peel {
     peel_front: bool,
@@ -117,13 +114,13 @@ impl Peel {
         let split = Self::apply(rw, map, alloc::vec![r.lower_bound, r.step], op);
         let (first, mut f) = Self::clone_loop(rw, op, At::Before(op));
         f.upper_bound = split;
-        f.attrs.push(label(ctx, PEELED));
-        f.attrs.push(label(ctx, PARTIAL));
+        f.attrs.push(ctx.unit_attr(PEELED));
+        f.attrs.push(ctx.unit_attr(PARTIAL));
         rw.update(first, &f);
         let mut m = r.clone();
         m.init_args = rw.ssa().op(first).results().to_vec();
         m.lower_bound = split;
-        m.attrs.push(label(ctx, PEELED));
+        m.attrs.push(ctx.unit_attr(PEELED));
         rw.update(op, &m);
         Some(first)
     }
@@ -158,12 +155,12 @@ impl Peel {
         }
         p.lower_bound = split;
         p.init_args = results;
-        p.attrs.push(label(ctx, PEELED));
-        p.attrs.push(label(ctx, PARTIAL));
+        p.attrs.push(ctx.unit_attr(PEELED));
+        p.attrs.push(ctx.unit_attr(PARTIAL));
         rw.update(partial, &p);
         let mut m = r.clone();
         m.upper_bound = split;
-        m.attrs.push(label(ctx, PEELED));
+        m.attrs.push(ctx.unit_attr(PEELED));
         rw.update(op, &m);
         Some(partial)
     }

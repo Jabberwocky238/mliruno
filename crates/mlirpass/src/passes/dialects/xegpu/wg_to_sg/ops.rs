@@ -13,7 +13,8 @@ use mlirformat::{Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlircontext::{At, Mapping};
 
-use crate::passes::dialects::xegpu::common::{Ofr, mixed, split_mixed};
+use crate::passes::dialects::xegpu::common::mixed;
+use crate::passes::affine_apply::Ofr;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr, TensorDesc};
 use super::coords::{self, Bin, as_ofr};
 use super::Cx;
@@ -137,7 +138,7 @@ fn load_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for (d, off) in c.st.pieces(l.tensor_desc).into_iter().zip(offs) {
         let Some(dt) = TensorDesc::of(ty(c, d), ctx) else { return false };
-        let (dynamic, statics) = split_mixed(ctx, &off);
+        let (dynamic, statics) = Ofr::split(ctx, &off);
         let n = xegpu::LoadNdOp {
             tensor_desc: d,
             offsets: dynamic,
@@ -159,7 +160,7 @@ fn store_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(offs) = nd_offsets(ctx, c, op, s.tensor_desc, s.const_offsets, &s.offsets) else { return false };
     let layout = drop_sg(ctx, of(ctx, s.layout).as_ref());
     for ((v, d), off) in c.st.pieces(s.value).into_iter().zip(c.st.pieces(s.tensor_desc)).zip(offs) {
-        let (dynamic, statics) = split_mixed(ctx, &off);
+        let (dynamic, statics) = Ofr::split(ctx, &off);
         c.rw.create(&xegpu::StoreNdOp { value: v, tensor_desc: d, offsets: dynamic, const_offsets: statics, layout, ..s.clone() }, op);
     }
     true
@@ -170,7 +171,7 @@ fn prefetch_nd(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(offs) = nd_offsets(ctx, c, op, p.tensor_desc, p.const_offsets, &p.offsets) else { return false };
     let layout = drop_sg(ctx, of(ctx, p.layout).as_ref());
     for (d, off) in c.st.pieces(p.tensor_desc).into_iter().zip(offs) {
-        let (dynamic, statics) = split_mixed(ctx, &off);
+        let (dynamic, statics) = Ofr::split(ctx, &off);
         c.rw.create(&xegpu::PrefetchNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, layout, ..p.clone() }, op);
     }
     true
@@ -371,11 +372,6 @@ fn slm_type(ctx: &Context, bytes: i64) -> Ty {
     ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Shaped::dim(bytes)].into()), elem: Ty::I8, extras: vec![ctx.integer(3, Ty::I64)].into() })
 }
 
-/// `!xegpu.mem_desc<形状x元素>`
-fn mem_desc_type(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
-    xegpu::MemDesc { shape: shape.to_vec(), elem, mem_layout: None }.ty(ctx)
-}
-
 fn elem_bytes(ctx: &Context, t: Ty) -> Option<i64> {
     Some(i64::from(ctx.bit_width(t)?) / 8)
 }
@@ -385,12 +381,12 @@ fn slm(ctx: &Context, c: &mut Cx<'_, '_, '_>, shape: &[i64], elem: Ty, op: OpId)
     let bytes = shape.iter().product::<i64>() * elem_bytes(ctx, elem)?;
     let slm = slm_type(ctx, bytes);
     let a = c.rw.create_value(&memref::AllocaOp { memref: slm, ..Default::default() }, op);
-    Some(c.rw.create_value(&xegpu::CreateMemDescOp { source: a, mem_desc: mem_desc_type(ctx, shape, elem), ..Default::default() }, op))
+    Some(c.rw.create_value(&xegpu::CreateMemDescOp { source: a, mem_desc: xegpu::MemDesc { shape: shape.to_vec(), elem, mem_layout: None }.ty(ctx), ..Default::default() }, op))
 }
 
 fn dyn_offsets(ctx: &Context, vs: &[ValueId]) -> (Vec<ValueId>, Attr) {
     let xs: Vec<Ofr> = vs.iter().map(|&v| Ofr::V(v)).collect();
-    split_mixed(ctx, &xs)
+    Ofr::split(ctx, &xs)
 }
 
 fn convert_layout(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
@@ -547,7 +543,7 @@ fn load_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let new_layout = drop_sg(ctx, Some(&layout));
     let mut ps = Vec::new();
     for off in offs {
-        let (dynamic, statics) = split_mixed(ctx, &off);
+        let (dynamic, statics) = Ofr::split(ctx, &off);
         ps.push(c.rw.create_value(&xegpu::LoadMatrixOp { mem_desc: l.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout, res: nt, ..Default::default() }, op));
     }
     c.st.set(c.rw.ssa().op(op).results()[0], ps);
@@ -562,7 +558,7 @@ fn store_matrix(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(offs) = offsets_list(c, op, &layout, &orig, &shape) else { return false };
     let new_layout = drop_sg(ctx, Some(&layout));
     for (v, off) in c.st.pieces(s.data).into_iter().zip(offs) {
-        let (dynamic, statics) = split_mixed(ctx, &off);
+        let (dynamic, statics) = Ofr::split(ctx, &off);
         c.rw.create(&xegpu::StoreMatrixOp { data: v, mem_desc: s.mem_desc, offsets: dynamic, const_offsets: statics, subgroup_block_io: false, layout: new_layout, ..Default::default() }, op);
     }
     true

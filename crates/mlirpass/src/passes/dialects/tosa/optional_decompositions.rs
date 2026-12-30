@@ -30,8 +30,7 @@ impl TosaOptionalDecompositions {
     pub fn new() -> Self {
         let mut rules = RuleTable::new();
         rules.add(TransposeConvNonStrided).add(TransposeConvStrided).add(DepthwiseConv2dIsMul);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }

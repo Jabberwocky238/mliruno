@@ -17,6 +17,7 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use crate::passes::conversions::{Cast, Split};
+use crate::behaviors::op_rule;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
@@ -84,13 +85,7 @@ fn libm(name: &str, w: u32) -> String {
 fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], res: Ty) -> bool {
     let ctx = rw.ctx();
     let Some(rets) = Class::parts::<X>(ctx, res) else { return false };
-    let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
-    if vals.len() == 1 {
-        Cast::replace(rw, op, &vals);
-    } else {
-        Cast::replace_many(rw, op, &vals);
-    }
-    true
+    super::wide::libcall(rw, op, cc, name, args, rets)
 }
 
 /// 二元运算：`__<name><sf|df>3`（`frem` 走 libm，`name` 为 `None`）
@@ -101,76 +96,6 @@ fn binary<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, nam
         None => libm("fmod", w),
     };
     libcall(rw, op, cc, f, &[lhs, rhs], res)
-}
-
-/// llvm.fadd
-struct FAdd<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FAdd<X> {
-    type Root = llvm::FAddOp;
-
-    fn rewrite(&self, r: &llvm::FAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        binary(rw, op, self.cc, Some("add"), r.lhs, r.rhs, res)
-    }
-}
-
-/// llvm.fsub
-struct FSub<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FSub<X> {
-    type Root = llvm::FSubOp;
-
-    fn rewrite(&self, r: &llvm::FSubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        binary(rw, op, self.cc, Some("sub"), r.lhs, r.rhs, res)
-    }
-}
-
-/// llvm.fmul
-struct FMul<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FMul<X> {
-    type Root = llvm::FMulOp;
-
-    fn rewrite(&self, r: &llvm::FMulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        binary(rw, op, self.cc, Some("mul"), r.lhs, r.rhs, res)
-    }
-}
-
-/// llvm.fdiv
-struct FDiv<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FDiv<X> {
-    type Root = llvm::FDivOp;
-
-    fn rewrite(&self, r: &llvm::FDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        binary(rw, op, self.cc, Some("div"), r.lhs, r.rhs, res)
-    }
-}
-
-/// llvm.frem
-struct FRem<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FRem<X> {
-    type Root = llvm::FRemOp;
-
-    fn rewrite(&self, r: &llvm::FRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        binary(rw, op, self.cc, None, r.lhs, r.rhs, res)
-    }
 }
 
 /// 符号位的整数运算：`keep` 为保留的位（其余清零）、`flip` 为异或的位，都只作用在（RV32 `f64` 的高半）最高位所在的那个字上
@@ -380,70 +305,7 @@ fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, s
     let mut e = Emit::<X>::new(rw, op);
     let Some(a) = e.get(ctx, arg) else { return false };
     let x = e.zext(a, iw);
-    let Some(rets) = Class::parts::<X>(ctx, res) else { return false };
-    let Some(vals) = call(rw, op, cc, Ok(name), &[x], usize::MAX, &[rets]) else { return false };
-    if vals.len() == 1 {
-        Cast::replace(rw, op, &vals);
-    } else {
-        Cast::replace_many(rw, op, &vals);
-    }
-    true
-}
-
-/// llvm.fptosi
-struct FPToSI<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
-    type Root = llvm::FPToSIOp;
-
-    fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        to_int(rw, op, self.cc, true, r.arg, res)
-    }
-}
-
-/// llvm.fptoui
-struct FPToUI<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
-    type Root = llvm::FPToUIOp;
-
-    fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        to_int(rw, op, self.cc, false, r.arg, res)
-    }
-}
-
-/// llvm.sitofp
-struct SIToFP<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
-    type Root = llvm::SIToFPOp;
-
-    fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        from_int(rw, op, self.cc, true, r.arg, res)
-    }
-}
-
-/// llvm.uitofp
-struct UIToFP<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
-    type Root = llvm::UIToFPOp;
-
-    fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        from_int(rw, op, self.cc, false, r.arg, res)
-    }
+    libcall(rw, op, cc, name, &[x], res)
 }
 
 /// llvm.bitcast：两边同为整数（软件浮点换过来的）时就是原值
@@ -497,20 +359,6 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 fn unary_libm<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: &str, x: ValueId, res: Ty) -> bool {
     let Some(w) = soft_width(rw, x) else { return false };
     libcall(rw, op, cc, libm(name, w), &[x], res)
-}
-
-/// llvm.intr.sqrt
-struct Sqrt<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Sqrt<X> {
-    type Root = llvm::SqrtOp;
-
-    fn rewrite(&self, r: &llvm::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        unary_libm(rw, op, self.cc, "sqrt", r.in_, res)
-    }
 }
 
 /// llvm.intr.maxnum
@@ -571,23 +419,28 @@ impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
         let Some(w) = soft_width(rw, r.a) else { return false };
         let cc = self.cc;
         let Some(rets) = Class::parts::<X>(ctx, r.res) else { return false };
-        let Some(prod) = call(rw, op, cc, Ok(alloc::format!("__mul{}3", kind(w))), &[r.a, r.b], usize::MAX, std::slice::from_ref(&rets)) else { return false };
+        let Some(prod) = call(rw, op, cc, Ok(alloc::format!("__mul{}3", kind(w))), &[r.a, r.b], usize::MAX, &[rets]) else { return false };
         // 积（一个或一对寄存器）作前几个实参
         let mut args = prod;
         args.push(r.c);
-        let Some(vals) = call(rw, op, cc, Ok(alloc::format!("__add{}3", kind(w))), &args, usize::MAX, &[rets]) else { return false };
-        if vals.len() == 1 {
-            Cast::replace(rw, op, &vals);
-        } else {
-            Cast::replace_many(rw, op, &vals);
-        }
-        true
+        libcall(rw, op, cc, alloc::format!("__add{}3", kind(w)), &args, r.res)
     }
 }
 
 /// 登记本文件的规则（硬件有的浮点类型不会是整数，这些规则不匹配）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
-    t.add(FAdd { cc }).add(FSub { cc }).add(FMul { cc }).add(FDiv { cc }).add(FRem { cc }).add(FNeg::<X> { _x: core::marker::PhantomData }).add(FAbs::<X> { _x: core::marker::PhantomData }).add(CopySign::<X> { _x: core::marker::PhantomData });
-    t.add(FCmp { cc }).add(FPExt { cc }).add(FPTrunc { cc }).add(FPToSI { cc }).add(FPToUI { cc }).add(SIToFP { cc }).add(UIToFP { cc });
-    t.add(Bitcast).add(Constant::<X> { _x: core::marker::PhantomData }).add(Sqrt { cc }).add(MaxNum { cc }).add(MinNum { cc }).add(Fma { cc }).add(FMulAdd { cc });
+    t.add(op_rule(move |r: &llvm::FAddOp, op, rw| binary(rw, op, cc, Some("add"), r.lhs, r.rhs, r.res)));
+    t.add(op_rule(move |r: &llvm::FSubOp, op, rw| binary(rw, op, cc, Some("sub"), r.lhs, r.rhs, r.res)));
+    t.add(op_rule(move |r: &llvm::FMulOp, op, rw| binary(rw, op, cc, Some("mul"), r.lhs, r.rhs, r.res)));
+    t.add(op_rule(move |r: &llvm::FDivOp, op, rw| binary(rw, op, cc, Some("div"), r.lhs, r.rhs, r.res)));
+    t.add(op_rule(move |r: &llvm::FRemOp, op, rw| binary(rw, op, cc, None, r.lhs, r.rhs, r.res)));
+    t.add(FNeg::<X> { _x: core::marker::PhantomData }).add(FAbs::<X> { _x: core::marker::PhantomData }).add(CopySign::<X> { _x: core::marker::PhantomData });
+    t.add(FCmp { cc }).add(FPExt { cc }).add(FPTrunc { cc });
+    t.add(op_rule(move |r: &llvm::FPToSIOp, op, rw| to_int(rw, op, cc, true, r.arg, r.res)));
+    t.add(op_rule(move |r: &llvm::FPToUIOp, op, rw| to_int(rw, op, cc, false, r.arg, r.res)));
+    t.add(op_rule(move |r: &llvm::SIToFPOp, op, rw| from_int(rw, op, cc, true, r.arg, r.res)));
+    t.add(op_rule(move |r: &llvm::UIToFPOp, op, rw| from_int(rw, op, cc, false, r.arg, r.res)));
+    t.add(Bitcast).add(Constant::<X> { _x: core::marker::PhantomData });
+    t.add(op_rule(move |r: &llvm::SqrtOp, op, rw| unary_libm(rw, op, cc, "sqrt", r.in_, r.res)));
+    t.add(MaxNum { cc }).add(MinNum { cc }).add(Fma { cc }).add(FMulAdd { cc });
 }

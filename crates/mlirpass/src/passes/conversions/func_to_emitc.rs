@@ -19,7 +19,7 @@ use mlirformat::dialects::{builtin::UnrealizedConversionCast, emitc, func};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Build;
-use super::emitc_lower::EmitcTypes;
+use super::emitc_lower::{EmitcTypes, lvalue};
 use crate::{Pass, PassCx, PassError};
 
 /// func → emitc
@@ -230,11 +230,6 @@ fn is_array(ctx: &Context, t: Ty) -> bool {
 /// `#emitc.opaque<"s">`
 fn opaque_attr(ctx: &Context, s: &str) -> Attr {
     emitc::OpaqueAttr { value: String::from(s) }.attr(ctx)
-}
-
-/// `!emitc.lvalue<t>`
-fn lvalue(ctx: &Context, t: Ty) -> Ty {
-    emitc::LValueType { value: t }.ty(ctx)
 }
 
 /// 上游 `getOrCreateMultiReturnType`：`!emitc.opaque<"struct return_<类型..>">`；模块里没有这个结构体就建在 `op`

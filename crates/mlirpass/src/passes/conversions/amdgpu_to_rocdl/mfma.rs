@@ -7,7 +7,7 @@ use mlircontext::{At, Context};
 use mlircontext::{Attr, TypeData, FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, bitcast, i32_attr, int, make};
+use super::{I32, bitcast, i32_attr, is, make, ocp_fp8};
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
@@ -19,19 +19,6 @@ const GFX908: Chipset = Chipset::new(9, 0, 8);
 const GFX90A: Chipset = Chipset::new(9, 0, 0xa);
 const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX950: Chipset = Chipset::new(9, 5, 0);
-
-/// 元素类型（标量就是自己）
-fn elem(ctx: &Context, t: Ty) -> Ty {
-    ctx.elem(t)
-}
-
-fn is(ctx: &Context, t: Ty, k: FloatKind) -> bool {
-    matches!(ctx.ty_data(t), TypeData::Float(x) if *x == k)
-}
-
-fn ocp_fp8(c: Chipset) -> bool {
-    (c.major == 9 && c.minor >= 5) || c.major >= 12
-}
 
 /// `_bf8` 指令的 E5M2 变体（MLIR `typeIsExpectedBf8ForChipset`）
 fn bf8(ctx: &Context, c: Chipset, t: Ty) -> bool {
@@ -164,10 +151,10 @@ fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool)
     let n = ctx.element_count(t).unwrap_or(0) as i64;
     let e = ctx.elem(t);
     if is(ctx, e, FloatKind::BF16) && !allow_bf16 {
-        return bitcast(rw, op, v, ctx.vector(&[n], int(ctx, 16)));
+        return bitcast(rw, op, v, ctx.vector(&[n], ctx.int(16)));
     }
     if ctx.ty_data(e).is_int(8) && n <= 8 {
-        return bitcast(rw, op, v, int(ctx, (n * 8) as u32));
+        return bitcast(rw, op, v, ctx.int((n * 8) as u32));
     }
     if let TypeData::Integer { width, .. } = ctx.ty_data(e)
         && width <= &8
@@ -295,11 +282,11 @@ impl<'a> Rule<'a> for Mfma {
         if c.major != 9 || c < GFX908 {
             return false;
         }
-        let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
-        let dt = elem(ctx, r.dest_d);
+        let (at, bt) = (ctx.elem(rw.ty_of(r.source_a)), ctx.elem(rw.ty_of(r.source_b)));
+        let dt = ctx.elem(r.dest_d);
         let out = t.convert(ctx, r.dest_d);
         let out_i = if Shaped::of(out, ctx).is_some() && is(ctx, ctx.elem(out), FloatKind::BF16) {
-            ctx.vector(&[ctx.element_count(out).unwrap_or(0) as i64], int(ctx, 16))
+            ctx.vector(&[ctx.element_count(out).unwrap_or(0) as i64], ctx.int(16))
         } else {
             out
         };
@@ -354,7 +341,7 @@ fn cast_scale(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
         return make(rw, op, &llvm::ZExtOp { arg: v, res: I32, ..Default::default() });
     }
     let w = if ctx.element_count(t) == Some(4) { 32 } else { 64 };
-    bitcast(rw, op, v, int(ctx, w))
+    bitcast(rw, op, v, ctx.int(w))
 }
 
 /// `amdgpu.scaled_mfma` → `rocdl.mfma.scale.*`
@@ -369,8 +356,8 @@ impl<'a> Rule<'a> for ScaledMfma {
         if c.major != 9 || c < GFX950 {
             return false;
         }
-        let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
-        let dt = elem(ctx, r.dest_d);
+        let (at, bt) = (ctx.elem(rw.ty_of(r.source_a)), ctx.elem(rw.ty_of(r.source_b)));
+        let dt = ctx.elem(r.dest_d);
         let Some((name, fa, fb)) = scaled_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), 1, at, bt, dt) else { return false };
         let out = t.convert(ctx, r.dest_d);
         let a = Cast::operand(rw, t, r.source_a, op);
@@ -435,7 +422,7 @@ fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool
     let n = ctx.element_count(t).unwrap_or(0) as i64;
     let e = ctx.elem(t);
     if is(ctx, e, FloatKind::BF16) && !allow_bf16 {
-        return bitcast(rw, op, v, ctx.vector(&[n], int(ctx, 16)));
+        return bitcast(rw, op, v, ctx.vector(&[n], ctx.int(16)));
     }
     if let TypeData::Integer { width, .. } = ctx.ty_data(e)
         && width <= &8
@@ -459,9 +446,9 @@ impl<'a> Rule<'a> for SparseMfma {
         if c.major != 9 || c < GFX942 {
             return false;
         }
-        let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
+        let (at, bt) = (ctx.elem(rw.ty_of(r.source_a)), ctx.elem(rw.ty_of(r.source_b)));
         let dc = rw.ty_of(r.dest_c);
-        let Some(name) = smfmac_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), at, bt, elem(ctx, dc)) else { return false };
+        let Some(name) = smfmac_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), at, bt, ctx.elem(dc)) else { return false };
         let out = t.convert(ctx, dc);
         let bf16_942 = name == "rocdl.smfmac.f32.16x16x32.bf16" || name == "rocdl.smfmac.f32.32x32x16.bf16";
         let g950 = c >= GFX950 && !bf16_942;

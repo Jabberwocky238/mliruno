@@ -59,9 +59,7 @@ impl<E: Executor + Sync> Pass<E> for XevmToLlvm {
             let _ = alloca::lower(&mut b, o, &mut allocas) || launch::lower(&mut b, o, &types) || block2d::lower(&mut b, o, &mut ann) || block1d::lower(&mut b, o, &mut ann) || misc::lower(&mut b, o, &mut ann) || mx::lower(&mut b, o) || ann.load_store(&mut b, o);
         }
         // 之后不折叠的贪心改写（上游为 `HandleVectorExtractPattern`）：顺带合并常量、提到入口
-        let mut post = Canonicalize::new().top_down(false).fold(false);
-        *post.rules_mut() = RuleTable::new();
-        post.run((exec, cx), ssa, root)
+        Canonicalize::with_rules(RuleTable::new()).top_down(false).fold(false).run((exec, cx), ssa, root)
     }
 }
 
@@ -158,7 +156,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
         b.op(&f, At::Start(top));
     }
     let c = llvm::CallOp {
-        callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
+        callee: Some(ctx.symbol_ref(name)),
         callee_operands: args,
         c_conv: Some(llvm::CConv::spir_funccc),
         convergent: fa.convergent,

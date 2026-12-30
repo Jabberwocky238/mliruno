@@ -21,7 +21,8 @@ use mlirformat::{ApFloat, ApInt, Const, Shaped, Scalar};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlircontext::{Def, StaticSingleAssignment};
 
-use super::common::{addi, index, mixed, split_mixed, value_of, Ofr};
+use super::common::{addi, index, mixed, value_of};
+use crate::passes::affine_apply::Ofr;
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use super::{block_io, chip};
@@ -48,15 +49,12 @@ impl XeGPUPeepholeOptimizer {
         let mut rules = RuleTable::new();
         rules.add(OptimizeCreateNdDesc).add(OptimizeLoadNd).add(UpdateExtractStridedSlice);
         // 同 `applyPatternsGreedily` 的缺省：后序、从后往前
-        let mut array_length = Canonicalize::new().top_down(false);
-        *array_length.rules_mut() = rules;
+        let array_length = Canonicalize::with_rules(rules).top_down(false);
         // 上游是部分转换：先序处理、不折叠
         let mut rules = RuleTable::new();
         rules.add(TransposeLoads).add(SplitReduction2d);
-        let mut peephole = Canonicalize::new().fold(false);
-        *peephole.rules_mut() = rules;
-        let mut cleanup = Canonicalize::new().top_down(false);
-        *cleanup.rules_mut() = RuleTable::new();
+        let peephole = Canonicalize::with_rules(rules).fold(false);
+        let cleanup = Canonicalize::with_rules(RuleTable::new()).top_down(false);
         Self { array_length, peephole, cleanup }
     }
 }
@@ -287,8 +285,8 @@ impl<'a> Rule<'a> for TransposeLoads {
             let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source, aligned_pointer: Ty::INDEX, ..Default::default() }, op);
             source = rw.create_value(&arith::IndexCast { input: p, out: mlircontext::Ty::I64, ..Default::default() }, op);
         }
-        let (shape, const_shape) = split_mixed(ctx, &sizes);
-        let (strides, const_strides) = split_mixed(ctx, &strides);
+        let (shape, const_shape) = Ofr::split(ctx, &sizes);
+        let (strides, const_strides) = Ofr::split(ctx, &strides);
         let d = xegpu::CreateNdDescOp { source, shape, strides, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: new.ty(ctx), ..Default::default() };
         let d = rw.create_value(&d, op);
         for l in loads {

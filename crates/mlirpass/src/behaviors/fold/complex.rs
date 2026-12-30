@@ -7,15 +7,25 @@ use mlirformat::dialects::complex;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Fold, Folded, Materialize, has_flags};
+use super::{FoldTable, Fold, Folded, Materialize, has_flags, value};
 
-fn value(v: ValueId) -> Option<Vec<Folded>> {
-    Some(vec![Folded::Value(v)])
-}
-
-/// `v` 由 op `T` 定义时取出它
-fn def<'a, T: Fold<'a>>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<T> {
-    ssa.op(ssa.value(v).defining_op()?).get::<T>()
+impl FoldTable {
+    /// complex 方言的折叠
+    pub(super) fn complex(&mut self) {
+        self.add::<complex::BitcastOp>().add::<complex::CreateOp>().add::<complex::AddOp>().add::<complex::SubOp>().add::<complex::MulOp>();
+        self.add::<complex::DivOp>();
+        self.on(|o: &complex::ConstantOp, _, _| Some(vec![Folded::Attr(o.value)]));
+        self.on(|o: &complex::ReOp, ssa, c| component(ssa, c, o.complex, 0));
+        self.on(|o: &complex::ImOp, ssa, c| component(ssa, c, o.complex, 1));
+        // neg(neg(a)) → a
+        self.on(|o: &complex::NegOp, ssa, _| value(ssa.value(o.complex).defining::<complex::NegOp>()?.complex));
+        // log(exp(a)) → a
+        self.on(|o: &complex::LogOp, ssa, _| value(ssa.value(o.complex).defining::<complex::ExpOp>()?.complex));
+        // exp(log(a)) → a
+        self.on(|o: &complex::ExpOp, ssa, _| value(ssa.value(o.complex).defining::<complex::LogOp>()?.complex));
+        // conj(conj(a)) → a
+        self.on(|o: &complex::ConjOp, ssa, _| value(ssa.value(o.complex).defining::<complex::ConjOp>()?.complex));
+    }
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性
@@ -55,13 +65,7 @@ fn floats(ctx: &Context, a: Option<Attr>) -> Option<(f64, f64)> {
 /// `v` 由 `complex.constant` 定义时的 (实部, 虚部)
 fn constant_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(f64, f64)> {
     let ctx = ssa.ctx();
-    floats(ctx, Some(def::<complex::ConstantOp>(ssa, v)?.value))
-}
-
-impl<'a> Fold<'a> for complex::ConstantOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(vec![Folded::Attr(self.value)])
-    }
+    floats(ctx, Some(ssa.value(v).defining::<complex::ConstantOp>()?.value))
 }
 
 impl<'a> Materialize<'a> for complex::ConstantOp {
@@ -90,7 +94,7 @@ impl<'a> Fold<'a> for complex::BitcastOp {
 impl<'a> Fold<'a> for complex::CreateOp {
     /// create(re(x), im(x)) → x
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let (re, im) = (def::<complex::ReOp>(ssa, self.real)?, def::<complex::ImOp>(ssa, self.imaginary)?);
+        let (re, im) = (ssa.value(self.real).defining::<complex::ReOp>()?, ssa.value(self.imaginary).defining::<complex::ImOp>()?);
         (re.complex == im.complex).then_some(())?;
         value(re.complex)
     }
@@ -102,20 +106,8 @@ fn component(ssa: &StaticSingleAssignment<'_>, c: &[Option<Attr>], v: ValueId, i
     if let Some(xs) = parts(ctx, *c.first()?) {
         return Some(vec![Folded::Attr(xs[i])]);
     }
-    let create = def::<complex::CreateOp>(ssa, v)?;
+    let create = ssa.value(v).defining::<complex::CreateOp>()?;
     value(if i == 0 { create.real } else { create.imaginary })
-}
-
-impl<'a> Fold<'a> for complex::ReOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        component(ssa, c, self.complex, 0)
-    }
-}
-
-impl<'a> Fold<'a> for complex::ImOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        component(ssa, c, self.complex, 1)
-    }
 }
 
 /// `v` 是 `complex.constant<0.0, 0.0>`
@@ -126,12 +118,12 @@ fn is_zero_constant(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
 impl<'a> Fold<'a> for complex::AddOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         // add(sub(a, b), b) → a；add(b, sub(a, b)) → a
-        if let Some(sub) = def::<complex::SubOp>(ssa, self.lhs)
+        if let Some(sub) = ssa.value(self.lhs).defining::<complex::SubOp>()
             && sub.rhs == self.rhs
         {
             return value(sub.lhs);
         }
-        if let Some(sub) = def::<complex::SubOp>(ssa, self.rhs)
+        if let Some(sub) = ssa.value(self.rhs).defining::<complex::SubOp>()
             && sub.rhs == self.lhs
         {
             return value(sub.lhs);
@@ -145,7 +137,7 @@ impl<'a> Fold<'a> for complex::AddOp {
 impl<'a> Fold<'a> for complex::SubOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         // sub(add(a, b), b) → a
-        if let Some(add) = def::<complex::AddOp>(ssa, self.lhs)
+        if let Some(add) = ssa.value(self.lhs).defining::<complex::AddOp>()
             && add.rhs == self.rhs
         {
             return value(add.lhs);
@@ -185,30 +177,3 @@ impl<'a> Fold<'a> for complex::DivOp {
     }
 }
 
-impl<'a> Fold<'a> for complex::NegOp {
-    /// neg(neg(a)) → a
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        value(def::<complex::NegOp>(ssa, self.complex)?.complex)
-    }
-}
-
-impl<'a> Fold<'a> for complex::LogOp {
-    /// log(exp(a)) → a
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        value(def::<complex::ExpOp>(ssa, self.complex)?.complex)
-    }
-}
-
-impl<'a> Fold<'a> for complex::ExpOp {
-    /// exp(log(a)) → a
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        value(def::<complex::LogOp>(ssa, self.complex)?.complex)
-    }
-}
-
-impl<'a> Fold<'a> for complex::ConjOp {
-    /// conj(conj(a)) → a
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        value(def::<complex::ConjOp>(ssa, self.complex)?.complex)
-    }
-}

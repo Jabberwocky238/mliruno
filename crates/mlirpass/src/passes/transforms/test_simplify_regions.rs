@@ -34,8 +34,7 @@ fn check(level: RegionSimplify, src: &str, want: &str) {
     let (ctx, ds) = setup();
     let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    let mut c = Canonicalize::new().region_simplify(level);
-    *c.rules_mut() = RuleTable::new();
+    let c = Canonicalize::with_rules(RuleTable::new()).region_simplify(level);
     PassManager::on("func.func").add(c).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
     assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), want);
 }

@@ -19,6 +19,7 @@ use mlirformat::dialects::nvvm::{MMAFrag, MMATypes as E};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::dialects::llvm::{FCmpPredicate, LlvmStruct};
 
+use crate::passes::conversions::llvm_struct::literal_fields;
 use crate::passes::conversions::vector_to_llvm::element_ptr;
 use crate::passes::conversions::{Cast, LlvmTypes, positions};
 use super::index::I32;
@@ -142,17 +143,12 @@ fn layout(transpose: bool) -> nvvm::MMALayout {
 
 /// 结构体的字段个数（不是结构体：`None`）
 fn field_count(ctx: &Context, ty: Ty) -> Option<usize> {
-    literal_struct_fields(ctx, ty).map(|f| f.len())
-}
-
-/// 字面、不 packed 的 `!llvm.struct<(..)>` 的字段类型
-fn literal_struct_fields(ctx: &Context, ty: Ty) -> Option<Vec<Ty>> {
-    LlvmStruct::of(ty, ctx).filter(|s| s.name.is_none() && !s.packed)?.fields
+    literal_fields(ctx, ty).map(|f| f.len())
 }
 
 /// 结构体的字段类型
 fn field_type(ctx: &Context, ty: Ty) -> Ty {
-    literal_struct_fields(ctx, ty).and_then(|f| f.into_iter().next()).unwrap_or(Ty::NONE)
+    literal_fields(ctx, ty).and_then(|f| f.into_iter().next()).unwrap_or(Ty::NONE)
 }
 
 /// 把转换后的片段 `v`（结构体）拆成标量；不是结构体就是它自己

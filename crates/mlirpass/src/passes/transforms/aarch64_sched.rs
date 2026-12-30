@@ -11,7 +11,7 @@ use mlircontext::{StaticSingleAssignment, Context};
 use mlircontext::{OpId, Ty};
 use unoalloc::RegClass;
 
-use super::sched::{self, Kind, Model, Sched, SchedOp, Target};
+use super::sched::{self, Model, Target};
 use crate::{Pass, PassCx, PassError};
 
 /// aarch64 的指令调度
@@ -59,113 +59,19 @@ impl Target for Aarch64Sched {
     }
 }
 
-const fn pure(latency: u32) -> Sched {
-    Sched { kind: Kind::Pure, latency }
-}
-
 /// 移位寄存器形式：移位量为 0 即普通寄存器形式（`WriteI`），否则 `WriteISReg`
-const fn shifted(amount: u8) -> Sched {
-    pure(if amount == 0 { 1 } else { 2 })
-}
-
-impl SchedOp<'_> for aarch64::AddShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::SubShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::SubsShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::AddsShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::BicShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::OrnShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::EonShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::AndShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::OrrShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
-}
-
-impl SchedOp<'_> for aarch64::EorShift {
-    fn sched(&self) -> Sched {
-        shifted(self.amount)
-    }
+const fn shifted(amount: u8) -> u32 {
+    if amount == 0 { 1 } else { 2 }
 }
 
 /// 乘加：32 位 3 拍（`WriteIM32`），64 位 5 拍（`WriteIM64`）
-impl SchedOp<'_> for aarch64::Madd {
-    fn sched(&self) -> Sched {
-        pure(if self.rd.wide { 5 } else { 3 })
-    }
-}
-
-impl SchedOp<'_> for aarch64::Msub {
-    fn sched(&self) -> Sched {
-        pure(if self.rd.wide { 5 } else { 3 })
-    }
+const fn mul_add(rd: aarch64::Gpr) -> u32 {
+    if rd.wide { 5 } else { 3 }
 }
 
 /// 除法：32 位 8 拍（`WriteID32`），64 位 16 拍（`WriteID64`）
-impl SchedOp<'_> for aarch64::Sdiv {
-    fn sched(&self) -> Sched {
-        pure(if self.rd.wide { 16 } else { 8 })
-    }
-}
-
-impl SchedOp<'_> for aarch64::Udiv {
-    fn sched(&self) -> Sched {
-        pure(if self.rd.wide { 16 } else { 8 })
-    }
-}
-
-/// 向量除法：单精度 13 拍、双精度 22 拍（`CortexA510WriteFDivSP` / `DP`）
-impl SchedOp<'_> for aarch64::FdivV {
-    fn sched(&self) -> Sched {
-        pure(if self.rd.sz { 22 } else { 13 })
-    }
-}
-
-/// 向量开方：单精度 12 拍、双精度 22 拍（`CortexA510WriteFSqrtSP` / `DP`）
-impl SchedOp<'_> for aarch64::FsqrtV {
-    fn sched(&self) -> Sched {
-        pure(if self.rd.sz { 22 } else { 12 })
-    }
+const fn div(rd: aarch64::Gpr) -> u32 {
+    if rd.wide { 16 } else { 8 }
 }
 
 /// Cortex-A510 + 读内存 4 拍的调度表；可分配的整数寄存器约 28 个、浮点 32 个
@@ -181,10 +87,10 @@ fn model() -> Model {
     m.pure::<aarch64::Sbfm>(2).pure::<aarch64::Ubfm>(2);
     // 带进位加减（i128 的高半，选指令 `add_carry`）：1 拍（A510 的 ADCXr / SBCXr）
     m.pure::<aarch64::Adc>(1).pure::<aarch64::Sbc>(1);
-    m.typed::<aarch64::AddShift>().typed::<aarch64::SubShift>().typed::<aarch64::SubsShift>().typed::<aarch64::AddsShift>();
-    m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
-    m.typed::<aarch64::BicShift>().typed::<aarch64::OrnShift>().typed::<aarch64::EonShift>();
-    m.typed::<aarch64::Madd>().typed::<aarch64::Msub>().typed::<aarch64::Sdiv>().typed::<aarch64::Udiv>();
+    m.typed::<aarch64::AddShift>(|x| shifted(x.amount)).typed::<aarch64::SubShift>(|x| shifted(x.amount)).typed::<aarch64::SubsShift>(|x| shifted(x.amount)).typed::<aarch64::AddsShift>(|x| shifted(x.amount));
+    m.typed::<aarch64::AndShift>(|x| shifted(x.amount)).typed::<aarch64::OrrShift>(|x| shifted(x.amount)).typed::<aarch64::EorShift>(|x| shifted(x.amount));
+    m.typed::<aarch64::BicShift>(|x| shifted(x.amount)).typed::<aarch64::OrnShift>(|x| shifted(x.amount)).typed::<aarch64::EonShift>(|x| shifted(x.amount));
+    m.typed::<aarch64::Madd>(|x| mul_add(x.rd)).typed::<aarch64::Msub>(|x| mul_add(x.rd)).typed::<aarch64::Sdiv>(|x| div(x.rd)).typed::<aarch64::Udiv>(|x| div(x.rd));
     m.pure::<aarch64::Umulh>(5);
     // 32 × 32 → 64 位乘加（`umull` 即 `umaddl` 加零寄存器）：同 32 位乘加 3 拍（A510 的 `[SU]MADDLrrr`）
     m.pure::<aarch64::Umaddl>(3).pure::<aarch64::Smaddl>(3).pure::<aarch64::Umsubl>(3).pure::<aarch64::Smsubl>(3).pure::<aarch64::Smulh>(5);
@@ -246,7 +152,8 @@ fn model() -> Model {
     m.pure::<aarch64::FmovImm>(2);
     m.pure::<aarch64::FcmeqV>(4).pure::<aarch64::FcmgeV>(4).pure::<aarch64::FcmgtV>(4).pure::<aarch64::FmaxV>(4).pure::<aarch64::FminV>(4);
     m.pure::<aarch64::ScvtfV>(4).pure::<aarch64::UcvtfV>(4).pure::<aarch64::FcvtzsV>(4).pure::<aarch64::FcvtzuV>(4);
-    m.typed::<aarch64::FdivV>().typed::<aarch64::FsqrtV>();
+    // 向量除法 / 开方：单精度 13 / 12 拍（`CortexA510WriteFDivSP` / `WriteFSqrtSP`），双精度都是 22 拍（`DP`）
+    m.typed::<aarch64::FdivV>(|x| if x.rd.sz { 22 } else { 13 }).typed::<aarch64::FsqrtV>(|x| if x.rd.sz { 22 } else { 12 });
     // 加宽 / 截断（`[su]shll{2}`、`xtn`）3 / 4 拍，`uzp` 4 拍；加宽乘、乘加 4 拍（同 `mul`），加宽加 3 拍
     m.pure::<aarch64::UshllV8b>(3).pure::<aarch64::Ushll2V16b>(3).pure::<aarch64::UshllV4h>(3).pure::<aarch64::Ushll2V8h>(3).pure::<aarch64::UshllV2s>(3).pure::<aarch64::Ushll2V4s>(3).pure::<aarch64::SshllV8b>(3).pure::<aarch64::Sshll2V16b>(3).pure::<aarch64::SshllV4h>(3).pure::<aarch64::Sshll2V8h>(3).pure::<aarch64::SshllV2s>(3).pure::<aarch64::Sshll2V4s>(3);
     m.pure::<aarch64::XtnV8b>(4).pure::<aarch64::XtnV4h>(4).pure::<aarch64::XtnV2s>(4).pure::<aarch64::Uzp1V>(4).pure::<aarch64::Uzp2V>(4);

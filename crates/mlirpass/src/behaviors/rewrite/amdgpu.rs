@@ -12,29 +12,39 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Op, OpId, Ty, ValueId};
 use mlirformat::{Const, Shaped, Scalar};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{amdgpu, arith, vector};
 
-use super::{Rewriter, Rule, RuleTable};
+use super::{Rewriter, Rule, RuleTable, op_rule};
 use crate::behaviors::fold::cast_foldable_into_consumer;
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(OobLoad)
-        .add(OobAtomicFadd)
-        .add(OobAtomicFmax)
-        .add(OobAtomicSmax)
-        .add(OobAtomicUmin)
-        .add(OobAtomicCmpswap)
-        .add(OobStore)
-        .add(EraseRedundantLdsBarrier)
+    t.add(op_rule(|l: &amdgpu::RawBufferLoadOp, op, rw| out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.value)));
+    t.add(op_rule(|l: &amdgpu::RawBufferAtomicFaddOp, op, rw| out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)));
+    t.add(op_rule(|l: &amdgpu::RawBufferAtomicFmaxOp, op, rw| out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)));
+    t.add(op_rule(|l: &amdgpu::RawBufferAtomicSmaxOp, op, rw| out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)));
+    t.add(op_rule(|l: &amdgpu::RawBufferAtomicUminOp, op, rw| out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)));
+    t.add(op_rule(|l: &amdgpu::RawBufferAtomicCmpswapOp, op, rw| out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.value)));
+    t.add(op_rule(|s: &amdgpu::RawBufferStoreOp, op, rw| {
+        let dead = out_of_bounds(rw.ssa(), s.memref, &s.indices, s.bounds_check, s.index_offset, s.sgpr_offset);
+        if dead {
+            rw.erase(op);
+        }
+        dead
+    }));
+    t.add(EraseRedundantLdsBarrier)
         .add(FuseMemoryCounterWait)
         .add(FoldGatherToLdsOfCast)
         .add(GlobalLoadAsyncConstantMask)
-        .add(PackScales)
-        .add(FoldDmaDescriptor)
-        .add(FoldGatherDmaDescriptor);
+        .add(PackScales);
+    t.add(op_rule(|m: &amdgpu::MakeDmaDescriptorOp, op, rw| {
+        fold_lists(rw, op, m, |n| [(&mut n.global_static_sizes, &mut n.global_dynamic_sizes), (&mut n.global_static_strides, &mut n.global_dynamic_strides), (&mut n.shared_static_sizes, &mut n.shared_dynamic_sizes)])
+    }));
+    t.add(op_rule(|m: &amdgpu::MakeGatherDmaDescriptorOp, op, rw| {
+        fold_lists(rw, op, m, |n| [(&mut n.global_static_sizes, &mut n.global_dynamic_sizes), (&mut n.global_static_strides, &mut n.global_dynamic_strides), (&mut n.shared_static_sizes, &mut n.shared_dynamic_sizes)])
+    }));
 }
 
 /// i32 常量（MLIR `getConstantUint32`）
@@ -85,80 +95,6 @@ fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty) -> bool {
     let Some(z) = Scalar::zero(ctx, ctx.elem(ty)) else { return false };
     let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(z, ty).into_attr(ctx) } else { Const { ty, values: alloc::vec![z], elements: false }.into_attr(ctx) };
     rw.replace_with(op, &arith::Constant { value, result: ty, ..Default::default() })
-}
-
-struct OobLoad;
-
-impl<'a> Rule<'a> for OobLoad {
-    type Root = amdgpu::RawBufferLoadOp;
-
-    fn rewrite(&self, l: &amdgpu::RawBufferLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.value)
-    }
-}
-
-struct OobAtomicFadd;
-
-impl<'a> Rule<'a> for OobAtomicFadd {
-    type Root = amdgpu::RawBufferAtomicFaddOp;
-
-    fn rewrite(&self, l: &amdgpu::RawBufferAtomicFaddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
-    }
-}
-
-struct OobAtomicFmax;
-
-impl<'a> Rule<'a> for OobAtomicFmax {
-    type Root = amdgpu::RawBufferAtomicFmaxOp;
-
-    fn rewrite(&self, l: &amdgpu::RawBufferAtomicFmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
-    }
-}
-
-struct OobAtomicSmax;
-
-impl<'a> Rule<'a> for OobAtomicSmax {
-    type Root = amdgpu::RawBufferAtomicSmaxOp;
-
-    fn rewrite(&self, l: &amdgpu::RawBufferAtomicSmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
-    }
-}
-
-struct OobAtomicUmin;
-
-impl<'a> Rule<'a> for OobAtomicUmin {
-    type Root = amdgpu::RawBufferAtomicUminOp;
-
-    fn rewrite(&self, l: &amdgpu::RawBufferAtomicUminOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.old_value)
-    }
-}
-
-struct OobAtomicCmpswap;
-
-impl<'a> Rule<'a> for OobAtomicCmpswap {
-    type Root = amdgpu::RawBufferAtomicCmpswapOp;
-
-    fn rewrite(&self, l: &amdgpu::RawBufferAtomicCmpswapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check, l.index_offset, l.sgpr_offset) && zero(rw, op, l.value)
-    }
-}
-
-struct OobStore;
-
-impl<'a> Rule<'a> for OobStore {
-    type Root = amdgpu::RawBufferStoreOp;
-
-    fn rewrite(&self, s: &amdgpu::RawBufferStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !out_of_bounds(rw.ssa(), s.memref, &s.indices, s.bounds_check, s.index_offset, s.sgpr_offset) {
-            return false;
-        }
-        rw.erase(op);
-        true
-    }
 }
 
 struct EraseRedundantLdsBarrier;
@@ -329,54 +265,15 @@ fn fold_list(rw: &Rewriter<'_, '_>, statics: Attr, dynamic: &[ValueId]) -> Optio
     changed.then(|| (keep, ctx.dense_i64(&st)))
 }
 
-struct FoldDmaDescriptor;
-
-impl<'a> Rule<'a> for FoldDmaDescriptor {
-    type Root = amdgpu::MakeDmaDescriptorOp;
-
-    fn rewrite(&self, m: &amdgpu::MakeDmaDescriptorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let gs = fold_list(rw, m.global_static_sizes, &m.global_dynamic_sizes);
-        let gt = fold_list(rw, m.global_static_strides, &m.global_dynamic_strides);
-        let ss = fold_list(rw, m.shared_static_sizes, &m.shared_dynamic_sizes);
-        if gs.is_none() && gt.is_none() && ss.is_none() {
-            return false;
+/// `m` 的各组（静态的一列，动态的一列）按 [`fold_list`] 换；都没有改动为 `false`
+fn fold_lists<O: Op + Clone>(rw: &mut Rewriter<'_, '_>, op: OpId, m: &O, lists: impl FnOnce(&mut O) -> [(&mut Attr, &mut Vec<ValueId>); 3]) -> bool {
+    let mut n = m.clone();
+    let mut changed = false;
+    for (statics, dynamic) in lists(&mut n) {
+        if let Some((d, s)) = fold_list(rw, *statics, dynamic) {
+            (*dynamic, *statics) = (d, s);
+            changed = true;
         }
-        let mut n = m.clone();
-        if let Some((d, s)) = gs {
-            (n.global_dynamic_sizes, n.global_static_sizes) = (d, s);
-        }
-        if let Some((d, s)) = gt {
-            (n.global_dynamic_strides, n.global_static_strides) = (d, s);
-        }
-        if let Some((d, s)) = ss {
-            (n.shared_dynamic_sizes, n.shared_static_sizes) = (d, s);
-        }
-        rw.update(op, &n)
     }
-}
-
-struct FoldGatherDmaDescriptor;
-
-impl<'a> Rule<'a> for FoldGatherDmaDescriptor {
-    type Root = amdgpu::MakeGatherDmaDescriptorOp;
-
-    fn rewrite(&self, m: &amdgpu::MakeGatherDmaDescriptorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let gs = fold_list(rw, m.global_static_sizes, &m.global_dynamic_sizes);
-        let gt = fold_list(rw, m.global_static_strides, &m.global_dynamic_strides);
-        let ss = fold_list(rw, m.shared_static_sizes, &m.shared_dynamic_sizes);
-        if gs.is_none() && gt.is_none() && ss.is_none() {
-            return false;
-        }
-        let mut n = m.clone();
-        if let Some((d, s)) = gs {
-            (n.global_dynamic_sizes, n.global_static_sizes) = (d, s);
-        }
-        if let Some((d, s)) = gt {
-            (n.global_dynamic_strides, n.global_static_strides) = (d, s);
-        }
-        if let Some((d, s)) = ss {
-            (n.shared_dynamic_sizes, n.shared_static_sizes) = (d, s);
-        }
-        rw.update(op, &n)
-    }
+    changed && rw.update(op, &n)
 }

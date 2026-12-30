@@ -198,7 +198,7 @@ fn call(b: &mut Build<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: A
     let ctx = &b.ssa.ctx().clone();
     let v = b.value(
         &func::Call {
-            callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())),
+            callee: ctx.symbol_ref(&name),
             operands: operands.to_vec(),
             results: alloc::vec![ty],
             ..Default::default()

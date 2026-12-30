@@ -83,10 +83,6 @@ fn convert_async(ctx: &Context, t: Ty) -> Option<Ty> {
     (async_::CoroIdType::of(t, ctx).is_some() || async_::CoroStateType::of(t, ctx).is_some()).then(|| token(ctx))
 }
 
-fn sym(ctx: &Context, name: &str) -> Attr {
-    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))
-}
-
 /// `convert-async-to-llvm`
 #[derive(Default)]
 pub struct ConvertAsyncToLlvm;
@@ -191,13 +187,13 @@ impl<'c> Conv<'c> {
 
     fn call(&self, ssa: &mut StaticSingleAssignment<'_>, callee: &str, operands: Vec<ValueId>, results: Vec<Ty>, at: At) -> OpId {
         let ctx = self.cx.ctx();
-        self.b(ssa).op(&func::Call { callee: sym(ctx, callee), operands, results, ..Default::default() }, at)
+        self.b(ssa).op(&func::Call { callee: ctx.symbol_ref(callee), operands, results, ..Default::default() }, at)
     }
 
     fn resume_ptr(&self, ssa: &mut StaticSingleAssignment<'_>, at: At) -> ValueId {
         let ctx = self.cx.ctx();
         self.resume_fn(ssa);
-        self.b(ssa).value(&llvm::AddressOfOp { global_name: sym(ctx, RESUME), res: ptr(ctx), ..Default::default() }, at)
+        self.b(ssa).value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(RESUME), res: ptr(ctx), ..Default::default() }, at)
     }
 
     /// 走 LLVM 类型转换器的操作数（上游 `ConvertOpToLLVMPattern` 的 adaptor）：类型要变时接 `unrealized_conversion_cast`
@@ -239,7 +235,7 @@ impl<'c> Conv<'c> {
             let rounded = self.b(ssa).value(&llvm::AndOp { lhs: less, rhs: neg, res: i64, ..Default::default() }, at);
             self.llvm_decl(ssa, "aligned_alloc", "!llvm.func<ptr (i64, i64)>");
             let alloc = self.b(ssa).value(
-                &llvm::CallOp { callee: Some(sym(ctx, "aligned_alloc")), callee_operands: alloc::vec![align, rounded], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), result: alloc::vec![ptr(ctx)], ..Default::default() },
+                &llvm::CallOp { callee: Some(ctx.symbol_ref("aligned_alloc")), callee_operands: alloc::vec![align, rounded], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), result: alloc::vec![ptr(ctx)], ..Default::default() },
                 at,
             );
             let v = self.b(ssa).value(&llvm::CoroBeginOp { token: c.id, mem: alloc, res: ptr(ctx), ..Default::default() }, at);
@@ -247,7 +243,7 @@ impl<'c> Conv<'c> {
         } else if let Some(c) = ssa.op(op).get::<async_::CoroFreeOp>() {
             let mem = self.b(ssa).value(&llvm::CoroFreeOp { id: c.id, handle: c.handle, res: ptr(ctx), ..Default::default() }, at);
             self.llvm_decl(ssa, "free", "!llvm.func<void (ptr)>");
-            self.b(ssa).op(&llvm::CallOp { callee: Some(sym(ctx, "free")), callee_operands: alloc::vec![mem], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), ..Default::default() }, at);
+            self.b(ssa).op(&llvm::CallOp { callee: Some(ctx.symbol_ref("free")), callee_operands: alloc::vec![mem], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), ..Default::default() }, at);
             ssa.op_mut(op).erase();
         } else if let Some(c) = ssa.op(op).get::<async_::CoroEndOp>() {
             let f = self.b(ssa).llvm_const_bits(ctx, 1, 0, at);
@@ -281,7 +277,7 @@ impl<'c> Conv<'c> {
                 Self::replace(ssa, op, &[r]);
             } else {
                 // 值的字节数：`ptrtoint (gep null[1])`
-                let inner = value_inner(ctx, c.result).unwrap_or(Ty::I8);
+                let inner = super::to_runtime::value_inner(ctx, c.result).unwrap_or(Ty::I8);
                 let stored = self.types.convert(ctx, inner);
                 let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(ctx), ..Default::default() }, at);
                 let gep = self.b(ssa).value(
@@ -415,11 +411,6 @@ impl<'c> Conv<'c> {
             }
         }
     }
-}
-
-/// `!async.value<T>` 的 `T`
-fn value_inner(ctx: &Context, t: Ty) -> Option<Ty> {
-    async_::ValueType::of(t, ctx).map(|v| v.value)
 }
 
 impl<E: Executor + Sync> Pass<E> for ConvertAsyncToLlvm {

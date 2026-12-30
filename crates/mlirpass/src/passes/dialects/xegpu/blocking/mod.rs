@@ -37,8 +37,7 @@ impl Default for XeGPUBlocking {
 impl XeGPUBlocking {
     pub fn new() -> Self {
         // 同上游空规则集的 `applyPatternsGreedily`：只折叠
-        let mut cleanup = Canonicalize::new().top_down(false);
-        *cleanup.rules_mut() = RuleTable::new();
+        let cleanup = Canonicalize::with_rules(RuleTable::new()).top_down(false);
         Self { cleanup, behaviors: Behaviors::upstream() }
     }
 }

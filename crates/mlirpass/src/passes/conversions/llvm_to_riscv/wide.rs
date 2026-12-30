@@ -273,9 +273,8 @@ pub(in crate::passes::conversions) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_
     true
 }
 
-
 /// 调运行库函数 `name`（实参 `args`，结果各部分 `rets`）替换 `op`：结果一个的直接替换，两个的合成一对
-fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
+pub(super) fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
     let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);

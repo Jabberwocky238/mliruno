@@ -1,6 +1,7 @@
-//! 建向量值的公用小件：循环 / SLP 向量化与常量除法改写都用。
+//! 建向量值的公用小件：循环 / SLP 向量化、常量除法改写与 SROA 等都用。
 
-use mlircontext::{AttrData, Ty, ValueId, Context};
+use crate::consts::CtxBuild;
+use mlircontext::{AttrData, Ty, TypeData, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm;
 
@@ -10,6 +11,24 @@ use crate::passes::conversions::Build;
 pub(super) fn int_const(b: &mut Build<'_, '_>, ty: Ty, v: i64, at: At) -> ValueId {
     let value = b.ssa.ctx().attr(AttrData::int(v as i128, Some(ty)));
     b.value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
+}
+
+/// 指针 `p` 加 `d` 字节
+pub(super) fn byte_gep(b: &mut Build<'_, '_>, p: ValueId, d: i64, at: At) -> ValueId {
+    if d == 0 {
+        return p;
+    }
+    let (ctx, res) = (b.ssa.ctx(), b.ty(p));
+    let g = llvm::GEPOp { base: p, raw_constant_indices: ctx.dense_array(32, &[d]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), res, ..Default::default() };
+    b.value(&g, at)
+}
+
+/// 标量整数类型的位宽（1..=128）
+pub(super) fn width_128(ctx: &Context, t: Ty) -> Option<u32> {
+    match ctx.ty_data(t) {
+        TypeData::Integer { width, .. } if (1..=128).contains(width) => Some(*width),
+        _ => None,
+    }
 }
 
 /// 标量 `s` 铺满 `vt` 的各道（insertelement 进第 0 道再 shufflevector 全取第 0 道）

@@ -23,10 +23,9 @@ pub struct SimplifyDepthwiseConv {
 
 impl Default for SimplifyDepthwiseConv {
     fn default() -> Self {
-        let mut driver = Canonicalize::new();
         let mut t = RuleTable::new();
         t.add(SimplifyHwcm).add(SimplifyHwcmQ);
-        *driver.rules_mut() = t;
+        let driver = Canonicalize::with_rules(t);
         Self { driver }
     }
 }

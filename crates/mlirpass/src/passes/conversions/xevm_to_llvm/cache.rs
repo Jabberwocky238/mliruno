@@ -96,7 +96,7 @@ impl Annotator {
                 name
             }
         };
-        Some(b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), res: ptr1(ctx), ..Default::default() }, at))
+        Some(b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr1(ctx), ..Default::default() }, at))
     }
 
     /// 按缓存控制 `cc` 给 `ptr` 套注解；无须注解时原样返回

@@ -12,7 +12,49 @@ use mlirformat::dialects::math;
 use alloc::vec::Vec;
 
 use super::arith::{attr, binary, bool_scalar, filled, konst, min_normal, poisoned, unary};
-use super::{Fold, Folded};
+use super::{FoldTable, Fold, Folded};
+
+impl FoldTable {
+    /// math 方言的折叠
+    pub(super) fn math(&mut self) {
+        self.add::<math::AbsF>().add::<math::AbsIOp>().add::<math::Atan2Op>().add::<math::CopySignOp>().add::<math::FPowIOp>();
+        self.add::<math::IPowIOp>().add::<math::IsNormalOp>().add::<math::Log1pOp>().add::<math::RsqrtOp>().add::<math::SincosOp>();
+        self.on(|o: &math::AcosOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::acos, never));
+        self.on(|o: &math::AcoshOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::acosh, never));
+        self.on(|o: &math::AsinOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::asin, never));
+        self.on(|o: &math::AsinhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::asinh, never));
+        self.on(|o: &math::AtanOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::atan, never));
+        self.on(|o: &math::AtanhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::atanh, never));
+        self.on(|o: &math::CbrtOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cbrt, never));
+        self.on(|o: &math::CosOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cos, never));
+        self.on(|o: &math::CoshOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cosh, never));
+        self.on(|o: &math::SinOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sin, never));
+        self.on(|o: &math::SinhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sinh, never));
+        self.on(|o: &math::ErfOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::erf, never));
+        self.on(|o: &math::ErfcOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::erfc, never));
+        self.on(|o: &math::LogOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log, negative));
+        self.on(|o: &math::Log2Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log2, negative));
+        self.on(|o: &math::Log10Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log10, negative));
+        self.on(|o: &math::SqrtOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sqrt, negative));
+        self.on(|o: &math::ExpOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::exp, never));
+        self.on(|o: &math::Exp2Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::exp2, never));
+        self.on(|o: &math::ExpM1Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::expm1, never));
+        self.on(|o: &math::TanOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::tan, never));
+        self.on(|o: &math::TanhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::tanh, never));
+        self.on(|o: &math::RoundOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::round, never));
+        self.on(|o: &math::TruncOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::trunc, never));
+        self.on(|o: &math::PowFOp, ssa, c| libm2(ssa.ctx(), c, o.result, libm::pow));
+        self.on(|o: &math::CeilOp, ssa, c| exact(ssa.ctx(), c, o.result, f64::ceil));
+        self.on(|o: &math::FloorOp, ssa, c| exact(ssa.ctx(), c, o.result, f64::floor));
+        self.on(|o: &math::RoundEvenOp, ssa, c| exact(ssa.ctx(), c, o.result, f64::round_ties_even));
+        self.on(|o: &math::CountLeadingZerosOp, ssa, c| count(ssa.ctx(), c, o.result, ApInt::count_leading_zeros));
+        self.on(|o: &math::CountTrailingZerosOp, ssa, c| count(ssa.ctx(), c, o.result, ApInt::count_trailing_zeros));
+        self.on(|o: &math::CtPopOp, ssa, c| count(ssa.ctx(), c, o.result, ApInt::popcount));
+        self.on(|o: &math::IsFiniteOp, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(!x.is_nan() && !x.is_inf())));
+        self.on(|o: &math::IsInfOp, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(x.is_inf())));
+        self.on(|o: &math::IsNaNOp, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(x.is_nan())));
+    }
+}
 
 /// f32 / f64 的一元 libm 函数；`skip` 成立的输入不折叠
 fn libm1(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(f64) -> f64, skip: impl Fn(ApFloat) -> bool) -> Option<Vec<Folded>> {
@@ -66,174 +108,6 @@ fn exact(ctx: &Context, c: &[Option<Attr>], out: Ty, f: fn(f64) -> f64) -> Optio
     })
 }
 
-impl<'a> Fold<'a> for math::AcosOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::acos, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::AcoshOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::acosh, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::AsinOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::asin, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::AsinhOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::asinh, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::AtanOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::atan, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::AtanhOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::atanh, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::CbrtOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::cbrt, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::CosOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::cos, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::CoshOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::cosh, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::SinOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::sin, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::SinhOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::sinh, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::ErfOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::erf, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::ErfcOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::erfc, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::LogOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::log, negative)
-    }
-}
-
-impl<'a> Fold<'a> for math::Log2Op {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::log2, negative)
-    }
-}
-
-impl<'a> Fold<'a> for math::Log10Op {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::log10, negative)
-    }
-}
-
-impl<'a> Fold<'a> for math::SqrtOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::sqrt, negative)
-    }
-}
-
-impl<'a> Fold<'a> for math::ExpOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::exp, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::Exp2Op {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::exp2, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::ExpM1Op {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::expm1, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::TanOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::tan, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::TanhOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::tanh, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::RoundOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::round, never)
-    }
-}
-
-impl<'a> Fold<'a> for math::TruncOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm1(ctx, c, self.result, libm::trunc, never)
-    }
-}
-
 impl<'a> Fold<'a> for math::Log1pOp {
     /// 1 + x 是负数时不折（在 x 的格式里算）
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
@@ -253,13 +127,6 @@ impl<'a> Fold<'a> for math::RsqrtOp {
             let root = rounded(x.kind, libm::sqrt(x.to_f64()))?;
             Some(Scalar::Float(rounded(x.kind, 1.0 / root.to_f64())?))
         })
-    }
-}
-
-impl<'a> Fold<'a> for math::PowFOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        libm2(ctx, c, self.result, libm::pow)
     }
 }
 
@@ -316,27 +183,6 @@ impl<'a> Fold<'a> for math::CopySignOp {
     }
 }
 
-impl<'a> Fold<'a> for math::CeilOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        exact(ctx, c, self.result, f64::ceil)
-    }
-}
-
-impl<'a> Fold<'a> for math::FloorOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        exact(ctx, c, self.result, f64::floor)
-    }
-}
-
-impl<'a> Fold<'a> for math::RoundEvenOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        exact(ctx, c, self.result, f64::round_ties_even)
-    }
-}
-
 impl<'a> Fold<'a> for math::AbsIOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
@@ -351,27 +197,6 @@ impl<'a> Fold<'a> for math::AbsIOp {
 fn count(ctx: &Context, c: &[Option<Attr>], out: Ty, f: fn(ApInt) -> u32) -> Option<Vec<Folded>> {
     let w = Shaped::int_width_of(ctx.elem(out), ctx).map(|w| w.0)?;
     unary(ctx, c, out, |s| Some(Scalar::Int(ApInt::new(w, i128::from(f(s.int()?))))))
-}
-
-impl<'a> Fold<'a> for math::CountLeadingZerosOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        count(ctx, c, self.result, ApInt::count_leading_zeros)
-    }
-}
-
-impl<'a> Fold<'a> for math::CountTrailingZerosOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        count(ctx, c, self.result, ApInt::count_trailing_zeros)
-    }
-}
-
-impl<'a> Fold<'a> for math::CtPopOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        count(ctx, c, self.result, ApInt::popcount)
-    }
 }
 
 /// 整数乘方（按位宽回绕）；i1 与 0 的负数次方不折
@@ -455,27 +280,6 @@ fn classify(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(ApFloat) -> O
         return None;
     }
     filled(ctx, bool_scalar(f(k.values.first()?.float()?)?), out)
-}
-
-impl<'a> Fold<'a> for math::IsFiniteOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        classify(ctx, c, self.result, |x| Some(!x.is_nan() && !x.is_inf()))
-    }
-}
-
-impl<'a> Fold<'a> for math::IsInfOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        classify(ctx, c, self.result, |x| Some(x.is_inf()))
-    }
-}
-
-impl<'a> Fold<'a> for math::IsNaNOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        classify(ctx, c, self.result, |x| Some(x.is_nan()))
-    }
 }
 
 impl<'a> Fold<'a> for math::IsNormalOp {

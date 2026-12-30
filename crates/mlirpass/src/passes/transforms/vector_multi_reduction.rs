@@ -6,8 +6,8 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Dim, OpId, Ty, ValueId, Context};
-use mlirformat::{Const, Scalar, Shaped};
+use mlircontext::{OpId, Ty, ValueId};
+use mlirformat::{Const, Scalar};
 use mlirformat::dialects::{arith, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -33,10 +33,9 @@ impl LowerVectorMultiReduction {
     pub fn new(strategy: MultiReductionLowering) -> Self {
         let inner = strategy == MultiReductionLowering::InnerReduction;
         let stage = |f: &dyn Fn(&mut RuleTable)| {
-            let mut d = Canonicalize::new();
             let mut t = RuleTable::new();
             f(&mut t);
-            *d.rules_mut() = t;
+            let d = Canonicalize::with_rules(t);
             d
         };
         let reorder = stage(&|t| {
@@ -69,13 +68,6 @@ impl<E: Executor + Sync> Pass<E> for LowerVectorMultiReduction {
 
 // ---------------------------------------------------------------- 辅助
 
-/// 向量的（各维长度，各维是否可伸缩）
-fn shape(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, Vec<bool>)> {
-    let s = Shaped::vector(ty, ctx)?;
-    let dims = s.shape.as_ref()?;
-    Some((dims.iter().map(Shaped::dim_len).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
-}
-
 /// 改写的根（被遮罩时是外面的 `vector.mask`）与遮罩
 fn root(rw: &Rewriter<'_, '_>, op: OpId) -> (OpId, Option<ValueId>) {
     vector_masking(rw, op).map_or((op, None), |(m, v)| (m, Some(v)))
@@ -97,7 +89,7 @@ fn mask_op(rw: &mut Rewriter<'_, '_>, inner: OpId, mask: Option<ValueId>) -> Val
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perm: &[i64], before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let (d, s) = shape(ctx, rw.ssa().value(v).ty()).unwrap_or_default();
+    let (d, s) = ctx.vector_shape(rw.ssa().value(v).ty()).unwrap_or_default();
     let d: Vec<i64> = perm.iter().map(|&p| d[p as usize]).collect();
     let s: Vec<bool> = perm.iter().map(|&p| s[p as usize]).collect();
     let result = ctx.scalable_vector(&d, &s, ctx.elem(rw.ty_of(v)));
@@ -112,7 +104,7 @@ fn shape_cast(rw: &mut Rewriter<'_, '_>, source: ValueId, result: Ty, before: Op
 fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, i: i64, before: OpId) -> ValueId {
     let ctx = rw.ctx();
     let ty = rw.ty_of(v);
-    let (d, s) = shape(ctx, ty).unwrap_or_default();
+    let (d, s) = ctx.vector_shape(ty).unwrap_or_default();
     let result = if d.len() <= 1 { ctx.elem(ty) } else { ctx.scalable_vector(&d[1..], &s[1..], ctx.elem(ty)) };
     rw.create_value(&vector::ExtractOp { source: v, static_position: ctx.dense_i64(&[i]), result, ..Default::default() }, before)
 }
@@ -130,7 +122,7 @@ fn multi_reduction(rw: &mut Rewriter<'_, '_>, r: &vector::MultiDimReductionOp, s
 /// 源的秩与归约维
 fn reduction(rw: &Rewriter<'_, '_>, r: &vector::MultiDimReductionOp) -> Option<(usize, Vec<i64>)> {
     let ctx = rw.ctx();
-    let rank = shape(ctx, rw.ssa().value(r.source).ty())?.0.len();
+    let rank = ctx.vector_shape(rw.ssa().value(r.source).ty())?.0.len();
     Some((rank, Const::ints_of(ctx, r.reduction_dims)?))
 }
 
@@ -173,7 +165,7 @@ impl<'a> Rule<'a> for Flatten {
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let src_ty = rw.ty_of(r.source);
-        let Some((d, s)) = shape(ctx, src_ty) else { return false };
+        let Some((d, s)) = ctx.vector_shape(src_ty) else { return false };
         let Some(red) = Const::ints_of(ctx, r.reduction_dims) else { return false };
         let rank = d.len();
         if rank < 2 || s.iter().filter(|&&x| x).count() > 1 {
@@ -234,7 +226,7 @@ impl<'a> Rule<'a> for TwoDimToElementWise {
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some((d, _)) = shape(ctx, rw.ssa().value(r.source).ty()) else { return false };
+        let Some((d, _)) = ctx.vector_shape(rw.ssa().value(r.source).ty()) else { return false };
         if d.len() != 2 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[0]) {
             return false;
         }
@@ -259,7 +251,7 @@ impl<'a> Rule<'a> for TwoDimToReduction {
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some((d, _)) = shape(ctx, rw.ssa().value(r.source).ty()) else { return false };
+        let Some((d, _)) = ctx.vector_shape(rw.ssa().value(r.source).ty()) else { return false };
         if d.len() != 2 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[1]) {
             return false;
         }
@@ -291,7 +283,7 @@ impl<'a> Rule<'a> for OneDimToReduction {
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some((d, _)) = shape(ctx, rw.ssa().value(r.source).ty()) else { return false };
+        let Some((d, _)) = ctx.vector_shape(rw.ssa().value(r.source).ty()) else { return false };
         if d.len() != 1 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[0]) {
             return false;
         }

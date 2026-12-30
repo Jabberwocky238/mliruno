@@ -89,10 +89,6 @@ fn eff(bw: i64) -> i64 {
     if bw == 6 { 8 } else { bw }
 }
 
-fn vec_of(ctx: &Context, n: i64, e: Ty) -> Ty {
-    ctx.vector(&[n], e)
-}
-
 /// 标量 / 多维 / 需补齐的输入先变成补齐的一维向量再转换（上游 `NVGPUFPCanonicalizePattern`）；改写了返回新的 nvgpu op
 fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let ctx = &b.ssa.ctx().clone();
@@ -125,17 +121,17 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let at = At::Before(o);
     let mut v = input;
     if scalar {
-        v = b.value(&vector::BroadcastOp { source: v, vector: vec_of(ctx, 1, se), ..Default::default() }, at);
+        v = b.value(&vector::BroadcastOp { source: v, vector: ctx.vector(&[1], se), ..Default::default() }, at);
     }
     if multi {
-        v = b.value(&vector::ShapeCastOp { source: v, result: vec_of(ctx, n, se), ..Default::default() }, at);
+        v = b.value(&vector::ShapeCastOp { source: v, result: ctx.vector(&[n], se), ..Default::default() }, at);
     }
     if pad {
-        let pt = vec_of(ctx, padded, se);
+        let pt = ctx.vector(&[padded], se);
         let zero = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(pt) }), result: pt, ..Default::default() }, at);
         v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: ctx.int_array(&[0]), strides: ctx.int_array(&[1]), result: pt, ..Default::default() }, at);
     }
-    let ct = vec_of(ctx, if pad { padded } else { n }, de);
+    let ct = ctx.vector(&[if pad { padded } else { n }], de);
     let new = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
         b.op(&nvgpu::TruncfOp { in_: v, out: ct, ..r }, at)
     } else {
@@ -145,7 +141,7 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let mut res = b.ssa.op(new).results()[0];
     let after = At::Before(o);
     if pad {
-        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: ctx.int_array(&[0]), sizes: ctx.int_array(&[n]), strides: ctx.int_array(&[1]), result: vec_of(ctx, n, de), ..Default::default() }, after);
+        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: ctx.int_array(&[0]), sizes: ctx.int_array(&[n]), strides: ctx.int_array(&[1]), result: ctx.vector(&[n], de), ..Default::default() }, after);
     }
     if multi {
         res = b.value(&vector::ShapeCastOp { source: res, result: out, ..Default::default() }, after);
@@ -220,11 +216,11 @@ impl Em<'_, '_, '_> {
             let (lo, hi) = self.f32_pair(src, base);
             return match dk {
                 Kind::F16 => {
-                    let v = self.put(&nvvm::ConvertF32x2ToF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd), sat: Some(sat_mode), relu, dst: vec_of(ctx, 2, ctx.ty(f16)), ..Default::default() });
+                    let v = self.put(&nvvm::ConvertF32x2ToF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd), sat: Some(sat_mode), relu, dst: ctx.vector(&[2], ctx.ty(f16)), ..Default::default() });
                     self.bc(v, i32t)
                 }
                 Kind::Bf16 => {
-                    let v = self.put(&nvvm::ConvertF32x2ToBF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd), sat: Some(sat_mode), relu, dst: vec_of(ctx, 2, ctx.ty(bf16)), ..Default::default() });
+                    let v = self.put(&nvvm::ConvertF32x2ToBF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd), sat: Some(sat_mode), relu, dst: ctx.vector(&[2], ctx.ty(bf16)), ..Default::default() });
                     self.bc(v, i32t)
                 }
                 Kind::F8 => self.put(&nvvm::ConvertF32x2ToF8x2Op { a: hi, b: lo, rnd: Some(rnd), sat: Some(sat_mode), relu, dst_ty: de, dst: i16t, ..Default::default() }),
@@ -233,7 +229,7 @@ impl Em<'_, '_, '_> {
             };
         }
         let e = self.get(src, base);
-        let packed = self.bc(e, vec_of(ctx, 2, se));
+        let packed = self.bc(e, ctx.vector(&[2], se));
         let dst = res_of(dk);
         match (sk, dk) {
             (Kind::F16, Kind::F8) => self.put(&nvvm::ConvertF16x2ToF8x2Op { a: packed, relu, dst_ty: de, dst, ..Default::default() }),
@@ -271,14 +267,14 @@ impl Em<'_, '_, '_> {
                 return Some(());
             }
             let f32t = TypeData::Float(mlircontext::FloatKind::F32);
-            input = self.put(&llvm::FPTruncOp { arg: input, res: vec_of(ctx, n, ctx.ty(f32t.clone())), ..Default::default() });
+            input = self.put(&llvm::FPTruncOp { arg: input, res: ctx.vector(&[n], ctx.ty(f32t.clone())), ..Default::default() });
             se = ctx.ty(f32t);
             sb = 32;
         }
         let ed = eff(db);
         let (src_i32, dst_i32) = (n * sb / 32, n * ed / 32);
-        let src = self.bc(input, vec_of(ctx, src_i32, Ty::I32));
-        let mut dst = self.undef(vec_of(ctx, dst_i32, Ty::I32));
+        let src = self.bc(input, ctx.vector(&[src_i32], Ty::I32));
+        let mut dst = self.undef(ctx.vector(&[dst_i32], Ty::I32));
         let (sk, dk) = (kind(ctx, se)?, kind(ctx, de)?);
         let ok = matches!((sk, dk), (Kind::F32, _) | (Kind::F16 | Kind::Bf16, Kind::F8 | Kind::F6 | Kind::F4)) && !matches!(dk, Kind::F32);
         if !ok || (sk == Kind::F32 && dk == Kind::F32) {
@@ -294,7 +290,7 @@ impl Em<'_, '_, '_> {
             let v = if convs == 1 {
                 self.trunc_one(src, s, sk, dk, se, de, &r, rnd, sat_mode, r.random_bits)
             } else {
-                let mut sub = self.undef(vec_of(ctx, convs, ctx.int(result_bw as u32)));
+                let mut sub = self.undef(ctx.vector(&[convs], ctx.int(result_bw as u32)));
                 let mut ins = convs - 1;
                 let mut cur = step;
                 while cur > 0 {
@@ -309,7 +305,7 @@ impl Em<'_, '_, '_> {
             dst = self.set(dst, v, dc);
         }
         let res = if dk == Kind::F6 {
-            let i8v = self.bc(dst, vec_of(ctx, n, Ty::I8));
+            let i8v = self.bc(dst, ctx.vector(&[n], Ty::I8));
             self.put(&llvm::TruncOp { arg: i8v, res: conv_out, ..Default::default() })
         } else {
             self.bc(dst, conv_out)
@@ -327,12 +323,12 @@ impl Em<'_, '_, '_> {
         let relu = *relu;
         let st = se;
         let v = match (sk, dk) {
-            (Kind::F8, Kind::F16) => self.put(&nvvm::ConvertF8x2ToF16x2Op { src, src_type: st, relu, dst: vec_of(ctx, 2, ctx.ty(f16)), ..Default::default() }),
-            (Kind::F8, _) => self.put(&nvvm::ConvertF8x2ToBF16x2Op { src, src_type: st, dst: vec_of(ctx, 2, ctx.ty(bf16)), ..Default::default() }),
-            (Kind::F6, Kind::F16) => self.put(&nvvm::ConvertF6x2ToF16x2Op { src, src_type: st, relu, dst: vec_of(ctx, 2, ctx.ty(f16)), ..Default::default() }),
-            (Kind::F6, _) => self.put(&nvvm::ConvertF6x2ToBF16x2Op { src, src_type: st, dst: vec_of(ctx, 2, ctx.ty(bf16)), ..Default::default() }),
-            (_, Kind::F16) => self.put(&nvvm::ConvertF4x2ToF16x2Op { src, src_type: st, relu, dst: vec_of(ctx, 2, ctx.ty(f16)), ..Default::default() }),
-            _ => self.put(&nvvm::ConvertF4x2ToBF16x2Op { src, src_type: st, dst: vec_of(ctx, 2, ctx.ty(bf16)), ..Default::default() }),
+            (Kind::F8, Kind::F16) => self.put(&nvvm::ConvertF8x2ToF16x2Op { src, src_type: st, relu, dst: ctx.vector(&[2], ctx.ty(f16)), ..Default::default() }),
+            (Kind::F8, _) => self.put(&nvvm::ConvertF8x2ToBF16x2Op { src, src_type: st, dst: ctx.vector(&[2], ctx.ty(bf16)), ..Default::default() }),
+            (Kind::F6, Kind::F16) => self.put(&nvvm::ConvertF6x2ToF16x2Op { src, src_type: st, relu, dst: ctx.vector(&[2], ctx.ty(f16)), ..Default::default() }),
+            (Kind::F6, _) => self.put(&nvvm::ConvertF6x2ToBF16x2Op { src, src_type: st, dst: ctx.vector(&[2], ctx.ty(bf16)), ..Default::default() }),
+            (_, Kind::F16) => self.put(&nvvm::ConvertF4x2ToF16x2Op { src, src_type: st, relu, dst: ctx.vector(&[2], ctx.ty(f16)), ..Default::default() }),
+            _ => self.put(&nvvm::ConvertF4x2ToBF16x2Op { src, src_type: st, dst: ctx.vector(&[2], ctx.ty(bf16)), ..Default::default() }),
         };
         self.bc(v, Ty::I32)
     }
@@ -377,26 +373,26 @@ impl Em<'_, '_, '_> {
         }
         let mut input = self.b.cast_to(r.in_, conv_in, self.at);
         if sb == 6 {
-            input = self.put(&llvm::ZExtOp { arg: input, res: vec_of(ctx, n, Ty::I8), ..Default::default() });
+            input = self.put(&llvm::ZExtOp { arg: input, res: ctx.vector(&[n], Ty::I8), ..Default::default() });
         }
         let (src_i32, dst_i32) = (n * es / 32, n * ib / 32);
-        let src = self.bc(input, vec_of(ctx, src_i32, Ty::I32));
-        let mut dst = self.undef(vec_of(ctx, dst_i32, Ty::I32));
+        let src = self.bc(input, ctx.vector(&[src_i32], Ty::I32));
+        let mut dst = self.undef(ctx.vector(&[dst_i32], Ty::I32));
         let mut d = 0;
         for s in 0..src_i32 {
             let w = self.get(src, s);
             if es == 8 {
-                let halves = self.bc(w, vec_of(ctx, 2, Ty::I16));
+                let halves = self.bc(w, ctx.vector(&[2], Ty::I16));
                 for h in 0..2 {
                     let x = self.get(halves, h);
-                    let pair = self.bc(x, vec_of(ctx, 2, Ty::I8));
+                    let pair = self.bc(x, ctx.vector(&[2], Ty::I8));
                     let v = self.ext_one(pair, sk, dk, se, &r.relu);
                     let dc = self.c64(d);
                     dst = self.set(dst, v, dc);
                     d += 1;
                 }
             } else {
-                let bytes = self.bc(w, vec_of(ctx, 4, Ty::I8));
+                let bytes = self.bc(w, ctx.vector(&[4], Ty::I8));
                 for k in 0..4 {
                     let x = self.get(bytes, k);
                     let v = self.ext_one(x, sk, dk, se, &r.relu);
@@ -407,7 +403,7 @@ impl Em<'_, '_, '_> {
             }
         }
         let res = if fin {
-            let iv = self.bc(dst, vec_of(ctx, n, inter));
+            let iv = self.bc(dst, ctx.vector(&[n], inter));
             self.put(&llvm::FPExtOp { arg: iv, res: conv_out, ..Default::default() })
         } else {
             self.bc(dst, conv_out)

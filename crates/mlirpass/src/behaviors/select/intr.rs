@@ -16,7 +16,7 @@ use mlircontext::{OpId, ValueId, Attr, Context};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::wide;
-use super::{HighBits, ISel, ISelTarget, Select, SelectRule};
+use super::{HighBits, ISel, ISelTarget, Select, SelectRule, select_as};
 use crate::consts::ConstQuery;
 use crate::{Rewriter, RuleTable};
 
@@ -114,6 +114,19 @@ impl<'a> Select<'a> for llvm::MemsetOp {
     }
 }
 
+/// lifetime 标记：删掉
+struct Erase;
+
+impl<'a> Select<'a> for Erase {
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        e.rw().erase(op);
+        true
+    }
+}
+
 /// 常量长度、常量字节值的小 memset 就地展开成至多这么多次字宽写（同 LLVM 的 `MaxStoresPerMemset` = 16）
 const INLINE_SET_STORES: u64 = 16;
 
@@ -148,37 +161,12 @@ fn set_inline<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, d
     true
 }
 
-impl<'a> Select<'a> for llvm::LifetimeStartOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        e.rw().erase(op);
-        true
-    }
-}
-
-impl<'a> Select<'a> for llvm::LifetimeEndOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        e.rw().erase(op);
-        true
-    }
-}
-
-/// `llvm::CountLeadingZerosOp`（`i128`）
-fn wide_ctlz<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::CountLeadingZerosOp) -> bool {
-    wide::count_zeros(e, op, r.in_, true)
-}
-
 impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
     fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide_ctlz(e, op, self) {
+        if wide::count_zeros(e, op, self.in_, true) {
             return true;
         }
         let r = self;
@@ -197,17 +185,12 @@ impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
     }
 }
 
-/// `llvm::CountTrailingZerosOp`（`i128`）
-fn wide_cttz<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::CountTrailingZerosOp) -> bool {
-    wide::count_zeros(e, op, r.in_, false)
-}
-
 impl<'a> Select<'a> for llvm::CountTrailingZerosOp {
     fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide_cttz(e, op, self) {
+        if wide::count_zeros(e, op, self.in_, false) {
             return true;
         }
         let r = self;
@@ -261,108 +244,50 @@ pub(crate) fn swap_bits<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, s: u8, m
     e.or(a, b)
 }
 
-/// bswap / bitreverse：64 位翻转后右移回来
-fn reverse<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: bool) -> bool {
-    let Some(w) = width::<E>(e.rw(), x) else { return false };
-    let Some(a) = e.get(x) else { return false };
-    // 高位不定义的约定下 32 位直接 `rev w` / `rbit w`
-    let w32 = E::HighBits::ANYEXT && w == 32;
-    let r = if w32 { e.w32().reverse(a, bytes) } else { e.reverse(a, bytes) };
-    let Some(r) = r else { return false };
-    let r = if w < E::XLEN && !w32 { e.ashr(r, (E::XLEN - w) as u8) } else { r };
-    e.replace(op, &[r]);
-    true
-}
+/// bswap（`.1` 为真）/ bitreverse：64 位翻转后右移回来
+struct Reverse(ValueId, bool);
 
-/// `llvm::ByteSwapOp`（`i128`）
-fn wide_bswap<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ByteSwapOp) -> bool {
-    wide::reverse(e, op, r.in_, true)
-}
-
-impl<'a> Select<'a> for llvm::ByteSwapOp {
+impl<'a> Select<'a> for Reverse {
     fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide_bswap(e, op, self) {
+        let &Self(x, bytes) = self;
+        if wide::reverse(e, op, x, bytes) {
             return true;
         }
-        let r = self;
-        reverse(e, op, r.in_, true)
+        let Some(w) = width::<E>(e.rw(), x) else { return false };
+        let Some(a) = e.get(x) else { return false };
+        // 高位不定义的约定下 32 位直接 `rev w` / `rbit w`
+        let w32 = E::HighBits::ANYEXT && w == 32;
+        let r = if w32 { e.w32().reverse(a, bytes) } else { e.reverse(a, bytes) };
+        let Some(r) = r else { return false };
+        let r = if w < E::XLEN && !w32 { e.ashr(r, (E::XLEN - w) as u8) } else { r };
+        e.replace(op, &[r]);
+        true
     }
 }
 
-/// `llvm::BitReverseOp`（`i128`）
-fn wide_bitreverse<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::BitReverseOp) -> bool {
-    wide::reverse(e, op, r.in_, false)
-}
+/// 比较两边后按谓词成立选前者，否则后者
+struct MinMax(ValueId, ValueId, ICmpPredicate);
 
-impl<'a> Select<'a> for llvm::BitReverseOp {
+impl<'a> Select<'a> for MinMax {
     fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide_bitreverse(e, op, self) {
-            return true;
-        }
-        let r = self;
-        reverse(e, op, r.in_, false)
-    }
-}
-
-/// 比较 `a`、`b` 后按 `p` 成立选 `a`，否则 `b`
-fn min_max<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, p: ICmpPredicate) -> bool {
-    let Some(w) = width::<E>(e.rw(), a) else { return false };
-    let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
-    let f = if E::HighBits::ANYEXT && w < 32 {
-        let (sx, sy) = (e.sext(x, w), e.sext(y, w));
-        e.cmp(sx, sy)
-    } else {
-        if E::HighBits::ANYEXT && w == 32 { e.w32().cmp(x, y) } else { e.cmp(x, y) }
-    };
-    let r = if E::HighBits::ANYEXT && w <= 32 { e.w32().select(f, E::cc(p), x, y) } else { e.select(f, E::cc(p), x, y) };
-    e.replace(op, &[r]);
-    true
-}
-
-
-impl<'a> Select<'a> for llvm::UMaxOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let r = self;
-        min_max(e, op, r.a, r.b, ICmpPredicate::Ugt)
-    }
-}
-
-impl<'a> Select<'a> for llvm::UMinOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let r = self;
-        min_max(e, op, r.a, r.b, ICmpPredicate::Ult)
-    }
-}
-
-impl<'a> Select<'a> for llvm::SMaxOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let r = self;
-        min_max(e, op, r.a, r.b, ICmpPredicate::Sgt)
-    }
-}
-
-impl<'a> Select<'a> for llvm::SMinOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let r = self;
-        min_max(e, op, r.a, r.b, ICmpPredicate::Slt)
+        let &Self(a, b, p) = self;
+        let Some(w) = width::<E>(e.rw(), a) else { return false };
+        let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
+        let f = if E::HighBits::ANYEXT && w < 32 {
+            let (sx, sy) = (e.sext(x, w), e.sext(y, w));
+            e.cmp(sx, sy)
+        } else {
+            if E::HighBits::ANYEXT && w == 32 { e.w32().cmp(x, y) } else { e.cmp(x, y) }
+        };
+        let r = if E::HighBits::ANYEXT && w <= 32 { e.w32().select(f, E::cc(p), x, y) } else { e.select(f, E::cc(p), x, y) };
+        e.replace(op, &[r]);
+        true
     }
 }
 
@@ -519,34 +444,31 @@ impl<'a> Select<'a> for llvm::USubSat {
     }
 }
 
-impl<'a> Select<'a> for llvm::SAddSat {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let r = self;
-        saturate(e, op, r.a, r.b, true, true)
-    }
-}
+/// `sadd.sat` / `ssub.sat`（`.2` 为加）
+struct SignedSat(ValueId, ValueId, bool);
 
-impl<'a> Select<'a> for llvm::SSubSat {
+impl<'a> Select<'a> for SignedSat {
     fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        let r = self;
-        saturate(e, op, r.a, r.b, false, true)
+        saturate(e, op, self.0, self.1, self.2, true)
     }
 }
 
 /// 登记本文件的规则（目标 `T`）
 pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
-    t.add(SelectRule::<T, llvm::LifetimeStartOp>::new(target)).add(SelectRule::<T, llvm::LifetimeEndOp>::new(target));
+    select_as(t, target, |_: &llvm::LifetimeStartOp| Erase);
+    select_as(t, target, |_: &llvm::LifetimeEndOp| Erase);
     t.add(SelectRule::<T, llvm::MemcpyOp>::new(target)).add(SelectRule::<T, llvm::MemmoveOp>::new(target)).add(SelectRule::<T, llvm::MemsetOp>::new(target));
     t.add(SelectRule::<T, llvm::CountLeadingZerosOp>::new(target)).add(SelectRule::<T, llvm::CountTrailingZerosOp>::new(target)).add(SelectRule::<T, llvm::CtPopOp>::new(target));
-    t.add(SelectRule::<T, llvm::ByteSwapOp>::new(target)).add(SelectRule::<T, llvm::BitReverseOp>::new(target));
-    t.add(SelectRule::<T, llvm::UMaxOp>::new(target)).add(SelectRule::<T, llvm::UMinOp>::new(target));
-    t.add(SelectRule::<T, llvm::SMaxOp>::new(target)).add(SelectRule::<T, llvm::SMinOp>::new(target));
+    select_as(t, target, |o: &llvm::ByteSwapOp| Reverse(o.in_, true));
+    select_as(t, target, |o: &llvm::BitReverseOp| Reverse(o.in_, false));
+    select_as(t, target, |o: &llvm::UMaxOp| MinMax(o.a, o.b, ICmpPredicate::Ugt));
+    select_as(t, target, |o: &llvm::UMinOp| MinMax(o.a, o.b, ICmpPredicate::Ult));
+    select_as(t, target, |o: &llvm::SMaxOp| MinMax(o.a, o.b, ICmpPredicate::Sgt));
+    select_as(t, target, |o: &llvm::SMinOp| MinMax(o.a, o.b, ICmpPredicate::Slt));
     t.add(SelectRule::<T, llvm::UAddSat>::new(target)).add(SelectRule::<T, llvm::USubSat>::new(target));
-    t.add(SelectRule::<T, llvm::SAddSat>::new(target)).add(SelectRule::<T, llvm::SSubSat>::new(target));
+    select_as(t, target, |o: &llvm::SAddSat| SignedSat(o.a, o.b, true));
+    select_as(t, target, |o: &llvm::SSubSat| SignedSat(o.a, o.b, false));
 }

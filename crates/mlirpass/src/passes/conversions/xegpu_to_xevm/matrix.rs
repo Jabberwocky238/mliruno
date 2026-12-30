@@ -10,7 +10,7 @@ use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, xegpu, xevm};
 
 use crate::passes::conversions::Build;
-use super::{Conv, Ofr, bits, mixed, vec_of};
+use super::{Conv, Ofr, bits, mixed};
 use crate::passes::dialects::xegpu_chip;
 
 /// 换掉了就返回 `true`
@@ -36,7 +36,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     let base = c.operand(b, desc);
     let data = data.map(|d| c.operand(b, d));
     let data_ty = match (&res, data) {
-        (Some(t), _) => if Shaped::of(*t, ctx).and_then(|s| s.shape).is_some() { vec_of(ctx, super::lanes(ctx, *t), ctx.elem(*t)) } else { *t },
+        (Some(t), _) => if Shaped::of(*t, ctx).and_then(|s| s.shape).is_some() { ctx.vector(&[super::lanes(ctx, *t)], ctx.elem(*t)) } else { *t },
         (None, Some(d)) => b.ty(d),
         _ => return false,
     };
@@ -54,8 +54,8 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>"), ..Default::default() }, at);
     if block_io {
         let n = Shaped::of(data_ty, ctx).and_then(|s| s.shape).map_or(1, |_| super::lanes(ctx, data_ty));
-        let int_ty = vec_of(ctx, n, ctx.int(eb as u32));
-        let vec_ty = if Shaped::of(data_ty, ctx).and_then(|s| s.shape).is_some() { data_ty } else { vec_of(ctx, 1, data_ty) };
+        let int_ty = ctx.vector(&[n], ctx.int(eb as u32));
+        let vec_ty = if Shaped::of(data_ty, ctx).and_then(|s| s.shape).is_some() { data_ty } else { ctx.vector(&[1], data_ty) };
         match data {
             None => {
                 let mut v = b.value(&xevm::BlockLoadOp { ptr, res: int_ty, ..Default::default() }, at);
@@ -136,8 +136,8 @@ impl MemStrides {
 
     fn value(b: &mut Build<'_, '_>, x: &Ofr, at: At) -> ValueId {
         match *x {
-            Ofr::Value(v) => v,
-            Ofr::Const(k) => Self::index(b, k, at),
+            Ofr::V(v) => v,
+            Ofr::C(k) => Self::index(b, k, at),
         }
     }
 

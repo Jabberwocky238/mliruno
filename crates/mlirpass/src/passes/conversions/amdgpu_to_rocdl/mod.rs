@@ -19,16 +19,16 @@ mod sync;
 mod wmma;
 
 use crate::consts::CtxBuild;
-use mlirformat::Shaped;
 use functable::Executor;
 use crate::consts::IrBuild;
 use mlircontext::{At, Context};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 
+use super::llvm_const::total_bits;
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Chipset, Pass, PassCx, PassError, Rewriter, RuleTable};
 
@@ -69,10 +69,6 @@ impl<E: Executor + Sync> Pass<E> for AmdgpuToRocdl {
 
 const I32: Ty = Ty::I32;
 
-fn int(ctx: &Context, width: u32) -> Ty {
-    ctx.ty(TypeData::Integer { signedness: Signedness::Signless, width })
-}
-
 /// 布尔属性（缺省 `false`）
 fn attr_bool(ctx: &Context, a: &Option<Attr>) -> bool {
     matches!(a.map(|x| ctx.attr_data(x)), Some(AttrData::Bool(true)))
@@ -100,14 +96,6 @@ fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
     make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
 }
 
-/// 标量 / 向量的位宽
-fn bits(ctx: &Context, t: Ty) -> Option<u32> {
-    if Shaped::of(t, ctx).is_some() {
-        return Some(ctx.bit_width(ctx.elem(t))? * u32::try_from(ctx.element_count(t)?).ok()?);
-    }
-    ctx.bit_width(t)
-}
-
 /// 值拆成若干个 `dst` 类型的值（MLIR `LLVM::decomposeValue`；只支持整数、浮点、向量）
 fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Option<Vec<ValueId>> {
     let ctx = rw.ctx();
@@ -115,23 +103,23 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Opti
     if st == dst {
         return Some(alloc::vec![src]);
     }
-    let (sb, db) = (bits(ctx, st)?, bits(ctx, dst)?);
+    let (sb, db) = (total_bits(ctx, st)?, total_bits(ctx, dst)?);
     if sb == db {
         return Some(alloc::vec![bitcast(rw, op, src, dst)]);
     }
     let mut src = src;
     if db > sb {
-        if st != int(ctx, sb) {
-            src = bitcast(rw, op, src, int(ctx, sb));
+        if st != ctx.int(sb) {
+            src = bitcast(rw, op, src, ctx.int(sb));
         }
-        return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: int(ctx, db), ..Default::default() })]);
+        return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: ctx.int(db), ..Default::default() })]);
     }
     let n = sb.div_ceil(db);
     if n * db != sb {
-        if st != int(ctx, sb) {
-            src = bitcast(rw, op, src, int(ctx, sb));
+        if st != ctx.int(sb) {
+            src = bitcast(rw, op, src, ctx.int(sb));
         }
-        src = make(rw, op, &llvm::ZExtOp { arg: src, res: int(ctx, n * db), ..Default::default() });
+        src = make(rw, op, &llvm::ZExtOp { arg: src, res: ctx.int(n * db), ..Default::default() });
     }
     let vt = ctx.vector(&[i64::from(n)], dst);
     let v = bitcast(rw, op, src, vt);
@@ -149,15 +137,15 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> Val
     if ft == dst {
         return front;
     }
-    let db = bits(ctx, dst).unwrap_or(32);
-    let fb = bits(ctx, ft).unwrap_or(32);
+    let db = total_bits(ctx, dst).unwrap_or(32);
+    let fb = total_bits(ctx, ft).unwrap_or(32);
     if fb >= db {
         let mut res = front;
         if db < fb {
-            if ft != int(ctx, fb) {
-                res = bitcast(rw, op, res, int(ctx, fb));
+            if ft != ctx.int(fb) {
+                res = bitcast(rw, op, res, ctx.int(fb));
             }
-            res = make(rw, op, &llvm::TruncOp { arg: res, res: int(ctx, db), ..Default::default() });
+            res = make(rw, op, &llvm::TruncOp { arg: res, res: ctx.int(db), ..Default::default() });
         }
         if rw.ty_of(res) != dst {
             res = bitcast(rw, op, res, dst);
@@ -172,13 +160,23 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> Val
         res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: vt, ..Default::default() });
     }
     if n * fb != db {
-        res = bitcast(rw, op, res, int(ctx, n * fb));
-        res = make(rw, op, &llvm::TruncOp { arg: res, res: int(ctx, db), ..Default::default() });
-        if dst != int(ctx, db) {
+        res = bitcast(rw, op, res, ctx.int(n * fb));
+        res = make(rw, op, &llvm::TruncOp { arg: res, res: ctx.int(db), ..Default::default() });
+        if dst != ctx.int(db) {
             res = bitcast(rw, op, res, dst);
         }
     } else if rw.ty_of(res) != dst {
         res = bitcast(rw, op, res, dst);
     }
     res
+}
+
+/// 有 OCP fp8 指令与转换（gfx95x、gfx12+；MLIR `hasOcpFp8`）
+pub(super) fn ocp_fp8(c: Chipset) -> bool {
+    (c.major == 9 && c.minor >= 5) || c.major >= 12
+}
+
+/// `t` 是 `k` 这种浮点
+fn is(ctx: &Context, t: Ty, k: FloatKind) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Float(x) if *x == k)
 }

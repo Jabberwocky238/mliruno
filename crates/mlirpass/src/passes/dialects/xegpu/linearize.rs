@@ -39,12 +39,10 @@ impl XeGPUVectorLinearize {
         // 同 `applyPatternsGreedily` 的缺省：后序、从后往前
         let mut rules = RuleTable::new();
         rules.add(BroadcastLowering).add(UnrollGather).add(GatherToConditionalLoads).add(TransposeUnitDimToShapeCast).add(TransposeToShuffle);
-        let mut lower = Canonicalize::new().top_down(false);
-        *lower.rules_mut() = rules;
+        let lower = Canonicalize::with_rules(rules).top_down(false);
         let mut rules = RuleTable::new();
         rules.add(UnrollLoad).add(UnrollStore);
-        let mut unroll = Canonicalize::new().top_down(false);
-        *unroll.rules_mut() = rules;
+        let unroll = Canonicalize::with_rules(rules).top_down(false);
         Self { lower, unroll, behaviors: Behaviors::upstream() }
     }
 }

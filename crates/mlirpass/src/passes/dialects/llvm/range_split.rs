@@ -21,7 +21,7 @@ use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
+use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
 use super::vec_build::int_const;
@@ -77,17 +77,9 @@ struct Check {
     k: u64,
 }
 
-/// `v` 在循环 `l` 外定义
-fn outside(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, v: ValueId) -> bool {
-    let b = match ssa.value(v).def() {
-        Def::Arg(b, _) => b,
-        Def::Result(o, _) => match ssa.op(o).parent_block() {
-            Some(b) => b,
-            None => return false,
-        },
-        _ => return false,
-    };
-    cfg.index(b).is_some_and(|i| !l.contains(i))
+/// `v` 在循环 `l` 外定义（或是循环外块的参数）
+pub(super) fn outside(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, v: ValueId) -> bool {
+    ssa.value(v).block().and_then(|b| cfg.index(b)).is_some_and(|i| !l.contains(i))
 }
 
 /// `cond_br` 的条件留在循环里时是 `x <u m`：（x, m）。`stay_true` 是留在循环里的那边是不是真分支

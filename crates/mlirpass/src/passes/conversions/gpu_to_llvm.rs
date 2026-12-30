@@ -63,11 +63,9 @@ impl<E: Executor + Sync> Pass<E> for GpuToLlvm {
 
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         // 同上游先跑的一轮贪婪改写（向量 transfer / from_elements 的展开）：驱动顺带折叠各 op（如全真掩码的 vector.mask）
-        let mut pre = Canonicalize::new().top_down(true);
         let mut rules = RuleTable::new();
         crate::behaviors::register_mask_folds(&mut rules);
-        *pre.rules_mut() = rules;
-        pre.run((exec, cx), ssa, root)?;
+        Canonicalize::with_rules(rules).top_down(true).run((exec, cx), ssa, root)?;
         ConvertToLlvm::new(self.types).bare_ptr_call_conv(self.host_bare).run((exec, cx), ssa, root)?;
         let t = self.types.data_layout(ssa, root);
         let ops: Vec<OpId> = ssa
@@ -124,7 +122,7 @@ impl Lower {
         }
         let c = b.op(
             &llvm::CallOp {
-                callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
+                callee: Some(ctx.symbol_ref(name)),
                 callee_operands: args,
                 op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
                 result: ret.iter().copied().collect(),

@@ -15,6 +15,7 @@ mod x86;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 use mlircontext::{IdMap, Op, OpId, RegionId, Ty, TypeData, ValueId, Context};
 use mlircontext::StaticSingleAssignment;
@@ -138,6 +139,35 @@ impl<T: for<'a> Bits<'a>> BitsHandler for Typed<T> {
     }
 }
 
+/// op `T` 的已知位与所需位由两个函数给，不是扩展也不是常量物化（见 [`BitsTable::on`]）
+struct ByFn<T, K, D> {
+    known: K,
+    demand: D,
+    _o: PhantomData<fn() -> T>,
+}
+
+impl<T: Op, K, D> BitsHandler for ByFn<T, K, D>
+where
+    K: Fn(&T, &KnownMap) -> Known + Send + Sync,
+    D: Fn(&T, ValueId, u8) -> u8 + Send + Sync,
+{
+    fn known(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, k: &KnownMap) -> Known {
+        ssa.op(op).get::<T>().map_or(Known::UNKNOWN, |t| (self.known)(&t, k))
+    }
+
+    fn demand(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, v: ValueId, r: u8) -> u8 {
+        ssa.op(op).get::<T>().map_or(64, |t| (self.demand)(&t, v, r))
+    }
+
+    fn ext(&self, _: &StaticSingleAssignment<'_>, _: OpId) -> Option<Ext> {
+        None
+    }
+
+    fn constant(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &BitsTable) -> Option<u64> {
+        None
+    }
+}
+
 impl<T: for<'a> Bits<'a> + 'static> Entry<T> for dyn BitsHandler {
     fn entry() -> Box<Self> {
         Box::new(Typed::<T>::new())
@@ -174,6 +204,12 @@ impl BitsTable {
     pub(crate) fn add<T: for<'a> Bits<'a> + 'static>(&mut self) -> &mut Self {
         self.table.add::<T>();
         self
+    }
+
+    /// 登记 op `T`，结果的已知位由 `known`、操作数的所需位由 `demand` 给（见 [`Bits`] 的同名方法）
+    #[cfg(feature = "dialect-aarch64")]
+    fn on<T: Op + 'static>(&mut self, known: impl Fn(&T, &KnownMap) -> Known + Send + Sync + 'static, demand: impl Fn(&T, ValueId, u8) -> u8 + Send + Sync + 'static) {
+        self.table.push(Typed::<T>::name(), Box::new(ByFn { known, demand, _o: PhantomData }));
     }
 
     /// 类型名为 `name` 的值只有低 `bits` 位（写入时清高位，如 aarch64 的 `w`）

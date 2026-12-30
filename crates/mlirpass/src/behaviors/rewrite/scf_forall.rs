@@ -10,8 +10,8 @@ use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::{scf, tensor};
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{bound_value, fold_constants, mixed, preserves_static_information, split, trips};
+use crate::passes::Ofr;
+use super::bounds::{bound_value, fold_constants, preserves_static_information, trips};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -25,18 +25,18 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// `scf.forall` 拆开看：三列界、循环体块、归纳变量个数
 struct Parts {
-    lb: Vec<Bound>,
-    ub: Vec<Bound>,
-    step: Vec<Bound>,
+    lb: Vec<Ofr>,
+    ub: Vec<Ofr>,
+    step: Vec<Ofr>,
     body: BlockId,
 }
 
 fn parts(ssa: &StaticSingleAssignment<'_>, r: &scf::ForallOp) -> Option<Parts> {
     let ctx = ssa.ctx();
     Some(Parts {
-        lb: mixed(ctx, r.static_lower_bound, &r.dynamic_lower_bound),
-        ub: mixed(ctx, r.static_upper_bound, &r.dynamic_upper_bound),
-        step: mixed(ctx, r.static_step, &r.dynamic_step),
+        lb: Ofr::mixed_attr(ctx, r.static_lower_bound, &r.dynamic_lower_bound),
+        ub: Ofr::mixed_attr(ctx, r.static_upper_bound, &r.dynamic_upper_bound),
+        step: Ofr::mixed_attr(ctx, r.static_step, &r.dynamic_step),
         body: *ssa.region(r.region).blocks().first()?,
     })
 }
@@ -58,17 +58,13 @@ fn combining_ops(ssa: &StaticSingleAssignment<'_>, body: BlockId, arg: ValueId) 
         .collect()
 }
 
-fn type_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Ty {
-    ssa.value(v).ty()
-}
-
 /// 按三列界与共享输出新建 `scf.forall`（region 为空）
-fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Bound], ub: &[Bound], step: &[Bound], outputs: Vec<ValueId>, mapping: Option<Attr>, before: OpId) -> OpId {
+fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Ofr], ub: &[Ofr], step: &[Ofr], outputs: Vec<ValueId>, mapping: Option<Attr>, before: OpId) -> OpId {
     let ctx = rw.ctx();
-    let (dynamic_lower_bound, static_lower_bound) = split(ctx, lb);
-    let (dynamic_upper_bound, static_upper_bound) = split(ctx, ub);
-    let (dynamic_step, static_step) = split(ctx, step);
-    let results = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect();
+    let (dynamic_lower_bound, static_lower_bound) = Ofr::split(ctx, lb);
+    let (dynamic_upper_bound, static_upper_bound) = Ofr::split(ctx, ub);
+    let (dynamic_step, static_step) = Ofr::split(ctx, step);
+    let results = outputs.iter().map(|&v| rw.ty_of(v)).collect();
     rw.create(
         &scf::ForallOp {
             dynamic_lower_bound,
@@ -113,7 +109,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         let mut outputs = r.outputs.clone();
         for (i, out) in outputs.iter_mut().enumerate() {
             let Some(c) = rw.ssa().value(*out).defining::<tensor::CastOp>() else { continue };
-            let src_ty = type_of(rw.ssa(), c.source);
+            let src_ty = rw.ty_of(c.source);
             if !preserves_static_information(ctx, c.dest, src_ty) {
                 continue;
             }
@@ -129,7 +125,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         let nr = rw.ssa().op(new_op).regions()[0];
         let nb = rw.add_block(nr);
         let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, mlircontext::Ty::INDEX)).collect();
-        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| rw.add_arg(nb, ty)).collect();
+        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| rw.ty_of(v)).collect::<Vec<_>>().into_iter().map(|ty| rw.add_arg(nb, ty)).collect();
         let mut cast_args = iter_args.clone();
         for (i, dst) in &casts {
             cast_args[*i] = rw.new_value(&tensor::CastOp { source: cast_args[*i], dest: *dst, ..Default::default() }, At::End(nb));
@@ -177,9 +173,9 @@ impl<'a> Rule<'a> for ForallOpControlOperandsFolder {
             return false;
         }
         let mut n = r.clone();
-        (n.dynamic_lower_bound, n.static_lower_bound) = split(ctx, &p.lb);
-        (n.dynamic_upper_bound, n.static_upper_bound) = split(ctx, &p.ub);
-        (n.dynamic_step, n.static_step) = split(ctx, &p.step);
+        (n.dynamic_lower_bound, n.static_lower_bound) = Ofr::split(ctx, &p.lb);
+        (n.dynamic_upper_bound, n.static_upper_bound) = Ofr::split(ctx, &p.ub);
+        (n.dynamic_step, n.static_step) = Ofr::split(ctx, &p.step);
         rw.update(op, &n)
     }
 }
@@ -301,7 +297,7 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
                 static_offsets: s.static_offsets,
                 static_sizes: s.static_sizes,
                 static_strides: s.static_strides,
-                result: type_of(rw.ssa(), s.dest),
+                result: rw.ty_of(s.dest),
                 ..Default::default()
             },
             At::After(at),

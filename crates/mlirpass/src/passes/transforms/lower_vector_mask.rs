@@ -24,8 +24,7 @@ impl Default for LowerVectorMask {
         let mut rules = RuleTable::new();
         rules.add(MaskedTransferRead).add(MaskedTransferWrite).add(MaskedGather);
         register_mask_folds(&mut rules);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }

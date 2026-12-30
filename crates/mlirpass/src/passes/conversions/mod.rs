@@ -70,8 +70,12 @@ mod math_to_libm;
 mod math_to_llvm;
 mod memref_to_llvm;
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
+mod call_shape;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 mod overflow_idiom;
 mod reconcile;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
+mod reg_class;
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 mod significant;
 mod request_c_wrappers;
@@ -79,6 +83,8 @@ mod scf_to_cf;
 #[cfg(test)]
 mod test_to_llvm;
 mod ub_to_llvm;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
+mod vec_rule;
 mod vector_lower;
 
 pub(crate) use vector_lower::{BroadcastLowering, TransposeUnitDimToShapeCast, UnrollGather};

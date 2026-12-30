@@ -8,13 +8,24 @@ use mlirformat::dialects::{affine, arith, gpu, linalg, llvm, memref, scf, tensor
 use super::{SpecCx, Speculatability, Speculate, SpeculateTable};
 
 pub(super) fn register(t: &mut SpeculateTable) {
-    t.add::<arith::DivUI>().add::<arith::CeilDivUI>().add::<arith::RemUI>();
-    t.add::<arith::DivSI>().add::<arith::CeilDivSI>().add::<arith::RemSI>();
-    t.add::<llvm::UDivOp>().add::<llvm::SDivOp>();
-    t.add::<llvm::URemOp>().add::<llvm::SRemOp>();
+    t.on(|o: &arith::DivUI, cx, _| nonzero(cx, o.rhs));
+    t.on(|o: &arith::CeilDivUI, cx, _| nonzero(cx, o.rhs));
+    t.on(|o: &arith::RemUI, cx, _| nonzero(cx, o.rhs));
+    t.on(|o: &llvm::UDivOp, cx, _| nonzero(cx, o.rhs));
+    t.on(|o: &llvm::URemOp, cx, _| nonzero(cx, o.rhs));
+    t.on(|o: &arith::DivSI, cx, _| nonzero_not_minus_one(cx, o.rhs));
+    t.on(|o: &arith::CeilDivSI, cx, _| nonzero_not_minus_one(cx, o.rhs));
+    t.on(|o: &llvm::SDivOp, cx, _| nonzero_not_minus_one(cx, o.rhs));
+    // 除数也不能是 -1：x86 的 `idiv` 算 `INT_MIN rem -1` 同样触发异常（`llvm-licm` 的条件也是这样）
+    t.on(|o: &llvm::SRemOp, cx, _| nonzero_not_minus_one(cx, o.rhs));
+    // 取余不溢出：除数非零即可
+    t.on(|o: &arith::RemSI, cx, _| nonzero(cx, o.rhs));
+    t.on(|o: &memref::DimOp, cx, _| dim(cx.ssa().ctx(), cx, o.source, o.index));
+    t.on(|o: &tensor::DimOp, cx, _| dim(cx.ssa().ctx(), cx, o.source, o.index));
+    // 纯张量语义（不涉及 memref）的 vector 读写可推测
+    t.on(|_: &vector::TransferReadOp, cx, id| Speculatability::when(cx.tensor_semantics(cx.ssa().ctx(), id)));
+    t.on(|_: &vector::TransferWriteOp, cx, id| Speculatability::when(cx.tensor_semantics(cx.ssa().ctx(), id)));
     t.add::<affine::ForOp>().add::<scf::For>();
-    t.add::<memref::DimOp>().add::<tensor::DimOp>();
-    t.add::<vector::TransferReadOp>().add::<vector::TransferWriteOp>();
     t.add::<linalg::PackOp>().add::<linalg::UnPackOp>();
     t.add::<gpu::SubgroupBroadcastOp>();
 }
@@ -31,68 +42,6 @@ fn nonzero(cx: &SpecCx<'_, '_>, rhs: mlircontext::ValueId) -> Speculatability {
 fn nonzero_not_minus_one(cx: &SpecCx<'_, '_>, rhs: mlircontext::ValueId) -> Speculatability {
     let ctx = cx.ssa().ctx();
     Speculatability::when(cx.int(ctx, rhs).is_some_and(|n| n != 0 && n != -1))
-}
-
-impl Speculate<'_> for arith::DivUI {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero(cx, self.rhs)
-    }
-}
-
-impl Speculate<'_> for arith::CeilDivUI {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero(cx, self.rhs)
-    }
-}
-
-impl Speculate<'_> for arith::RemUI {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero(cx, self.rhs)
-    }
-}
-
-impl Speculate<'_> for llvm::UDivOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero(cx, self.rhs)
-    }
-}
-
-impl Speculate<'_> for arith::DivSI {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero_not_minus_one(cx, self.rhs)
-    }
-}
-
-impl Speculate<'_> for arith::CeilDivSI {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero_not_minus_one(cx, self.rhs)
-    }
-}
-
-impl Speculate<'_> for llvm::SDivOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero_not_minus_one(cx, self.rhs)
-    }
-}
-
-impl Speculate<'_> for llvm::URemOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero(cx, self.rhs)
-    }
-}
-
-/// 除数也不能是 -1：x86 的 `idiv` 算 `INT_MIN rem -1` 同样触发异常（`llvm-licm` 的条件也是这样）
-impl Speculate<'_> for llvm::SRemOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero_not_minus_one(cx, self.rhs)
-    }
-}
-
-/// 取余不溢出：除数非零即可
-impl Speculate<'_> for arith::RemSI {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        nonzero(cx, self.rhs)
-    }
 }
 
 /// 步长为 1 的循环一定会结束：可递归推测
@@ -114,35 +63,6 @@ impl Speculate<'_> for scf::For {
 fn dim(ctx: &Context, cx: &SpecCx<'_, '_>, source: mlircontext::ValueId, index: mlircontext::ValueId) -> Speculatability {
     let rank = Shaped::of(cx.ssa().value(source).ty(), ctx).and_then(|s| s.shape).map(<[_]>::len);
     Speculatability::when(matches!((cx.int(ctx, index), rank), (Some(i), Some(r)) if i >= 0 && (i as usize) < r))
-}
-
-impl Speculate<'_> for memref::DimOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        let ctx = cx.ssa().ctx();
-        dim(ctx, cx, self.source, self.index)
-    }
-}
-
-impl Speculate<'_> for tensor::DimOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        let ctx = cx.ssa().ctx();
-        dim(ctx, cx, self.source, self.index)
-    }
-}
-
-/// 纯张量语义（不涉及 memref）的 vector 读写可推测
-impl Speculate<'_> for vector::TransferReadOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
-        let ctx = cx.ssa().ctx();
-        Speculatability::when(cx.tensor_semantics(ctx, o))
-    }
-}
-
-impl Speculate<'_> for vector::TransferWriteOp {
-    fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
-        let ctx = cx.ssa().ctx();
-        Speculatability::when(cx.tensor_semantics(ctx, o))
-    }
 }
 
 /// 纯张量语义，且带填充值、或分块都是常量且形状全静态

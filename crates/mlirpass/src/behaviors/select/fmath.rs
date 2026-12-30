@@ -10,7 +10,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::float::fcmp_value;
-use super::{FBin, FpWidth, ISel, ISelTarget, Ret, Select, SelectRule};
+use super::{FBin, FpWidth, ISel, ISelTarget, Ret, Select, SelectRule, select_as};
 use crate::RuleTable;
 
 /// 舍入到整数的方向
@@ -125,36 +125,54 @@ fn minimum<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, max: bool, fw: FpWidth, a: Va
     e.fselect(fw, unordered, nan, v)
 }
 
-fn select_round<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, k: FRound, x: ValueId) -> bool {
-    let Some(fw) = FpWidth::of(e.rw().ssa().value(x).ty()) else { return false };
-    let Some(a) = e.get(x) else { return false };
-    let v = if let Some(v) = e.fround(k, fw, a) {
-        v
-    } else if fw.bits() <= E::XLEN {
-        round(e, k, fw, a)
-    } else {
-        // 位放不进一个通用寄存器（RV32 的 `f64`）：调 C 库
-        let (name, ret) = match fw {
-            FpWidth::F64 => (String::from(k.libm()), Ret::F64),
-            FpWidth::F32 => (alloc::format!("{}f", k.libm()), Ret::F32),
+/// 舍入到整数的 op
+struct Round(FRound, ValueId);
+
+impl<'a> Select<'a> for Round {
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let &Self(k, x) = self;
+        let Some(fw) = FpWidth::of(e.rw().ssa().value(x).ty()) else { return false };
+        let Some(a) = e.get(x) else { return false };
+        let v = if let Some(v) = e.fround(k, fw, a) {
+            v
+        } else if fw.bits() <= E::XLEN {
+            round(e, k, fw, a)
+        } else {
+            // 位放不进一个通用寄存器（RV32 的 `f64`）：调 C 库
+            let (name, ret) = match fw {
+                FpWidth::F64 => (String::from(k.libm()), Ret::F64),
+                FpWidth::F32 => (alloc::format!("{}f", k.libm()), Ret::F32),
+            };
+            let Some(v) = e.libcall(name, &[x], &[ret]) else { return false };
+            e.replace(op, &v);
+            return true;
         };
-        let Some(v) = e.libcall(name, &[x], &[ret]) else { return false };
-        e.replace(op, &v);
-        return true;
-    };
-    e.replace(op, &[v]);
-    true
+        e.replace(op, &[v]);
+        true
+    }
 }
 
-fn select_minimum<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, max: bool, a: ValueId, b: ValueId) -> bool {
-    let Some(fw) = FpWidth::of(e.rw().ssa().value(a).ty()) else { return false };
-    let (Some(a), Some(b)) = (e.get(a), e.get(b)) else { return false };
-    let v = match e.fminimum(max, fw, a, b) {
-        Some(v) => v,
-        None => minimum(e, max, fw, a, b),
-    };
-    e.replace(op, &[v]);
-    true
+/// 最小（`.0` 为真时最大）的 op
+struct Minimum(bool, ValueId, ValueId);
+
+impl<'a> Select<'a> for Minimum {
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let &Self(max, a, b) = self;
+        let Some(fw) = FpWidth::of(e.rw().ssa().value(a).ty()) else { return false };
+        let (Some(a), Some(b)) = (e.get(a), e.get(b)) else { return false };
+        let v = match e.fminimum(max, fw, a, b) {
+            Some(v) => v,
+            None => minimum(e, max, fw, a, b),
+        };
+        e.replace(op, &[v]);
+        true
+    }
 }
 
 impl<'a> Select<'a> for llvm::SqrtOp {
@@ -170,64 +188,13 @@ impl<'a> Select<'a> for llvm::SqrtOp {
     }
 }
 
-impl<'a> Select<'a> for llvm::FFloorOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        select_round(e, op, FRound::Floor, self.in_)
-    }
-}
-
-impl<'a> Select<'a> for llvm::FCeilOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        select_round(e, op, FRound::Ceil, self.in_)
-    }
-}
-
-impl<'a> Select<'a> for llvm::FTruncOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        select_round(e, op, FRound::Trunc, self.in_)
-    }
-}
-
-impl<'a> Select<'a> for llvm::RoundEvenOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        select_round(e, op, FRound::Even, self.in_)
-    }
-}
-
-impl<'a> Select<'a> for llvm::MinimumOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        select_minimum(e, op, false, self.a, self.b)
-    }
-}
-
-impl<'a> Select<'a> for llvm::MaximumOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        select_minimum(e, op, true, self.a, self.b)
-    }
-}
-
 /// 登记本文件的规则
 pub(super) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::SqrtOp>::new(target));
-    t.add(SelectRule::<T, llvm::FFloorOp>::new(target)).add(SelectRule::<T, llvm::FCeilOp>::new(target));
-    t.add(SelectRule::<T, llvm::FTruncOp>::new(target)).add(SelectRule::<T, llvm::RoundEvenOp>::new(target));
-    t.add(SelectRule::<T, llvm::MinimumOp>::new(target)).add(SelectRule::<T, llvm::MaximumOp>::new(target));
+    select_as(t, target, |o: &llvm::FFloorOp| Round(FRound::Floor, o.in_));
+    select_as(t, target, |o: &llvm::FCeilOp| Round(FRound::Ceil, o.in_));
+    select_as(t, target, |o: &llvm::FTruncOp| Round(FRound::Trunc, o.in_));
+    select_as(t, target, |o: &llvm::RoundEvenOp| Round(FRound::Even, o.in_));
+    select_as(t, target, |o: &llvm::MinimumOp| Minimum(false, o.a, o.b));
+    select_as(t, target, |o: &llvm::MaximumOp| Minimum(true, o.a, o.b));
 }

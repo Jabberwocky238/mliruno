@@ -21,12 +21,13 @@ use crate::consts::{CtxBuild, IrBuild};
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref, xegpu};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::{ExtractStridedMetadataConstants, ViewTypes};
+use crate::passes::affine_apply::Ofr;
 use crate::passes::memref_view::StridedMetadata;
 use crate::passes::Canonicalize;
 use crate::passes::dialects::{xegpu_block_io as block_io, xegpu_chip as chip};
@@ -59,8 +60,7 @@ impl VectorToXeGPU {
             // 上游 `ExtractStridedMetadataOp::fold`：源类型里静态的偏移 / 大小 / 步长换成常量
             .add(ExtractStridedMetadataConstants);
         // 同 `applyPatternsGreedily` 的缺省：后序、从后往前（转置先并进 transfer_read，再降级读）
-        let mut driver = Canonicalize::new().top_down(false);
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules).top_down(false);
         Self { driver }
     }
 }
@@ -79,29 +79,11 @@ impl<E: Executor + Sync> Pass<E> for VectorToXeGPU {
 const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 
-/// 静态值或 SSA 值（MLIR `OpFoldResult`）
-#[derive(Clone, Copy)]
-enum Ofr {
-    C(i64),
-    V(ValueId),
-}
-
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.index_const(rw.ctx(), k, At::Before(before))
-}
-
 /// 常量定义的 index 值取成常数（MLIR `getAsOpFoldResult`）
 fn as_ofr(rw: &Rewriter<'_, '_>, v: ValueId) -> Ofr {
     let ctx = rw.ctx();
     let k = rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| ctx.attr_data(c.value).as_i64()).and_then(|i| i64::try_from(i).ok());
     k.map_or(Ofr::V(v), Ofr::C)
-}
-
-/// (动态值, 静态数组)：动态处为 `DYNAMIC`
-fn split_mixed(ctx: &Context, xs: &[Ofr]) -> (Vec<ValueId>, Attr) {
-    let dynamic = xs.iter().filter_map(|x| if let Ofr::V(v) = x { Some(*v) } else { None }).collect();
-    let statics: Vec<i64> = xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect();
-    (dynamic, ctx.dense_i64(&statics))
 }
 
 fn int_or_float(ctx: &Context, t: Ty) -> bool {
@@ -162,8 +144,8 @@ fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, ta
     }
     let stat = |xs: &[Ofr]| xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect::<Vec<i64>>();
     let result = ViewTypes::subview(ctx, ty, &stat(&sub_offsets), &stat(&sub_sizes), &alloc::vec![1; rank], &result_shape)?;
-    let (offs, static_offsets) = split_mixed(ctx, &sub_offsets);
-    let (sizes, static_sizes) = split_mixed(ctx, &sub_sizes);
+    let (offs, static_offsets) = Ofr::split(ctx, &sub_offsets);
+    let (sizes, static_sizes) = Ofr::split(ctx, &sub_sizes);
     let sv = memref::SubViewOp { source: src, offsets: offs, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&alloc::vec![1; rank]), result, ..Default::default() };
     let v = rw.create_value(&sv, before);
     Some((v, offsets[combined..].to_vec()))
@@ -183,14 +165,14 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Ty, src: ValueId, before: OpId) -> O
     let (base, off, sizes_v, strides_v) = metadata(rw, src, before)?;
     let addr = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
     let bytes = i64::from(ctx.bit_width(ctx.elem(ty))? / 8);
-    let k = index(rw, bytes, before);
+    let k = rw.index_const(ctx, bytes, At::Before(before));
     let off_bytes = rw.create_value(&arith::MulI { lhs: off, rhs: k, result: Ty::INDEX, ..Default::default() }, before);
     let adj = rw.create_value(&arith::AddI { lhs: addr, rhs: off_bytes, result: Ty::INDEX, ..Default::default() }, before);
     let ptr = rw.create_value(&arith::IndexCast { input: adj, out: Ty::I64, ..Default::default() }, before);
     // `getConstifiedMixedSizes` / `Strides`：类型里静态的取常数
     let mixed = |vals: &[ValueId], stat: &[i64]| -> Vec<Ofr> { vals.iter().zip(stat).map(|(&v, &s)| if s == DYNAMIC { Ofr::V(v) } else { Ofr::C(s) }).collect() };
-    let (shape_d, const_shape) = split_mixed(ctx, &mixed(&sizes_v, &shape));
-    let (strides_d, const_strides) = split_mixed(ctx, &mixed(&strides_v, &strides));
+    let (shape_d, const_shape) = Ofr::split(ctx, &mixed(&sizes_v, &shape));
+    let (strides_d, const_strides) = Ofr::split(ctx, &mixed(&strides_v, &strides));
     let op = xegpu::CreateNdDescOp { source: ptr, shape: shape_d, strides: strides_d, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: desc, ..Default::default() };
     Some(rw.create_value(&op, before))
 }
@@ -206,11 +188,11 @@ fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option
         let (ss, off) = Shaped::memref(ty, ctx)?.strides_and_offset(ctx)?;
         if !ss.contains(&DYNAMIC) {
             for s in ss {
-                strides.push(index(rw, s, before));
+                strides.push(rw.index_const(ctx, s, At::Before(before)));
             }
         }
         if off != DYNAMIC {
-            offset = Some(index(rw, off, before));
+            offset = Some(rw.index_const(ctx, off, At::Before(before)));
         }
     }
     if strides.is_empty() || offset.is_none() {

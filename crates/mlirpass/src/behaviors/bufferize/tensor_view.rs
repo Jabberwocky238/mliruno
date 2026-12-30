@@ -26,7 +26,7 @@ impl<'a> Bufferize<'a> for tensor::CastOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, _: usize) -> Vec<Alias> {
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        Alias::result(a, op)
     }
 
     /// 涉及无秩时全动态布局；有秩到有秩沿用源的布局
@@ -68,7 +68,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, _: usize) -> Vec<Alias> {
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        Alias::result(a, op)
     }
 
     /// 能保证折叠时为折叠后的类型，否则新分配（恒等布局）
@@ -92,7 +92,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
             let result = if ViewTypes::identity(ctx, src_ty) {
                 ViewTypes::identity_of(ctx, src_ty, &[])
             } else {
-                let (_, offset) = super::memref_cast::MemRefCast::strides_offset(ctx, src_ty).ok_or_else(|| BufferizeError::from(""))?;
+                let (_, offset) = crate::behaviors::strides_and_offset(ctx, src_ty).ok_or_else(|| BufferizeError::from(""))?;
                 let out = ViewTypes::identity_of(ctx, src_ty, &[]);
                 let layout = mlirformat::StridedLayout { strides: Vec::new(), offset }.attr(ctx);
                 Shaped::of(out, ctx).map_or(out, |s| {
@@ -130,10 +130,7 @@ impl<'a> Bufferize<'a> for tensor::ExpandShapeOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i != 0 {
-            return Vec::new();
-        }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        if i == 0 { Alias::result(a, op) } else { Vec::new() }
     }
 
     fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
@@ -191,17 +188,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
         let ctx = b.rw().ctx();
         let source = b.buffer(ctx, self.source)?;
         let result = b.buffer_type(ctx, b.ssa().op(op).results()[0])?;
-        let v = memref::SubViewOp {
-            source,
-            offsets: self.offsets.clone(),
-            sizes: self.sizes.clone(),
-            strides: self.strides.clone(),
-            static_offsets: self.static_offsets,
-            static_sizes: self.static_sizes,
-            static_strides: self.static_strides,
-            result,
-            ..Default::default()
-        };
+        let v = SliceExtraction::from(self).subview(source, result);
         b.replace_with(ctx, op, &v);
         Ok(())
     }
@@ -211,7 +198,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
     }
 
     fn subset(&self, ctx: &Context) -> Option<Slice> {
-        Some(Slice::new(ctx, [self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+        Some(SliceExtraction::from(self).slice(ctx))
     }
 }
 
@@ -232,31 +219,13 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i != 1 {
-            return Vec::new();
-        }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        if i == 1 { Alias::result(a, op) } else { Vec::new() }
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ctx = b.rw().ctx();
         let dest = b.buffer(ctx, self.dest)?;
-        let dest_ty = b.ssa().value(dest).ty();
-        let [o, s, st] = self.subset(ctx).map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
-        let shape = ViewTypes::shape_of(ctx, b.ssa().value(self.source).ty()).ok_or_else(|| BufferizeError::from(""))?;
-        let result = ViewTypes::subview(ctx, dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
-        let v = memref::SubViewOp {
-            source: dest,
-            offsets: self.offsets.clone(),
-            sizes: self.sizes.clone(),
-            strides: self.strides.clone(),
-            static_offsets: self.static_offsets,
-            static_sizes: self.static_sizes,
-            static_strides: self.static_strides,
-            result,
-            ..Default::default()
-        };
-        let view = b.rw().create_value(&v, op);
+        let view = SliceExtraction::from(self).view_of(b, dest, self.source, op)?;
         let src = b.buffer(ctx, self.source)?;
         b.memcpy(src, view, op);
         b.replace(ctx, op, &[dest]);
@@ -268,16 +237,16 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
     }
 
     fn subset(&self, ctx: &Context) -> Option<Slice> {
-        Some(Slice::new(ctx, [self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+        Some(SliceExtraction::from(self).slice(ctx))
     }
 
     fn build_subset_extraction(&self, _: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {
         let ty = b.ssa().value(self.source).ty();
-        Some(SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [self.static_offsets, self.static_sizes, self.static_strides] }.build(b, ty, before))
+        Some(SliceExtraction::from(self).build(b, ty, before))
     }
 
     fn subset_extraction_values(&self) -> Vec<ValueId> {
-        SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [self.static_offsets, self.static_sizes, self.static_strides] }.values()
+        SliceExtraction::from(self).values()
     }
 }
 
@@ -308,22 +277,7 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
         let at = b.ssa().op(op).parent_op().ok_or_else(|| BufferizeError::from("'tensor.parallel_insert_slice' 不在 scf.forall.in_parallel 里"))?;
         let dest = b.buffer(ctx, self.dest)?;
         let src = b.buffer(ctx, self.source)?;
-        let dest_ty = b.ssa().value(dest).ty();
-        let [o, s, st] = self.subset(ctx).map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
-        let shape = ViewTypes::shape_of(ctx, b.ssa().value(self.source).ty()).ok_or_else(|| BufferizeError::from(""))?;
-        let result = ViewTypes::subview(ctx, dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
-        let v = memref::SubViewOp {
-            source: dest,
-            offsets: self.offsets.clone(),
-            sizes: self.sizes.clone(),
-            strides: self.strides.clone(),
-            static_offsets: self.static_offsets,
-            static_sizes: self.static_sizes,
-            static_strides: self.static_strides,
-            result,
-            ..Default::default()
-        };
-        let view = b.rw().create_value(&v, at);
+        let view = SliceExtraction::from(self).view_of(b, dest, self.source, at)?;
         b.memcpy(src, view, at);
         b.rw().erase(op);
         Ok(())
@@ -334,16 +288,16 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
     }
 
     fn subset(&self, ctx: &Context) -> Option<Slice> {
-        Some(Slice::new(ctx, [self.static_offsets, self.static_sizes, self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+        Some(SliceExtraction::from(self).slice(ctx))
     }
 
     fn build_subset_extraction(&self, _: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {
         let ty = b.ssa().value(self.source).ty();
-        Some(SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [self.static_offsets, self.static_sizes, self.static_strides] }.build(b, ty, before))
+        Some(SliceExtraction::from(self).build(b, ty, before))
     }
 
     fn subset_extraction_values(&self) -> Vec<ValueId> {
-        SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [self.static_offsets, self.static_sizes, self.static_strides] }.values()
+        SliceExtraction::from(self).values()
     }
 }
 
@@ -359,10 +313,7 @@ impl<'a> Bufferize<'a> for tensor::ReshapeOp {
 
     /// 源与结果等价
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i != 0 {
-            return Vec::new();
-        }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        if i == 0 { Alias::result(a, op) } else { Vec::new() }
     }
 
     /// 静态恒等布局，内存空间取源的

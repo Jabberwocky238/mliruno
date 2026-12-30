@@ -9,7 +9,7 @@ use mlirformat::dialects::{arith, vector, xegpu, xevm};
 
 use crate::passes::conversions::Build;
 use crate::passes::dialects::xegpu_chip as chip;
-use super::{Conv, bits, lanes, vec_of};
+use super::{Conv, bits, lanes};
 
 /// 子组宽度与脉动阵列深度
 const EXEC: i64 = 16;
@@ -96,7 +96,7 @@ fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
     };
     let ct = b.ty(c);
     let (Some(pc), Some(pd)) = (precision(ctx, ctx.elem(ct)), precision(ctx, ctx.elem(res))) else { return false };
-    let flat = vec_of(ctx, lanes(ctx, ct), ctx.elem(ct));
+    let flat = ctx.vector(&[lanes(ctx, ct)], ctx.elem(ct));
     let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: flat, ..Default::default() }, at) } else { c };
     let Some((shape, types)) = mma_attrs(lanes(ctx, ct), pa, pb, pc, pd) else { return false };
     let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: flat, ..Default::default() }, at);
@@ -114,7 +114,7 @@ fn pack4(b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
     if bits(ctx, ctx.elem(t)) != 4 {
         return v;
     }
-    b.value(&vector::BitCastOp { source: v, result: vec_of(ctx, lanes(ctx, t) / 2, Ty::I8), ..Default::default() }, at)
+    b.value(&vector::BitCastOp { source: v, result: ctx.vector(&[lanes(ctx, t) / 2], Ty::I8), ..Default::default() }, at)
 }
 
 fn dpas_mx(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) -> bool {
@@ -216,7 +216,7 @@ fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bo
     };
     let at = At::Before(o);
     let src = c.operand(b, r.input);
-    let packed = vec_of(ctx, lanes(ctx, dt) * bits(ctx, ctx.elem(dt)) / 8, Ty::I8);
+    let packed = ctx.vector(&[lanes(ctx, dt) * bits(ctx, ctx.elem(dt)) / 8], Ty::I8);
     let mut v = b.value(&xevm::TruncfOp { src, src_etype, dst_etype, dst: packed, ..Default::default() }, at);
     let Some(res) = c.convert(ctx, dt) else { return false };
     if res != packed {

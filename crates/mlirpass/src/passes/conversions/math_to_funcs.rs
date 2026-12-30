@@ -62,15 +62,11 @@ enum Kind {
     Ctlz,
 }
 
-fn elem(ctx: &Context, t: Ty) -> Ty {
-    ctx.elem(t)
-}
-
 impl MathToFuncs {
     /// `o` 要换时：（种类, 软件实现的函数名, 函数类型）
     fn classify(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(Kind, String, Signature)> {
         let ctx = ssa.ctx();
-        let ty = |v: ValueId| elem(ctx, ssa.value(v).ty());
+        let ty = |v: ValueId| ctx.elem(ssa.value(v).ty());
         if let Some(x) = ssa.op(o).get::<math::IPowIOp>() {
             let t = ty(x.lhs);
             // 只换整数（index 不换，同上游）
@@ -90,7 +86,7 @@ impl MathToFuncs {
         if self.convert_ctlz
             && let Some(x) = ssa.op(o).get::<math::CountLeadingZerosOp>()
         {
-            let t = elem(ctx, x.result);
+            let t = ctx.elem(x.result);
             if !matches!(ctx.ty_data(t), TypeData::Integer { .. }) {
                 return None;
             }
@@ -419,7 +415,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
     };
     // 可伸缩的维拆不开，留着不换
     let Some(dims) = shape.iter().map(|d| if let mlircontext::Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<Vec<i64>>>() else { return };
-    let et = elem(ctx, rty);
+    let et = ctx.elem(rty);
     let Some(z) = Scalar::zero(ctx, et) else { return };
     let init = Const { ty: rty, values: vec![z], elements: true };
     let mut acc = rw.create_value(&arith::Constant { value: init.into_attr(ctx), result: rty_id, ..Default::default() }, o);

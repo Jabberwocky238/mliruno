@@ -36,8 +36,7 @@ impl LinalgFoldUnitExtentDims {
         rules.fold_unit_extent_dims_canonicalization(slices);
         Reifier::register_fold_empty(&mut rules);
         Reifier::register_resolve(&mut rules);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { drop, behaviors: Behaviors::upstream(), driver }
     }
 }

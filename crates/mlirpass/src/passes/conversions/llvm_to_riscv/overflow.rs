@@ -20,6 +20,7 @@ use alloc::format;
 use alloc::vec;
 
 use crate::passes::conversions::Cast;
+use crate::behaviors::op_rule;
 use mlirformat::dialects::riscv::RiscvPsabi;
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
@@ -230,86 +231,13 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
     }
 }
 
-/// llvm.intr.sadd.with.overflow
-struct SAdd<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SAdd<X> {
-    type Root = llvm::SAddWithOverflowOp;
-
-    fn rewrite(&self, r: &llvm::SAddWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow::<X>(rw, op, Ovf::SAdd, r.operand0, r.operand1)
-    }
-}
-
-/// llvm.intr.uadd.with.overflow
-struct UAdd<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for UAdd<X> {
-    type Root = llvm::UAddWithOverflowOp;
-
-    fn rewrite(&self, r: &llvm::UAddWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow::<X>(rw, op, Ovf::UAdd, r.operand0, r.operand1)
-    }
-}
-
-/// llvm.intr.ssub.with.overflow
-struct SSub<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SSub<X> {
-    type Root = llvm::SSubWithOverflowOp;
-
-    fn rewrite(&self, r: &llvm::SSubWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow::<X>(rw, op, Ovf::SSub, r.operand0, r.operand1)
-    }
-}
-
-/// llvm.intr.usub.with.overflow
-struct USub<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for USub<X> {
-    type Root = llvm::USubWithOverflowOp;
-
-    fn rewrite(&self, r: &llvm::USubWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow::<X>(rw, op, Ovf::USub, r.operand0, r.operand1)
-    }
-}
-
-/// llvm.intr.smul.with.overflow
-struct SMul<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SMul<X> {
-    type Root = llvm::SMulWithOverflowOp;
-
-    fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow::<X>(rw, op, Ovf::SMul, r.operand0, r.operand1)
-    }
-}
-
-/// llvm.intr.umul.with.overflow
-struct UMul<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for UMul<X> {
-    type Root = llvm::UMulWithOverflowOp;
-
-    fn rewrite(&self, r: &llvm::UMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow::<X>(rw, op, Ovf::UMul, r.operand0, r.operand1)
-    }
-}
-
 /// 登记本文件的规则
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(SMulWide { cc });
-    t.add(SAdd::<X> { _x: core::marker::PhantomData }).add(UAdd::<X> { _x: core::marker::PhantomData }).add(SSub::<X> { _x: core::marker::PhantomData }).add(USub::<X> { _x: core::marker::PhantomData }).add(SMul::<X> { _x: core::marker::PhantomData }).add(UMul::<X> { _x: core::marker::PhantomData });
+    t.add(op_rule(|r: &llvm::SAddWithOverflowOp, op, rw| with_overflow::<X>(rw, op, Ovf::SAdd, r.operand0, r.operand1)));
+    t.add(op_rule(|r: &llvm::UAddWithOverflowOp, op, rw| with_overflow::<X>(rw, op, Ovf::UAdd, r.operand0, r.operand1)));
+    t.add(op_rule(|r: &llvm::SSubWithOverflowOp, op, rw| with_overflow::<X>(rw, op, Ovf::SSub, r.operand0, r.operand1)));
+    t.add(op_rule(|r: &llvm::USubWithOverflowOp, op, rw| with_overflow::<X>(rw, op, Ovf::USub, r.operand0, r.operand1)));
+    t.add(op_rule(|r: &llvm::SMulWithOverflowOp, op, rw| with_overflow::<X>(rw, op, Ovf::SMul, r.operand0, r.operand1)));
+    t.add(op_rule(|r: &llvm::UMulWithOverflowOp, op, rw| with_overflow::<X>(rw, op, Ovf::UMul, r.operand0, r.operand1)));
 }

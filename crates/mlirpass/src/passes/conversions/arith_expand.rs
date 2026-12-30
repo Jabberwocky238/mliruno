@@ -14,6 +14,7 @@ use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlircontext::StaticSingleAssignment;
 
 use super::Lowering;
+use crate::behaviors::op_rule;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// arith 的展开
@@ -42,8 +43,14 @@ impl ArithExpand {
         let mut t = RuleTable::new();
         t.add(CeilDivUIExpand).add(CeilDivSIExpand).add(FloorDivSIExpand);
         t.add(ScalingExtFExpand(o)).add(ScalingTruncFExpand(o));
-        t.add(MaxSIExpand).add(MaxUIExpand).add(MinSIExpand).add(MinUIExpand);
-        t.add(MaximumFExpand).add(MinimumFExpand).add(MaxNumFExpand).add(MinNumFExpand);
+    t.add(op_rule(|r: &arith::MaxSI, op, rw| max_min_i(rw, op, CmpIPredicate::sgt, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MaxUI, op, rw| max_min_i(rw, op, CmpIPredicate::ugt, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MinSI, op, rw| max_min_i(rw, op, CmpIPredicate::slt, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MinUI, op, rw| max_min_i(rw, op, CmpIPredicate::ult, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MaximumF, op, rw| maximum_minimum_f(rw, op, CmpFPredicate::ugt, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MinimumF, op, rw| maximum_minimum_f(rw, op, CmpFPredicate::ult, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MaxNumF, op, rw| max_num_min_num_f(rw, op, CmpFPredicate::ugt, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MinNumF, op, rw| max_num_min_num_f(rw, op, CmpFPredicate::ult, r.lhs, r.rhs)));
         if o.bf16 || o.f8e8m0 || o.f4e2m1 {
             t.add(ExtFExpand(o)).add(TruncFExpand(o));
         }
@@ -102,14 +109,14 @@ impl<E: Executor + Sync> Pass<E> for ArithExpand {
 // ---------------------------------------------------------------- 建 op
 
 /// 在 `at` 前建 op 的小工具（上游各 pattern 里的 `ImplicitLocOpBuilder`）
-struct B<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
-    at: OpId,
+pub(super) struct B<'r, 's, 'a> {
+    pub(super) rw: &'r mut Rewriter<'s, 'a>,
+    pub(super) at: OpId,
 }
 
 impl B<'_, '_, '_> {
-    fn ty(&self, v: ValueId) -> Ty {
-        self.rw.ssa().value(v).ty()
+    pub(super) fn ty(&self, v: ValueId) -> Ty {
+        self.rw.ty_of(v)
     }
 
     /// `like` 的形状、元素换成 `elem`（上游 `cloneToShapedType`）
@@ -151,7 +158,7 @@ impl B<'_, '_, '_> {
         self.rw.create_value(&arith::CmpF { predicate, lhs, rhs, result, ..Default::default() }, self.at)
     }
 
-    fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
+    pub(super) fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
         self.rw.create_value(&arith::Select { condition, true_value, false_value, result, ..Default::default() }, self.at)
     }
@@ -166,17 +173,17 @@ impl B<'_, '_, '_> {
         self.rw.create_value(&arith::OrI { lhs, rhs, result, ..Default::default() }, self.at)
     }
 
-    fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
         self.rw.create_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, self.at)
     }
 
-    fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
         self.rw.create_value(&arith::SubI { lhs, rhs, result, ..Default::default() }, self.at)
     }
 
-    fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
         self.rw.create_value(&arith::MulI { lhs, rhs, result, ..Default::default() }, self.at)
     }
@@ -191,7 +198,7 @@ impl B<'_, '_, '_> {
         self.rw.create_value(&arith::DivUI { lhs, rhs, result, ..Default::default() }, self.at)
     }
 
-    fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
         self.rw.create_value(&arith::ShLI { lhs, rhs, result, ..Default::default() }, self.at)
     }
@@ -337,86 +344,6 @@ fn max_num_min_num_f(rw: &mut Rewriter<'_, '_>, op: OpId, pred: CmpFPredicate, l
     let is_nan = b.cmpf(CmpFPredicate::uno, lhs, lhs);
     let v = b.select(is_nan, rhs, select);
     b.done(v)
-}
-
-struct MaxSIExpand;
-
-impl<'a> Rule<'a> for MaxSIExpand {
-    type Root = arith::MaxSI;
-
-    fn rewrite(&self, r: &arith::MaxSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        max_min_i(rw, op, CmpIPredicate::sgt, r.lhs, r.rhs)
-    }
-}
-
-struct MaxUIExpand;
-
-impl<'a> Rule<'a> for MaxUIExpand {
-    type Root = arith::MaxUI;
-
-    fn rewrite(&self, r: &arith::MaxUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        max_min_i(rw, op, CmpIPredicate::ugt, r.lhs, r.rhs)
-    }
-}
-
-struct MinSIExpand;
-
-impl<'a> Rule<'a> for MinSIExpand {
-    type Root = arith::MinSI;
-
-    fn rewrite(&self, r: &arith::MinSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        max_min_i(rw, op, CmpIPredicate::slt, r.lhs, r.rhs)
-    }
-}
-
-struct MinUIExpand;
-
-impl<'a> Rule<'a> for MinUIExpand {
-    type Root = arith::MinUI;
-
-    fn rewrite(&self, r: &arith::MinUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        max_min_i(rw, op, CmpIPredicate::ult, r.lhs, r.rhs)
-    }
-}
-
-struct MaximumFExpand;
-
-impl<'a> Rule<'a> for MaximumFExpand {
-    type Root = arith::MaximumF;
-
-    fn rewrite(&self, r: &arith::MaximumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        maximum_minimum_f(rw, op, CmpFPredicate::ugt, r.lhs, r.rhs)
-    }
-}
-
-struct MinimumFExpand;
-
-impl<'a> Rule<'a> for MinimumFExpand {
-    type Root = arith::MinimumF;
-
-    fn rewrite(&self, r: &arith::MinimumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        maximum_minimum_f(rw, op, CmpFPredicate::ult, r.lhs, r.rhs)
-    }
-}
-
-struct MaxNumFExpand;
-
-impl<'a> Rule<'a> for MaxNumFExpand {
-    type Root = arith::MaxNumF;
-
-    fn rewrite(&self, r: &arith::MaxNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        max_num_min_num_f(rw, op, CmpFPredicate::ugt, r.lhs, r.rhs)
-    }
-}
-
-struct MinNumFExpand;
-
-impl<'a> Rule<'a> for MinNumFExpand {
-    type Root = arith::MinNumF;
-
-    fn rewrite(&self, r: &arith::MinNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        max_num_min_num_f(rw, op, CmpFPredicate::ult, r.lhs, r.rhs)
-    }
 }
 
 // ---------------------------------------------------------------- 浮点格式转换

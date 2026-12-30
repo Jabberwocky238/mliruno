@@ -9,6 +9,7 @@
 //! - `arith.scaling_extf` / `arith.scaling_truncf`（只 gfx950）→ `amdgpu.scaled_ext_packed` / `packed_scaled_trunc`，
 //!   按缩放因子的原始形状（看穿 `vector.broadcast` / `shape_cast`）分块。
 
+use super::amdgpu_to_rocdl::ocp_fp8;
 use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -42,9 +43,7 @@ impl ArithToAmdgpu {
         if chipset == GFX950 {
             rules.add(ScalingExt).add(ScalingTrunc);
         }
-        let mut driver = Canonicalize::new().top_down(false);
-        *driver.rules_mut() = rules;
-        Self { driver }
+        Self { driver: Canonicalize::with_rules(rules).top_down(false) }
     }
 }
 
@@ -58,11 +57,6 @@ impl<E: Executor + Sync> Pass<E> for ArithToAmdgpu {
     }
 }
 
-/// 芯片有 OCP fp8 转换（MLIR `hasOcpFp8`）
-fn ocp_fp8(c: Chipset) -> bool {
-    (c.major == 9 && c.minor >= 5) || c.major >= 12
-}
-
 /// 芯片能直接转换的 fp8（MLIR `isSupportedF8`）
 fn supported_f8(ctx: &Context, t: Ty, c: Chipset) -> bool {
     match ctx.ty_data(t) {
@@ -74,11 +68,6 @@ fn supported_f8(ctx: &Context, t: Ty, c: Chipset) -> bool {
 
 const F32: Ty = Ty::F32;
 const I32: Ty = Ty::I32;
-
-/// 一维向量类型 `vector<n x elem>`
-fn vec1(ctx: &Context, n: i64, elem: Ty) -> Ty {
-    ctx.vector(&[n], elem)
-}
 
 /// 向量类型的形状；不是向量时 `None`
 fn vector_dims(ctx: &Context, t: Ty) -> Option<Vec<i64>> {
@@ -144,10 +133,6 @@ fn insert_slice(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, offsets: &
     rw.create_value(&op, before)
 }
 
-fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
-    rw.ssa().value(v).ty()
-}
-
 /// f32 值换成 `des`（元素宽度小于 32 就截断、大于就扩展；MLIR `castF32To`）
 fn cast_f32_to(rw: &mut Rewriter<'_, '_>, des: Ty, v: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
@@ -161,7 +146,7 @@ fn cast_f32_to(rw: &mut Rewriter<'_, '_>, des: Ty, v: ValueId, before: OpId) -> 
 /// 标量浮点换成 f32（MLIR `castToF32`）
 fn cast_to_f32(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    match width(ctx, ty(rw, v)) {
+    match width(ctx, rw.ty_of(v)) {
         32 => v,
         w if w < 32 => rw.create_value(&arith::ExtF { input: v, out: F32, ..Default::default() }, before),
         _ => rw.create_value(&arith::TruncF { input: v, out: F32, ..Default::default() }, before),
@@ -178,7 +163,7 @@ impl<'a> Rule<'a> for ExtFp8 {
 
     fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let in_ty = ty(rw, r.input);
+        let in_ty = rw.ty_of(r.input);
         let in_dims = vector_dims(ctx, in_ty);
         if in_dims.is_some() && scalable(ctx, in_ty) {
             return false;
@@ -206,20 +191,20 @@ impl<'a> Rule<'a> for ExtFp8 {
             rw.replace(op, &[v]);
             return true;
         }
-        let flat = vec1(ctx, n, out_elem);
+        let flat = ctx.vector(&[n], out_elem);
         let mut result = zero(rw, flat, op);
         let mut input = r.input;
         if in_dims.len() > 1 {
-            input = shape_cast(rw, input, vec1(ctx, n, in_elem), op);
+            input = shape_cast(rw, input, ctx.vector(&[n], in_elem), op);
         }
-        let pair = vec1(ctx, 2, F32);
+        let pair = ctx.vector(&[2], F32);
         for i in (0..n).step_by(4) {
             let elems = n.min(i + 4) - i;
             let part = slice(rw, input, &[i], &[elems], in_elem, op);
             for j in (0..elems).step_by(2) {
                 if i + j + 1 < n {
                     let fs = rw.create_value(&amdgpu::ExtPackedFp8Op { source: part, index: ctx.integer((j / 2) as i128, I32), res: pair, ..Default::default() }, op);
-                    let v = cast_f32_to(rw, vec1(ctx, 2, out_elem), fs, op);
+                    let v = cast_f32_to(rw, ctx.vector(&[2], out_elem), fs, op);
                     result = insert_slice(rw, v, result, &[i + j], op);
                 } else {
                     let res_ty = F32;
@@ -240,7 +225,7 @@ impl<'a> Rule<'a> for ExtFp8 {
 /// 有限值夹到 `out_elem` 的最大最小值之间（非有限值原样）：防止转换把越界值变成 NaN（MLIR `clampInput`）
 fn clamp(rw: &mut Rewriter<'_, '_>, out_elem: Ty, source: ValueId, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let src_ty = ty(rw, source);
+    let src_ty = rw.ty_of(source);
     let (TypeData::Float(src), TypeData::Float(dst)) = (ctx.ty_data(ctx.elem(src_ty)), ctx.ty_data(out_elem)) else { return source };
     let conv = |x: f64| Scalar::Float(ApFloat::from_f64(*src, x).expect("源类型能表示"));
     let min = conv(ApFloat::largest(*dst, true).to_f64());
@@ -284,7 +269,7 @@ impl<'a> Rule<'a> for TruncFp8 {
         if out_dims.is_some() && scalable(ctx, out_ty) {
             return false;
         }
-        let in_ty = ty(rw, r.input);
+        let in_ty = rw.ty_of(r.input);
         if matches!(ctx.ty_data(ctx.elem(in_ty)), TypeData::Float(_)) && width(ctx, ctx.elem(in_ty)) <= 8 && self.saturate {
             return false;
         }
@@ -296,7 +281,7 @@ impl<'a> Rule<'a> for TruncFp8 {
         if self.saturate {
             input = clamp(rw, out_elem, input, op);
         }
-        let packed = vec1(ctx, 4, out_elem);
+        let packed = ctx.vector(&[4], out_elem);
         let in_dims = vector_dims(ctx, in_ty);
         let Some(in_dims) = in_dims else {
             let f = cast_to_f32(rw, input, op);
@@ -312,9 +297,9 @@ impl<'a> Rule<'a> for TruncFp8 {
         }
         let n: i64 = out_dims.iter().product();
         let in_elem = ctx.elem(in_ty);
-        let mut result = zero(rw, vec1(ctx, n, out_elem), op);
+        let mut result = zero(rw, ctx.vector(&[n], out_elem), op);
         if in_dims.len() > 1 {
-            input = shape_cast(rw, input, vec1(ctx, n, in_elem), op);
+            input = shape_cast(rw, input, ctx.vector(&[n], in_elem), op);
         }
         for i in (0..n).step_by(4) {
             let elems = n.min(i + 4) - i;
@@ -358,12 +343,12 @@ impl<'a> Rule<'a> for TruncF16 {
         if out_dims.is_some() && scalable(ctx, out_ty) {
             return false;
         }
-        let in_ty = ty(rw, r.input);
+        let in_ty = rw.ty_of(r.input);
         if !(matches!(ctx.elem(out_ty), Ty::F16) && matches!(ctx.elem(in_ty), Ty::F32)) {
             return false;
         }
         let out_elem = ctx.elem(out_ty);
-        let pair = vec1(ctx, 2, out_elem);
+        let pair = ctx.vector(&[2], out_elem);
         let poison = |rw: &mut Rewriter<'_, '_>| rw.create_value(&llvm::PoisonOp { res: F32, ..Default::default() }, op);
         let Some(in_dims) = vector_dims(ctx, in_ty) else {
             let b = poison(rw);
@@ -377,7 +362,7 @@ impl<'a> Rule<'a> for TruncF16 {
         let mut result = zero(rw, out_ty, op);
         let mut input = r.input;
         if in_dims.len() > 1 {
-            input = shape_cast(rw, input, vec1(ctx, n, F32), op);
+            input = shape_cast(rw, input, ctx.vector(&[n], F32), op);
         }
         for i in (0..n).step_by(2) {
             let elems = n.min(i + 2) - i;
@@ -421,7 +406,7 @@ struct Blocks {
 /// 缩放因子换成 f32；返回换过的缩放因子
 fn scale_to_f32(rw: &mut Rewriter<'_, '_>, scale: ValueId, op: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let sty = ty(rw, scale);
+    let sty = rw.ty_of(scale);
     let f32_ty = Shaped::with_elem(sty, F32, ctx);
     match width(ctx, ctx.elem(sty)) {
         w if w < 32 => rw.create_value(&arith::ExtF { input: scale, out: f32_ty, ..Default::default() }, op),
@@ -432,9 +417,9 @@ fn scale_to_f32(rw: &mut Rewriter<'_, '_>, scale: ValueId, op: OpId) -> ValueId 
 
 fn blocks(rw: &Rewriter<'_, '_>, input: ValueId, orig_scale: ValueId, scale: ValueId) -> Blocks {
     let ctx = rw.ctx();
-    let in_dims = vector_dims(ctx, ty(rw, input)).unwrap_or_default();
+    let in_dims = vector_dims(ctx, rw.ty_of(input)).unwrap_or_default();
     let orig = original_vector(rw, orig_scale);
-    let mut sshape = vector_dims(ctx, ty(rw, orig)).unwrap_or_default();
+    let mut sshape = vector_dims(ctx, rw.ty_of(orig)).unwrap_or_default();
     while sshape.len() < in_dims.len() {
         sshape.push(1);
     }
@@ -466,7 +451,7 @@ impl<'a> Rule<'a> for ScalingExt {
 
     fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let (in_ty, s_ty, out_ty) = (ty(rw, r.input), ty(rw, r.scale), r.out);
+        let (in_ty, s_ty, out_ty) = (rw.ty_of(r.input), rw.ty_of(r.scale), r.out);
         let out_vec = vector_dims(ctx, out_ty).is_some();
         if (out_vec && scalable(ctx, out_ty)) || is_tensor(ctx, out_ty) || is_tensor(ctx, in_ty) || is_tensor(ctx, s_ty) {
             return false;
@@ -475,9 +460,9 @@ impl<'a> Rule<'a> for ScalingExt {
         let out_elem = ctx.elem(out_ty);
         let in_width = i64::from(32 / width(ctx, in_elem));
         let scale = scale_to_f32(rw, r.scale, op);
-        let pair = vec1(ctx, 2, out_elem);
+        let pair = ctx.vector(&[2], out_elem);
         if !out_vec {
-            let vector_ty = vec1(ctx, 1, in_elem);
+            let vector_ty = ctx.vector(&[1], in_elem);
             let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vector_ty, ..Default::default() }, op);
             let e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: cast, scale, index: ctx.integer(0, I32), res: pair, ..Default::default() }, op);
             let v = extract(rw, e, &[0], out_elem, op);
@@ -489,9 +474,9 @@ impl<'a> Rule<'a> for ScalingExt {
         let mut result = zero(rw, out_ty, op);
         for offsets in b.offsets() {
             let block = slice(rw, r.input, &offsets, &b.ratio, in_elem, op);
-            let flat = shape_cast(rw, block, vec1(ctx, size, in_elem), op);
+            let flat = shape_cast(rw, block, ctx.vector(&[size], in_elem), op);
             let uniform = extract(rw, b.scale, &offsets, F32, op);
-            let mut block_res = zero(rw, vec1(ctx, size, out_elem), op);
+            let mut block_res = zero(rw, ctx.vector(&[size], out_elem), op);
             let mut i = 0;
             while i < size {
                 let w = in_width.min(size - i);
@@ -524,7 +509,7 @@ impl<'a> Rule<'a> for ScalingTrunc {
 
     fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let (in_ty, s_ty, out_ty) = (ty(rw, r.input), ty(rw, r.scale), r.out);
+        let (in_ty, s_ty, out_ty) = (rw.ty_of(r.input), rw.ty_of(r.scale), r.out);
         let out_vec = vector_dims(ctx, out_ty).is_some();
         if (out_vec && scalable(ctx, out_ty)) || is_tensor(ctx, out_ty) || is_tensor(ctx, in_ty) || is_tensor(ctx, s_ty) {
             return false;
@@ -534,9 +519,9 @@ impl<'a> Rule<'a> for ScalingTrunc {
         let scale = scale_to_f32(rw, r.scale, op);
         let zero_s = zero(rw, out_elem, op);
         let out_width = i64::from(32 / width(ctx, out_elem));
-        let packed = vec1(ctx, out_width, out_elem);
+        let packed = ctx.vector(&[out_width], out_elem);
         if !out_vec {
-            let vector_ty = vec1(ctx, 1, in_elem);
+            let vector_ty = ctx.vector(&[1], in_elem);
             let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vector_ty, ..Default::default() }, op);
             let t = rw.create_value(&amdgpu::PackedScaledTruncOp { source: cast, scale, index: ctx.integer(0, I32), res: packed, ..Default::default() }, op);
             let v = extract(rw, t, &[0], out_elem, op);
@@ -548,9 +533,9 @@ impl<'a> Rule<'a> for ScalingTrunc {
         let mut result = zero(rw, out_ty, op);
         for offsets in b.offsets() {
             let block = slice(rw, r.input, &offsets, &b.ratio, in_elem, op);
-            let flat = shape_cast(rw, block, vec1(ctx, size, in_elem), op);
+            let flat = shape_cast(rw, block, ctx.vector(&[size], in_elem), op);
             let uniform = extract(rw, b.scale, &offsets, F32, op);
-            let mut block_res = zero(rw, vec1(ctx, size, out_elem), op);
+            let mut block_res = zero(rw, ctx.vector(&[size], out_elem), op);
             let mut i = 0;
             while i < size {
                 let ow = out_width.min(size - i);

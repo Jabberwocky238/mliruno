@@ -691,7 +691,7 @@ impl MemRefToLlvm {
                 let mut p = d.b.value(
                     &llvm::CallOp {
                         callee_operands: alloc::vec![a, bytes],
-                        callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
+                        callee: Some(ctx.symbol_ref(callee)),
                         op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
                         result: alloc::vec![ptr],
                         ..Default::default()
@@ -722,7 +722,7 @@ impl MemRefToLlvm {
             let mut allocated = d.b.value(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![bytes],
-                    callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
+                    callee: Some(ctx.symbol_ref(callee)),
                     op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
                     result: alloc::vec![ptr],
                     ..Default::default()
@@ -768,7 +768,7 @@ impl MemRefToLlvm {
             d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![p],
-                    callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(callee)]).into()))),
+                    callee: Some(ctx.symbol_ref(callee)),
                     op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
                     ..Default::default()
                 },
@@ -986,7 +986,7 @@ impl MemRefToLlvm {
             d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![elem_size, src, dst],
-                    callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym("memrefCopy")]).into()))),
+                    callee: Some(ctx.symbol_ref("memrefCopy")),
                     op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
                     ..Default::default()
                 },

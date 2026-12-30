@@ -38,8 +38,10 @@ use ub::poison;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 use super::{Entry, Table, Typed};
+use crate::consts::CtxBuild;
 use mlircontext::{Attr, AttrData, Context, Op, Operation, OpId, Traits, Ty, ValueId};
 use mlirformat::{ApInt, Const};
 use mlirformat::dialects;
@@ -63,6 +65,16 @@ pub enum FoldOutcome {
     InPlace,
     /// 每个结果折叠成什么；op 可以删掉
     Replace(Vec<Folded>),
+}
+
+/// 单结果 op 折成已有的值 `v`
+fn value(v: ValueId) -> Option<Vec<Folded>> {
+    Some(alloc::vec![Folded::Value(v)])
+}
+
+/// 第 `i` 个操作数整个是 poison
+fn is_poison(ctx: &Context, c: &[Option<Attr>], i: usize) -> bool {
+    c.get(i).copied().flatten().is_some_and(|a| ctx.is_poison(a))
 }
 
 /// 行为"折叠"：按具体 op 实现
@@ -120,6 +132,49 @@ pub trait MaterializeHandler: Send + Sync {
     fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Operation>;
 }
 
+/// `op`（结构体为 `t`）的常量操作数的值从 `table` 取，交给 `fold`（折出结果为 `Err`，否则为原地改写后的 op），按结果写回
+fn apply<T: Op>(table: &FoldTable, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId, t: &T, fold: impl FnOnce(&T, &StaticSingleAssignment<'_>, &[Option<Attr>]) -> Result<Option<T>, Vec<Folded>>) -> FoldOutcome {
+    let r = {
+        let ssa = &*ssa;
+        let operands = ssa.op(op).operands();
+        let konst = |v: ValueId| ssa.value(v).defining_op().and_then(|d| table.constant_ref(ctx, ssa, d));
+        // 操作数不多时放在栈上，不分配
+        if operands.len() <= SMALL {
+            let held: [Option<Attr>; SMALL] = core::array::from_fn(|i| operands.get(i).and_then(|&v| konst(v)));
+            fold(t, ssa, &held[..operands.len()])
+        } else {
+            let held: Vec<Option<Attr>> = operands.iter().map(|&v| konst(v)).collect();
+            fold(t, ssa, &held)
+        }
+    };
+    match r {
+        Err(r) => FoldOutcome::Replace(r),
+        Ok(Some(new)) if ssa.op_mut(op).update(&new).is_ok() => FoldOutcome::InPlace,
+        Ok(_) => FoldOutcome::None,
+    }
+}
+
+/// op `T` 的折叠由函数 `f` 给的一项（见 [`FoldTable::on`]）
+struct ByFn<T, F> {
+    f: F,
+    _o: PhantomData<fn() -> T>,
+}
+
+impl<T: Op, F: Fn(&T, &StaticSingleAssignment<'_>, &[Option<Attr>]) -> Option<Vec<Folded>> + Send + Sync> FoldHandler for ByFn<T, F> {
+    fn fold_alone(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Folded>> {
+        self.fold_with(ssa, op, &[])
+    }
+
+    fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
+        let Some(t) = ssa.op(op).get::<T>() else { return FoldOutcome::None };
+        apply(table, ctx, ssa, op, &t, |t, ssa, c| (self.f)(t, ssa, c).map_or(Ok(None), Err))
+    }
+
+    fn fold_with<'a>(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        (self.f)(&ssa.op(op).get::<T>()?, ssa, consts)
+    }
+}
+
 impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
     fn fold_alone(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Folded>> {
         ssa.op(op).get::<T>()?.fold(ssa, op, &[])
@@ -132,28 +187,11 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
             return FoldOutcome::None;
         }
         let Some(t) = ssa.op(op).get::<T>() else { return FoldOutcome::None };
-        let new = {
-            let ssa = &*ssa;
-            let operands = ssa.op(op).operands();
-            let konst = |v: ValueId| ssa.value(v).defining_op().and_then(|d| table.constant_ref(ctx, ssa, d));
-            // 操作数不多时放在栈上，不分配
-            let r = if operands.len() <= SMALL {
-                let held: [Option<Attr>; SMALL] = core::array::from_fn(|i| operands.get(i).and_then(|&v| konst(v)));
-                fold_consts(&t, ssa, op, &held[..operands.len()])
-            } else {
-                let held: Vec<Option<Attr>> = operands.iter().map(|&v| konst(v)).collect();
-                fold_consts(&t, ssa, op, &held)
-            };
+        apply(table, ctx, ssa, op, &t, |t, ssa, consts| {
+            let r = fold_consts(t, ssa, op, consts);
             debug_assert!(may || matches!(r, Ok(None)), "预判折不动，却折动了");
-            match r {
-                Err(r) => return FoldOutcome::Replace(r),
-                Ok(new) => new,
-            }
-        };
-        match new {
-            Some(new) if ssa.op_mut(op).update(&new).is_ok() => FoldOutcome::InPlace,
-            _ => FoldOutcome::None,
-        }
+            r
+        })
     }
 
     fn fold_with<'a>(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>> {
@@ -197,6 +235,12 @@ impl FoldTable {
         let mut t = Self::new();
         t.linalg();
         t.tosa();
+        t.tensor();
+        t.math();
+        t.llvm();
+        t.index();
+        t.complex();
+        t.arith();
         t.add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::CloneOp>();
         t.add::<dialects::ub::PoisonOp>();
         t.materialize_with::<dialects::ub::PoisonOp>("ub");
@@ -206,84 +250,14 @@ impl FoldTable {
         t.add::<dialects::quant::DequantizeCastOp>().add::<dialects::quant::QuantizeCastOp>().add::<dialects::quant::StorageCastOp>();
         t.materialize_with::<dialects::arith::Constant>("affine");
         t.add::<dialects::builtin::UnrealizedConversionCast>();
-        t.add::<dialects::complex::ConstantOp>();
-        t.add::<dialects::complex::BitcastOp>().add::<dialects::complex::CreateOp>().add::<dialects::complex::ReOp>().add::<dialects::complex::ImOp>();
-        t.add::<dialects::complex::AddOp>().add::<dialects::complex::SubOp>().add::<dialects::complex::MulOp>().add::<dialects::complex::DivOp>();
-        t.add::<dialects::complex::NegOp>().add::<dialects::complex::LogOp>().add::<dialects::complex::ExpOp>().add::<dialects::complex::ConjOp>();
         // `ComplexDialect::materializeConstant`：先 `complex.constant`，再 `arith.constant`
         t.materialize_with::<dialects::complex::ConstantOp>("complex");
         t.materialize_with::<dialects::arith::Constant>("complex");
-        t.add::<dialects::arith::Constant>();
-        t.add::<dialects::arith::AddI>().add::<dialects::arith::SubI>().add::<dialects::arith::MulI>();
-        t.add::<dialects::arith::DivSI>()
-            .add::<dialects::arith::DivUI>()
-            .add::<dialects::arith::CeilDivSI>()
-            .add::<dialects::arith::CeilDivUI>()
-            .add::<dialects::arith::FloorDivSI>();
-        t.add::<dialects::arith::RemSI>().add::<dialects::arith::RemUI>();
-        t.add::<dialects::arith::AndI>().add::<dialects::arith::OrI>().add::<dialects::arith::XOrI>();
-        t.add::<dialects::arith::ShLI>().add::<dialects::arith::ShRSI>().add::<dialects::arith::ShRUI>();
-        t.add::<dialects::arith::MaxSI>().add::<dialects::arith::MaxUI>().add::<dialects::arith::MinSI>().add::<dialects::arith::MinUI>();
-        t.add::<dialects::arith::CmpI>().add::<dialects::arith::Select>();
-        t.add::<dialects::arith::ExtSI>()
-            .add::<dialects::arith::ExtUI>()
-            .add::<dialects::arith::TruncI>()
-            .add::<dialects::arith::IndexCast>()
-            .add::<dialects::arith::IndexCastUI>();
-        t.add::<dialects::arith::AddF>()
-            .add::<dialects::arith::SubF>()
-            .add::<dialects::arith::MulF>()
-            .add::<dialects::arith::DivF>()
-            .add::<dialects::arith::RemF>()
-            .add::<dialects::arith::NegF>();
-        t.add::<dialects::arith::MaxNumF>().add::<dialects::arith::MinNumF>().add::<dialects::arith::MaximumF>().add::<dialects::arith::MinimumF>();
-        t.add::<dialects::arith::CmpF>();
-        t.add::<dialects::arith::SIToFP>()
-            .add::<dialects::arith::UIToFP>()
-            .add::<dialects::arith::FPToSI>()
-            .add::<dialects::arith::FPToUI>()
-            .add::<dialects::arith::ExtF>()
-            .add::<dialects::arith::TruncF>();
-        t.add::<dialects::arith::ConvertF>().add::<dialects::arith::FlushDenormals>();
-        t.add::<dialects::arith::Bitcast>();
         // `ArithDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
         t.materialize_with::<dialects::ub::PoisonOp>("arith");
         t.materialize_with::<dialects::arith::Constant>("arith");
-        t.add::<dialects::index::ConstantOp>()
-            .add::<dialects::index::BoolConstantOp>()
-            .add::<dialects::index::AddOp>()
-            .add::<dialects::index::SubOp>()
-            .add::<dialects::index::MulOp>()
-            .add::<dialects::index::DivSOp>()
-            .add::<dialects::index::DivUOp>()
-            .add::<dialects::index::CeilDivSOp>()
-            .add::<dialects::index::CeilDivUOp>()
-            .add::<dialects::index::FloorDivSOp>()
-            .add::<dialects::index::RemSOp>()
-            .add::<dialects::index::RemUOp>()
-            .add::<dialects::index::MaxSOp>()
-            .add::<dialects::index::MaxUOp>()
-            .add::<dialects::index::MinSOp>()
-            .add::<dialects::index::MinUOp>()
-            .add::<dialects::index::ShlOp>()
-            .add::<dialects::index::ShrSOp>()
-            .add::<dialects::index::ShrUOp>()
-            .add::<dialects::index::AndOp>()
-            .add::<dialects::index::OrOp>()
-            .add::<dialects::index::XOrOp>()
-            .add::<dialects::index::CastSOp>()
-            .add::<dialects::index::CastUOp>()
-            .add::<dialects::index::CmpOp>();
         t.materialize_with::<dialects::index::BoolConstantOp>("index");
         t.materialize_with::<dialects::index::ConstantOp>("index");
-        t.add::<dialects::llvm::ConstantOp>();
-        t.add::<dialects::llvm::ExtractValueOp>();
-        t.add::<dialects::llvm::BitcastOp>();
-        t.add::<dialects::llvm::PoisonOp>();
-        t.add::<dialects::llvm::UndefOp>();
-        t.add::<dialects::llvm::AddrSpaceCastOp>().add::<dialects::llvm::ICmpOp>().add::<dialects::llvm::GEPOp>().add::<dialects::llvm::ShuffleVectorOp>();
-        t.add::<dialects::llvm::ZExtOp>().add::<dialects::llvm::ShlOp>().add::<dialects::llvm::OrOp>();
-        t.add::<dialects::llvm::AddressOfOp>().add::<dialects::llvm::DSOLocalEquivalentOp>().add::<dialects::llvm::MetadataAsValueOp>().add::<dialects::llvm::ZeroOp>();
         t.materialize_with::<dialects::llvm::AddressOfOp>("llvm");
         t.materialize_with::<dialects::llvm::DSOLocalEquivalentOp>("llvm");
         t.materialize_with::<dialects::llvm::MetadataAsValueOp>("llvm");
@@ -291,17 +265,6 @@ impl FoldTable {
         t.materialize_with::<dialects::llvm::PoisonOp>("llvm");
         t.materialize_with::<dialects::llvm::UndefOp>("llvm");
         t.materialize_with::<dialects::llvm::ConstantOp>("llvm");
-        t.add::<dialects::math::AbsF>().add::<dialects::math::AbsIOp>().add::<dialects::math::AcosOp>().add::<dialects::math::AcoshOp>();
-        t.add::<dialects::math::AsinOp>().add::<dialects::math::AsinhOp>().add::<dialects::math::Atan2Op>().add::<dialects::math::AtanOp>();
-        t.add::<dialects::math::AtanhOp>().add::<dialects::math::CbrtOp>().add::<dialects::math::CeilOp>().add::<dialects::math::CopySignOp>();
-        t.add::<dialects::math::CosOp>().add::<dialects::math::CoshOp>().add::<dialects::math::CountLeadingZerosOp>().add::<dialects::math::CountTrailingZerosOp>();
-        t.add::<dialects::math::CtPopOp>().add::<dialects::math::ErfOp>().add::<dialects::math::ErfcOp>().add::<dialects::math::Exp2Op>();
-        t.add::<dialects::math::ExpM1Op>().add::<dialects::math::ExpOp>().add::<dialects::math::FPowIOp>().add::<dialects::math::FloorOp>();
-        t.add::<dialects::math::IPowIOp>().add::<dialects::math::IsFiniteOp>().add::<dialects::math::IsInfOp>().add::<dialects::math::IsNaNOp>();
-        t.add::<dialects::math::IsNormalOp>().add::<dialects::math::Log10Op>().add::<dialects::math::Log1pOp>().add::<dialects::math::Log2Op>();
-        t.add::<dialects::math::LogOp>().add::<dialects::math::PowFOp>().add::<dialects::math::RoundEvenOp>().add::<dialects::math::RoundOp>();
-        t.add::<dialects::math::RsqrtOp>().add::<dialects::math::SinOp>().add::<dialects::math::SincosOp>().add::<dialects::math::SinhOp>();
-        t.add::<dialects::math::SqrtOp>().add::<dialects::math::TanOp>().add::<dialects::math::TanhOp>().add::<dialects::math::TruncOp>();
         // `MathDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
         t.materialize_with::<dialects::ub::PoisonOp>("math");
         t.materialize_with::<dialects::arith::Constant>("math");
@@ -329,22 +292,6 @@ impl FoldTable {
             .add::<dialects::memref::ViewOp>()
             .add::<dialects::memref::AtomicRMWOp>();
         t.materialize_with::<dialects::arith::Constant>("memref");
-        t.add::<dialects::tensor::DimOp>()
-            .add::<dialects::tensor::BitcastOp>()
-            .add::<dialects::tensor::CastOp>()
-            .add::<dialects::tensor::CollapseShapeOp>()
-            .add::<dialects::tensor::ConcatOp>()
-            .add::<dialects::tensor::ExpandShapeOp>()
-            .add::<dialects::tensor::ExtractOp>()
-            .add::<dialects::tensor::ExtractSliceOp>()
-            .add::<dialects::tensor::InsertSliceOp>()
-            .add::<dialects::tensor::PadOp>()
-            .add::<dialects::tensor::FromElementsOp>()
-            .add::<dialects::tensor::GatherOp>()
-            .add::<dialects::tensor::InsertOp>()
-            .add::<dialects::tensor::RankOp>()
-            .add::<dialects::tensor::ReshapeOp>()
-            .add::<dialects::tensor::SplatOp>();
         // `TensorDialect::materializeConstant`：先 `arith.constant`，再 `complex.constant`
         t.materialize_with::<dialects::arith::Constant>("tensor");
         t.materialize_with::<dialects::complex::ConstantOp>("tensor");
@@ -355,6 +302,11 @@ impl FoldTable {
     pub fn add<T: for<'a> Fold<'a> + 'static>(&mut self) -> &mut Self {
         self.folds.add::<T>();
         self
+    }
+
+    /// 登记 op `T` 的折叠 `f`（op、IR、各操作数的常量值，见 [`Fold::fold`]）：一行就写完的折叠用它，不各写一份 [`Fold`]
+    fn on<T: Op + 'static>(&mut self, f: impl Fn(&T, &StaticSingleAssignment<'_>, &[Option<Attr>]) -> Option<Vec<Folded>> + Send + Sync + 'static) {
+        self.folds.push(Typed::<T>::name(), Box::new(ByFn { f, _o: PhantomData }));
     }
 
     /// 方言 `dialect` 的 op 折叠出的常量可以用 `T` 物化；同一方言登记多个时按登记顺序尝试，第一个做得出的胜出

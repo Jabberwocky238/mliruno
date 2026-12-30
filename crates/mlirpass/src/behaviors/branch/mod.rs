@@ -6,16 +6,15 @@
 mod aarch64;
 mod cf;
 mod llvm;
-#[cfg(feature = "dialect-riscv")]
-mod riscv;
-#[cfg(feature = "dialect-x86")]
-mod x86;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 use super::{Entry, Table, Typed};
+use crate::consts::CtxBuild;
 use mlircontext::{Attr, Op, OpId, ValueId, Context};
+use mlirformat::Const;
 use mlirformat::dialects;
 use mlircontext::StaticSingleAssignment;
 
@@ -94,6 +93,84 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
     }
 }
 
+/// 按操作数的常量值走哪个后继
+enum Next {
+    /// 只有一个后继
+    Always,
+    /// 条件值为真走后继 0，为假走后继 1
+    When(ValueId),
+    /// 定不了
+    Unknown,
+}
+
+/// 每个后继的操作数各在 op `T` 的一个字段里（无条件跳转一个、两路跳转两个）的一项：字段 `args` 与走法 `next` 登记时给，
+/// 不各写一份 [`Branch`]
+struct Arms<T, F, G> {
+    args: F,
+    next: G,
+    _o: PhantomData<fn() -> T>,
+}
+
+impl<T: Op, F, G> Handler for Arms<T, F, G>
+where
+    F: Fn(&mut T, usize) -> &mut Vec<ValueId> + Send + Sync,
+    G: Fn(&T) -> Next + Send + Sync,
+{
+    fn operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
+        Some(core::mem::take((self.args)(&mut ssa.op(op).get::<T>()?, i)))
+    }
+
+    fn all_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
+        let mut t = ssa.op(op).get::<T>()?;
+        Some((0..ssa.op(op).successors().len()).map(|i| (self.args)(&mut t, i).clone()).collect())
+    }
+
+    fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
+        let Some(mut t) = ssa.op(op).get::<T>() else { return false };
+        *(self.args)(&mut t, i) = vs;
+        ssa.op_mut(op).update(&t).is_ok()
+    }
+
+    fn accepts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: usize, _: usize) -> bool {
+        ssa.op(op).get::<T>().is_some()
+    }
+
+    fn taken(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+        match (self.next)(&ssa.op(op).get::<T>()?) {
+            Next::Always => Some(0),
+            Next::When(c) => Some(usize::from(Const::of(ssa.ctx(), konst(c)?)?.values.first()?.int()?.is_zero())),
+            Next::Unknown => None,
+        }
+    }
+
+    fn condition(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId> {
+        match (self.next)(&ssa.op(op).get::<T>()?) {
+            Next::When(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+/// switch 一类（后继 0 是默认分支，之后依次是各个分支；分支的操作数平铺在 `operands`，个数记在 `segments`）的各分支的个数
+fn case_sizes(ctx: &Context, segments: Attr) -> Vec<usize> {
+    Const::ints_of(ctx, segments).unwrap_or_default().into_iter().map(|n| n as usize).collect()
+}
+
+/// 第 `case` 个分支的操作数在平铺里的位置
+fn case_range(sizes: &[usize], case: usize) -> core::ops::Range<usize> {
+    let at = |k: usize| sizes.iter().take(k).sum::<usize>();
+    at(case)..at(case + 1)
+}
+
+/// 改写第 `case` 个分支的操作数
+fn set_case(ctx: &Context, segments: &mut Attr, operands: &mut Vec<ValueId>, case: usize, vs: Vec<ValueId>) {
+    let mut sizes = case_sizes(ctx, *segments);
+    let r = case_range(&sizes, case);
+    sizes[case] = vs.len();
+    operands.splice(r, vs);
+    *segments = ctx.dense_array(32, &sizes);
+}
+
 /// "分支"的注册表：完整 op 名 → 实现。由用到它的 pass 保存
 #[derive(Default)]
 pub struct BranchTable {
@@ -132,30 +209,69 @@ impl BranchTable {
         self
     }
 
+    fn arms<T: Op + 'static>(&mut self, args: impl Fn(&mut T, usize) -> &mut Vec<ValueId> + Send + Sync + 'static, next: impl Fn(&T) -> Next + Send + Sync + 'static) -> &mut Self {
+        self.table.push(Typed::<T>::name(), Box::new(Arms { args, next, _o: PhantomData }));
+        self
+    }
+
+    /// 登记无条件跳转 / 落空 `T`：传的操作数在字段 `args`
+    fn jump<T: Op + 'static>(&mut self, args: impl Fn(&mut T) -> &mut Vec<ValueId> + Send + Sync + 'static) -> &mut Self {
+        self.arms(move |o, _| args(o), |_| Next::Always)
+    }
+
+    /// 登记两路跳转 `T`：传给后继 0、1 的操作数各在一个字段
+    fn two_way<T: Op + 'static>(&mut self, args: impl Fn(&mut T) -> [&mut Vec<ValueId>; 2] + Send + Sync + 'static, next: impl Fn(&T) -> Next + Send + Sync + 'static) -> &mut Self {
+        self.arms(
+            move |o, i| {
+                let [a, b] = args(o);
+                if i == 0 { a } else { b }
+            },
+            next,
+        )
+    }
+
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
+        use dialects::{cf, llvm};
         let mut t = Self::default();
-        t.add::<dialects::cf::Br>().add::<dialects::cf::CondBr>().add::<dialects::cf::Switch>();
-        t.add::<dialects::llvm::BrOp>().add::<dialects::llvm::CondBrOp>().add::<dialects::llvm::SwitchOp>().add::<dialects::llvm::InvokeOp>();
+        t.add::<cf::Switch>().add::<llvm::SwitchOp>();
+        t.jump(|o: &mut cf::Br| &mut o.dest_operands).jump(|o: &mut llvm::BrOp| &mut o.dest_operands);
+        t.two_way(|o: &mut cf::CondBr| [&mut o.true_dest_operands, &mut o.false_dest_operands], |o| Next::When(o.condition));
+        t.two_way(|o: &mut llvm::CondBrOp| [&mut o.true_dest_operands, &mut o.false_dest_operands], |o| Next::When(o.condition));
+        // 后继 0 是正常出口、1 是落地块（展开，SPEC 12.22）；调用的结果只在正常出口可用。不会只走一边
+        t.two_way(|o: &mut llvm::InvokeOp| [&mut o.normal_dest_operands, &mut o.unwind_dest_operands], |_| Next::Unknown);
         t
     }
 
-    /// 机器方言（riscv、aarch64、x86，只含编进来的）的跳转：寄存器分配用
+    /// 机器方言（riscv、aarch64、x86，只含编进来的）的跳转：寄存器分配用。无条件跳转 / 落空传一组实参；条件跳转的后继 0 是跳转目标、
+    /// 1 是落空目标，`invoke` 的 0 是正常返回（落空）、1 是落地块，各传一组
     pub(crate) fn machine() -> Self {
         let mut t = Self::default();
         #[cfg(feature = "dialect-riscv")]
         {
-            t.add::<dialects::riscv::J>().add::<dialects::riscv::Fallthrough>().add::<dialects::riscv::Bcond>().add::<dialects::riscv::Invoke>();
+            use dialects::riscv;
+            t.jump(|o: &mut riscv::J| &mut o.dest_args).jump(|o: &mut riscv::Fallthrough| &mut o.dest_args);
+            t.two_way(|o: &mut riscv::Bcond| [&mut o.dest_args, &mut o.fall_args], |_| Next::Unknown);
+            t.two_way(|o: &mut riscv::Invoke| [&mut o.dest_args, &mut o.unwind_args], |_| Next::Unknown);
         }
         #[cfg(feature = "dialect-aarch64")]
         {
-            t.add::<dialects::aarch64::B>().add::<dialects::aarch64::Fallthrough>().add::<dialects::aarch64::BCond>();
-            t.add::<dialects::aarch64::Cbz>().add::<dialects::aarch64::Cbnz>().add::<dialects::aarch64::Invoke>().add::<dialects::aarch64::BrTable>();
-            t.add::<dialects::aarch64::Tbz>().add::<dialects::aarch64::Tbnz>();
+            use dialects::aarch64;
+            t.jump(|o: &mut aarch64::B| &mut o.dest_args).jump(|o: &mut aarch64::Fallthrough| &mut o.dest_args);
+            t.two_way(|o: &mut aarch64::BCond| [&mut o.dest_args, &mut o.fall_args], |_| Next::Unknown);
+            t.two_way(|o: &mut aarch64::Cbz| [&mut o.dest_args, &mut o.fall_args], |_| Next::Unknown);
+            t.two_way(|o: &mut aarch64::Cbnz| [&mut o.dest_args, &mut o.fall_args], |_| Next::Unknown);
+            t.two_way(|o: &mut aarch64::Tbz| [&mut o.dest_args, &mut o.fall_args], |_| Next::Unknown);
+            t.two_way(|o: &mut aarch64::Tbnz| [&mut o.dest_args, &mut o.fall_args], |_| Next::Unknown);
+            t.two_way(|o: &mut aarch64::Invoke| [&mut o.dest_args, &mut o.unwind_args], |_| Next::Unknown);
+            t.add::<aarch64::BrTable>();
         }
         #[cfg(feature = "dialect-x86")]
         {
-            t.add::<dialects::x86::JmpRel32>().add::<dialects::x86::Fallthrough>().add::<dialects::x86::JccRel32>().add::<dialects::x86::Invoke>();
+            use dialects::x86;
+            t.jump(|o: &mut x86::JmpRel32| &mut o.dest_args).jump(|o: &mut x86::Fallthrough| &mut o.dest_args);
+            t.two_way(|o: &mut x86::JccRel32| [&mut o.dest_args, &mut o.fall_args], |_| Next::Unknown);
+            t.two_way(|o: &mut x86::Invoke| [&mut o.dest_args, &mut o.unwind_args], |_| Next::Unknown);
         }
         t
     }

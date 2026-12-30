@@ -147,7 +147,7 @@ impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
                 let base = match bases.iter().find(|(x, _)| *x == blk) {
                     Some(&(_, v)) => v,
                     None => {
-                        let v = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name.clone())]).into())), res: ptr, ..Default::default() }, at);
+                        let v = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, at);
                         bases.push((blk, v));
                         v
                     }

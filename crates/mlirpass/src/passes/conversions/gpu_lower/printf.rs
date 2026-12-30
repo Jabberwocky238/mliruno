@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AttrData, TypeData, FloatKind, OpId, Ty, ValueId, Context};
+use mlircontext::{AttrData, TypeData, FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Cursor;
@@ -32,10 +32,6 @@ pub enum Runtime {
 }
 
 const ARGS_PER_APPEND: usize = 7;
-
-fn i(ctx: &Context, bits: u32) -> Ty {
-    ctx.int(bits)
-}
 
 struct Module {
     top: mlircontext::BlockId,
@@ -102,7 +98,7 @@ impl Module {
                 sym_name: name.clone(),
                 linkage,
                 value: Some(ctx.str_attr(&s.clone())),
-                addr_space: (space != 0).then(|| ctx.attr(AttrData::int(i64::from(space).into(), Some(i(ctx, 32))))),
+                addr_space: (space != 0).then(|| ctx.attr(AttrData::int(i64::from(space).into(), Some(ctx.int(32))))),
                 ..Default::default()
             },
             At::Start(self.top),
@@ -115,7 +111,7 @@ impl Module {
 
 fn call(b: &mut Build<'_, '_>, name: &str, args: Vec<ValueId>, ret: Ty, at: At) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
-    b.value(&llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into()))), callee_operands: args, result: [ret].to_vec(), ..Default::default() }, at)
+    b.value(&llvm::CallOp { callee: Some(ctx.symbol_ref(name)), callee_operands: args, result: [ret].to_vec(), ..Default::default() }, at)
 }
 
 pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, runtime: Runtime, v: Vendor) {
@@ -154,24 +150,24 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                 let fty = Cursor::fixed_type(ctx, "!llvm.func<i32 (ptr<4>, ...)>");
                 md.declare(&mut b, "printf", fty);
                 let (name, n) = md.string(&mut b, &text, 4);
-                let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, at);
+                let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, at);
                 let start = gep0(&mut b, addr, n, ptr, at);
                 let mut args = vec![start];
                 args.extend(p.args.iter().copied());
                 b.op(
                     &llvm::CallOp {
-                        callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym("printf")]).into()))),
+                        callee: Some(ctx.symbol_ref("printf")),
                         callee_operands: args,
                         var_callee_type: Some(ctx.attr(AttrData::Type(fty))),
-                        result: vec![i(ctx, 32)],
+                        result: vec![ctx.int(32)],
                         ..Default::default()
                     },
                     at,
                 );
             }
             _ => {
-                let i64t = i(ctx, 64);
-                let i32t = i(ctx, 32);
+                let i64t = ctx.int(64);
+                let i32t = ctx.int(32);
                 md.declare(&mut b, "__ockl_printf_begin", t.func_type(ctx, std::slice::from_ref(&i64t), std::slice::from_ref(&i64t)));
                 if !p.args.is_empty() {
                     let mut ins = vec![i64t, i32t];
@@ -183,7 +179,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                 let zero64 = b.llvm_const_bits(ctx, 64, 0, at);
                 let mut desc = call(&mut b, "__ockl_printf_begin", vec![zero64], i64t, at);
                 let (name, n) = md.string(&mut b, &text, 0);
-                let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: t.ptr(ctx), ..Default::default() }, at);
+                let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: t.ptr(ctx), ..Default::default() }, at);
                 let start = gep0(&mut b, addr, n, t.ptr(ctx), at);
                 let len = b.llvm_const_bits(ctx, 64, n as u64, at);
                 let one = b.llvm_const_bits(ctx, 32, 1, at);
@@ -222,9 +218,9 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
 fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, args: &[ValueId], at: At) {
     let ctx = &b.ssa.ctx().clone();
     let ptr = t.ptr(ctx);
-    md.declare(b, "vprintf", t.func_type(ctx, &[ptr, ptr], &[i(ctx, 32)]));
+    md.declare(b, "vprintf", t.func_type(ctx, &[ptr, ptr], &[ctx.int(32)]));
     let (name, n) = md.string(b, text, 0);
-    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, at);
+    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, at);
     let start = gep0(b, addr, n, ptr, at);
     let mut vals = Vec::new();
     for &a in args {
@@ -236,14 +232,14 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
         vals.push(v);
     }
     let st = llvm::LlvmStruct { fields: Some(vals.iter().map(|&v| b.ty(v)).collect()), ..Default::default() }.ty(ctx);
-    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: i(ctx, 64), ..Default::default() }, at);
+    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: ctx.int(64), ..Default::default() }, at);
     let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(st)), res: ptr, ..Default::default() }, at);
     for (k, &v) in vals.iter().enumerate() {
-        let idx = AttrData::DenseArray { elem: i(ctx, 32), values: vec![0, k as i64].into() };
+        let idx = AttrData::DenseArray { elem: ctx.int(32), values: vec![0, k as i64].into() };
         let p = b.value(&llvm::GEPOp { base: buf, raw_constant_indices: ctx.attr(idx), elem_type: ctx.attr(AttrData::Type(st)), res: ptr, ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: p, ..Default::default() }, at);
     }
-    call(b, "vprintf", vec![start, buf], i(ctx, 32), at);
+    call(b, "vprintf", vec![start, buf], ctx.int(32), at);
 }
 
 /// 字符串字面量原文（带 `\n`、`\0A` 一类转义）解码后的字节数
@@ -265,7 +261,7 @@ fn byte_len(s: &str) -> usize {
 /// `getelementptr base[0, 0]`（元素类型 `!llvm.array<n x i8>`）
 fn gep0(b: &mut Build<'_, '_>, base: ValueId, n: usize, ptr: Ty, at: At) -> ValueId {
     let ctx = &b.ssa.ctx().clone();
-    let zero = AttrData::DenseArray { elem: i(ctx, 32), values: vec![0, 0].into() };
+    let zero = AttrData::DenseArray { elem: ctx.int(32), values: vec![0, 0].into() };
     let elem = Cursor::fixed_type(ctx, &format!("!llvm.array<{n} x i8>"));
     b.value(&llvm::GEPOp { base, raw_constant_indices: ctx.attr(zero), elem_type: ctx.attr(AttrData::Type(elem)), res: ptr, ..Default::default() }, at)
 }

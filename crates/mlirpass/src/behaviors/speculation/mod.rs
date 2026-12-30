@@ -9,6 +9,7 @@
 mod upstream;
 
 use alloc::boxed::Box;
+use core::marker::PhantomData;
 
 use mlircontext::{Attr, Context, Op, OpId, Traits, ValueId};
 use mlirformat::{Const, Shaped};
@@ -85,6 +86,18 @@ pub trait SpeculateHandler: Send + Sync {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability;
 }
 
+/// op `T` 能否推测由函数 `f` 给的一项（见 [`SpeculateTable::on`]）
+struct ByFn<T, F> {
+    f: F,
+    _o: PhantomData<fn() -> T>,
+}
+
+impl<T: Op, F: Fn(&T, &SpecCx<'_, '_>, OpId) -> Speculatability + Send + Sync> SpeculateHandler for ByFn<T, F> {
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
+        cx.ssa.op(o).get::<T>().map_or(Speculatability::Not, |t| (self.f)(&t, cx, o))
+    }
+}
+
 impl<T: for<'a> Speculate<'a>> SpeculateHandler for Typed<T> {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
         cx.ssa.op(o).get::<T>().map_or(Speculatability::Not, |t| t.speculatability(cx, o))
@@ -113,6 +126,11 @@ impl SpeculateTable {
     pub fn add<T: for<'a> Speculate<'a> + 'static>(&mut self) -> &mut Self {
         self.table.add::<T>();
         self
+    }
+
+    /// 登记 op `T`，能否推测由 `f` 给：一行就写完的用它，不各写一份 [`Speculate`]
+    fn on<T: Op + 'static>(&mut self, f: impl Fn(&T, &SpecCx<'_, '_>, OpId) -> Speculatability + Send + Sync + 'static) {
+        self.table.push(Typed::<T>::name(), Box::new(ByFn { f, _o: PhantomData }));
     }
 
     /// 登记了上游方言全部实现的表

@@ -120,7 +120,7 @@ impl WrapFuncInClass {
             let at = first.map_or(At::End(entry), At::Before);
             for (a, (name, t)) in args.iter().zip(&fields) {
                 let result_ty = t;
-                let v = b.value(&emitc::GetFieldOp { field_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name.clone())]).into())), result: *result_ty, ..Default::default() }, at);
+                let v = b.value(&emitc::GetFieldOp { field_name: ctx.symbol_ref(&name), result: *result_ty, ..Default::default() }, at);
                 b.ssa.value_mut(*a).replace_all_uses(v);
             }
             for i in (0..args.len()).rev() {

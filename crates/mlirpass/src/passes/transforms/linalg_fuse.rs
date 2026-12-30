@@ -24,7 +24,6 @@ use mlirformat::dialects::{affine, arith, linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
-use super::linalg_morph::maps_attr;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 use crate::behaviors::{concat_maps, inverse_permutation};
 
@@ -160,7 +159,7 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
 fn create_generic(rw: &mut Rewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attr, before: OpId) -> OpId {
     let ctx = rw.ctx();
     let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).collect();
-    let g = linalg::Generic { inputs, outputs, indexing_maps: maps_attr(ctx, maps), iterator_types: iterators, result_tensors, ..Default::default() };
+    let g = linalg::Generic { inputs, outputs, indexing_maps: ctx.affine_maps(maps), iterator_types: iterators, result_tensors, ..Default::default() };
     rw.create(&g, before)
 }
 
@@ -614,7 +613,7 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         let doc = g.doc;
         let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| Shaped::tensor(*t, ctx).is_some()).collect();
         let (nin, nout) = (new_inputs.len(), new_outputs.len());
-        let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(ctx, &new_maps), iterator_types: ge.iterators, doc, library_call: lib, result_tensors, ..Default::default() };
+        let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: ctx.affine_maps(&new_maps), iterator_types: ge.iterators, doc, library_call: lib, result_tensors, ..Default::default() };
         let mut st = ng.to_op(ctx);
         *st.attrs_mut() = attrs;
         st.set_loc(rw.ssa().op(op).data().loc());

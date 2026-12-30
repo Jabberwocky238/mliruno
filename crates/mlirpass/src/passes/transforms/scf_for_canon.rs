@@ -29,9 +29,8 @@ pub struct ScfForLoopCanonicalization {
 impl Default for ScfForLoopCanonicalization {
     fn default() -> Self {
         let mut rules = RuleTable::new();
-        rules.add(MinInLoop).add(MaxInLoop).add(TensorDimOfLoop).add(MemRefDimOfLoop);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        rules.add(MinInLoop).add(MaxInLoop).add(DimOfLoop::<tensor::DimOp>(|x| x.source)).add(DimOfLoop::<memref::DimOp>(|x| x.source));
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }
@@ -221,25 +220,14 @@ fn init_of(ssa: &StaticSingleAssignment<'_>, source: ValueId) -> Option<ValueId>
     ssa.op(f).get::<scf::For>()?.init_args.get(k).copied()
 }
 
-struct TensorDimOfLoop;
+/// `tensor.dim` / `memref.dim`（函数取出它的源）
+struct DimOfLoop<T>(fn(&T) -> ValueId);
 
-impl<'a> Rule<'a> for TensorDimOfLoop {
-    type Root = tensor::DimOp;
+impl<'a, T: mlircontext::Op + 'static> Rule<'a> for DimOfLoop<T> {
+    type Root = T;
 
-    fn rewrite(&self, x: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(init) = init_of(rw.ssa(), x.source) else { return false };
-        rw.set_operand(op, 0, init);
-        true
-    }
-}
-
-struct MemRefDimOfLoop;
-
-impl<'a> Rule<'a> for MemRefDimOfLoop {
-    type Root = memref::DimOp;
-
-    fn rewrite(&self, x: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(init) = init_of(rw.ssa(), x.source) else { return false };
+    fn rewrite(&self, x: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(init) = init_of(rw.ssa(), self.0(x)) else { return false };
         rw.set_operand(op, 0, init);
         true
     }

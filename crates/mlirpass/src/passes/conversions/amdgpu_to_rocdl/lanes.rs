@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use mlircontext::{AttrData, OpId, Ty, TypeData};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, attr_bool, bitcast, compose, decompose, i1, i32_attr, int, make};
+use super::{I32, attr_bool, bitcast, compose, decompose, i1, i32_attr, make};
 use crate::passes::conversions::arith_to_llvm::llvm_struct;
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
@@ -64,7 +64,7 @@ impl<'a> Rule<'a> for Permlane {
             };
             let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[0]), res: vt, ..Default::default() });
             let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: ctx.dense_i64(&[1]), res: vt, ..Default::default() });
-            let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: int(ctx, 1), ..Default::default() });
+            let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: ctx.int(1), ..Default::default() });
             out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: vt, ..Default::default() }));
         }
         let st = rw.ty_of(src);
@@ -130,9 +130,9 @@ impl<'a> Rule<'a> for Dpp {
         } else if float {
             ctx.ty(TypeData::Float(if w == 32 { mlircontext::FloatKind::F32 } else { mlircontext::FloatKind::F64 }))
         } else {
-            int(ctx, if w == 32 { 32 } else { 64 })
+            ctx.int(if w == 32 { 32 } else { 64 })
         };
-        let src_int = int(ctx, w);
+        let src_int = ctx.int(w);
         let widen = |rw: &mut Rewriter<'_, 'a>, v| {
             let vt = rw.ty_of(v);
             let Some(vw) = ctx.bit_width(vt) else { return v };

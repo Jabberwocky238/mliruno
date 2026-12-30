@@ -2,8 +2,8 @@
 //! 各 op 的访问描述见上游 `IndexedAccessOpInterface` 的各方言实现）。
 
 use crate::consts::CtxBuild;
+use alloc::vec;
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 
 use mlircontext::{Dim, Op, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
@@ -13,267 +13,58 @@ use super::alias::{AliasOf, Folded};
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
-    t
-        .add(AccessOfAlias::<memref::LoadOp>(PhantomData))
-        .add(AccessOfAlias::<memref::StoreOp>(PhantomData))
-        .add(AccessOfAlias::<memref::PrefetchOp>(PhantomData))
-        .add(AccessOfAlias::<memref::AtomicRMWOp>(PhantomData))
-        .add(AccessOfAlias::<memref::GenericAtomicRMWOp>(PhantomData))
-        .add(AccessOfAlias::<gpu::SubgroupMmaLoadMatrixOp>(PhantomData))
-        .add(AccessOfAlias::<gpu::SubgroupMmaStoreMatrixOp>(PhantomData))
-        .add(AccessOfAlias::<nvgpu::LdMatrixOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::TransposeLoadOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::GlobalTransposeLoadOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::DsBarrierInitOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::DsBarrierPollStateOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::DsAsyncBarrierArriveOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::DsBarrierArriveOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::MakeDmaDescriptorOp>(PhantomData))
-        .add(AccessOfAlias::<amdgpu::MakeGatherDmaDescriptorOp>(PhantomData))
-        .add(AccessOfAlias::<vector::LoadOp>(PhantomData))
-        .add(AccessOfAlias::<vector::StoreOp>(PhantomData))
-        .add(AccessOfAlias::<vector::MaskedLoadOp>(PhantomData))
-        .add(AccessOfAlias::<vector::MaskedStoreOp>(PhantomData))
-        .add(AccessOfAlias::<vector::ExpandLoadOp>(PhantomData))
-        .add(AccessOfAlias::<vector::CompressStoreOp>(PhantomData));
-}
-
-fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
-    rw.ssa().value(v).ty()
-}
-
-/// 按下标访问 memref 的 op（上游 `IndexedAccessOpInterface`）
-trait IndexedAccess<'a>: Op + Clone {
-    /// 被访问的 memref（可选操作数没给时没有）
-    fn memref(&self) -> Option<ValueId>;
-
-    fn indices(&self) -> &[ValueId];
-
-    /// 一次访问的形状的秩：末尾这么多维的步长不能被改写改变（标量访问为 0）
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        0
-    }
-
-    /// 下标已知在界内（上游 `hasInboundsIndices`）
-    fn inbounds(&self) -> bool {
-        true
-    }
-
-    /// 换成访问 `memref[indices]` 的同一个 op
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self;
-
-    /// 改指向 `memref[indices]`；默认原地写回 [`IndexedAccess::moved`]
-    fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let new = self.moved(memref, indices);
-        rw.update(op, &new);
-    }
-}
-
-impl<'a> IndexedAccess<'a> for memref::LoadOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for memref::StoreOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for memref::PrefetchOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for memref::AtomicRMWOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for memref::GenericAtomicRMWOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for gpu::SubgroupMmaLoadMatrixOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.src_memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        1
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { src_memref: memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for gpu::SubgroupMmaStoreMatrixOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.dst_memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        1
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { dst_memref: memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for nvgpu::LdMatrixOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.src_memref)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        1
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { src_memref: memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::TransposeLoadOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.src)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.src_indices
-    }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        1
-    }
-    fn moved(&self, memref: ValueId, src_indices: Vec<ValueId>) -> Self {
-        Self { src: memref, src_indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::GlobalTransposeLoadOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.src)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.src_indices
-    }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        1
-    }
-    fn moved(&self, memref: ValueId, src_indices: Vec<ValueId>) -> Self {
-        Self { src: memref, src_indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::DsBarrierInitOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base: memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::DsBarrierPollStateOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base: memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::DsAsyncBarrierArriveOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base: memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::DsBarrierArriveOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn moved(&self, memref: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base: memref, indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::MakeDmaDescriptorOp {
-    fn memref(&self) -> Option<ValueId> {
-        self.atomic_barrier_address
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.atomic_barrier_indices
-    }
-    fn moved(&self, memref: ValueId, atomic_barrier_indices: Vec<ValueId>) -> Self {
-        Self { atomic_barrier_address: Some(memref), atomic_barrier_indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedAccess<'a> for amdgpu::MakeGatherDmaDescriptorOp {
-    fn memref(&self) -> Option<ValueId> {
-        self.atomic_barrier_address
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.atomic_barrier_indices
-    }
-    fn moved(&self, memref: ValueId, atomic_barrier_indices: Vec<ValueId>) -> Self {
-        Self { atomic_barrier_address: Some(memref), atomic_barrier_indices, ..self.clone() }
-    }
+    t.add(AccessOfAlias::<memref::LoadOp>::new(|x| (Some(x.memref), &x.indices), |x, m, i| (x.memref, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<memref::StoreOp>::new(|x| (Some(x.memref), &x.indices), |x, m, i| (x.memref, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<memref::PrefetchOp>::new(|x| (Some(x.memref), &x.indices), |x, m, i| (x.memref, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<memref::AtomicRMWOp>::new(|x| (Some(x.memref), &x.indices), |x, m, i| (x.memref, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<memref::GenericAtomicRMWOp>::new(|x| (Some(x.memref), &x.indices), |x, m, i| (x.memref, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<gpu::SubgroupMmaLoadMatrixOp>::new(|x| (Some(x.src_memref), &x.indices), |x, m, i| (x.src_memref, x.indices) = (m, i)).rank(1));
+    t.add(AccessOfAlias::<gpu::SubgroupMmaStoreMatrixOp>::new(|x| (Some(x.dst_memref), &x.indices), |x, m, i| (x.dst_memref, x.indices) = (m, i)).rank(1));
+    t.add(AccessOfAlias::<nvgpu::LdMatrixOp>::new(|x| (Some(x.src_memref), &x.indices), |x, m, i| (x.src_memref, x.indices) = (m, i)).rank(1));
+    t.add(AccessOfAlias::<amdgpu::TransposeLoadOp>::new(|x| (Some(x.src), &x.src_indices), |x, m, i| (x.src, x.src_indices) = (m, i)).rank(1));
+    t.add(AccessOfAlias::<amdgpu::GlobalTransposeLoadOp>::new(|x| (Some(x.src), &x.src_indices), |x, m, i| (x.src, x.src_indices) = (m, i)).rank(1));
+    t.add(AccessOfAlias::<amdgpu::DsBarrierInitOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<amdgpu::DsBarrierPollStateOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<amdgpu::DsAsyncBarrierArriveOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<amdgpu::DsBarrierArriveOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)));
+    t.add(AccessOfAlias::<amdgpu::MakeDmaDescriptorOp>::new(|x| (x.atomic_barrier_address, &x.atomic_barrier_indices), |x, m, i| (x.atomic_barrier_address, x.atomic_barrier_indices) = (Some(m), i)));
+    t.add(AccessOfAlias::<amdgpu::MakeGatherDmaDescriptorOp>::new(|x| (x.atomic_barrier_address, &x.atomic_barrier_indices), |x, m, i| (x.atomic_barrier_address, x.atomic_barrier_indices) = (Some(m), i)));
+    t.add(AccessOfAlias::<vector::LoadOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)).vector(VectorPart {
+        ty: |x, _| x.result,
+        rank_zero: true,
+        operands: |_| Vec::new(),
+        result: Some(|x| &mut x.result),
+    }));
+    t.add(AccessOfAlias::<vector::StoreOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)).vector(VectorPart {
+        ty: |x, rw| rw.ty_of(x.value_to_store),
+        rank_zero: true,
+        operands: |x| vec![&mut x.value_to_store],
+        result: None,
+    }));
+    t.add(AccessOfAlias::<vector::MaskedLoadOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)).vector(VectorPart {
+        ty: |x, _| x.result,
+        rank_zero: false,
+        operands: |x| vec![&mut x.mask, &mut x.pass_thru],
+        result: Some(|x| &mut x.result),
+    }));
+    t.add(AccessOfAlias::<vector::MaskedStoreOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)).vector(VectorPart {
+        ty: |x, rw| rw.ty_of(x.value_to_store),
+        rank_zero: false,
+        operands: |x| vec![&mut x.mask, &mut x.value_to_store],
+        result: None,
+    }));
+    t.add(AccessOfAlias::<vector::ExpandLoadOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)).vector(VectorPart {
+        ty: |x, _| x.result,
+        rank_zero: false,
+        operands: |x| vec![&mut x.mask, &mut x.pass_thru],
+        result: Some(|x| &mut x.result),
+    }));
+    t.add(AccessOfAlias::<vector::CompressStoreOp>::new(|x| (Some(x.base), &x.indices), |x, m, i| (x.base, x.indices) = (m, i)).vector(VectorPart {
+        ty: |x, rw| rw.ty_of(x.value_to_store),
+        rank_zero: false,
+        operands: |x| vec![&mut x.mask, &mut x.value_to_store],
+        result: None,
+    }));
 }
 
 /// vector 读写：前导的静态单位维不算访问形状；不支持 0 维向量的 op 至少保留一维
@@ -309,7 +100,7 @@ fn drop_leading(ctx: &Context, t: Ty, n: usize) -> Option<Ty> {
 /// 新下标比向量秩少时，把与向量同形的操作数 `shape_cast` 掉前 `n` 维
 fn cast_down(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, n: usize) -> ValueId {
     let ctx = rw.ctx();
-    let t = ty(rw, v);
+    let t = rw.ty_of(v);
     let Some(to) = drop_leading(ctx, t, n) else { return v };
     rw.create_value(&vector::ShapeCastOp { source: v, result: to, ..Default::default() }, op)
 }
@@ -320,209 +111,79 @@ fn cast_back<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, op: OpId, new: &T, orig: Ty) 
     rw.replace_with(op, &vector::ShapeCastOp { source: v, result: orig, ..Default::default() });
 }
 
-impl<'a> IndexedAccess<'a> for vector::LoadOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        let ctx = rw.ctx();
-        vector_accessed_rank(ctx, self.result, true)
-    }
-    fn inbounds(&self) -> bool {
-        false
-    }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base, indices, ..self.clone() }
-    }
-    fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let ctx = rw.ctx();
-        let n = rank_of(ctx, self.result).saturating_sub(indices.len());
-        let Some(result) = drop_leading(ctx, self.result, n).filter(|_| n > 0) else {
-            let new = self.moved(memref, indices);
-            rw.update(op, &new);
-            return;
-        };
-        let new = Self { result, ..self.moved(memref, indices) };
-        let old = self.result;
-        cast_back(rw, op, &new, old);
-    }
+/// 根是按下标访问 memref 的 op（上游 `IndexedAccessOpInterface`）、memref 来自别名 op 时改访问源。
+/// 各 op 只差字段名与访问的形状，登记时给出
+struct AccessOfAlias<T> {
+    /// 被访问的 memref（可选操作数没给时没有）与下标
+    at: fn(&T) -> (Option<ValueId>, &[ValueId]),
+    /// 换成访问 `memref[indices]`
+    set: fn(&mut T, ValueId, Vec<ValueId>),
+    /// 一次访问的形状的秩：末尾这么多维的步长不能被改写改变（标量访问为 0）
+    rank: usize,
+    /// 读写 vector 的（访问的秩由 vector 定）
+    vector: Option<VectorPart<T>>,
 }
 
-impl<'a> IndexedAccess<'a> for vector::MaskedLoadOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        let ctx = rw.ctx();
-        vector_accessed_rank(ctx, self.result, false)
-    }
-    fn inbounds(&self) -> bool {
-        false
-    }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base, indices, ..self.clone() }
-    }
-    fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let ctx = rw.ctx();
-        let n = rank_of(ctx, self.result).saturating_sub(indices.len());
-        let Some(result) = drop_leading(ctx, self.result, n).filter(|_| n > 0) else {
-            let new = self.moved(memref, indices);
-            rw.update(op, &new);
-            return;
-        };
-        let mask = cast_down(rw, op, self.mask, n);
-        let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result, ..self.moved(memref, indices) };
-        let old = self.result;
-        cast_back(rw, op, &new, old);
-    }
+/// 读写 vector 的 op 里随 vector 形状变的部分
+struct VectorPart<T> {
+    /// 读写的 vector 类型
+    ty: fn(&T, &Rewriter<'_, '_>) -> Ty,
+    /// 支持 0 维向量
+    rank_zero: bool,
+    /// 与向量同形的操作数，按操作数次序（同上游：先 mask 后值）
+    operands: fn(&mut T) -> Vec<&mut ValueId>,
+    /// 读的结果类型；写的没有
+    result: Option<fn(&mut T) -> &mut Ty>,
 }
 
-impl<'a> IndexedAccess<'a> for vector::ExpandLoadOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
+impl<T> AccessOfAlias<T> {
+    fn new(at: fn(&T) -> (Option<ValueId>, &[ValueId]), set: fn(&mut T, ValueId, Vec<ValueId>)) -> Self {
+        Self { at, set, rank: 0, vector: None }
     }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
+
+    fn rank(self, rank: usize) -> Self {
+        Self { rank, ..self }
     }
-    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        let ctx = rw.ctx();
-        vector_accessed_rank(ctx, self.result, false)
-    }
-    fn inbounds(&self) -> bool {
-        false
-    }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base, indices, ..self.clone() }
-    }
-    fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let ctx = rw.ctx();
-        let n = rank_of(ctx, self.result).saturating_sub(indices.len());
-        let Some(result) = drop_leading(ctx, self.result, n).filter(|_| n > 0) else {
-            let new = self.moved(memref, indices);
-            rw.update(op, &new);
-            return;
-        };
-        let mask = cast_down(rw, op, self.mask, n);
-        let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result, ..self.moved(memref, indices) };
-        let old = self.result;
-        cast_back(rw, op, &new, old);
+
+    fn vector(self, v: VectorPart<T>) -> Self {
+        Self { vector: Some(v), ..self }
     }
 }
-
-impl<'a> IndexedAccess<'a> for vector::StoreOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        let ctx = rw.ctx();
-        vector_accessed_rank(ctx, ty(rw, self.value_to_store), true)
-    }
-    fn inbounds(&self) -> bool {
-        false
-    }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base, indices, ..self.clone() }
-    }
-    fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let ctx = rw.ctx();
-        let n = rank_of(ctx, ty(rw, self.value_to_store)).saturating_sub(indices.len());
-        let mut new = self.moved(memref, indices);
-        if n > 0 {
-            new.value_to_store = cast_down(rw, op, self.value_to_store, n);
-        }
-        rw.update(op, &new);
-    }
-}
-
-impl<'a> IndexedAccess<'a> for vector::MaskedStoreOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        let ctx = rw.ctx();
-        vector_accessed_rank(ctx, ty(rw, self.value_to_store), false)
-    }
-    fn inbounds(&self) -> bool {
-        false
-    }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base, indices, ..self.clone() }
-    }
-    fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let ctx = rw.ctx();
-        let n = rank_of(ctx, ty(rw, self.value_to_store)).saturating_sub(indices.len());
-        let mut new = self.moved(memref, indices);
-        if n > 0 {
-            // 同上游按操作数顺序先 mask 后值
-            new.mask = cast_down(rw, op, self.mask, n);
-            new.value_to_store = cast_down(rw, op, self.value_to_store, n);
-        }
-        rw.update(op, &new);
-    }
-}
-
-impl<'a> IndexedAccess<'a> for vector::CompressStoreOp {
-    fn memref(&self) -> Option<ValueId> {
-        Some(self.base)
-    }
-    fn indices(&self) -> &[ValueId] {
-        &self.indices
-    }
-    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        let ctx = rw.ctx();
-        vector_accessed_rank(ctx, ty(rw, self.value_to_store), false)
-    }
-    fn inbounds(&self) -> bool {
-        false
-    }
-    fn moved(&self, base: ValueId, indices: Vec<ValueId>) -> Self {
-        Self { base, indices, ..self.clone() }
-    }
-    fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let ctx = rw.ctx();
-        let n = rank_of(ctx, ty(rw, self.value_to_store)).saturating_sub(indices.len());
-        let mut new = self.moved(memref, indices);
-        if n > 0 {
-            // 同上游按操作数顺序先 mask 后值
-            new.mask = cast_down(rw, op, self.mask, n);
-            new.value_to_store = cast_down(rw, op, self.value_to_store, n);
-        }
-        rw.update(op, &new);
-    }
-}
-
-/// 根是按下标访问的 op、memref 来自别名 op 时改访问源
-struct AccessOfAlias<T>(PhantomData<fn() -> T>);
 
 impl<'a, T> Rule<'a> for AccessOfAlias<T>
 where
-    T: IndexedAccess<'a> + 'static,
+    T: Op + Clone + 'static,
 {
     type Root = T;
 
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(m) = r.memref() else { return false };
+        let (Some(m), indices) = (self.at)(r) else { return false };
         let Some(alias) = AliasOf::find(rw, m) else { return false };
-        let accessed = r.accessed_rank(rw);
+        let ctx = rw.ctx();
+        // vector 读写的下标不知道在不在界内，其余的已知在界内（上游 `hasInboundsIndices`）
+        let vector = self.vector.as_ref().map(|v| (v, (v.ty)(r, rw)));
+        let accessed = vector.as_ref().map_or(self.rank, |(v, t)| vector_accessed_rank(ctx, *t, v.rank_zero));
         if !alias.keeps_trailing(rw, accessed) {
             return false;
         }
-        let Some(Folded { source, indices }) = alias.fold(rw, op, r.indices(), r.inbounds()) else { return false };
-        r.retarget(op, source, indices, rw);
+        let Some(Folded { source, indices }) = alias.fold(rw, op, indices, vector.is_none()) else { return false };
+        let count = indices.len();
+        let mut new = r.clone();
+        (self.set)(&mut new, source, indices);
+        if let Some((v, t)) = vector
+            && let n = rank_of(ctx, t).saturating_sub(count)
+            && n > 0
+        {
+            for x in (v.operands)(&mut new) {
+                *x = cast_down(rw, op, *x, n);
+            }
+            if let Some((result, to)) = v.result.zip(drop_leading(ctx, t, n)) {
+                *result(&mut new) = to;
+                cast_back(rw, op, &new, t);
+                return true;
+            }
+        }
+        rw.update(op, &new);
         true
     }
 }

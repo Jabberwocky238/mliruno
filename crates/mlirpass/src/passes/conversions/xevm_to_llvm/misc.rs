@@ -1,15 +1,15 @@
 //! `xevm.mma`、`xevm.prefetch`、`xevm.memfence` → OpenCL 内建函数调用（上游 `MMAToOCLPattern`、`PrefetchToOCLPattern`、
 //! `MemfenceToOCLPattern`）
 
+use crate::passes::conversions::llvm_const::lanes;
 use super::cache::Levels;
 use mlirformat::Cases;
-use mlirformat::Shaped;
 use crate::consts::IrBuild;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
@@ -40,10 +40,6 @@ fn per_dword(t: xevm::ElemType) -> Option<i64> {
         xevm::ElemType::e2m1 | xevm::ElemType::u4 | xevm::ElemType::s4 => 8,
         _ => return None,
     })
-}
-
-pub(super) fn lanes(ctx: &Context, t: Ty) -> i64 {
-    Shaped::of(t, ctx).and_then(|s| s.shape).map_or(1, |s| s.iter().map(|d| if let Dim::Static(k) = d { k } else { &1 }).product())
 }
 
 /// 位数不变地改成元素为 `elem` 的向量（不同才 bitcast）

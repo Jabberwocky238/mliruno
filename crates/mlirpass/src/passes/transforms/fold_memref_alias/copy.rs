@@ -2,145 +2,101 @@
 //! 拷贝的起点不会因折叠而变，所以无条件折）。
 
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 
 use mlircontext::{Op, OpId, ValueId};
 use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::{amdgpu, memref, nvgpu};
 
-use super::alias::{AliasOf, Folded};
+use super::alias::{rank, AliasOf, Folded};
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(CopyOfAlias::<memref::DmaStartOp>(PhantomData))
-        .add(CopyOfAlias::<nvgpu::DeviceAsyncCopyOp>(PhantomData))
-        .add(CopyOfAlias::<amdgpu::GatherToLDSOp>(PhantomData))
-        .add(CopyOfAlias::<amdgpu::GlobalLoadAsyncToLDSOp>(PhantomData))
-        .add(CopyOfAlias::<amdgpu::MakeDmaBaseOp>(PhantomData))
-        .add(CopyOfAlias::<amdgpu::MakeGatherDmaBaseOp>(PhantomData));
+    t.add(CopyOfAlias::<memref::DmaStartOp> { sides: dma_sides, inbounds: |_, _| [true, true], set: set_dma });
+    t.add(CopyOfAlias::<nvgpu::DeviceAsyncCopyOp> {
+        sides: |x, _| Some([Side { memref: x.src, indices: x.src_indices.clone() }, Side { memref: x.dst, indices: x.dst_indices.clone() }]),
+        inbounds: |_, _| [true, true],
+        set: |x, _, [s, d]| (x.src, x.src_indices, x.dst, x.dst_indices) = (s.memref, s.indices, d.memref, d.indices),
+    });
+    t.add(CopyOfAlias::<amdgpu::GatherToLDSOp> {
+        sides: |x, _| Some([Side { memref: x.src, indices: x.src_indices.clone() }, Side { memref: x.dst, indices: x.dst_indices.clone() }]),
+        inbounds: |x, rw| [!in_fat_buffer(rw, x.src), true],
+        set: |x, _, [s, d]| (x.src, x.src_indices, x.dst, x.dst_indices) = (s.memref, s.indices, d.memref, d.indices),
+    });
+    t.add(CopyOfAlias::<amdgpu::GlobalLoadAsyncToLDSOp> {
+        sides: |x, _| Some([Side { memref: x.src, indices: x.src_indices.clone() }, Side { memref: x.dst, indices: x.dst_indices.clone() }]),
+        inbounds: |x, _| [true, x.mask.is_none()],
+        set: |x, _, [s, d]| (x.src, x.src_indices, x.dst, x.dst_indices) = (s.memref, s.indices, d.memref, d.indices),
+    });
+    t.add(CopyOfAlias::<amdgpu::MakeDmaBaseOp> {
+        sides: |x, _| Some([Side { memref: x.global, indices: x.global_indices.clone() }, Side { memref: x.lds, indices: x.lds_indices.clone() }]),
+        inbounds: |_, _| [true, true],
+        set: |x, _, [s, d]| (x.global, x.global_indices, x.lds, x.lds_indices) = (s.memref, s.indices, d.memref, d.indices),
+    });
+    t.add(CopyOfAlias::<amdgpu::MakeGatherDmaBaseOp> {
+        sides: |x, _| Some([Side { memref: x.global, indices: x.global_indices.clone() }, Side { memref: x.lds, indices: x.lds_indices.clone() }]),
+        inbounds: |_, _| [true, true],
+        set: |x, _, [s, d]| (x.global, x.global_indices, x.lds, x.lds_indices) = (s.memref, s.indices, d.memref, d.indices),
+    });
 }
 
 /// 一对 memref 与下标
-#[derive(Clone)]
 struct Side {
     memref: ValueId,
     indices: Vec<ValueId>,
 }
 
-/// 按下标拷贝的 op（上游 `IndexedMemCopyOpInterface`）
-trait IndexedCopy<'a>: Op + Clone {
-    /// 源与目的
-    fn sides(&self, rw: &Rewriter<'_, '_>) -> Option<[Side; 2]>;
-
-    /// 源、目的下标各自是否已知在界内
-    fn inbounds(&self, _: &Rewriter<'_, '_>) -> [bool; 2] {
-        [true, true]
-    }
-
-    /// 换成新的源与目的
-    fn moved(&self, rw: &Rewriter<'_, '_>, sides: [Side; 2]) -> Self;
-}
-
-impl<'a> IndexedCopy<'a> for nvgpu::DeviceAsyncCopyOp {
-    fn sides(&self, _: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
-        Some([Side { memref: self.src, indices: self.src_indices.clone() }, Side { memref: self.dst, indices: self.dst_indices.clone() }])
-    }
-    fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
-        Self { src: s.memref, src_indices: s.indices, dst: d.memref, dst_indices: d.indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedCopy<'a> for amdgpu::GatherToLDSOp {
-    fn sides(&self, _: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
-        Some([Side { memref: self.src, indices: self.src_indices.clone() }, Side { memref: self.dst, indices: self.dst_indices.clone() }])
-    }
-    /// 源在 fat_raw_buffer 地址空间时下标可能越界（越界读返回 0）
-    fn inbounds(&self, rw: &Rewriter<'_, '_>) -> [bool; 2] {
-        let ctx = rw.ctx();
-        let t = rw.ssa().value(self.src).ty();
-        let fat = Shaped::memref(t, ctx).and_then(|m| m.memory_space(ctx).map(|a| Printer::attr_text(ctx, a))).is_some_and(|s| s.contains("fat_raw_buffer"));
-        [!fat, true]
-    }
-    fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
-        Self { src: s.memref, src_indices: s.indices, dst: d.memref, dst_indices: d.indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedCopy<'a> for amdgpu::GlobalLoadAsyncToLDSOp {
-    fn sides(&self, _: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
-        Some([Side { memref: self.src, indices: self.src_indices.clone() }, Side { memref: self.dst, indices: self.dst_indices.clone() }])
-    }
-    fn inbounds(&self, _: &Rewriter<'_, '_>) -> [bool; 2] {
-        [true, self.mask.is_none()]
-    }
-    fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
-        Self { src: s.memref, src_indices: s.indices, dst: d.memref, dst_indices: d.indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedCopy<'a> for amdgpu::MakeDmaBaseOp {
-    fn sides(&self, _: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
-        Some([Side { memref: self.global, indices: self.global_indices.clone() }, Side { memref: self.lds, indices: self.lds_indices.clone() }])
-    }
-    fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
-        Self { global: s.memref, global_indices: s.indices, lds: d.memref, lds_indices: d.indices, ..self.clone() }
-    }
-}
-
-impl<'a> IndexedCopy<'a> for amdgpu::MakeGatherDmaBaseOp {
-    fn sides(&self, _: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
-        Some([Side { memref: self.global, indices: self.global_indices.clone() }, Side { memref: self.lds, indices: self.lds_indices.clone() }])
-    }
-    fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
-        Self { global: s.memref, global_indices: s.indices, lds: d.memref, lds_indices: d.indices, ..self.clone() }
-    }
-}
-
-fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
+/// `v` 在 fat_raw_buffer 地址空间：下标可能越界（越界读返回 0）
+fn in_fat_buffer(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let ctx = rw.ctx();
-    let t = rw.ssa().value(v).ty();
-    Some(Shaped::memref(t, ctx)?.shape?.len())
+    Shaped::memref(rw.ty_of(v), ctx).and_then(|m| m.memory_space(ctx).map(|a| Printer::attr_text(ctx, a))).is_some_and(|s| s.contains("fat_raw_buffer"))
 }
 
 /// `memref.dma_start` 的操作数是一整组：
 /// `src, src 下标, dst, dst 下标, 元素数, tag, tag 下标[, 步长, 每步元素数]`
-impl<'a> IndexedCopy<'a> for memref::DmaStartOp {
-    fn sides(&self, rw: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
-        let o = &self.operands;
-        let src = *o.first()?;
-        let ns = rank(rw, src)?;
-        let dst = *o.get(1 + ns)?;
-        let nd = rank(rw, dst)?;
-        Some([Side { memref: src, indices: o.get(1..1 + ns)?.to_vec() }, Side { memref: dst, indices: o.get(2 + ns..2 + ns + nd)?.to_vec() }])
-    }
-    fn moved(&self, rw: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
-        let o = &self.operands;
-        let (ns, nd) = (rank(rw, o[0]).unwrap_or(0), rank(rw, o[1 + rank(rw, o[0]).unwrap_or(0)]).unwrap_or(0));
-        let mut operands = Vec::with_capacity(o.len() + s.indices.len() + d.indices.len());
-        operands.push(s.memref);
-        operands.extend(s.indices);
-        operands.push(d.memref);
-        operands.extend(d.indices);
-        operands.extend_from_slice(&o[2 + ns + nd..]);
-        Self { operands, ..self.clone() }
-    }
+fn dma_sides(x: &memref::DmaStartOp, rw: &Rewriter<'_, '_>) -> Option<[Side; 2]> {
+    let o = &x.operands;
+    let src = *o.first()?;
+    let ns = rank(rw, src)?;
+    let dst = *o.get(1 + ns)?;
+    let nd = rank(rw, dst)?;
+    Some([Side { memref: src, indices: o.get(1..1 + ns)?.to_vec() }, Side { memref: dst, indices: o.get(2 + ns..2 + ns + nd)?.to_vec() }])
 }
 
-struct CopyOfAlias<T>(PhantomData<fn() -> T>);
+fn set_dma(x: &mut memref::DmaStartOp, rw: &Rewriter<'_, '_>, [s, d]: [Side; 2]) {
+    let o = &x.operands;
+    let (ns, nd) = (rank(rw, o[0]).unwrap_or(0), rank(rw, o[1 + rank(rw, o[0]).unwrap_or(0)]).unwrap_or(0));
+    let mut operands = Vec::with_capacity(o.len() + s.indices.len() + d.indices.len());
+    operands.push(s.memref);
+    operands.extend(s.indices);
+    operands.push(d.memref);
+    operands.extend(d.indices);
+    operands.extend_from_slice(&o[2 + ns + nd..]);
+    x.operands = operands;
+}
+
+/// 按下标拷贝的 op（上游 `IndexedMemCopyOpInterface`）：各 op 只差字段名，登记时给出
+struct CopyOfAlias<T> {
+    /// 源与目的
+    sides: fn(&T, &Rewriter<'_, '_>) -> Option<[Side; 2]>,
+    /// 源、目的下标各自是否已知在界内
+    inbounds: fn(&T, &Rewriter<'_, '_>) -> [bool; 2],
+    /// 换成新的源与目的
+    set: fn(&mut T, &Rewriter<'_, '_>, [Side; 2]),
+}
 
 impl<'a, T> Rule<'a> for CopyOfAlias<T>
 where
-    T: IndexedCopy<'a> + 'static,
+    T: Op + Clone + 'static,
 {
     type Root = T;
 
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(mut sides) = r.sides(rw) else { return false };
+        let Some(mut sides) = (self.sides)(r, rw) else { return false };
         let aliases = [AliasOf::find(rw, sides[0].memref), AliasOf::find(rw, sides[1].memref)];
         if aliases.iter().all(Option::is_none) {
             return false;
         }
-        let inbounds = r.inbounds(rw);
+        let inbounds = (self.inbounds)(r, rw);
         let mut folded = [None, None];
         for (i, a) in aliases.iter().enumerate() {
             if let Some(a) = a {
@@ -153,7 +109,8 @@ where
                 sides[i] = f;
             }
         }
-        let new = r.moved(rw, sides);
+        let mut new = r.clone();
+        (self.set)(&mut new, rw, sides);
         rw.update(op, &new)
     }
 }

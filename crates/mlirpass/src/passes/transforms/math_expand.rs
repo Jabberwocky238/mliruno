@@ -86,8 +86,7 @@ impl MathExpandOps {
         if on("clampf") {
             rules.add(ClampF);
         }
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }

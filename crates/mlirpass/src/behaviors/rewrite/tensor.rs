@@ -10,8 +10,8 @@ use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{arith, tensor};
 use mlircontext::{At, Mapping};
 
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{DYNAMIC, bound_int, fold_constants, mixed, preserves_static_information, split, tensor_like, tensor_shape};
+use crate::passes::Ofr;
+use super::bounds::{consumer_cast_source, DYNAMIC, bound_int, fold_constants, preserves_static_information, tensor_like, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 
 /// `tensor.empty` 的规范化规则（MLIR `EmptyOp::getCanonicalizationPatterns`）
@@ -50,9 +50,9 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 三列切片参数
 struct Slice {
-    offsets: Vec<Bound>,
-    sizes: Vec<Bound>,
-    strides: Vec<Bound>,
+    offsets: Vec<Ofr>,
+    sizes: Vec<Ofr>,
+    strides: Vec<Ofr>,
 }
 
 impl Slice {
@@ -66,9 +66,9 @@ impl Slice {
 
     /// 静态的切片落在形状 `shape` 之内（MLIR 的 `verifyInBoundsSlice`）
     fn in_bounds(&self, shape: &[i64]) -> bool {
-        let st = |b: &Bound| match b {
-            Bound::Index(i) => *i,
-            Bound::Value(_) => DYNAMIC,
+        let st = |b: &Ofr| match b {
+            Ofr::C(i) => *i,
+            Ofr::V(_) => DYNAMIC,
         };
         for (i, &dim) in shape.iter().enumerate() {
             let (Some(o), Some(s), Some(t)) = (self.offsets.get(i).map(st), self.sizes.get(i).map(st), self.strides.get(i).map(st)) else {
@@ -96,8 +96,8 @@ impl Slice {
         self.sizes
             .iter()
             .map(|b| match b {
-                Bound::Index(i) => *i,
-                Bound::Value(_) => DYNAMIC,
+                Ofr::C(i) => *i,
+                Ofr::V(_) => DYNAMIC,
             })
             .collect()
     }
@@ -112,9 +112,9 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
     fn rewrite(&self, r: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let old = Slice {
-            offsets: mixed(ctx, r.static_offsets, &r.offsets),
-            sizes: mixed(ctx, r.static_sizes, &r.sizes),
-            strides: mixed(ctx, r.static_strides, &r.strides),
+            offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
+            sizes: Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes),
+            strides: Ofr::mixed_attr(ctx, r.static_strides, &r.strides),
         };
         let mut s = Slice {
             offsets: old.offsets.clone(),
@@ -136,9 +136,9 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
         let shape: Vec<i64> = full.iter().zip(&dropped).filter(|(_, d)| !**d).map(|(x, _)| *x).collect();
         let Some(ty) = tensor_like(ctx, source_ty, &shape, true) else { return false };
 
-        let (offsets, static_offsets) = split(ctx, &s.offsets);
-        let (sizes, static_sizes) = split(ctx, &s.sizes);
-        let (strides, static_strides) = split(ctx, &s.strides);
+        let (offsets, static_offsets) = Ofr::split(ctx, &s.offsets);
+        let (sizes, static_sizes) = Ofr::split(ctx, &s.sizes);
+        let (strides, static_strides) = Ofr::split(ctx, &s.strides);
         let mut v = rw.create_value(
             &tensor::ExtractSliceOp {
                 source: r.source,
@@ -204,15 +204,15 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
     fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut s = Slice {
-            offsets: mixed(ctx, r.static_offsets, &r.offsets),
-            sizes: mixed(ctx, r.static_sizes, &r.sizes),
-            strides: mixed(ctx, r.static_strides, &r.strides),
+            offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
+            sizes: Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes),
+            strides: Ofr::mixed_attr(ctx, r.static_strides, &r.strides),
         };
         let rty = r.result;
         let Some(source) = fold_insert(rw, &mut s, r.source, rty, op) else { return false };
-        let (offsets, static_offsets) = split(ctx, &s.offsets);
-        let (sizes, static_sizes) = split(ctx, &s.sizes);
-        let (strides, static_strides) = split(ctx, &s.strides);
+        let (offsets, static_offsets) = Ofr::split(ctx, &s.offsets);
+        let (sizes, static_sizes) = Ofr::split(ctx, &s.sizes);
+        let (strides, static_strides) = Ofr::split(ctx, &s.strides);
         rw.replace_with(
             op,
             &tensor::InsertSliceOp {
@@ -240,16 +240,16 @@ impl<'a> Rule<'a> for ParallelInsertSliceConstantArgumentFolder {
     fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let mut s = Slice {
-            offsets: mixed(ctx, r.static_offsets, &r.offsets),
-            sizes: mixed(ctx, r.static_sizes, &r.sizes),
-            strides: mixed(ctx, r.static_strides, &r.strides),
+            offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
+            sizes: Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes),
+            strides: Ofr::mixed_attr(ctx, r.static_strides, &r.strides),
         };
         let at = rw.ssa().op(op).parent_op().filter(|&p| rw.ssa().op(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
         let dest_ty = rw.ty_of(r.dest);
         let Some(source) = fold_insert(rw, &mut s, r.source, dest_ty, at) else { return false };
-        let (offsets, static_offsets) = split(ctx, &s.offsets);
-        let (sizes, static_sizes) = split(ctx, &s.sizes);
-        let (strides, static_strides) = split(ctx, &s.strides);
+        let (offsets, static_offsets) = Ofr::split(ctx, &s.offsets);
+        let (sizes, static_sizes) = Ofr::split(ctx, &s.sizes);
+        let (strides, static_strides) = Ofr::split(ctx, &s.strides);
         rw.create(
             &tensor::ParallelInsertSliceOp {
                 source,
@@ -316,7 +316,7 @@ impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
 }
 
 /// 降秩切片去掉的维（MLIR 的 `getDroppedDims`）：从后往前对结果形状，只有静态的大小 1 可能被去掉
-fn dropped_dims(reduced: &[i64], sizes: &[Bound]) -> Vec<bool> {
+fn dropped_dims(reduced: &[i64], sizes: &[Ofr]) -> Vec<bool> {
     let mut dropped = alloc::vec![false; sizes.len()];
     let mut pos = reduced.len();
     for (i, &b) in sizes.iter().enumerate().rev() {
@@ -324,7 +324,7 @@ fn dropped_dims(reduced: &[i64], sizes: &[Bound]) -> Vec<bool> {
             dropped[i] = true;
             continue;
         }
-        if b != Bound::Index(1) || reduced[pos - 1] == 1 {
+        if b != Ofr::C(1) || reduced[pos - 1] == 1 {
             pos -= 1;
             continue;
         }
@@ -377,7 +377,7 @@ impl<'a> Rule<'a> for ChainedTensorBitcast {
     type Root = tensor::BitcastOp;
 
     fn rewrite(&self, r: &tensor::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::BitcastOp>()) else {
+        let Some(inner) = rw.ssa().value(r.source).defining::<tensor::BitcastOp>() else {
             return false;
         };
         rw.replace_with(op, &tensor::BitcastOp { source: inner.source, dest: r.dest, ..Default::default() })
@@ -416,7 +416,7 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(slice) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::ExtractSliceOp>()) else {
+        let Some(slice) = rw.ssa().value(r.source).defining::<tensor::ExtractSliceOp>() else {
             return false;
         };
         let source_ty = rw.ssa().value(r.source).ty();
@@ -426,7 +426,7 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
         if !preserves_static_information(ctx, source_ty, r.dest) || res == src {
             return false;
         }
-        let mut sizes = mixed(ctx, slice.static_sizes, &slice.sizes);
+        let mut sizes = Ofr::mixed_attr(ctx, slice.static_sizes, &slice.sizes);
         let statics = Const::ints_of(ctx, slice.static_sizes).unwrap_or_default();
         let mask = tensor_shape(ctx, slice.result).and_then(|reduced| rank_reduction_mask(&statics, &reduced, false));
         let mut k = 0;
@@ -437,10 +437,10 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
             let Some(&d) = res.get(k) else { return false };
             k += 1;
             if d != DYNAMIC {
-                *b = Bound::Index(d);
+                *b = Ofr::C(d);
             }
         }
-        let (sizes, static_sizes) = split(ctx, &sizes);
+        let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
         rw.replace_with(
             op,
             &tensor::ExtractSliceOp {
@@ -465,7 +465,7 @@ impl<'a> Rule<'a> for DimOfCastOp {
     type Root = tensor::DimOp;
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::CastOp>()) else {
+        let Some(c) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else {
             return false;
         };
         rw.replace_with(op, &tensor::DimOp { source: c.source, index: r.index, result: r.result, ..Default::default() })
@@ -493,7 +493,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(reshape) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::ReshapeOp>()) else {
+        let Some(reshape) = rw.ssa().value(r.source).defining::<tensor::ReshapeOp>() else {
             return false;
         };
         let elem = ctx.elem(rw.ssa().value(reshape.shape).ty());
@@ -522,7 +522,7 @@ impl<'a> Rule<'a> for ExtractFromTensorCast {
 
     fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(c) = rw.ssa().value(r.tensor).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::CastOp>()) else {
+        let Some(c) = rw.ssa().value(r.tensor).defining::<tensor::CastOp>() else {
             return false;
         };
         if tensor_shape(ctx, rw.ssa().value(c.source).ty()).is_none() {
@@ -540,7 +540,7 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
 
     fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(c) = rw.ssa().value(r.tensor).defining_op().and_then(|d| rw.ssa().op(d).get::<arith::IndexCast>()) else {
+        let Some(c) = rw.ssa().value(r.tensor).defining::<arith::IndexCast>() else {
             return false;
         };
         let elem = ctx.elem(rw.ssa().value(c.input).ty());
@@ -557,7 +557,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithDimOp {
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()) else {
+        let Some(empty) = rw.ssa().value(r.source).defining::<tensor::EmptyOp>() else {
             return false;
         };
         let (Some(i), Some(shape)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.index).and_then(|k| k.scalar_i64()), tensor_shape(ctx, empty.result)) else {
@@ -585,7 +585,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
         if !preserves_static_information(ctx, source_ty, r.dest) {
             return false;
         }
-        let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()) else {
+        let Some(empty) = rw.ssa().value(r.source).defining::<tensor::EmptyOp>() else {
             return false;
         };
         let (Some(cur), Some(res)) = (tensor_shape(ctx, empty.result), tensor_shape(ctx, r.dest)) else {
@@ -803,13 +803,6 @@ fn has_constant_index(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
         .any(|&v| rw.ssa().value(v).ty() == mlircontext::Ty::INDEX && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()).is_some())
 }
 
-/// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
-fn consumer_cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
-    let ctx = rw.ctx();
-    let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
-    preserves_static_information(ctx, c.dest, rw.ssa().value(c.source).ty()).then_some(c.source)
-}
-
 /// `extract_slice(cast(x))`，cast 只丢静态信息、切片在 `x` 里不越界：直接切 `x`（MLIR 的 `ExtractSliceOpCastFolder`）
 struct ExtractSliceOpCastFolder;
 
@@ -824,9 +817,9 @@ impl<'a> Rule<'a> for ExtractSliceOpCastFolder {
         let Some(src) = consumer_cast_source(rw, r.source) else { return false };
         let Some(shape) = tensor_shape(ctx, rw.ssa().value(src).ty()) else { return false };
         let s = Slice {
-            offsets: mixed(ctx, r.static_offsets, &r.offsets),
-            sizes: mixed(ctx, r.static_sizes, &r.sizes),
-            strides: mixed(ctx, r.static_strides, &r.strides),
+            offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
+            sizes: Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes),
+            strides: Ofr::mixed_attr(ctx, r.static_strides, &r.strides),
         };
         if !s.in_bounds(&shape) {
             return false;
@@ -860,7 +853,7 @@ fn insert_cast_fold(rw: &Rewriter<'_, '_>, op: OpId, source: ValueId, dest: Valu
         // 与 MLIR 一样：只在源这一维静态时前进
         let Some(&d) = src_shape.get(k) else { break };
         if d != DYNAMIC {
-            sizes[i] = Bound::Index(d);
+            sizes[i] = Ofr::C(d);
             *size = d;
             k += 1;
         }
@@ -886,16 +879,16 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
     fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let s = Slice {
-            offsets: mixed(ctx, r.static_offsets, &r.offsets),
-            sizes: mixed(ctx, r.static_sizes, &r.sizes),
-            strides: mixed(ctx, r.static_strides, &r.strides),
+            offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
+            sizes: Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes),
+            strides: Ofr::mixed_attr(ctx, r.static_strides, &r.strides),
         };
         let Some((source, dest, s)) = insert_cast_fold(rw, op, r.source, r.dest, &s) else { return false };
         let dest_ty_id = rw.ssa().value(dest).ty();
         let dest_ty = rw.ty_of(dest);
-        let (offsets, static_offsets) = split(ctx, &s.offsets);
-        let (sizes, static_sizes) = split(ctx, &s.sizes);
-        let (strides, static_strides) = split(ctx, &s.strides);
+        let (offsets, static_offsets) = Ofr::split(ctx, &s.offsets);
+        let (sizes, static_sizes) = Ofr::split(ctx, &s.sizes);
+        let (strides, static_strides) = Ofr::split(ctx, &s.strides);
         let mut v = rw.create_value(
             &tensor::InsertSliceOp {
                 source,
@@ -927,14 +920,14 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpCastFolder {
     fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let s = Slice {
-            offsets: mixed(ctx, r.static_offsets, &r.offsets),
-            sizes: mixed(ctx, r.static_sizes, &r.sizes),
-            strides: mixed(ctx, r.static_strides, &r.strides),
+            offsets: Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets),
+            sizes: Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes),
+            strides: Ofr::mixed_attr(ctx, r.static_strides, &r.strides),
         };
         let Some((source, dest, s)) = insert_cast_fold(rw, op, r.source, r.dest, &s) else { return false };
-        let (offsets, static_offsets) = split(ctx, &s.offsets);
-        let (sizes, static_sizes) = split(ctx, &s.sizes);
-        let (strides, static_strides) = split(ctx, &s.strides);
+        let (offsets, static_offsets) = Ofr::split(ctx, &s.offsets);
+        let (sizes, static_sizes) = Ofr::split(ctx, &s.sizes);
+        let (strides, static_strides) = Ofr::split(ctx, &s.strides);
         rw.create(
             &tensor::ParallelInsertSliceOp {
                 source,
@@ -955,7 +948,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpCastFolder {
 }
 
 /// 插入切片的常量大小比源类型更静态时，先把源 `cast` 成那个类型（MLIR 的 `InsertSliceOpSourceCastInserter`）
-fn source_cast_type(rw: &Rewriter<'_, '_>, source: ValueId, dest: ValueId, sizes: &[Bound]) -> Option<Ty> {
+fn source_cast_type(rw: &Rewriter<'_, '_>, source: ValueId, dest: ValueId, sizes: &[Ofr]) -> Option<Ty> {
     let ctx = rw.ctx();
     let src_ty = rw.ty_of(source);
     let mut shape = tensor_shape(ctx, src_ty)?;
@@ -982,7 +975,7 @@ impl<'a> Rule<'a> for InsertSliceOpSourceCastInserter {
 
     fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(ty) = source_cast_type(rw, r.source, r.dest, &mixed(ctx, r.static_sizes, &r.sizes)) else {
+        let Some(ty) = source_cast_type(rw, r.source, r.dest, &Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes)) else {
             return false;
         };
         let c = rw.create_value(&tensor::CastOp { source: r.source, dest: ty, ..Default::default() }, op);
@@ -997,7 +990,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpSourceCastInserter {
 
     fn rewrite(&self, r: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let Some(ty) = source_cast_type(rw, r.source, r.dest, &mixed(ctx, r.static_sizes, &r.sizes)) else {
+        let Some(ty) = source_cast_type(rw, r.source, r.dest, &Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes)) else {
             return false;
         };
         // cast 放在 `scf.forall.in_parallel` 之前

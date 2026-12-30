@@ -282,13 +282,16 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
 impl BufferizeTable {
     /// 登记命名结构化 op `T`
     pub fn structured<T: Op + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.table.push(alloc::format!("{}.{}", <T as Op>::DIALECT, <T as Op>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: false }));
-        self
+        self.named::<T>(false)
     }
 
     /// 登记 `linalg.copy` 一类：命名结构化 op，同时是整个目的的子集插入
     pub fn structured_copy<T: Op + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.table.push(alloc::format!("{}.{}", <T as Op>::DIALECT, <T as Op>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: true }));
+        self.named::<T>(true)
+    }
+
+    fn named<T: Op + NamedStructured + 'static>(&mut self, copy: bool) -> &mut Self {
+        self.table.push(alloc::format!("{}.{}", <T as Op>::DIALECT, <T as Op>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy }));
         self
     }
 }
@@ -304,10 +307,7 @@ impl<'a> Bufferize<'a> for linalg::SoftmaxOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i != 1 {
-            return Vec::new();
-        }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        if i == 1 { Alias::result(a, op) } else { Vec::new() }
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
@@ -331,10 +331,7 @@ impl<'a> Bufferize<'a> for linalg::PackOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i != 1 {
-            return Vec::new();
-        }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        if i == 1 { Alias::result(a, op) } else { Vec::new() }
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
@@ -358,10 +355,7 @@ impl<'a> Bufferize<'a> for linalg::UnPackOp {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        if i != 1 {
-            return Vec::new();
-        }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        if i == 1 { Alias::result(a, op) } else { Vec::new() }
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {

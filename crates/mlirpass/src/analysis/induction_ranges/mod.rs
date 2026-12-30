@@ -13,6 +13,7 @@ use mlirformat::ConstQuery;
 
 use super::{block_in, edge_operands, loops, Cfg};
 use crate::BranchTable;
+use crate::behaviors::unsigned_predicate;
 
 /// 无符号闭区间
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,20 +47,9 @@ impl Range {
     }
 }
 
-/// 有符号谓词换成无符号的（两边都非负时用）
-fn unsigned(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Slt => ICmpPredicate::Ult,
-        ICmpPredicate::Sle => ICmpPredicate::Ule,
-        ICmpPredicate::Sgt => ICmpPredicate::Ugt,
-        ICmpPredicate::Sge => ICmpPredicate::Uge,
-        p => p,
-    }
-}
-
 /// `a p b` 由范围定得出时的结果
 fn decide(p: ICmpPredicate, a: Range, b: Range, w: u32) -> Option<bool> {
-    let p = if a.nonneg(w) && b.nonneg(w) { unsigned(p) } else { p };
+    let p = if a.nonneg(w) && b.nonneg(w) { unsigned_predicate(p) } else { p };
     match p {
         ICmpPredicate::Eq => {
             if a.lo == a.hi && a == b {
@@ -511,7 +501,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
 fn narrow(r: Range, p: ICmpPredicate, o: Range, w: u32) -> Option<Range> {
     let max = ApInt::low_bits(u64::MAX, w);
     let smax = max >> 1;
-    let p = if r.nonneg(w) && o.nonneg(w) { unsigned(p) } else { p };
+    let p = if r.nonneg(w) && o.nonneg(w) { unsigned_predicate(p) } else { p };
     let bound = match p {
         ICmpPredicate::Eq => o,
         ICmpPredicate::Ne => {

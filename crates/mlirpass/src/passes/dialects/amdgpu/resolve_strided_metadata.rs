@@ -22,8 +22,7 @@ impl Default for AmdgpuResolveStridedMetadata {
     fn default() -> Self {
         let mut rules = RuleTable::new();
         rules.add(MetadataOfFatRawBufferCast);
-        let mut driver = Canonicalize::new().top_down(false);
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules).top_down(false);
         Self { driver }
     }
 }

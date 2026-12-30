@@ -10,6 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
+use crate::consts::CtxBuild;
 use mlircontext::{Attr, AttrData, Context, OpId};
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
@@ -65,7 +66,7 @@ fn renamed(ctx: &Context, a: Attr, renames: &[(&str, &str)]) -> Option<Attr> {
     let AttrData::SymbolRef(path) = ctx.attr_data(a) else { return None };
     let [first] = &path[..] else { return None };
     let (_, new) = renames.iter().find(|(old, _)| ctx.sym_str(*first) == *old)?;
-    Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(new)]).into())))
+    Some(ctx.symbol_ref(new))
 }
 
 /// 属性里有没有引用要删的符号

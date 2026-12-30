@@ -72,7 +72,7 @@ fn insert<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, word: ValueId, field: ValueId,
 }
 
 /// 掩码选择 `c`（0 / 1）`? a : b`
-fn pick<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+pub(super) fn pick<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
     let m = e.neg(ctx, c);
     insert(e, b, a, m)
 }

@@ -33,19 +33,11 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 use crate::passes::conversions::Build;
 
 
-/// 值 `v` 的整数位宽
+/// 值 `v` 的整数位宽（1..=128）：128 位的只能只交错（VF = 1；目标没有 128 位道的向量运算，问 vector_op 都是否），
+/// 如 mul128 的 u128 乘积归约、mulhi64 的 u128 乘取高半——同 LLVM 交错打断依赖链
 fn wv(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<u32> {
     let ctx = ssa.ctx();
     width_128(ctx, ssa.value(v).ty())
-}
-
-/// 整数位宽（1..=128）：128 位的只能只交错（VF = 1；目标没有 128 位道的向量运算，问 vector_op 都是否），
-/// 如 mul128 的 u128 乘积归约、mulhi64 的 u128 乘取高半——同 LLVM 交错打断依赖链
-fn width_128(ctx: &Context, t: Ty) -> Option<u32> {
-    match ctx.ty_data(t) {
-        TypeData::Integer { width, .. } if (1..=128).contains(width) => Some(*width),
-        _ => None,
-    }
 }
 
 /// 值 `v` 的道宽与是否浮点（整数 / f32 / f64）
@@ -63,7 +55,8 @@ fn lane_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(u32, bool)> 
 }
 use super::licm::ensure_preheader;
 use crate::analysis::{block_in, loops, Cfg, Loop};
-use super::vec_build::{int_const, splat};
+use crate::analysis::sext;
+use super::vec_build::{byte_gep, int_const, splat, width_128};
 use crate::analysis::{AliasResult, FuncAlias};
 use crate::layout::{gep_offset, LlvmLayout, P64};
 use crate::behaviors::{ISelTarget, ReduceKind, Reduction, VecOp, WidenTable};
@@ -355,7 +348,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             let n = next[i];
             let role = if let Some(c) = ssa.value(n).defining::<llvm::AddOp>().filter(|x| x.lhs == a || x.rhs == a).and_then(|x| ssa.const_u64(if x.lhs == a { x.rhs } else { x.lhs })) {
                 let w = wv(ssa, a)?;
-                let c = if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
+                let c = sext(c, w);
                 Role::Iv(Step::Int(c))
             } else if let Some(g) = ssa.value(n).defining::<llvm::GEPOp>().filter(|g| g.base == a) {
                 Role::Iv(Step::Ptr(gep_offset(ssa, &g, &layout)?))
@@ -936,7 +929,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                     match self.classify(ssa, r, iv, lanes)? {
                         Cls::Idx(i, c) => {
                             let w = wv(ssa, v)?;
-                            let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
+                            let k = sext(k, w);
                             Cls::Idx(i, c.checked_add(k)?)
                         }
                         _ => return self.generic(ssa, r, v, o, lanes),
@@ -2005,35 +1998,15 @@ fn splat_const(b: &mut Build<'_, '_>, ty: Ty, vt: Ty, c: u64, w: u32, at: At) ->
     if c == 0 && crate::layout::fixed_vector(ctx, vt).is_some() {
         return b.value(&llvm::ZeroOp { res: vt, ..Default::default() }, at);
     }
-    let x = if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
-    let s = int_const(b, ty, x, at);
+    let s = int_const(b, ty, sext(c, w), at);
     splat(b, s, vt, at)
 }
 
-/// 指针 `p` 加 `d` 字节
 /// 整块读 `total` 字节（16 字节一块、最后一块止于末尾与前一块重叠）时第 `x` 个字节在哪一块
 fn chunk_of(x: i64, total: i64) -> usize {
     let n = (total + 15) / 16;
     // 前 n - 1 块是 [c·16, c·16 + 16)；其余的归最后一块 [total - 16, total)（total ≤ n·16，所以 (n - 1)·16 ≥ total - 16）
     if x < (n - 1) * 16 { (x / 16) as usize } else { (n - 1) as usize }
-}
-
-fn byte_gep(b: &mut Build<'_, '_>, p: ValueId, d: i64, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    if d == 0 {
-        return p;
-    }
-    let res = b.ty(p);
-    b.value(
-        &llvm::GEPOp {
-            base: p,
-            raw_constant_indices: ctx.dense_array(32, &[d]),
-            elem_type: ctx.attr(AttrData::Type(Ty::I8)),
-            res,
-            ..Default::default()
-        },
-        at,
-    )
 }
 
 #[cfg(all(test, feature = "dialect-aarch64"))]

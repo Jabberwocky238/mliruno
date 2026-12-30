@@ -11,6 +11,7 @@ use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::dialects::{arith, cf, scf, tensor};
 use mlircontext::{At, StaticSingleAssignment};
 
+use super::bounds::bool_constant;
 use super::region_branch::{InlineRegionBranch, MakeSuccessorInputsDead, RemoveDeadSuccessorInputs, RemoveDuplicateSuccessorInputUses};
 use super::{Rewriter, Rule, RuleTable};
 
@@ -141,11 +142,6 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Ty>, be
 fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: ValueId, false_value: ValueId, before: OpId) -> ValueId {
     let result_id = rw.ssa().value(true_value).ty();
     rw.create_value(&arith::Select { condition, true_value, false_value, result: result_id, ..Default::default() }, before)
-}
-
-/// 新建 `i1` 常量
-fn create_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
-    rw.int_const(rw.ctx(), 1, i64::from(b), At::Before(before))
 }
 
 /// 结果类型
@@ -346,7 +342,7 @@ impl<'a> Rule<'a> for ConditionPropagation {
             let c = match *slot {
                 Some(c) => c,
                 None => {
-                    let c = create_bool(rw, side, op);
+                    let c = bool_constant(rw, side, op);
                     *slot = Some(c);
                     c
                 }
@@ -456,7 +452,7 @@ impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
             }
             let (Some(tb), Some(fb)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), t).and_then(|k| k.scalar_bool()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), f).and_then(|k| k.scalar_bool())) else { continue };
             if !tb && fb && rw.ssa().value(res).has_uses() {
-                let one = create_bool(rw, true, op);
+                let one = bool_constant(rw, true, op);
                 let not = rw.create_value(&arith::XOrI { lhs: r.condition, rhs: one, result: mlircontext::Ty::I1, ..Default::default() }, op);
                 rw.replace_all_uses(res, not);
                 changed = true;
@@ -550,7 +546,7 @@ impl<'a> Rule<'a> for WhileConditionTruth {
             }
             let c = match t {
                 Some(c) => c,
-                None => *t.insert(create_bool(rw, true, op)),
+                None => *t.insert(bool_constant(rw, true, op)),
             };
             rw.replace_all_uses(arg, c);
             replaced = true;
@@ -590,7 +586,7 @@ impl<'a> Rule<'a> for WhileCmpCond {
                     } else {
                         continue;
                     };
-                    let c = create_bool(rw, same, u.op);
+                    let c = bool_constant(rw, same, u.op);
                     rw.replace(u.op, &[c]);
                     changed = true;
                 }

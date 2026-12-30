@@ -104,19 +104,6 @@ fn ancestor_in(ssa: &StaticSingleAssignment<'_>, b: BlockId, op: OpId) -> Option
     }
 }
 
-fn before_in_block(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
-    let Some(blk) = ssa.op(a).parent_block() else { return false };
-    for o in ssa.block(blk).ops() {
-        if o == a {
-            return true;
-        }
-        if o == b {
-            return false;
-        }
-    }
-    false
-}
-
 /// `a` 在 `b` 之前执行（上游 `happensBefore`）：`a` 是 `b` 的祖先时不算
 fn happens_before(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
     let mut a = a;
@@ -127,7 +114,7 @@ fn happens_before(ssa: &StaticSingleAssignment<'_>, a: OpId, b: OpId) -> bool {
         if let Some(blk) = ssa.op(a).parent_block()
             && let Some(anc) = ancestor_in(ssa, blk, b)
         {
-            return before_in_block(ssa, a, anc);
+            return a == anc || ssa.op(a).is_before(anc);
         }
         let Some(p) = ssa.op(a).parent_op() else { return false };
         a = p;

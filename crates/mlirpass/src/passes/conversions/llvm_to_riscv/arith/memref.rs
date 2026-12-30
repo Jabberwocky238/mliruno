@@ -14,7 +14,7 @@
 //! - `alloc` / `dealloc`（堆）、`copy`、原子等不在这里（规则不匹配）。
 
 use mlirformat::{Const, Shaped};
-use crate::passes::RvXlen;
+use crate::passes::{Ofr, RvXlen};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -23,6 +23,7 @@ use mlirformat::dialects::{memref, riscv};
 use mlirformat::dialects::riscv::Lo12;
 
 use crate::passes::conversions::Cast;
+use crate::behaviors::op_rule;
 use crate::passes::conversions::llvm_to_riscv::{Class, Emit, fits12, frame_object, wide};
 use mlirformat::dialects::riscv::Xlen;
 use crate::behaviors::strides_and_offset;
@@ -66,38 +67,31 @@ fn layout(ctx: &Context, t: Ty) -> Option<(Vec<i64>, i64)> {
     strides.iter().all(|&s| s != Shaped::DYNAMIC).then_some((strides, offset))
 }
 
-/// 一维上的位置：常量或寄存器里的值（还是源方言的值）
-#[derive(Clone, Copy)]
-enum Ix {
-    Const(i64),
-    Val(ValueId),
-}
-
 /// 混合的静态 / 动态列表：`statics` 里为 [`Dim::DYNAMIC`] 的依次取 `dynamics`
-fn mixed(ctx: &Context, statics: Attr, dynamics: &[ValueId]) -> Option<Vec<Ix>> {
+fn mixed(ctx: &Context, statics: Attr, dynamics: &[ValueId]) -> Option<Vec<Ofr>> {
     let mut ds = dynamics.iter();
-    Const::ints_of(ctx, statics)?.into_iter().map(|s| if s == Shaped::DYNAMIC { ds.next().map(|&v| Ix::Val(v)) } else { Some(Ix::Const(s)) }).collect()
+    Const::ints_of(ctx, statics)?.into_iter().map(|s| if s == Shaped::DYNAMIC { ds.next().map(|&v| Ofr::V(v)) } else { Some(Ofr::C(s)) }).collect()
 }
 
 /// `base`（元素 0 的地址）+ `Σ ix_i × strides_i × bytes`：返回 (地址寄存器, 访存偏移)。常量部分放得下 12 位时留作偏移，
 /// 否则加进地址
-fn address<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, base: ValueId, ix: &[Ix], strides: &[i64], bytes: u64) -> Option<(ValueId, i64)> {
+fn address<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, base: ValueId, ix: &[Ofr], strides: &[i64], bytes: u64) -> Option<(ValueId, i64)> {
     let bytes = i64::try_from(bytes).ok()?;
     let mut konst = 0i64;
     let mut addr = base;
     for (&i, &s) in ix.iter().zip(strides) {
         let factor = s.checked_mul(bytes)?;
         let i = match i {
-            Ix::Val(v) => match e.const_int(ctx, v) {
-                Some(c) => Ix::Const(c),
-                None => Ix::Val(v),
+            Ofr::V(v) => match e.const_int(ctx, v) {
+                Some(c) => Ofr::C(c),
+                None => Ofr::V(v),
             },
             c => c,
         };
         match i {
-            Ix::Const(c) => konst = konst.checked_add(c.checked_mul(factor)?)?,
-            Ix::Val(_) if factor == 0 => {}
-            Ix::Val(v) => {
+            Ofr::C(c) => konst = konst.checked_add(c.checked_mul(factor)?)?,
+            Ofr::V(_) if factor == 0 => {}
+            Ofr::V(v) => {
                 let r = e.get(ctx, v)?;
                 let scaled = if factor == 1 {
                     r
@@ -144,7 +138,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
         let (Some((strides, _)), Some((bytes, c))) = (layout(ctx, ty), element::<X>(ctx, ty)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         let Some(base) = e.get(ctx, r.memref) else { return false };
-        let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
+        let ix: Vec<Ofr> = r.indices.iter().map(|&v| Ofr::V(v)).collect();
         let Some((rs1, off)) = address(ctx, &mut e, base, &ix, &strides, bytes) else { return false };
         if is_pair::<X>(c) {
             let (rs1, lo, hi) = pair_offsets(ctx, &mut e, rs1, off);
@@ -184,7 +178,7 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
         let mut e = Emit::<X>::new(rw, op);
         if is_pair::<X>(c) {
             let (Some(base), Some((a, b))) = (e.get(ctx, r.memref), e.pair(ctx, r.value)) else { return false };
-            let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
+            let ix: Vec<Ofr> = r.indices.iter().map(|&v| Ofr::V(v)).collect();
             let Some((rs1, off)) = address(ctx, &mut e, base, &ix, &strides, bytes) else { return false };
             let (rs1, lo, hi) = pair_offsets(ctx, &mut e, rs1, off);
             e.op(&riscv::Sw { data: a, rs1, offset: lo, ..Default::default() });
@@ -193,7 +187,7 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
             return true;
         }
         let (Some(base), Some(data)) = (e.get(ctx, r.memref), e.get(ctx, r.value)) else { return false };
-        let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
+        let ix: Vec<Ofr> = r.indices.iter().map(|&v| Ofr::V(v)).collect();
         let Some((rs1, off)) = address(ctx, &mut e, base, &ix, &strides, bytes) else { return false };
         let offset = Lo12::Imm(off);
         match (c, bytes) {
@@ -296,19 +290,6 @@ impl<'a, X: RvXlen> Rule<'a> for ReinterpretCast<X> {
     }
 }
 
-/// memref.extract_aligned_pointer_as_index：元素 0 的地址减去源偏移
-struct ExtractAlignedPointer<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for ExtractAlignedPointer<X> {
-    type Root = memref::ExtractAlignedPointerAsIndexOp;
-
-    fn rewrite(&self, r: &memref::ExtractAlignedPointerAsIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reoffset::<X>(rw, op, r.source, 0)
-    }
-}
-
 /// 同一个地址：`cast`、`memory_space_cast`、`assume_alignment`
 fn same<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
@@ -319,45 +300,6 @@ fn same<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, res: Ty
     let Some(a) = e.get(ctx, source) else { return false };
     Cast::replace(e.rw, op, &[a]);
     true
-}
-
-/// memref.cast
-struct CastOp<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for CastOp<X> {
-    type Root = memref::CastOp;
-
-    fn rewrite(&self, r: &memref::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same::<X>(rw, op, r.source, r.dest)
-    }
-}
-
-/// memref.memory_space_cast
-struct MemorySpaceCast<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for MemorySpaceCast<X> {
-    type Root = memref::MemorySpaceCastOp;
-
-    fn rewrite(&self, r: &memref::MemorySpaceCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same::<X>(rw, op, r.source, r.dest)
-    }
-}
-
-/// memref.assume_alignment
-struct AssumeAlignment<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for AssumeAlignment<X> {
-    type Root = memref::AssumeAlignmentOp;
-
-    fn rewrite(&self, r: &memref::AssumeAlignmentOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same::<X>(rw, op, r.memref, r.result)
-    }
 }
 
 /// memref.get_global：`lla` 符号，再按全局量类型的偏移挪
@@ -410,6 +352,11 @@ impl<'a, X: RvXlen> Rule<'a> for DimOp<X> {
 
 /// 登记本文件的规则（寄存器宽 `xlen`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(SubView::<X> { _x: core::marker::PhantomData }).add(ReinterpretCast::<X> { _x: core::marker::PhantomData }).add(ExtractAlignedPointer::<X> { _x: core::marker::PhantomData });
-    t.add(CastOp::<X> { _x: core::marker::PhantomData }).add(MemorySpaceCast::<X> { _x: core::marker::PhantomData }).add(AssumeAlignment::<X> { _x: core::marker::PhantomData }).add(GetGlobal::<X> { _x: core::marker::PhantomData }).add(DimOp::<X> { _x: core::marker::PhantomData });
+    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(SubView::<X> { _x: core::marker::PhantomData }).add(ReinterpretCast::<X> { _x: core::marker::PhantomData });
+    // memref.extract_aligned_pointer_as_index：元素 0 的地址减去源偏移
+    t.add(op_rule(|r: &memref::ExtractAlignedPointerAsIndexOp, op, rw| reoffset::<X>(rw, op, r.source, 0)));
+    t.add(op_rule(|r: &memref::CastOp, op, rw| same::<X>(rw, op, r.source, r.dest)));
+    t.add(op_rule(|r: &memref::MemorySpaceCastOp, op, rw| same::<X>(rw, op, r.source, r.dest)));
+    t.add(op_rule(|r: &memref::AssumeAlignmentOp, op, rw| same::<X>(rw, op, r.memref, r.result)));
+    t.add(GetGlobal::<X> { _x: core::marker::PhantomData }).add(DimOp::<X> { _x: core::marker::PhantomData });
 }

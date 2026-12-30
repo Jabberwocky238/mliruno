@@ -457,7 +457,7 @@ impl<E: Executor + Sync> Pass<E> for SwitchToTable {
                             let Cell::Addr(sym) = c else { continue };
                             let mut a = b.value(&llvm::AddressOfOp { global_name: *sym, res: ptr, ..Default::default() }, end);
                             if rel {
-                                let me = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name.clone())]).into())), res: ptr, ..Default::default() }, end);
+                                let me = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, end);
                                 let x = b.value(&llvm::PtrToIntOp { arg: a, res: h_i64, ..Default::default() }, end);
                                 let y = b.value(&llvm::PtrToIntOp { arg: me, res: h_i64, ..Default::default() }, end);
                                 let d = b.value(&llvm::SubOp { lhs: x, rhs: y, res: h_i64, ..Default::default() }, end);
@@ -468,7 +468,7 @@ impl<E: Executor + Sync> Pass<E> for SwitchToTable {
                         b.op(&llvm::ReturnOp { arg: alloc::vec![acc], ..Default::default() }, end);
                     }
                     let ptr = mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr");
-                    let g = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, at);
+                    let g = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, at);
                     let p = b.value(
                         &llvm::GEPOp {
                             base: g,

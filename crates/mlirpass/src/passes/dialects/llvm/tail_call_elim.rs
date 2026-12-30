@@ -134,11 +134,6 @@ fn self_call(ssa: &StaticSingleAssignment<'_>, o: OpId, name: &str) -> bool {
     ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == name) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty())
 }
 
-/// 块里终结符前的那个 op
-fn before(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<OpId> {
-    ssa.op(o).prev()
-}
-
 /// 块 `b` 是不是尾调用位置
 fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -> Option<Site> {
     let ctx = ssa.ctx();
@@ -162,7 +157,7 @@ fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -
     } else {
         return None;
     };
-    let prev = before(ssa, term)?;
+    let prev = ssa.op(term).prev()?;
     let Some(v) = ret else {
         // 无返回值：调用紧挨着终结符
         return self_call(ssa, prev, name).then_some(Site { term, call: prev, acc: None });
@@ -176,7 +171,7 @@ fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -
     // 累加：v = OP(call, x)，调用紧挨着 OP
     let (k, lhs, rhs) = Acc::of(ssa, prev)?;
     ctx.scalar_int_width(ssa.value(v).ty())?;
-    let call = before(ssa, prev)?;
+    let call = ssa.op(prev).prev()?;
     if !self_call(ssa, call, name) {
         return None;
     }

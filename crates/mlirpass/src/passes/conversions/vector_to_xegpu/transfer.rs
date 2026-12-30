@@ -8,14 +8,9 @@ use mlircontext::{AttrData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, vector, xegpu};
 
-use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, split_mixed, store_load_ok, tensor_desc, to_target_rank};
+use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, store_load_ok, tensor_desc, to_target_rank};
+use crate::passes::affine_apply::{Ofr, minor_identity};
 use crate::{Rewriter, Rule};
-
-/// 次恒等：结果是最内的几维、按顺序
-fn minor_identity(map: &AffineMap) -> bool {
-    let (n, k) = (map.dims as usize, map.results.len());
-    k <= n && map.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if *d as usize == n - k + i))
-}
 
 /// MLIR `transferPreconditions`
 fn preconditions(ctx: &Context, base_ty: Ty, vec_ty: Ty, mask: &[ValueId], map: &AffineMap, oob: bool) -> bool {
@@ -146,7 +141,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
             let mem_desc_ty = mem_desc(ctx, &mshape, ctx.elem(mem_ty));
             let md = rw.create_value(&xegpu::CreateMemDescOp { source: r.base, mem_desc: mem_desc_ty, ..Default::default() }, op);
             let offs: Vec<_> = r.indices.iter().map(|&v| as_ofr(rw, v)).collect();
-            let (offsets, const_offsets) = split_mixed(ctx, &offs);
+            let (offsets, const_offsets) = Ofr::split(ctx, &offs);
             return rw.replace_with(op, &xegpu::LoadMatrixOp { mem_desc: md, offsets, const_offsets, res: r.vector, ..Default::default() });
         }
         let c = chip(rw.ssa(), op);
@@ -175,7 +170,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
         let offs: Vec<_> = r.indices.iter().map(|&v| as_ofr(rw, v)).collect();
         let Some((src, offs)) = to_target_rank(rw, r.base, offs, vshape.len(), op) else { return false };
         let Some(d) = nd_desc(rw, desc, src, op) else { return false };
-        let (offsets, const_offsets) = split_mixed(ctx, &offs);
+        let (offsets, const_offsets) = Ofr::split(ctx, &offs);
         let mut v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: loaded, ..Default::default() }, op);
         if transpose {
             let k = map.results.len() as i64;
@@ -222,7 +217,7 @@ impl<'a> Rule<'a> for TransferWriteLowering {
             let mem_desc_ty = mem_desc(ctx, &mshape, ctx.elem(mem_ty));
             let md = rw.create_value(&xegpu::CreateMemDescOp { source: w.base, mem_desc: mem_desc_ty, ..Default::default() }, op);
             let offs: Vec<_> = w.indices.iter().map(|&v| as_ofr(rw, v)).collect();
-            let (offsets, const_offsets) = split_mixed(ctx, &offs);
+            let (offsets, const_offsets) = Ofr::split(ctx, &offs);
             rw.create(&xegpu::StoreMatrixOp { data: w.value_to_store, mem_desc: md, offsets, const_offsets, ..Default::default() }, op);
             rw.erase(op);
             return true;
@@ -247,7 +242,7 @@ impl<'a> Rule<'a> for TransferWriteLowering {
         let Some((src, offs)) = to_target_rank(rw, w.base, offs, vshape.len(), op) else { return false };
         let desc = tensor_desc(ctx, &vshape, ctx.elem(vec_ty), oob);
         let Some(d) = nd_desc(rw, desc, src, op) else { return false };
-        let (offsets, const_offsets) = split_mixed(ctx, &offs);
+        let (offsets, const_offsets) = Ofr::split(ctx, &offs);
         rw.create(&xegpu::StoreNdOp { value: w.value_to_store, tensor_desc: d, offsets, const_offsets, ..Default::default() }, op);
         rw.erase(op);
         true

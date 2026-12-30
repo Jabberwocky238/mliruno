@@ -13,11 +13,11 @@
 use functable::Executor;
 use mlirformat::{ApInt, Const, Scalar};
 use crate::analysis::used_values_defined_above;
-use crate::consts::{ConstQuery, IrBuild, Signature};
+use crate::consts::{ConstQuery, CtxBuild, IrBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, FloatKind, TypeData, OpId, RegionId, Ty, ValueId, Context};
+use mlircontext::{BlockId, FloatKind, TypeData, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects::{arith, async_, func, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::Cursor;
@@ -47,8 +47,7 @@ impl Default for AsyncParallelFor {
 impl AsyncParallelFor {
     /// 选项 `async-dispatch`、`num-workers`、`min-task-size`
     pub fn new(async_dispatch: bool, num_workers: i32, min_task_size: i32) -> Self {
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = RuleTable::new();
+        let driver = Canonicalize::with_rules(RuleTable::new());
         Self { async_dispatch, num_workers, min_task_size, driver }
     }
 }
@@ -186,7 +185,7 @@ impl<'c> Rewrite<'c, '_> {
         let r = ssa.op(e).regions()[0];
         let body = ssa.region_mut(r).add_block();
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(ctx, callee), operands, ..Default::default() }, At::End(body));
+        b.op(&func::Call { callee: ctx.symbol_ref(callee), operands, ..Default::default() }, At::End(body));
         b.op(&async_::YieldOp::default(), At::End(body));
         let token = ssa.op(e).results()[0];
         self.b(ssa).op(&async_::AddToGroupOp { operand: token, group, rank: Ty::INDEX, ..Default::default() }, at);
@@ -331,7 +330,7 @@ impl<'c> Rewrite<'c, '_> {
         let mut call_operands = alloc::vec![start];
         call_operands.extend_from_slice(&args[3..]);
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(ctx, &compute.func), operands: call_operands, ..Default::default() }, at);
+        b.op(&func::Call { callee: ctx.symbol_ref(&compute.func), operands: call_operands, ..Default::default() }, at);
         b.op(&func::Return::default(), at);
         name
     }
@@ -371,7 +370,7 @@ impl<'c> Rewrite<'c, '_> {
         let (t, e) = self.if_op(ssa, single, at);
         let mut operands = alloc::vec![c0, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
-        self.b(ssa).op(&func::Call { callee: sym(ctx, &compute.func), operands, ..Default::default() }, At::End(t));
+        self.b(ssa).op(&func::Call { callee: ctx.symbol_ref(&compute.func), operands, ..Default::default() }, At::End(t));
         self.yield_at(ssa, Vec::new(), At::End(t));
         let ea = At::End(e);
         let size = self.sub(ssa, block_count, c1, ea);
@@ -380,7 +379,7 @@ impl<'c> Rewrite<'c, '_> {
         let mut operands = alloc::vec![group, c0, block_count, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(ctx, &dispatch), operands, ..Default::default() }, ea);
+        b.op(&func::Call { callee: ctx.symbol_ref(&dispatch), operands, ..Default::default() }, ea);
         b.op(&async_::AwaitAllOp { operand: group, ..Default::default() }, ea);
         self.yield_at(ssa, Vec::new(), ea);
     }
@@ -401,7 +400,7 @@ impl<'c> Rewrite<'c, '_> {
         let mut operands = alloc::vec![c0, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(ctx, &compute.func), operands, ..Default::default() }, at);
+        b.op(&func::Call { callee: ctx.symbol_ref(&compute.func), operands, ..Default::default() }, at);
         b.op(&async_::AwaitAllOp { operand: group, ..Default::default() }, at);
     }
 
@@ -518,8 +517,4 @@ struct Nest {
     captures: Vec<ValueId>,
     capture_args: Vec<ValueId>,
     body: RegionId,
-}
-
-fn sym(ctx: &Context, name: &str) -> Attr {
-    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))
 }

@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Signedness, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, gpu, llvm, rocdl};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -28,10 +28,6 @@ pub(super) fn register_common(t: &mut RuleTable) {
 
 pub(super) const I32: Ty = Ty::I32;
 const I64: Ty = Ty::I64;
-
-fn int(ctx: &Context, width: u32) -> Ty {
-    ctx.ty(TypeData::Integer { signedness: Signedness::Signless, width })
-}
 
 pub(super) const LOCAL_SIZE: &str = "__ockl_get_local_size";
 const NUM_GROUPS: &str = "__ockl_get_num_groups";
@@ -89,9 +85,9 @@ pub(super) fn to_index(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, from: u3
     let ctx = rw.ctx();
     let bits = t.index_bits();
     if bits > from {
-        Cast::make(rw, op, &llvm::SExtOp { arg: v, res: int(ctx, bits), ..Default::default() })
+        Cast::make(rw, op, &llvm::SExtOp { arg: v, res: ctx.int(bits), ..Default::default() })
     } else if bits < from {
-        Cast::make(rw, op, &llvm::TruncOp { arg: v, res: int(ctx, bits), ..Default::default() })
+        Cast::make(rw, op, &llvm::TruncOp { arg: v, res: ctx.int(bits), ..Default::default() })
     } else {
         v
     }
@@ -147,7 +143,7 @@ pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize
     };
     let res_attrs = range.map(|r| res_attrs(ctx, vec![(ctx.sym("llvm.range"), r.attr(ctx))]));
     let call = llvm::CallOp {
-        callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym(name)]).into()))),
+        callee: Some(ctx.symbol_ref(name)),
         callee_operands: vec![c],
         res_attrs,
         result: vec![I64],

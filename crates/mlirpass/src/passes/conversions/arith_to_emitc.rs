@@ -10,12 +10,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId, Context};
+use mlircontext::{AttrData, OpId, Signedness, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{arith, emitc};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Shaped;
 
-use super::emitc_lower::{EmitcTypes, adapt, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
+use super::emitc_lower::{EmitcTypes, adapt, constant, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
+use crate::behaviors::op_rule;
 use super::{Cast, Lowering};
 use crate::consts::IrBuild;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -56,39 +57,65 @@ impl<E: Executor + Sync> Pass<E> for ArithToEmitC {
 
 /// 登记上游 `populateArithToEmitCPatterns` 的全部规则
 pub(super) fn add_rules(t: &mut RuleTable) {
-    t.add(ConstantRule)
-        .add(AddFRule)
-        .add(DivFRule)
-        .add(DivSIRule)
-        .add(MulFRule)
-        .add(RemSIRule)
-        .add(SubFRule)
-        .add(DivUIRule)
-        .add(RemUIRule)
-        .add(AddIRule)
-        .add(MulIRule)
-        .add(SubIRule)
-        .add(AndIRule)
-        .add(OrIRule)
-        .add(XOrIRule)
-        .add(ShLIRule)
-        .add(ShRSIRule)
-        .add(ShRUIRule)
-        .add(CmpFRule)
-        .add(CmpIRule)
-        .add(NegFRule)
-        .add(SelectRule)
-        .add(TruncIRule)
-        .add(ExtSIRule)
-        .add(ExtUIRule)
-        .add(IndexCastRule)
-        .add(IndexCastUIRule)
-        .add(SIToFPRule)
-        .add(UIToFPRule)
-        .add(FPToSIRule)
-        .add(FPToUIRule)
-        .add(ExtFRule)
-        .add(TruncFRule);
+    t.add(ConstantRule);
+    t.add(op_rule(|r: &arith::AddF, op, rw| plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))));
+    t.add(op_rule(|r: &arith::DivF, op, rw| plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))));
+    t.add(op_rule(|r: &arith::DivSI, op, rw| plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))));
+    t.add(op_rule(|r: &arith::MulF, op, rw| plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))));
+    t.add(op_rule(|r: &arith::RemSI, op, rw| plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))));
+    t.add(op_rule(|r: &arith::SubF, op, rw| plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))));
+    t.add(op_rule(|r: &arith::DivUI, op, rw| {
+        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    t.add(op_rule(|r: &arith::RemUI, op, rw| {
+        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    // `arith.addi` → `emitc.add`（没有 nsw 时在无符号类型上做）
+    t.add(op_rule(|r: &arith::AddI, op, rw| {
+        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    // `arith.muli` → `emitc.mul`（没有 nsw 时在无符号类型上做）
+    t.add(op_rule(|r: &arith::MulI, op, rw| {
+        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    // `arith.subi` → `emitc.sub`（没有 nsw 时在无符号类型上做）
+    t.add(op_rule(|r: &arith::SubI, op, rw| {
+        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    t.add(op_rule(|r: &arith::AndI, op, rw| {
+        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseAndOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    t.add(op_rule(|r: &arith::OrI, op, rw| {
+        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseOrOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    t.add(op_rule(|r: &arith::XOrI, op, rw| {
+        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseXorOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
+    }));
+    // `arith.shli` → `emitc.bitwise_left_shift`（带移位量检查）
+    t.add(op_rule(|r: &arith::ShLI, op, rw| {
+        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseLeftShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
+    }));
+    // `arith.shrsi` → `emitc.bitwise_right_shift`（带移位量检查）
+    t.add(op_rule(|r: &arith::ShRSI, op, rw| {
+        shift(rw, op, r.lhs, r.rhs, false, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
+    }));
+    // `arith.shrui` → `emitc.bitwise_right_shift`（带移位量检查）
+    t.add(op_rule(|r: &arith::ShRUI, op, rw| {
+        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
+    }));
+    t.add(CmpFRule).add(CmpIRule).add(NegFRule).add(SelectRule);
+    t.add(op_rule(|r: &arith::TruncI, op, rw| int_cast(rw, op, r.input, true)));
+    t.add(op_rule(|r: &arith::ExtSI, op, rw| int_cast(rw, op, r.input, false)));
+    t.add(op_rule(|r: &arith::ExtUI, op, rw| int_cast(rw, op, r.input, true)));
+    t.add(op_rule(|r: &arith::IndexCast, op, rw| int_cast(rw, op, r.input, false)));
+    t.add(op_rule(|r: &arith::IndexCastUI, op, rw| int_cast(rw, op, r.input, true)));
+    t.add(op_rule(|r: &arith::SIToFP, op, rw| int_to_float(rw, op, r.input, false)));
+    t.add(op_rule(|r: &arith::UIToFP, op, rw| int_to_float(rw, op, r.input, true)));
+    t.add(op_rule(|r: &arith::FPToSI, op, rw| float_to_int(rw, op, r.input, false)));
+    t.add(op_rule(|r: &arith::FPToUI, op, rw| float_to_int(rw, op, r.input, true)));
+    t.add(op_rule(|r: &arith::ExtF, op, rw| float_cast(rw, op, r.input)));
+    // `arith.truncf` → `emitc.cast`（带舍入方式的不转）
+    t.add(op_rule(|r: &arith::TruncF, op, rw| r.roundingmode.is_none() && float_cast(rw, op, r.input)));
 }
 
 /// arith 的类型转换带 `index` → `!emitc.size_t`
@@ -116,11 +143,6 @@ fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
 fn is_i1(ctx: &Context, t: Ty) -> bool {
     matches!(ctx.ty_data(t), TypeData::Integer { width: 1, .. })
 }
-
-fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
-    rw.create_value(&emitc::ConstantOp { value: attr, result, ..Default::default() }, before)
-}
-
 
 /// 上游 `ArithOpConversion`：结果类型转换后建同样的 emitc 二元 op
 fn plain(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
@@ -231,7 +253,6 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
     true
 }
 
-
 /// 上游 `CastConversion`：整数之间（含 `size_t` 一类）的转换；`unsigned` 为零扩展一类
 fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let ctx = rw.ctx();
@@ -331,315 +352,6 @@ impl<'a> Rule<'a> for ConstantRule {
         }
         let Some(ty) = convert(ctx, r.result) else { return false };
         Cast::replace_with(rw, op, &emitc::ConstantOp { value: r.value, result: ty, ..Default::default() })
-    }
-}
-
-
-/// `arith.addf` → `emitc.add`
-struct AddFRule;
-
-impl<'a> Rule<'a> for AddFRule {
-    type Root = arith::AddF;
-
-    fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.divf` → `emitc.div`
-struct DivFRule;
-
-impl<'a> Rule<'a> for DivFRule {
-    type Root = arith::DivF;
-
-    fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.divsi` → `emitc.div`
-struct DivSIRule;
-
-impl<'a> Rule<'a> for DivSIRule {
-    type Root = arith::DivSI;
-
-    fn rewrite(&self, r: &arith::DivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.mulf` → `emitc.mul`
-struct MulFRule;
-
-impl<'a> Rule<'a> for MulFRule {
-    type Root = arith::MulF;
-
-    fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.remsi` → `emitc.rem`
-struct RemSIRule;
-
-impl<'a> Rule<'a> for RemSIRule {
-    type Root = arith::RemSI;
-
-    fn rewrite(&self, r: &arith::RemSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.subf` → `emitc.sub`
-struct SubFRule;
-
-impl<'a> Rule<'a> for SubFRule {
-    type Root = arith::SubF;
-
-    fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.divui` → 无符号类型上的 `emitc.div`
-struct DivUIRule;
-
-impl<'a> Rule<'a> for DivUIRule {
-    type Root = arith::DivUI;
-
-    fn rewrite(&self, r: &arith::DivUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.remui` → 无符号类型上的 `emitc.rem`
-struct RemUIRule;
-
-impl<'a> Rule<'a> for RemUIRule {
-    type Root = arith::RemUI;
-
-    fn rewrite(&self, r: &arith::RemUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.addi` → `emitc.add`（没有 nsw 时在无符号类型上做）
-struct AddIRule;
-
-impl<'a> Rule<'a> for AddIRule {
-    type Root = arith::AddI;
-
-    fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.muli` → `emitc.mul`（没有 nsw 时在无符号类型上做）
-struct MulIRule;
-
-impl<'a> Rule<'a> for MulIRule {
-    type Root = arith::MulI;
-
-    fn rewrite(&self, r: &arith::MulI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.subi` → `emitc.sub`（没有 nsw 时在无符号类型上做）
-struct SubIRule;
-
-impl<'a> Rule<'a> for SubIRule {
-    type Root = arith::SubI;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.andi` → `emitc.bitwise_and`
-struct AndIRule;
-
-impl<'a> Rule<'a> for AndIRule {
-    type Root = arith::AndI;
-
-    fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseAndOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.ori` → `emitc.bitwise_or`
-struct OrIRule;
-
-impl<'a> Rule<'a> for OrIRule {
-    type Root = arith::OrI;
-
-    fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseOrOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.xori` → `emitc.bitwise_xor`
-struct XOrIRule;
-
-impl<'a> Rule<'a> for XOrIRule {
-    type Root = arith::XOrI;
-
-    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseXorOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
-    }
-}
-
-/// `arith.shli` → `emitc.bitwise_left_shift`（带移位量检查）
-struct ShLIRule;
-
-impl<'a> Rule<'a> for ShLIRule {
-    type Root = arith::ShLI;
-
-    fn rewrite(&self, r: &arith::ShLI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseLeftShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
-    }
-}
-
-/// `arith.shrsi` → `emitc.bitwise_right_shift`（带移位量检查）
-struct ShRSIRule;
-
-impl<'a> Rule<'a> for ShRSIRule {
-    type Root = arith::ShRSI;
-
-    fn rewrite(&self, r: &arith::ShRSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        shift(rw, op, r.lhs, r.rhs, false, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
-    }
-}
-
-/// `arith.shrui` → `emitc.bitwise_right_shift`（带移位量检查）
-struct ShRUIRule;
-
-impl<'a> Rule<'a> for ShRUIRule {
-    type Root = arith::ShRUI;
-
-    fn rewrite(&self, r: &arith::ShRUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
-    }
-}
-
-/// `arith.trunci` → `emitc.cast`
-struct TruncIRule;
-
-impl<'a> Rule<'a> for TruncIRule {
-    type Root = arith::TruncI;
-
-    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_cast(rw, op, r.input, true)
-    }
-}
-
-/// `arith.extsi` → `emitc.cast`
-struct ExtSIRule;
-
-impl<'a> Rule<'a> for ExtSIRule {
-    type Root = arith::ExtSI;
-
-    fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_cast(rw, op, r.input, false)
-    }
-}
-
-/// `arith.extui` → `emitc.cast`
-struct ExtUIRule;
-
-impl<'a> Rule<'a> for ExtUIRule {
-    type Root = arith::ExtUI;
-
-    fn rewrite(&self, r: &arith::ExtUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_cast(rw, op, r.input, true)
-    }
-}
-
-/// `arith.indexcast` → `emitc.cast`
-struct IndexCastRule;
-
-impl<'a> Rule<'a> for IndexCastRule {
-    type Root = arith::IndexCast;
-
-    fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_cast(rw, op, r.input, false)
-    }
-}
-
-/// `arith.indexcastui` → `emitc.cast`
-struct IndexCastUIRule;
-
-impl<'a> Rule<'a> for IndexCastUIRule {
-    type Root = arith::IndexCastUI;
-
-    fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_cast(rw, op, r.input, true)
-    }
-}
-
-/// `arith.sitofp` → `emitc.cast`
-struct SIToFPRule;
-
-impl<'a> Rule<'a> for SIToFPRule {
-    type Root = arith::SIToFP;
-
-    fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_float(rw, op, r.input, false)
-    }
-}
-
-/// `arith.uitofp` → `emitc.cast`
-struct UIToFPRule;
-
-impl<'a> Rule<'a> for UIToFPRule {
-    type Root = arith::UIToFP;
-
-    fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_float(rw, op, r.input, true)
-    }
-}
-
-/// `arith.fptosi` → `emitc.cast`
-struct FPToSIRule;
-
-impl<'a> Rule<'a> for FPToSIRule {
-    type Root = arith::FPToSI;
-
-    fn rewrite(&self, r: &arith::FPToSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        float_to_int(rw, op, r.input, false)
-    }
-}
-
-/// `arith.fptoui` → `emitc.cast`
-struct FPToUIRule;
-
-impl<'a> Rule<'a> for FPToUIRule {
-    type Root = arith::FPToUI;
-
-    fn rewrite(&self, r: &arith::FPToUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        float_to_int(rw, op, r.input, true)
-    }
-}
-
-/// `arith.extf` → `emitc.cast`
-struct ExtFRule;
-
-impl<'a> Rule<'a> for ExtFRule {
-    type Root = arith::ExtF;
-
-    fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        float_cast(rw, op, r.input)
-    }
-}
-
-/// `arith.truncf` → `emitc.cast`（带舍入方式的不转）
-struct TruncFRule;
-
-impl<'a> Rule<'a> for TruncFRule {
-    type Root = arith::TruncF;
-
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        r.roundingmode.is_none() && float_cast(rw, op, r.input)
     }
 }
 

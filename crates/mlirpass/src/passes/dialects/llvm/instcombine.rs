@@ -29,6 +29,8 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate, IntegerOverflowFlags, LlvmPtr, LlvmArray};
 use mlircontext::{At, StaticSingleAssignment};
 
+use super::vec_build::width_128;
+use crate::analysis::sext;
 use crate::consts::IrBuild;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -64,11 +66,6 @@ impl<E: Executor + Sync> Pass<E> for InstCombine {
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.driver.run((exec, cx), ssa, op)
     }
-}
-
-/// 低 `w` 位按有符号解释
-const fn signed(v: u64, w: u32) -> i64 {
-    if w >= 64 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) }
 }
 
 /// 用常量 `v` 替换 `op`
@@ -119,7 +116,7 @@ impl Bin {
 
     /// 常量运算；未定义（除以 0、溢出、移位越界）为 `None`
     fn eval(self, a: u64, b: u64, w: u32) -> Option<u64> {
-        let (sa, sb) = (signed(a, w), signed(b, w));
+        let (sa, sb) = (sext(a, w), sext(b, w));
         let r = match self {
             Self::Add => a.wrapping_add(b),
             Self::Sub => a.wrapping_sub(b),
@@ -132,8 +129,8 @@ impl Bin {
             Self::AShr if b < u64::from(w) => (sa >> b) as u64,
             Self::UDiv if b != 0 => a / b,
             Self::URem if b != 0 => a % b,
-            Self::SDiv if sb != 0 && !(sa == signed(1 << (w - 1), w) && sb == -1) => sa.wrapping_div(sb) as u64,
-            Self::SRem if sb != 0 && !(sa == signed(1 << (w - 1), w) && sb == -1) => sa.wrapping_rem(sb) as u64,
+            Self::SDiv if sb != 0 && !(sa == sext(1 << (w - 1), w) && sb == -1) => sa.wrapping_div(sb) as u64,
+            Self::SRem if sb != 0 && !(sa == sext(1 << (w - 1), w) && sb == -1) => sa.wrapping_rem(sb) as u64,
             _ => return None,
         };
         Some(ApInt::low_bits(r, w))
@@ -197,7 +194,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
             (Bin::Mul | Bin::UDiv, 1) => to_value(rw, op, lhs),
             (Bin::Mul | Bin::And, 0) => k128(rw, 0),
             // (zext x) >> c，c 不小于 x 的位宽：0（u64 扩到 u128 后取高半）
-            (Bin::LShr, c) => match rw.ssa().value(lhs).defining::<llvm::ZExtOp>().and_then(|z| cast_width(ctx, rw.ssa().value(z.arg).ty())) {
+            (Bin::LShr, c) => match rw.ssa().value(lhs).defining::<llvm::ZExtOp>().and_then(|z| width_128(ctx, rw.ssa().value(z.arg).ty())) {
                 Some(n) if c >= u128::from(n) => k128(rw, 0),
                 _ => false,
             },
@@ -1151,7 +1148,7 @@ fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Optio
     let ssa = rw.ssa();
     let c = ssa.const_u64(r.rhs)?;
     let wv = ctx.scalar_int_width(ssa.value(r.lhs).ty())?;
-    let c = signed(c, wv);
+    let c = sext(c, wv);
     let mut v = r.lhs;
     if let Some(e) = ssa.value(v).defining::<llvm::SExtOp>() {
         v = e.arg;
@@ -2015,18 +2012,10 @@ fn cast_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(Cast, ValueI
     ssa.op(def).get::<llvm::TruncOp>().map(|t| (Cast::Trunc, t.arg))
 }
 
-/// 标量整数类型的位宽（扩展 / 截断的化简认到 128 位：foldhash 的 u128 乘法取高低半）
-fn cast_width(ctx: &Context, t: Ty) -> Option<u32> {
-    match ctx.ty_data(t) {
-        TypeData::Integer { width, .. } if (1..=128).contains(width) => Some(*width),
-        _ => None,
-    }
-}
-
 /// 从 `x` 按种类 `k` 变到类型 `res`（宽度相同就是 `x`）
 fn cast_to(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
-    let (Some(from), Some(to)) = (cast_width(ctx, rw.ssa().value(x).ty()), cast_width(ctx, res)) else { return false };
+    let (Some(from), Some(to)) = (width_128(ctx, rw.ssa().value(x).ty()), width_128(ctx, res)) else { return false };
     if from == to {
         return to_value(rw, op, x);
     }
@@ -2042,7 +2031,7 @@ fn cast_to(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: Ty) ->
 /// 扩展 / 截断 `k`（`arg` → `res`）的化简
 fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
-    let (Some(from), Some(to)) = (cast_width(ctx, rw.ssa().value(arg).ty()), cast_width(ctx, res)) else { return false };
+    let (Some(from), Some(to)) = (width_128(ctx, rw.ssa().value(arg).ty()), width_128(ctx, res)) else { return false };
     // i128 常量截到 ≤ 64 位
     if from == 128 && to <= 64 && k == Cast::Trunc
         && let Some(c) = cint128(rw.ssa(), arg)
@@ -2055,7 +2044,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty) -> 
     if let Some(c) = rw.ssa().const_u64(arg) {
         let v = match k {
             Cast::ZExt | Cast::Trunc => c,
-            Cast::SExt => signed(c, from) as u64,
+            Cast::SExt => sext(c, from) as u64,
         };
         return to_const(rw, op, to, ApInt::low_bits(v, to));
     }
@@ -2083,7 +2072,7 @@ fn cast_wide(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: Ty
         (Cast::SExt, Cast::SExt) => cast_to(rw, op, Cast::SExt, x, res),
         (Cast::Trunc, Cast::Trunc) => cast_to(rw, op, Cast::Trunc, x, res),
         (Cast::Trunc, Cast::ZExt | Cast::SExt) => {
-            let Some(xw) = cast_width(ctx, rw.ssa().value(x).ty()) else { return false };
+            let Some(xw) = width_128(ctx, rw.ssa().value(x).ty()) else { return false };
             if xw > to { cast_to(rw, op, Cast::Trunc, x, res) } else { cast_to(rw, op, inner, x, res) }
         }
         _ => false,
@@ -2274,10 +2263,9 @@ impl<'a> Rule<'a> for GepSplitConst {
         let Some(a) = ssa.value(idx).defining::<llvm::AddOp>() else { return false };
         let Some(w) = ctx.scalar_int_width(ssa.value(idx).ty()) else { return false };
         // 有符号的常量（下标按有符号扩展）
-        let sext = |c: u64| if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
         let (x, c) = match (ssa.const_u64(a.lhs), ssa.const_u64(a.rhs)) {
-            (_, Some(c)) => (a.lhs, sext(c)),
-            (Some(c), None) => (a.rhs, sext(c)),
+            (_, Some(c)) => (a.lhs, sext(c, w)),
+            (Some(c), None) => (a.rhs, sext(c, w)),
             _ => return false,
         };
         // 只在拆出来的 `base[x]` 别处已经有（同基址、同元素类型、下标就是 `x`）时拆：拆完与它合成一个才省；

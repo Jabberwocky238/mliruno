@@ -155,7 +155,7 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
         rw.create_at(&llvm::ReturnOp { arg: alloc::vec![pv], ..Default::default() }, mlircontext::At::End(b));
     }
     let ptr = mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>");
-    let addr = rw.create_value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, op);
+    let addr = rw.create_value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, op);
     rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: ctx.attr(AttrData::int(i128::from(count), Some(Ty::I32))), ..Default::default() }, op);
     rw.replace(op, &[addr]);
     true

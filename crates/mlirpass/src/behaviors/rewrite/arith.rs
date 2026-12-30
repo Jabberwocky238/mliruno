@@ -10,39 +10,159 @@ use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate, IntegerOverflowFlags};
 
 use crate::behaviors::fold::{float_to_int, int_to_float};
-use super::{Rewriter, Rule, RuleTable};
+use super::{Rewriter, Rule, RuleTable, op_rule, op_rule_of};
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(AddIAddConstant)
-        .add(AddISubConstantRhs)
-        .add(AddISubConstantLhs)
-        .add(AddIMulNegativeOneRhs)
-        .add(AddIMulNegativeOneLhs);
-    t.add(AddUIExtendedToAddI).add(SubUIExtendedToSubI);
-    t.add(SubIRhsAddConstant)
-        .add(SubILhsAddConstant)
-        .add(SubIRhsSubConstantRhs)
-        .add(SubIRhsSubConstantLhs)
-        .add(SubILhsSubConstantRhs)
-        .add(SubILhsSubConstantLhs)
-        .add(SubISubILhsRhsLhs);
-    t.add(MulIMulIConstant);
-    t.add(MulSIExtendedToMulI).add(MulSIExtendedRhsOne).add(MulUIExtendedToMulI);
-    t.add(XOrIXOrIConstant).add(XOrINotCmpI).add(XOrIOfExtUI).add(XOrIOfExtSI);
-    t.add(SubFOfNegZero).add(MulFOfNegF).add(DivFOfNegF);
+    // addi(addi(x, c0), c1) → addi(x, c0 + c1)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::AddI, op, rw| {
+        let Some(i) = def::<arith::AddI>(rw, r.lhs) else { return false };
+        let Some(c) = merged(rw, op, i.rhs, r.rhs, |c0, c1| c0.add(c1), r.result) else { return false };
+        replace_with_addi(rw, op, i.lhs, c, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    // addi(subi(x, c0), c1) → addi(x, c1 - c0)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::AddI, op, rw| {
+        let Some(i) = def::<arith::SubI>(rw, r.lhs) else { return false };
+        let Some(c) = merged(rw, op, i.rhs, r.rhs, |c0, c1| c1.sub(c0), r.result) else { return false };
+        replace_with_addi(rw, op, i.lhs, c, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    // addi(subi(c0, x), c1) → subi(c0 + c1, x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::AddI, op, rw| {
+        let Some(i) = def::<arith::SubI>(rw, r.lhs) else { return false };
+        let Some(c) = merged(rw, op, i.lhs, r.rhs, |c0, c1| c0.add(c1), r.result) else { return false };
+        replace_with_subi(rw, op, c, i.rhs, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    // addi(x, muli(y, -1)) → subi(x, y)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::AddI, op, rw| negated(rw, r.rhs).is_some_and(|y| replace_with_subi(rw, op, r.lhs, y, IntegerOverflowFlags::none, r.result))));
+    // addi(muli(x, -1), y) → subi(y, x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::AddI, op, rw| negated(rw, r.lhs).is_some_and(|x| replace_with_subi(rw, op, r.rhs, x, IntegerOverflowFlags::none, r.result))));
+    t.add(op_rule(|r: &arith::AddUIExtended, op, rw| low_half(rw, op, r.lhs, &arith::AddI { lhs: r.lhs, rhs: r.rhs, overflow_flags: IntegerOverflowFlags::none, result: r.sum, ..Default::default() })));
+    t.add(op_rule(|r: &arith::SubUIExtended, op, rw| low_half(rw, op, r.lhs, &arith::SubI { lhs: r.lhs, rhs: r.rhs, overflow_flags: IntegerOverflowFlags::none, result: r.diff, ..Default::default() })));
+    // subi(addi(x, c0), c1) → addi(x, c0 - c1)（MLIR 这里不保留溢出标志）
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SubI, op, rw| {
+        let Some(i) = def::<arith::AddI>(rw, r.lhs) else { return false };
+        let Some(c) = merged(rw, op, i.rhs, r.rhs, |c0, c1| c0.sub(c1), r.result) else { return false };
+        replace_with_addi(rw, op, i.lhs, c, IntegerOverflowFlags::none, r.result)
+    }));
+    // subi(c1, addi(x, c0)) → subi(c1 - c0, x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SubI, op, rw| {
+        let Some(i) = def::<arith::AddI>(rw, r.rhs) else { return false };
+        let Some(c) = merged(rw, op, i.rhs, r.lhs, |c0, c1| c1.sub(c0), r.result) else { return false };
+        replace_with_subi(rw, op, c, i.lhs, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    // subi(subi(x, c0), c1) → subi(x, c0 + c1)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SubI, op, rw| {
+        let Some(i) = def::<arith::SubI>(rw, r.lhs) else { return false };
+        let Some(c) = merged(rw, op, i.rhs, r.rhs, |c0, c1| c0.add(c1), r.result) else { return false };
+        replace_with_subi(rw, op, i.lhs, c, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    // subi(subi(c0, x), c1) → subi(c0 - c1, x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SubI, op, rw| {
+        let Some(i) = def::<arith::SubI>(rw, r.lhs) else { return false };
+        let Some(c) = merged(rw, op, i.lhs, r.rhs, |c0, c1| c0.sub(c1), r.result) else { return false };
+        replace_with_subi(rw, op, c, i.rhs, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    // subi(c1, subi(x, c0)) → subi(c0 + c1, x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SubI, op, rw| {
+        let Some(i) = def::<arith::SubI>(rw, r.rhs) else { return false };
+        let Some(c) = merged(rw, op, i.rhs, r.lhs, |c0, c1| c0.add(c1), r.result) else { return false };
+        replace_with_subi(rw, op, c, i.lhs, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    // subi(c1, subi(c0, x)) → addi(x, c1 - c0)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SubI, op, rw| {
+        let Some(i) = def::<arith::SubI>(rw, r.rhs) else { return false };
+        let Some(c) = merged(rw, op, i.lhs, r.lhs, |c0, c1| c1.sub(c0), r.result) else { return false };
+        replace_with_addi(rw, op, i.rhs, c, i.overflow_flags & r.overflow_flags, r.result)
+    }));
+    t.add(SubISubILhsRhsLhs);
+    // muli(muli(x, c0), c1) → muli(x, c0 * c1)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::MulI, op, rw| {
+        let Some(i) = def::<arith::MulI>(rw, r.lhs) else { return false };
+        let (Some(c0), Some(c1)) = (int_const_of(rw, i.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else { return false };
+        let rhs = int_constant(rw, c0.mul(c1), r.result, op);
+        rw.replace_with(op, &arith::MulI { lhs: i.lhs, rhs, overflow_flags: i.overflow_flags & r.overflow_flags, result: r.result, ..Default::default() })
+    }));
+    t.add(op_rule(|r: &arith::MulSIExtended, op, rw| low_half(rw, op, r.lhs, &arith::MulI { lhs: r.lhs, rhs: r.rhs, overflow_flags: IntegerOverflowFlags::none, result: r.low, ..Default::default() })));
+    t.add(MulSIExtendedRhsOne);
+    t.add(op_rule(|r: &arith::MulUIExtended, op, rw| low_half(rw, op, r.lhs, &arith::MulI { lhs: r.lhs, rhs: r.rhs, overflow_flags: IntegerOverflowFlags::none, result: r.low, ..Default::default() })));
+    // xori(xori(x, c0), c1) → xori(x, c0 ^ c1)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::XOrI, op, rw| {
+        let Some(i) = def::<arith::XOrI>(rw, r.lhs) else { return false };
+        let (Some(c0), Some(c1)) = (int_const_of(rw, i.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else { return false };
+        let rhs = int_constant(rw, c0.xor(c1), r.result, op);
+        rw.replace_with(op, &arith::XOrI { lhs: i.lhs, rhs, result: r.result, ..Default::default() })
+    }));
+    t.add(XOrINotCmpI);
+    // xori(extui(x), extui(y)) → extui(xori(x, y))：两边都 nneg，结果才 nneg
+    t.add(op_rule_of::<3, _, _>(|r: &arith::XOrI, op, rw| of_extui(rw, op, Bitwise::Xor, r.lhs, r.rhs, r.result, |a, b| a && b)));
+    // xori(extsi(x), extsi(y)) → extsi(xori(x, y))
+    t.add(op_rule_of::<3, _, _>(|r: &arith::XOrI, op, rw| of_extsi(rw, op, Bitwise::Xor, r.lhs, r.rhs, r.result)));
+    t.add(SubFOfNegZero);
+    t.add(MulFOfNegF);
+    t.add(DivFOfNegF);
     t.add(CmpFIntToFPConst);
-    t.add(ExtSIOfExtUI);
-    t.add(TruncIExtSIToExtSI).add(TruncIExtUIToExtUI).add(TruncIShrSIToTrunciShrUI);
-    t.add(TruncFSIToFPToSIToFP).add(TruncFUIToFPToUIToFP);
-    t.add(AndIAndIConstant).add(AndOfExtUI).add(AndOfExtSI);
-    t.add(OrIOrIConstant).add(OrOfExtUI).add(OrOfExtSI);
-    t.add(UIToFPOfExtUI);
-    t.add(SIToFPOfExtSI).add(SIToFPOfExtUI);
-    t.add(IndexCastOfExtSI);
-    t.add(IndexCastUIOfExtUI);
-    t.add(BitcastOfBitcast);
-    t.add(CmpIExtSI).add(CmpIExtUI);
-    t.add(RedundantSelectFalse).add(RedundantSelectTrue).add(SelectNotCond).add(SelectI1ToNot);
+    // extsi(extui(x)) → extui(x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::ExtSI, op, rw| def::<arith::ExtUI>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::ExtUI { input: i.input, non_neg: i.non_neg, out: r.out, ..Default::default() }))));
+    // trunci(extsi(x)) → extsi(x)：只截掉了扩展出来的位
+    t.add(op_rule_of::<2, _, _>(|r: &arith::TruncI, op, rw| {
+        let Some(i) = def::<arith::ExtSI>(rw, r.input) else { return false };
+        only_extended(rw, r.input, op, i.input) && rw.replace_with(op, &arith::ExtSI { input: i.input, out: r.out, ..Default::default() })
+    }));
+    // trunci(extui(x)) → extui(x)：只截掉了扩展出来的位
+    t.add(op_rule_of::<2, _, _>(|r: &arith::TruncI, op, rw| {
+        let Some(i) = def::<arith::ExtUI>(rw, r.input) else { return false };
+        only_extended(rw, r.input, op, i.input) && rw.replace_with(op, &arith::ExtUI { input: i.input, non_neg: i.non_neg, out: r.out, ..Default::default() })
+    }));
+    t.add(TruncIShrSIToTrunciShrUI);
+    // truncf(sitofp(x)) → sitofp(x)：默认舍入
+    t.add(op_rule_of::<2, _, _>(|r: &arith::TruncF, op, rw| default_rounding(r.roundingmode) && def::<arith::SIToFP>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::SIToFP { input: i.input, out: r.out, ..Default::default() }))));
+    // truncf(uitofp(x)) → uitofp(x)：默认舍入
+    t.add(op_rule_of::<2, _, _>(|r: &arith::TruncF, op, rw| default_rounding(r.roundingmode) && def::<arith::UIToFP>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::UIToFP { input: i.input, non_neg: i.non_neg, out: r.out, ..Default::default() }))));
+    // andi(andi(x, c0), c1) → andi(x, c0 & c1)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::AndI, op, rw| {
+        let Some(i) = def::<arith::AndI>(rw, r.lhs) else { return false };
+        let (Some(c0), Some(c1)) = (int_const_of(rw, i.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else { return false };
+        let rhs = int_constant(rw, c0.and(c1), r.result, op);
+        rw.replace_with(op, &arith::AndI { lhs: i.lhs, rhs, result: r.result, ..Default::default() })
+    }));
+    // andi(extui(x), extui(y)) → extui(andi(x, y))：任一边 nneg，结果就 nneg
+    t.add(op_rule_of::<3, _, _>(|r: &arith::AndI, op, rw| of_extui(rw, op, Bitwise::And, r.lhs, r.rhs, r.result, |a, b| a || b)));
+    // andi(extsi(x), extsi(y)) → extsi(andi(x, y))
+    t.add(op_rule_of::<3, _, _>(|r: &arith::AndI, op, rw| of_extsi(rw, op, Bitwise::And, r.lhs, r.rhs, r.result)));
+    // ori(ori(x, c0), c1) → ori(x, c0 | c1)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::OrI, op, rw| {
+        let Some(i) = def::<arith::OrI>(rw, r.lhs) else { return false };
+        let (Some(c0), Some(c1)) = (int_const_of(rw, i.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else { return false };
+        let rhs = int_constant(rw, c0.or(c1), r.result, op);
+        rw.replace_with(op, &arith::OrI { lhs: i.lhs, rhs, result: r.result, ..Default::default() })
+    }));
+    // ori(extui(x), extui(y)) → extui(ori(x, y))：两边都 nneg，结果才 nneg
+    t.add(op_rule_of::<3, _, _>(|r: &arith::OrI, op, rw| of_extui(rw, op, Bitwise::Or, r.lhs, r.rhs, r.result, |a, b| a && b)));
+    // ori(extsi(x), extsi(y)) → extsi(ori(x, y))
+    t.add(op_rule_of::<3, _, _>(|r: &arith::OrI, op, rw| of_extsi(rw, op, Bitwise::Or, r.lhs, r.rhs, r.result)));
+    // uitofp(extui(x)) → uitofp(x)（nneg 取 extui 的）
+    t.add(op_rule_of::<2, _, _>(|r: &arith::UIToFP, op, rw| def::<arith::ExtUI>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::UIToFP { input: i.input, non_neg: i.non_neg, out: r.out, ..Default::default() }))));
+    // sitofp(extsi(x)) → sitofp(x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SIToFP, op, rw| def::<arith::ExtSI>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::SIToFP { input: i.input, out: r.out, ..Default::default() }))));
+    // sitofp(extui(x)) → uitofp(x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::SIToFP, op, rw| def::<arith::ExtUI>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::UIToFP { input: i.input, non_neg: i.non_neg, out: r.out, ..Default::default() }))));
+    // index_cast(extsi(x)) → index_cast(x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::IndexCast, op, rw| def::<arith::ExtSI>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::IndexCast { input: i.input, out: r.out, ..Default::default() }))));
+    // index_castui(extui(x)) → index_castui(x)（nneg 取 extui 的）
+    t.add(op_rule_of::<2, _, _>(|r: &arith::IndexCastUI, op, rw| def::<arith::ExtUI>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::IndexCastUI { input: i.input, non_neg: i.non_neg, out: r.out, ..Default::default() }))));
+    // bitcast(bitcast(x)) → bitcast(x)
+    t.add(op_rule_of::<2, _, _>(|r: &arith::Bitcast, op, rw| def::<arith::Bitcast>(rw, r.input).is_some_and(|i| rw.replace_with(op, &arith::Bitcast { input: i.input, out: r.out, ..Default::default() }))));
+    t.add(op_rule_of::<3, _, _>(|r: &arith::CmpI, op, rw| {
+        let ab = def::<arith::ExtSI>(rw, r.lhs).zip(def::<arith::ExtSI>(rw, r.rhs)).map(|(a, b)| (a.input, b.input));
+        cmpi_of_ext(rw, r, op, ab)
+    }));
+    t.add(op_rule_of::<3, _, _>(|r: &arith::CmpI, op, rw| {
+        let ab = def::<arith::ExtUI>(rw, r.lhs).zip(def::<arith::ExtUI>(rw, r.rhs)).map(|(a, b)| (a.input, b.input));
+        cmpi_of_ext(rw, r, op, ab)
+    }));
+    t.add(RedundantSelectFalse);
+    t.add(RedundantSelectTrue);
+    t.add(SelectNotCond);
+    t.add(SelectI1ToNot);
     // select(cmpi p, a, b) 变 max / min：顺序照 MLIR 的登记（SelectCmpISgeToMaxSI, SelectCmpISgeToMinSI, ..）
     use CmpIPredicate::*;
     use MinMax::*;
@@ -66,7 +186,31 @@ pub(super) fn register(t: &mut RuleTable) {
 // ---- 共用 ----
 
 
-/// 同上，并要求常量的类型就是 `ty`（DRR 的 `IntAttrTypeMatchesResult`）
+/// 定义 `v` 的 op 是 `T` 时的结构体
+fn def<T: mlircontext::Op>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<T> {
+    rw.ssa().value(v).defining::<T>()
+}
+
+/// `inner`、`outer` 都是整数常量（标量或 splat）时，新建它们按 `f` 合并成的常量
+fn merged(rw: &mut Rewriter<'_, '_>, op: OpId, inner: ValueId, outer: ValueId, f: fn(ApInt, ApInt) -> ApInt, ty: Ty) -> Option<ValueId> {
+    let fold = rw.behaviors().fold();
+    let (c0, c1) = (fold.scalar_int_of(rw.ctx(), rw.ssa(), inner)?, fold.scalar_int_of(rw.ctx(), rw.ssa(), outer)?);
+    Some(int_constant(rw, f(c0, c1), ty, op))
+}
+
+/// `v` 是 `muli(x, -1)` 时的 `x`
+fn negated(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
+    let m = def::<arith::MulI>(rw, v)?;
+    is_all_ones(rw, m.rhs).then_some(m.lhs)
+}
+
+/// `op` 把 `x` 扩展成的 `ext` 截断，只截掉了扩展出来的位
+fn only_extended(rw: &Rewriter<'_, '_>, ext: ValueId, op: OpId, x: ValueId) -> bool {
+    let (w_ext, w_tr, w_x) = (elem_width(rw, ext), elem_width(rw, rw.ssa().op(op).results()[0]), elem_width(rw, x));
+    w_ext > w_tr && w_tr > w_x && w_x > 0
+}
+
+/// `v` 是整数标量常量、类型就是 `ty`（DRR 的 `IntAttrTypeMatchesResult`）时的值
 fn int_const_of(rw: &Rewriter<'_, '_>, v: ValueId, ty: Ty) -> Option<ApInt> {
     let ctx = rw.ctx();
     let k = Const::of(ctx, rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?)?;
@@ -108,177 +252,7 @@ fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: V
 
 // ---- addi ----
 
-/// addi(addi(x, c0), c1) → addi(x, c0 + c1)
-struct AddIAddConstant;
-
-impl<'a> Rule<'a> for AddIAddConstant {
-    type Root = arith::AddI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let c = int_constant(rw, c0.add(c1), r.result, op);
-        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
-
-/// addi(subi(x, c0), c1) → addi(x, c1 - c0)
-struct AddISubConstantRhs;
-
-impl<'a> Rule<'a> for AddISubConstantRhs {
-    type Root = arith::AddI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let c = int_constant(rw, c1.sub(c0), r.result, op);
-        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
-
-/// addi(subi(c0, x), c1) → subi(c0 + c1, x)
-struct AddISubConstantLhs;
-
-impl<'a> Rule<'a> for AddISubConstantLhs {
-    type Root = arith::AddI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let c = int_constant(rw, c0.add(c1), r.result, op);
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
-
-/// addi(x, muli(y, -1)) → subi(x, y)
-struct AddIMulNegativeOneRhs;
-
-impl<'a> Rule<'a> for AddIMulNegativeOneRhs {
-    type Root = arith::AddI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(m) = rw.ssa().value(r.rhs).defining::<arith::MulI>() else { return false };
-        if !is_all_ones(rw, m.rhs) {
-            return false;
-        }
-        replace_with_subi(rw, op, r.lhs, m.lhs, IntegerOverflowFlags::none, r.result)
-    }
-}
-
-/// addi(muli(x, -1), y) → subi(y, x)
-struct AddIMulNegativeOneLhs;
-
-impl<'a> Rule<'a> for AddIMulNegativeOneLhs {
-    type Root = arith::AddI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(m) = rw.ssa().value(r.lhs).defining::<arith::MulI>() else { return false };
-        if !is_all_ones(rw, m.rhs) {
-            return false;
-        }
-        replace_with_subi(rw, op, r.rhs, m.lhs, IntegerOverflowFlags::none, r.result)
-    }
-}
-
 // ---- subi ----
-
-/// subi(addi(x, c0), c1) → addi(x, c0 - c1)（MLIR 这里不保留溢出标志）
-struct SubIRhsAddConstant;
-
-impl<'a> Rule<'a> for SubIRhsAddConstant {
-    type Root = arith::SubI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let c = int_constant(rw, c0.sub(c1), r.result, op);
-        replace_with_addi(rw, op, inner.lhs, c, IntegerOverflowFlags::none, r.result)
-    }
-}
-
-/// subi(c1, addi(x, c0)) → subi(c1 - c0, x)
-struct SubILhsAddConstant;
-
-impl<'a> Rule<'a> for SubILhsAddConstant {
-    type Root = arith::SubI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
-        let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::AddI>() else { return false };
-        let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs) else { return false };
-        let c = int_constant(rw, c1.sub(c0), r.result, op);
-        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
-
-/// subi(subi(x, c0), c1) → subi(x, c0 + c1)
-struct SubIRhsSubConstantRhs;
-
-impl<'a> Rule<'a> for SubIRhsSubConstantRhs {
-    type Root = arith::SubI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let c = int_constant(rw, c0.add(c1), r.result, op);
-        replace_with_subi(rw, op, inner.lhs, c, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
-
-/// subi(subi(c0, x), c1) → subi(c0 - c1, x)
-struct SubIRhsSubConstantLhs;
-
-impl<'a> Rule<'a> for SubIRhsSubConstantLhs {
-    type Root = arith::SubI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let c = int_constant(rw, c0.sub(c1), r.result, op);
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
-
-/// subi(c1, subi(x, c0)) → subi(c0 + c1, x)
-struct SubILhsSubConstantRhs;
-
-impl<'a> Rule<'a> for SubILhsSubConstantRhs {
-    type Root = arith::SubI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
-        let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
-        let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs) else { return false };
-        let c = int_constant(rw, c0.add(c1), r.result, op);
-        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
-
-/// subi(c1, subi(c0, x)) → addi(x, c1 - c0)
-struct SubILhsSubConstantLhs;
-
-impl<'a> Rule<'a> for SubILhsSubConstantLhs {
-    type Root = arith::SubI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
-        let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
-        let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs) else { return false };
-        let c = int_constant(rw, c1.sub(c0), r.result, op);
-        replace_with_addi(rw, op, inner.rhs, c, inner.overflow_flags & r.overflow_flags, r.result)
-    }
-}
 
 /// subi(subi(a, b), a) → subi(0, b)
 struct SubISubILhsRhsLhs;
@@ -315,84 +289,7 @@ impl<'a> Rule<'a> for SubISubILhsRhsLhs {
 
 // ---- muli ----
 
-/// muli(muli(x, c0), c1) → muli(x, c0 * c1)
-struct MulIMulIConstant;
-
-impl<'a> Rule<'a> for MulIMulIConstant {
-    type Root = arith::MulI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::MulI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::MulI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
-            return false;
-        };
-        let c = int_constant(rw, c0.mul(c1), r.result, op);
-        rw.replace_with(
-            op,
-            &arith::MulI {
-                lhs: inner.lhs,
-                rhs: c,
-                overflow_flags: inner.overflow_flags & r.overflow_flags,
-                result: r.result,
-                ..Default::default()
-            },
-        )
-    }
-}
-
 // ---- 位运算 ----
-
-/// andi(andi(x, c0), c1) → andi(x, c0 & c1)
-struct AndIAndIConstant;
-
-impl<'a> Rule<'a> for AndIAndIConstant {
-    type Root = arith::AndI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AndI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
-            return false;
-        };
-        let c = int_constant(rw, c0.and(c1), r.result, op);
-        rw.replace_with(op, &arith::AndI { lhs: inner.lhs, rhs: c, result: r.result, ..Default::default() })
-    }
-}
-
-/// ori(ori(x, c0), c1) → ori(x, c0 | c1)
-struct OrIOrIConstant;
-
-impl<'a> Rule<'a> for OrIOrIConstant {
-    type Root = arith::OrI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::OrI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
-            return false;
-        };
-        let c = int_constant(rw, c0.or(c1), r.result, op);
-        rw.replace_with(op, &arith::OrI { lhs: inner.lhs, rhs: c, result: r.result, ..Default::default() })
-    }
-}
-
-/// xori(xori(x, c0), c1) → xori(x, c0 ^ c1)
-struct XOrIXOrIConstant;
-
-impl<'a> Rule<'a> for XOrIXOrIConstant {
-    type Root = arith::XOrI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::XOrI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
-            return false;
-        };
-        let c = int_constant(rw, c0.xor(c1), r.result, op);
-        rw.replace_with(op, &arith::XOrI { lhs: inner.lhs, rhs: c, result: r.result, ..Default::default() })
-    }
-}
 
 /// 取反的比较谓词（MLIR 的 `invertPredicate`）
 pub(super) fn invert(p: CmpIPredicate) -> CmpIPredicate {
@@ -458,70 +355,14 @@ fn default_rounding(rm: Option<arith::RoundingMode>) -> bool {
 
 // ---- *_extended ----
 
-/// addui_extended(x, y) → [addi(x, y), x]：进位结果没人用
-struct AddUIExtendedToAddI;
-
-impl<'a> Rule<'a> for AddUIExtendedToAddI {
-    type Root = arith::AddUIExtended;
-
-    fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
-            return false;
-        }
-        let v = rw.create_value(&arith::AddI {
-                lhs: r.lhs,
-                rhs: r.rhs,
-                overflow_flags: IntegerOverflowFlags::none,
-                result: r.sum,
-                ..Default::default()
-            }, op);
-        rw.replace(op, &[v, r.lhs]);
-        true
+/// `*_extended(x, y)` → [只算低半的 `low`, x]：高半部分没人用
+fn low_half(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, low: &impl mlircontext::Op) -> bool {
+    if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
+        return false;
     }
-}
-
-/// subui_extended(x, y) → [subi(x, y), x]：借位结果没人用
-struct SubUIExtendedToSubI;
-
-impl<'a> Rule<'a> for SubUIExtendedToSubI {
-    type Root = arith::SubUIExtended;
-
-    fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
-            return false;
-        }
-        let v = rw.create_value(&arith::SubI {
-                lhs: r.lhs,
-                rhs: r.rhs,
-                overflow_flags: IntegerOverflowFlags::none,
-                result: r.diff,
-                ..Default::default()
-            }, op);
-        rw.replace(op, &[v, r.lhs]);
-        true
-    }
-}
-
-/// mulsi_extended(x, y) → [muli(x, y), x]：高半部分没人用
-struct MulSIExtendedToMulI;
-
-impl<'a> Rule<'a> for MulSIExtendedToMulI {
-    type Root = arith::MulSIExtended;
-
-    fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
-            return false;
-        }
-        let v = rw.create_value(&arith::MulI {
-                lhs: r.lhs,
-                rhs: r.rhs,
-                overflow_flags: IntegerOverflowFlags::none,
-                result: r.low,
-                ..Default::default()
-            }, op);
-        rw.replace(op, &[v, r.lhs]);
-        true
-    }
+    let v = rw.create_value(low, op);
+    rw.replace(op, &[v, lhs]);
+    true
 }
 
 /// mulsi_extended(x, 1) → [x, extsi(cmpi slt, x, 0)]
@@ -566,28 +407,6 @@ impl<'a> Rule<'a> for MulSIExtendedRhsOne {
                 ..Default::default()
             }, op);
         rw.replace(op, &[r.lhs, high]);
-        true
-    }
-}
-
-/// mului_extended(x, y) → [muli(x, y), x]：高半部分没人用
-struct MulUIExtendedToMulI;
-
-impl<'a> Rule<'a> for MulUIExtendedToMulI {
-    type Root = arith::MulUIExtended;
-
-    fn rewrite(&self, r: &arith::MulUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
-            return false;
-        }
-        let v = rw.create_value(&arith::MulI {
-                lhs: r.lhs,
-                rhs: r.rhs,
-                overflow_flags: IntegerOverflowFlags::none,
-                result: r.low,
-                ..Default::default()
-            }, op);
-        rw.replace(op, &[v, r.lhs]);
         true
     }
 }
@@ -660,140 +479,7 @@ fn of_extsi(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs
         },)
 }
 
-/// andi(extui(x), extui(y)) → extui(andi(x, y))：任一边 nneg，结果就 nneg
-struct AndOfExtUI;
-
-impl<'a> Rule<'a> for AndOfExtUI {
-    type Root = arith::AndI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        of_extui(rw, op, Bitwise::And, r.lhs, r.rhs, r.result, |a, b| a || b)
-    }
-}
-
-/// andi(extsi(x), extsi(y)) → extsi(andi(x, y))
-struct AndOfExtSI;
-
-impl<'a> Rule<'a> for AndOfExtSI {
-    type Root = arith::AndI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        of_extsi(rw, op, Bitwise::And, r.lhs, r.rhs, r.result)
-    }
-}
-
-/// ori(extui(x), extui(y)) → extui(ori(x, y))：两边都 nneg，结果才 nneg
-struct OrOfExtUI;
-
-impl<'a> Rule<'a> for OrOfExtUI {
-    type Root = arith::OrI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        of_extui(rw, op, Bitwise::Or, r.lhs, r.rhs, r.result, |a, b| a && b)
-    }
-}
-
-/// ori(extsi(x), extsi(y)) → extsi(ori(x, y))
-struct OrOfExtSI;
-
-impl<'a> Rule<'a> for OrOfExtSI {
-    type Root = arith::OrI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        of_extsi(rw, op, Bitwise::Or, r.lhs, r.rhs, r.result)
-    }
-}
-
-/// xori(extui(x), extui(y)) → extui(xori(x, y))：两边都 nneg，结果才 nneg
-struct XOrIOfExtUI;
-
-impl<'a> Rule<'a> for XOrIOfExtUI {
-    type Root = arith::XOrI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        of_extui(rw, op, Bitwise::Xor, r.lhs, r.rhs, r.result, |a, b| a && b)
-    }
-}
-
-/// xori(extsi(x), extsi(y)) → extsi(xori(x, y))
-struct XOrIOfExtSI;
-
-impl<'a> Rule<'a> for XOrIOfExtSI {
-    type Root = arith::XOrI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        of_extsi(rw, op, Bitwise::Xor, r.lhs, r.rhs, r.result)
-    }
-}
-
 // ---- 扩展、截断、转换的组合 ----
-
-/// extsi(extui(x)) → extui(x)
-struct ExtSIOfExtUI;
-
-impl<'a> Rule<'a> for ExtSIOfExtUI {
-    type Root = arith::ExtSI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtUI>() else { return false };
-        rw.replace_with(op, &arith::ExtUI {
-                input: e.input,
-                non_neg: e.non_neg,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// trunci(extsi(x)) → extsi(x)：只截掉了扩展出来的位
-struct TruncIExtSIToExtSI;
-
-impl<'a> Rule<'a> for TruncIExtSIToExtSI {
-    type Root = arith::TruncI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtSI>() else { return false };
-        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).results()[0]), elem_width(rw, e.input));
-        if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
-            return false;
-        }
-        rw.replace_with(op, &arith::ExtSI {
-                input: e.input,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// trunci(extui(x)) → extui(x)：只截掉了扩展出来的位
-struct TruncIExtUIToExtUI;
-
-impl<'a> Rule<'a> for TruncIExtUIToExtUI {
-    type Root = arith::TruncI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtUI>() else { return false };
-        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).results()[0]), elem_width(rw, e.input));
-        if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
-            return false;
-        }
-        rw.replace_with(op, &arith::ExtUI {
-                input: e.input,
-                non_neg: e.non_neg,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
 
 /// trunci(shrsi(x, c)) → trunci(shrui(x, c))：移位量恰好等于截掉的位数
 struct TruncIShrSIToTrunciShrUI;
@@ -831,152 +517,6 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
     }
 }
 
-/// truncf(sitofp(x)) → sitofp(x)：默认舍入
-struct TruncFSIToFPToSIToFP;
-
-impl<'a> Rule<'a> for TruncFSIToFPToSIToFP {
-    type Root = arith::TruncF;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(f) = rw.ssa().value(r.input).defining::<arith::SIToFP>() else { return false };
-        if !default_rounding(r.roundingmode) {
-            return false;
-        }
-        rw.replace_with(op, &arith::SIToFP {
-                input: f.input,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// truncf(uitofp(x)) → uitofp(x)：默认舍入
-struct TruncFUIToFPToUIToFP;
-
-impl<'a> Rule<'a> for TruncFUIToFPToUIToFP {
-    type Root = arith::TruncF;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(f) = rw.ssa().value(r.input).defining::<arith::UIToFP>() else { return false };
-        if !default_rounding(r.roundingmode) {
-            return false;
-        }
-        rw.replace_with(op, &arith::UIToFP {
-                input: f.input,
-                non_neg: f.non_neg,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// sitofp(extsi(x)) → sitofp(x)
-struct SIToFPOfExtSI;
-
-impl<'a> Rule<'a> for SIToFPOfExtSI {
-    type Root = arith::SIToFP;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtSI>() else { return false };
-        rw.replace_with(op, &arith::SIToFP {
-                input: e.input,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// sitofp(extui(x)) → uitofp(x)
-struct SIToFPOfExtUI;
-
-impl<'a> Rule<'a> for SIToFPOfExtUI {
-    type Root = arith::SIToFP;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtUI>() else { return false };
-        rw.replace_with(op, &arith::UIToFP {
-                input: e.input,
-                non_neg: e.non_neg,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// uitofp(extui(x)) → uitofp(x)（nneg 取 extui 的）
-struct UIToFPOfExtUI;
-
-impl<'a> Rule<'a> for UIToFPOfExtUI {
-    type Root = arith::UIToFP;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtUI>() else { return false };
-        rw.replace_with(op, &arith::UIToFP {
-                input: e.input,
-                non_neg: e.non_neg,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// index_cast(extsi(x)) → index_cast(x)
-struct IndexCastOfExtSI;
-
-impl<'a> Rule<'a> for IndexCastOfExtSI {
-    type Root = arith::IndexCast;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtSI>() else { return false };
-        rw.replace_with(op, &arith::IndexCast {
-                input: e.input,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// index_castui(extui(x)) → index_castui(x)（nneg 取 extui 的）
-struct IndexCastUIOfExtUI;
-
-impl<'a> Rule<'a> for IndexCastUIOfExtUI {
-    type Root = arith::IndexCastUI;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtUI>() else { return false };
-        rw.replace_with(op, &arith::IndexCastUI {
-                input: e.input,
-                non_neg: e.non_neg,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
-/// bitcast(bitcast(x)) → bitcast(x)
-struct BitcastOfBitcast;
-
-impl<'a> Rule<'a> for BitcastOfBitcast {
-    type Root = arith::Bitcast;
-    const BENEFIT: u16 = 2;
-
-    fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(b) = rw.ssa().value(r.input).defining::<arith::Bitcast>() else { return false };
-        rw.replace_with(op, &arith::Bitcast {
-                input: b.input,
-                out: r.out,
-                ..Default::default()
-            },)
-    }
-}
-
 // ---- 比较 ----
 
 /// cmpi(eq / ne, ext a, ext b) → cmpi(eq / ne, a, b)（同种扩展、a 与 b 同类型）
@@ -992,30 +532,6 @@ fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, r: &arith::CmpI, op: OpId, ab: Option<
             result: r.result,
             ..Default::default()
         },)
-}
-
-struct CmpIExtSI;
-
-impl<'a> Rule<'a> for CmpIExtSI {
-    type Root = arith::CmpI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ab = rw.ssa().value(r.lhs).defining::<arith::ExtSI>().zip(rw.ssa().value(r.rhs).defining::<arith::ExtSI>()).map(|(a, b)| (a.input, b.input));
-        cmpi_of_ext(rw, r, op, ab)
-    }
-}
-
-struct CmpIExtUI;
-
-impl<'a> Rule<'a> for CmpIExtUI {
-    type Root = arith::CmpI;
-    const BENEFIT: u16 = 3;
-
-    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ab = rw.ssa().value(r.lhs).defining::<arith::ExtUI>().zip(rw.ssa().value(r.rhs).defining::<arith::ExtUI>()).map(|(a, b)| (a.input, b.input));
-        cmpi_of_ext(rw, r, op, ab)
-    }
 }
 
 // ---- 浮点取负 ----

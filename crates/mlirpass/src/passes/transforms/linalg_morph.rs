@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, TypeData, Op, Operation, OpId, RegionId, Traits, Ty, ValueId, Context, AttrTrait};
+use mlircontext::{AttrData, TypeData, Op, Operation, OpId, RegionId, Traits, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::linalg;
 use mlircontext::{At, Def, StaticSingleAssignment};
@@ -53,8 +53,7 @@ pub struct LinalgMorph {
 
 impl LinalgMorph {
     pub fn new(dirs: MorphDirections) -> Self {
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = RuleTable::new();
+        let driver = Canonicalize::with_rules(RuleTable::new());
         Self { dirs, decompose: false, name: "linalg-morph-ops", table: GeneralizeTable::upstream(), driver }
     }
 
@@ -188,10 +187,6 @@ fn yield_first(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, new: OpId) 
     cx.dialects().create_op(ssa, &linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }, At::End(b));
 }
 
-pub(super) fn maps_attr(ctx: &Context, maps: &[AffineMap]) -> Attr {
-    ctx.attr(AttrData::Array(maps.iter().map(|m| m.attr(ctx)).collect()))
-}
-
 // ---- 命名 ↔ 类别 ----
 
 /// 本文件的表里写的类别名 → `linalg.elementwise` 的种类
@@ -207,7 +202,7 @@ fn named_to_category(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, table
         let n = p.outputs.first().map_or(0, |&o| Shaped::of(ssa.value(o).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32));
         p.inputs.iter().chain(&p.outputs).map(|&v| if Shaped::of(ssa.value(v).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
     });
-    let e = linalg::Elementwise { inputs: p.inputs, outputs: p.outputs, kind: elementwise_kind(kind), indexing_maps: Some(maps_attr(ctx, &maps)), result_tensors: p.result_tensors, ..Default::default() };
+    let e = linalg::Elementwise { inputs: p.inputs, outputs: p.outputs, kind: elementwise_kind(kind), indexing_maps: Some(ctx.affine_maps(&maps)), result_tensors: p.result_tensors, ..Default::default() };
     let new = place(cx, ssa, e.to_op(ssa.ctx()), op);
     move_body(ssa, p.region, new);
     replace(ssa, op, new);
@@ -348,7 +343,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
         return None;
     }
     let old = ssa.op(op).get::<linalg::Generic>()?;
-    let ng = linalg::Generic { inputs, indexing_maps: maps_attr(ctx, &maps), ..old };
+    let ng = linalg::Generic { inputs, indexing_maps: ctx.affine_maps(&maps), ..old };
     let new = place(cx, ssa, ng.to_op(ssa.ctx()), op);
     move_body(ssa, g.region, new);
     replace(ssa, op, new);
@@ -460,7 +455,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
             maps.insert(i, AffineMap { dims: g.maps[0].dims, syms: 0, results: Vec::new() });
             extra = Some(i);
         }
-        let e = linalg::Elementwise { inputs, outputs: g.outputs.clone(), kind: elementwise_kind(kind), indexing_maps: Some(maps_attr(ctx, &maps)), result_tensors: g.results.clone(), ..Default::default() };
+        let e = linalg::Elementwise { inputs, outputs: g.outputs.clone(), kind: elementwise_kind(kind), indexing_maps: Some(ctx.affine_maps(&maps)), result_tensors: g.results.clone(), ..Default::default() };
         let new = place(cx, ssa, e.to_op(ssa.ctx()), g.op);
         move_body(ssa, g.region, new);
         if let Some(i) = extra {
@@ -622,7 +617,7 @@ fn contraction(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
     let ra = dims_of(&g.maps[0], &parallel, false);
     let k = sorted(dims_of(&g.maps[1], &parallel, false).into_iter().filter(|d| ra.contains(d)).collect());
     let st = if category {
-        let c = linalg::Contract { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: Some(maps_attr(ctx, &g.maps)), cast, result_tensors: g.results.clone(), ..Default::default() };
+        let c = linalg::Contract { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: Some(ctx.affine_maps(&g.maps)), cast, result_tensors: g.results.clone(), ..Default::default() };
         c.to_op(ssa.ctx())
     } else if m.len() == 2 && n.len() == 2 && k.len() == 2 {
         // mmt4d：外层 (m0, k0) 与内层 (m1, k1) 两组都能对上（可转置）；保留原 maps，作为附加属性
@@ -639,7 +634,7 @@ fn contraction(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
         if let Some(c) = cast {
             attrs.push((ctx.sym("cast"), c));
         }
-        attrs.push((ctx.sym("indexing_maps"), maps_attr(ctx, &g.maps)));
+        attrs.push((ctx.sym("indexing_maps"), ctx.affine_maps(&g.maps)));
         linalg::Mmt4D { inputs: g.inputs.clone(), outputs: g.outputs.clone(), attrs, result_tensors: g.results.clone(), ..Default::default() }.to_op(ssa.ctx())
     } else {
         if m.len() != 1 || n.len() != 1 || k.len() != 1 {
@@ -664,7 +659,7 @@ fn contraction(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
             results.push(AffineExpr::Dim(y));
             AffineMap { dims: loops, syms: 0, results }
         };
-        let maps = Some(maps_attr(ctx, &[make(ta, mi, ki), make(tb, ki, ni), make(tc, mi, ni)]));
+        let maps = Some(ctx.affine_maps(&[make(ta, mi, ki), make(tb, ki, ni), make(tc, mi, ni)]));
         if nb > 0 {
             linalg::BatchMatmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.to_op(ssa.ctx())
         } else {

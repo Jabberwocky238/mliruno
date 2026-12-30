@@ -57,6 +57,12 @@ impl<E: Executor + Sync> Pass<E> for BufferResultsToOutParams {
     }
 }
 
+/// 函数可以改：有函数体，且不是公开的（或允许改公开的）
+pub(super) fn modifiable(ssa: &StaticSingleAssignment<'_>, f: &func::FuncOp, public_too: bool) -> bool {
+    let public = SymbolVisibility::from_word(f.sym_visibility.as_deref()) == SymbolVisibility::Public;
+    (!public || public_too) && !ssa.region(f.body).blocks().is_empty()
+}
+
 /// 一次改写；`sizes`：函数 → 各个上提的动态分配用到的（函数参数）大小
 struct OutParams<'p, 'r, 's, 'a> {
     pass: &'p BufferResultsToOutParams,
@@ -67,12 +73,6 @@ struct OutParams<'p, 'r, 's, 'a> {
 impl<'a> OutParams<'_, '_, '_, 'a> {
     fn ssa(&self) -> &StaticSingleAssignment<'_> {
         self.rw.ssa()
-    }
-
-    /// 函数可以改：有函数体，且不是公开的（或允许改公开的）
-    fn modifiable(&self, f: &func::FuncOp) -> bool {
-        let public = SymbolVisibility::from_word(f.sym_visibility.as_deref()) == SymbolVisibility::Public;
-        (!public || self.pass.modify_public_functions) && !self.ssa().region(f.body).blocks().is_empty()
     }
 
     /// 恒等布局
@@ -107,7 +107,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let by_name: BTreeMap<String, OpId> = funcs.iter().filter_map(|&f| Some((ssa.op(f).get::<func::FuncOp>()?.sym_name, f))).collect();
         let mut changed = Vec::new();
         for &f in &funcs {
-            if self.ssa().op(f).get::<func::FuncOp>().is_some_and(|fo| self.modifiable(&fo)) {
+            if self.ssa().op(f).get::<func::FuncOp>().is_some_and(|fo| modifiable(self.ssa(), &fo, self.pass.modify_public_functions)) {
                 self.update_func(ctx, f).map_err(|m| (f, m))?;
                 changed.push(f);
             }

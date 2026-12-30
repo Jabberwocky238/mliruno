@@ -31,7 +31,9 @@ use mlirformat::dialects::memref::ExtractStridedMetadataOp;
 use mlirformat::dialects::{arith, builtin, index, memref, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
+use super::llvm_const::lanes;
 use super::Build;
+use crate::passes::Ofr;
 use crate::{Pass, PassCx, PassError};
 
 /// convert-xegpu-to-xevm
@@ -123,14 +125,6 @@ impl Cursor {
     }
 }
 
-fn vec_of(ctx: &Context, n: i64, e: Ty) -> Ty {
-    ctx.vector(&[n], e)
-}
-
-fn lanes(ctx: &Context, t: Ty) -> i64 {
-    Shaped::of(t, ctx).and_then(|s| s.shape).map_or(1, |s| s.iter().map(|d| if let Dim::Static(k) = d { k } else { &1 }).product())
-}
-
 fn bits(ctx: &Context, t: Ty) -> i64 {
     i64::from(ctx.bit_width(t).unwrap_or(0))
 }
@@ -138,7 +132,7 @@ fn bits(ctx: &Context, t: Ty) -> i64 {
 /// 位数不变地把一维向量 `t` 换成元素为 `e` 的（同上游 `encodeVectorTypeTo`）
 fn encode(ctx: &Context, t: Ty, e: Ty) -> Ty {
     let n = lanes(ctx, t) * bits(ctx, ctx.elem(t)) / bits(ctx, e).max(1);
-    vec_of(ctx, n, e)
+    ctx.vector(&[n], e)
 }
 
 /// `!xegpu.tensor_desc<..>` 的各维、元素类型、`array_length`、是否在共享内存（SLM）
@@ -158,16 +152,11 @@ impl Tdesc {
     }
 }
 
-/// 常量或值：static 的取自稠密数组，动态维（`i64::MIN`）依次取 `dynamic` 里的值（同上游 `getMixedValues`）
-enum Ofr {
-    Const(i64),
-    Value(ValueId),
-}
-
+/// 静态值与动态值合成一列（同上游 `getMixedValues`）；没给静态值的全取动态的
 fn mixed(ctx: &Context, statics: Option<Attr>, dynamic: &[ValueId]) -> Vec<Ofr> {
-    let Some(s) = statics.and_then(|a| Const::ints_of(ctx, a)) else { return dynamic.iter().map(|&v| Ofr::Value(v)).collect() };
+    let Some(s) = statics.and_then(|a| Const::ints_of(ctx, a)) else { return dynamic.iter().map(|&v| Ofr::V(v)).collect() };
     let mut dy = dynamic.iter();
-    s.into_iter().map(|x| if x == i64::MIN { dy.next().map_or(Ofr::Const(0), |&v| Ofr::Value(v)) } else { Ofr::Const(x) }).collect()
+    s.into_iter().map(|x| if x == i64::MIN { dy.next().map_or(Ofr::C(0), |&v| Ofr::V(v)) } else { Ofr::C(x) }).collect()
 }
 
 impl Conv {
@@ -192,8 +181,8 @@ impl Conv {
     fn ofr(b: &mut Build<'_, '_>, x: &Ofr, to: Ty, at: At) -> ValueId {
         let ctx = &b.ssa.ctx().clone();
         let v = match *x {
-            Ofr::Value(v) => v,
-            Ofr::Const(k) => b.int_const(ctx, 64, k, at),
+            Ofr::V(v) => v,
+            Ofr::C(k) => b.int_const(ctx, 64, k, at),
         };
         Self::cast_int(b, v, to, at)
     }
@@ -237,7 +226,7 @@ impl Conv {
     fn convert(&self, ctx: &Context, t: Ty) -> Option<Ty> {
         let s = Shaped::of(t, ctx).and_then(|s| s.shape)?;
         let e = self.convert_elem(ctx, ctx.elem(t));
-        Some(if s.is_empty() || lanes(ctx, t) == 1 { e } else { vec_of(ctx, lanes(ctx, t), e) })
+        Some(if s.is_empty() || lanes(ctx, t) == 1 { e } else { ctx.vector(&[lanes(ctx, t)], e) })
     }
 
     /// 向量值 `v` 物化成转换后的类型 `to`（同上游目标物化 `vectorToSingleElement` / `vectorToVector`）
@@ -257,7 +246,7 @@ impl Conv {
         }
         let mut x = v;
         if Shaped::of(t, ctx).and_then(|s| s.shape) != Shaped::of(to, ctx).and_then(|s| s.shape) {
-            x = c.put(b, &vector::ShapeCastOp { source: x, result: vec_of(ctx, lanes(ctx, to), e), ..Default::default() });
+            x = c.put(b, &vector::ShapeCastOp { source: x, result: ctx.vector(&[lanes(ctx, to)], e), ..Default::default() });
         }
         if e != ctx.elem(to) {
             x = c.put(b, &vector::BitCastOp { source: x, result: to, ..Default::default() });

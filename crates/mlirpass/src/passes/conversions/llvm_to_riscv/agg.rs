@@ -10,7 +10,7 @@ use crate::consts::CtxBuild;
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, OpId, Ty, ValueId, Context};
+use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
@@ -58,11 +58,6 @@ pub(super) fn split_filled<X: RvXlen>(rw: &mut Rewriter<'_, '_>, before: OpId, v
         .collect()
 }
 
-/// `insertvalue` 的位置
-fn position(ctx: &Context, path: &[i64]) -> Attr {
-    ctx.dense_array(64, path)
-}
-
 /// 叶子（类型 `t`）在寄存器里的各部分 `xs` 转回叶子的 llvm 类型
 fn join(rw: &mut Rewriter<'_, '_>, before: OpId, t: &LlvmTy, xs: &[ValueId]) -> Option<ValueId> {
     let ctx = rw.ctx();
@@ -80,7 +75,7 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: Ty, leaves: 
     let mut cur = rw.create_value(&llvm::UndefOp { res: ty, ..Default::default() }, before);
     for ((path, lt, _), xs) in leaves.iter().zip(parts) {
         let x = join(rw, before, lt, xs)?;
-        cur = rw.create_value(&llvm::InsertValueOp { container: cur, value: x, position: position(ctx, path), res: ty, ..Default::default() }, before);
+        cur = rw.create_value(&llvm::InsertValueOp { container: cur, value: x, position: ctx.dense_i64(path), res: ty, ..Default::default() }, before);
     }
     Some(cur)
 }
@@ -100,7 +95,7 @@ pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext
         let mut cur = b.value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
             let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, lt.ir(ctx)?, None);
-            cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(ctx, path), res: ty, ..Default::default() }, At::Before(first));
+            cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: ctx.dense_i64(path), res: ty, ..Default::default() }, At::Before(first));
         }
         b.ssa.value_mut(a).replace_uses_if(cur, |_| true);
         b.ssa.block_mut(entry).erase_arg(i);

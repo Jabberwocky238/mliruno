@@ -32,15 +32,14 @@ impl TosaLayerwiseConstantFold {
         let mut rules = RuleTable::new();
         rules.add(FoldReciprocal).add(FoldTranspose);
         rules
-            .add(Reduce::<tosa::ReduceAllOp>::new(aggressive))
-            .add(Reduce::<tosa::ReduceAnyOp>::new(aggressive))
-            .add(Reduce::<tosa::ReduceMaxOp>::new(aggressive))
-            .add(Reduce::<tosa::ReduceMinOp>::new(aggressive))
-            .add(Reduce::<tosa::ReduceProductOp>::new(aggressive))
-            .add(Reduce::<tosa::ReduceSumOp>::new(aggressive));
+            .add(Reduce::<tosa::ReduceAllOp> { aggressive, parts: |r| (r.input, r.axis, r.output), combine: ApInt::and })
+            .add(Reduce::<tosa::ReduceAnyOp> { aggressive, parts: |r| (r.input, r.axis, r.output), combine: ApInt::or })
+            .add(Reduce::<tosa::ReduceMaxOp> { aggressive, parts: |r| (r.input, r.axis, r.output), combine: |a, b| if a.scmp(b).is_ge() { a } else { b } })
+            .add(Reduce::<tosa::ReduceMinOp> { aggressive, parts: |r| (r.input, r.axis, r.output), combine: |a, b| if a.scmp(b).is_le() { a } else { b } })
+            .add(Reduce::<tosa::ReduceProductOp> { aggressive, parts: |r| (r.input, r.axis, r.output), combine: ApInt::mul })
+            .add(Reduce::<tosa::ReduceSumOp> { aggressive, parts: |r| (r.input, r.axis, r.output), combine: ApInt::add });
         rules.tosa_canonicalization();
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }
@@ -155,84 +154,21 @@ impl<'a> Rule<'a> for FoldTranspose {
     }
 }
 
-/// 规约 op：输入、轴、两元素合一
-trait Reduction {
-    fn parts(&self) -> (ValueId, Attr, Ty);
-    fn combine(a: ApInt, b: ApInt) -> ApInt;
-}
-
-impl Reduction for tosa::ReduceAllOp {
-    fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, self.axis, self.output)
-    }
-    fn combine(a: ApInt, b: ApInt) -> ApInt {
-        a.and(b)
-    }
-}
-
-impl Reduction for tosa::ReduceAnyOp {
-    fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, self.axis, self.output)
-    }
-    fn combine(a: ApInt, b: ApInt) -> ApInt {
-        a.or(b)
-    }
-}
-
-impl Reduction for tosa::ReduceMaxOp {
-    fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, self.axis, self.output)
-    }
-    fn combine(a: ApInt, b: ApInt) -> ApInt {
-        if a.scmp(b).is_ge() { a } else { b }
-    }
-}
-
-impl Reduction for tosa::ReduceMinOp {
-    fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, self.axis, self.output)
-    }
-    fn combine(a: ApInt, b: ApInt) -> ApInt {
-        if a.scmp(b).is_le() { a } else { b }
-    }
-}
-
-impl Reduction for tosa::ReduceProductOp {
-    fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, self.axis, self.output)
-    }
-    fn combine(a: ApInt, b: ApInt) -> ApInt {
-        a.mul(b)
-    }
-}
-
-impl Reduction for tosa::ReduceSumOp {
-    fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, self.axis, self.output)
-    }
-    fn combine(a: ApInt, b: ApInt) -> ApInt {
-        a.add(b)
-    }
-}
-
 /// 常量输入的整数规约：沿轴逐个合一（`aggressive` 时不看输入的用户数）
 struct Reduce<T> {
     aggressive: bool,
-    _t: core::marker::PhantomData<fn() -> T>,
+    /// 输入、轴、结果类型
+    parts: fn(&T) -> (ValueId, Attr, Ty),
+    /// 两元素合一
+    combine: fn(ApInt, ApInt) -> ApInt,
 }
 
-impl<T> Reduce<T> {
-    fn new(aggressive: bool) -> Self {
-        Self { aggressive, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a, T: Reduction + mlircontext::Op + 'static> Rule<'a> for Reduce<T> {
+impl<'a, T: mlircontext::Op + 'static> Rule<'a> for Reduce<T> {
     type Root = T;
 
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let (input, axis, output) = r.parts();
+        let (input, axis, output) = (self.parts)(r);
         let output = &output.clone();
         let Some(c) = rw.ssa().value(input).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstOp>()) else { return false };
         if !one_use(rw, input) && !self.aggressive {
@@ -271,7 +207,7 @@ impl<'a, T: Reduction + mlircontext::Op + 'static> Rule<'a> for Reduce<T> {
             let Some(mut acc) = values.at(base as usize).int() else { return false };
             for k in 1..old_shape[axis] {
                 let Some(x) = values.at((base + stride * k) as usize).int() else { return false };
-                acc = T::combine(acc, x);
+                acc = (self.combine)(acc, x);
             }
             out.push(Scalar::Int(acc));
         }

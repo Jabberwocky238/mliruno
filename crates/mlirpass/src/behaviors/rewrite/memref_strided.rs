@@ -14,8 +14,8 @@ use mlirformat::{Shaped, StridedLayout};
 use mlirformat::dialects::memref;
 
 use crate::behaviors::fold::strides_and_offset;
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{bound_int, index_constant, mixed, split, DYNAMIC};
+use crate::passes::Ofr;
+use super::bounds::{bound_int, index_constant, DYNAMIC};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -26,28 +26,28 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 偏移 / 大小 / 步长的常量化（上游 `constifyIndexValues`）：类型里静态的取类型的值，否则常量值取常量，其余不变
 struct Constified {
-    offset: Bound,
-    sizes: Vec<Bound>,
-    strides: Vec<Bound>,
+    offset: Ofr,
+    sizes: Vec<Ofr>,
+    strides: Vec<Ofr>,
 }
 
 impl Constified {
-    fn constify(rw: &Rewriter<'_, '_>, values: &[Bound], consts: &[i64]) -> Vec<Bound> {
+    fn constify(rw: &Rewriter<'_, '_>, values: &[Ofr], consts: &[i64]) -> Vec<Ofr> {
         values
             .iter()
             .zip(consts)
             .map(|(&b, &c)| {
                 if c != DYNAMIC {
-                    Bound::Index(c)
+                    Ofr::C(c)
                 } else {
-                    bound_int(rw, b).map_or(b, Bound::Index)
+                    bound_int(rw, b).map_or(b, Ofr::C)
                 }
             })
             .collect()
     }
 
     /// 按类型 `ty`（形状、步长、偏移）常量化 `offset` / `sizes` / `strides`
-    fn of(rw: &Rewriter<'_, '_>, ty: Ty, offset: Bound, sizes: &[Bound], strides: &[Bound]) -> Option<Self> {
+    fn of(rw: &Rewriter<'_, '_>, ty: Ty, offset: Ofr, sizes: &[Ofr], strides: &[Ofr]) -> Option<Self> {
         let ctx = rw.ctx();
         let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).copied().collect();
         let (st, off) = strides_and_offset(ctx, ty)?;
@@ -58,7 +58,7 @@ impl Constified {
     }
 
     fn statics(&self) -> usize {
-        core::iter::once(&self.offset).chain(&self.sizes).chain(&self.strides).filter(|b| matches!(b, Bound::Index(_))).count()
+        core::iter::once(&self.offset).chain(&self.sizes).chain(&self.strides).filter(|b| matches!(b, Ofr::C(_))).count()
     }
 }
 
@@ -71,13 +71,13 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
         let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.source).defining_op() else { return false };
         let Some(em) = rw.ssa().op(def).get::<memref::ExtractStridedMetadataOp>() else { return false };
-        let results: Vec<Bound> = rw.ssa().op(def).results().iter().map(|&v| Bound::Value(v)).collect();
+        let results: Vec<Ofr> = rw.ssa().op(def).results().iter().map(|&v| Ofr::V(v)).collect();
         let rank = em.sizes.len();
         let src_ty = rw.ssa().value(em.source).ty();
         let Some(meta) = Constified::of(rw, src_ty, results[1], &results[2..2 + rank], &results[2 + rank..]) else { return false };
-        let offsets = mixed(ctx, r.static_offsets, &r.offsets);
+        let offsets = Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets);
         let Some(&offset) = offsets.first() else { return false };
-        let Some(cast) = Constified::of(rw, r.result, offset, &mixed(ctx, r.static_sizes, &r.sizes), &mixed(ctx, r.static_strides, &r.strides)) else { return false };
+        let Some(cast) = Constified::of(rw, r.result, offset, &Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes), &Ofr::mixed_attr(ctx, r.static_strides, &r.strides)) else { return false };
         let noop = meta.strides == cast.strides && meta.sizes == cast.sizes && meta.offset == cast.offset;
         if !noop {
             rw.update(op, &memref::ReinterpretCastOp { source: em.source, ..r.clone() });
@@ -96,17 +96,17 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
 
     fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let offsets = mixed(ctx, r.static_offsets, &r.offsets);
-        let sizes = mixed(ctx, r.static_sizes, &r.sizes);
-        let strides = mixed(ctx, r.static_strides, &r.strides);
+        let offsets = Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets);
+        let sizes = Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes);
+        let strides = Ofr::mixed_attr(ctx, r.static_strides, &r.strides);
         let Some(&offset) = offsets.first() else { return false };
-        let before = core::iter::once(&offset).chain(&sizes).chain(&strides).filter(|b| matches!(b, Bound::Index(_))).count();
+        let before = core::iter::once(&offset).chain(&sizes).chain(&strides).filter(|b| matches!(b, Ofr::C(_))).count();
         let Some(mut c) = Constified::of(rw, r.result, offset, &sizes, &strides) else { return false };
-        if matches!(c.offset, Bound::Index(n) if n < 0) {
+        if matches!(c.offset, Ofr::C(n) if n < 0) {
             c.offset = offset;
         }
         for (s, &orig) in c.sizes.iter_mut().zip(&sizes) {
-            if matches!(s, Bound::Index(n) if *n < 0) {
+            if matches!(s, Ofr::C(n) if *n < 0) {
                 *s = orig;
             }
         }
@@ -114,17 +114,17 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
             return false;
         }
         // 推断的结果类型：静态大小、`strided<步长, offset>` 布局、源的内存空间（上游 `ReinterpretCastOp::build`）
-        let stat = |b: &Bound| if let Bound::Index(n) = b { *n } else { DYNAMIC };
+        let stat = |b: &Ofr| if let Ofr::C(n) = b { *n } else { DYNAMIC };
         let Some(src) = Shaped::memref(rw.ssa().value(r.source).ty(), ctx) else { return false };
         let space = src.memory_space(ctx);
         let layout = StridedLayout { strides: c.strides.iter().map(stat).collect(), offset: stat(&c.offset) };
-        let shape: Vec<Dim> = c.sizes.iter().map(|b| if let Bound::Index(n) = b { Dim::Static(*n) } else { Dim::Dynamic }).collect();
+        let shape: Vec<Dim> = c.sizes.iter().map(|b| if let Ofr::C(n) = b { Dim::Static(*n) } else { Dim::Dynamic }).collect();
         let mut extras: Vec<Attr> = alloc::vec![layout.attr(ctx)];
         extras.extend(space);
         let ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(shape.into()), elem: ctx.elem(r.result), extras: extras.into() });
-        let (offsets, static_offsets) = split(ctx, &[c.offset]);
-        let (sizes, static_sizes) = split(ctx, &c.sizes);
-        let (strides, static_strides) = split(ctx, &c.strides);
+        let (offsets, static_offsets) = Ofr::split(ctx, &[c.offset]);
+        let (sizes, static_sizes) = Ofr::split(ctx, &c.sizes);
+        let (strides, static_strides) = Ofr::split(ctx, &c.strides);
         let n = rw.create_value(&memref::ReinterpretCastOp { source: r.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: ty, ..Default::default() }, op);
         rw.replace_with(op, &memref::CastOp { source: n, dest: r.result, ..Default::default() })
     }
@@ -138,13 +138,13 @@ impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
     fn rewrite(&self, r: &memref::ExtractStridedMetadataOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let results = rw.ssa().op(op).results().to_vec();
         let rank = r.sizes.len();
-        let as_bounds: Vec<Bound> = results.iter().map(|&v| Bound::Value(v)).collect();
+        let as_bounds: Vec<Ofr> = results.iter().map(|&v| Ofr::V(v)).collect();
         let src_ty = rw.ssa().value(r.source).ty();
         let Some(c) = Constified::of(rw, src_ty, as_bounds[1], &as_bounds[2..2 + rank], &as_bounds[2 + rank..]) else { return false };
         let mut changed = false;
         for (&v, b) in results[1..].iter().zip(core::iter::once(c.offset).chain(c.sizes).chain(c.strides)) {
             // 没有用处的不物化常量，免得驱动来回改
-            let Bound::Index(n) = b else { continue };
+            let Ofr::C(n) = b else { continue };
             if !rw.ssa().value(v).has_uses() {
                 continue;
             }

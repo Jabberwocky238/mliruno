@@ -1,7 +1,6 @@
-//! 建 `llvm.mlir.constant` 的局部结构体：借着重写器与插入位置，按值的种类建常量。
+//! 各转换共用的小部件：建 `llvm.mlir.constant` 的局部结构体（借着重写器与插入位置，按值的种类建常量）。
 
-
-use mlircontext::{AttrData, OpId, Ty, ValueId, Context};
+use mlircontext::{AttrData, Dim, OpId, Ty, ValueId, Context};
 use mlirformat::{Scalar, Shaped};
 use mlirformat::dialects::llvm;
 
@@ -43,4 +42,14 @@ impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
         };
         Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
+}
+
+/// 标量 / 向量的总位宽
+pub(super) fn total_bits(ctx: &Context, t: Ty) -> Option<u32> {
+    Some(ctx.bit_width(t)? * u32::try_from(ctx.element_count(t)?).ok()?)
+}
+
+/// 元素个数（没有形状的为 1；可伸缩维、动态维按 1）
+pub(super) fn lanes(ctx: &Context, t: Ty) -> i64 {
+    Shaped::of(t, ctx).and_then(|s| s.shape).map_or(1, |s| s.iter().map(|d| if let Dim::Static(k) = d { k } else { &1 }).product())
 }

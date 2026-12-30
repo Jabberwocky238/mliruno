@@ -14,147 +14,36 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::shard;
 
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{fold_constants, mixed, split};
-use super::{Rewriter, Rule, RuleTable};
+use crate::passes::Ofr;
+use super::bounds::{fold_constants};
+use super::{Rewriter, Rule, RuleTable, op_rule};
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(EmptyAllGather)
-        .add(EmptyAllReduce)
-        .add(EmptyAllSlice)
-        .add(EmptyAllToAll)
-        .add(EmptyBroadcast)
-        .add(EmptyGather)
-        .add(EmptyRecv)
-        .add(EmptyReduce)
-        .add(EmptyReduceScatter)
-        .add(EmptyScatter)
-        .add(EmptySend)
-        .add(NormalizeSharding)
-        .add(FoldDuplicateShard);
+    t.add(op_rule(|r: &shard::AllGatherOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::AllReduceOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::AllSliceOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::AllToAllOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::BroadcastOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::GatherOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::RecvOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::ReduceOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::ReduceScatterOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::ScatterOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(op_rule(|r: &shard::SendOp, op, rw| empty_grid_axes(rw, op, r.grid_axes, r.input, r.result)));
+    t.add(NormalizeSharding).add(FoldDuplicateShard);
 }
 
 /// `grid_axes` 为空（没写或空数组）且结果类型同输入：结果换成输入，删掉 `op`
-fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<Attr>, input: ValueId, result: &Ty) -> bool {
+fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<Attr>, input: ValueId, result: Ty) -> bool {
     let ctx = rw.ctx();
     if axes.and_then(|a| Const::ints_of(ctx, a)).is_some_and(|v| !v.is_empty()) {
         return false;
     }
-    if rw.ssa().value(input).ty() != *result {
+    if rw.ssa().value(input).ty() != result {
         return false;
     }
     rw.replace(op, &[input]);
     true
-}
-
-struct EmptyAllGather;
-
-impl<'a> Rule<'a> for EmptyAllGather {
-    type Root = shard::AllGatherOp;
-
-    fn rewrite(&self, r: &shard::AllGatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyAllReduce;
-
-impl<'a> Rule<'a> for EmptyAllReduce {
-    type Root = shard::AllReduceOp;
-
-    fn rewrite(&self, r: &shard::AllReduceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyAllSlice;
-
-impl<'a> Rule<'a> for EmptyAllSlice {
-    type Root = shard::AllSliceOp;
-
-    fn rewrite(&self, r: &shard::AllSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyAllToAll;
-
-impl<'a> Rule<'a> for EmptyAllToAll {
-    type Root = shard::AllToAllOp;
-
-    fn rewrite(&self, r: &shard::AllToAllOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyBroadcast;
-
-impl<'a> Rule<'a> for EmptyBroadcast {
-    type Root = shard::BroadcastOp;
-
-    fn rewrite(&self, r: &shard::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyGather;
-
-impl<'a> Rule<'a> for EmptyGather {
-    type Root = shard::GatherOp;
-
-    fn rewrite(&self, r: &shard::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyRecv;
-
-impl<'a> Rule<'a> for EmptyRecv {
-    type Root = shard::RecvOp;
-
-    fn rewrite(&self, r: &shard::RecvOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyReduce;
-
-impl<'a> Rule<'a> for EmptyReduce {
-    type Root = shard::ReduceOp;
-
-    fn rewrite(&self, r: &shard::ReduceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyReduceScatter;
-
-impl<'a> Rule<'a> for EmptyReduceScatter {
-    type Root = shard::ReduceScatterOp;
-
-    fn rewrite(&self, r: &shard::ReduceScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptyScatter;
-
-impl<'a> Rule<'a> for EmptyScatter {
-    type Root = shard::ScatterOp;
-
-    fn rewrite(&self, r: &shard::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
-}
-
-struct EmptySend;
-
-impl<'a> Rule<'a> for EmptySend {
-    type Root = shard::SendOp;
-
-    fn rewrite(&self, r: &shard::SendOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
-    }
 }
 
 /// `shard.sharding` 的规整
@@ -166,17 +55,17 @@ impl<'a> Rule<'a> for NormalizeSharding {
     fn rewrite(&self, r: &shard::ShardingOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let empty = ctx.dense_i64(&[]);
-        let mut halos = mixed(ctx, *r.static_halo_sizes.as_ref().unwrap_or(&empty), &r.dynamic_halo_sizes);
-        let mut offs = mixed(ctx, *r.static_sharded_dims_offsets.as_ref().unwrap_or(&empty), &r.dynamic_sharded_dims_offsets);
+        let mut halos = Ofr::mixed_attr(ctx, *r.static_halo_sizes.as_ref().unwrap_or(&empty), &r.dynamic_halo_sizes);
+        let mut offs = Ofr::mixed_attr(ctx, *r.static_sharded_dims_offsets.as_ref().unwrap_or(&empty), &r.dynamic_sharded_dims_offsets);
         // 常量的动态值换成静态的（MLIR `foldDynamicIndexList(.., onlyNonNegative = true)`）
         let mut modified = fold_constants(rw, &mut halos, true, false);
         modified |= fold_constants(rw, &mut offs, true, false);
-        let all_static = |bs: &[Bound]| bs.iter().all(|b| matches!(b, Bound::Index(_)));
-        let ints = |bs: &[Bound]| -> Vec<i64> {
+        let all_static = |bs: &[Ofr]| bs.iter().all(|b| matches!(b, Ofr::C(_)));
+        let ints = |bs: &[Ofr]| -> Vec<i64> {
             bs.iter()
                 .map(|b| match b {
-                    Bound::Index(k) => *k,
-                    Bound::Value(_) => 0,
+                    Ofr::C(k) => *k,
+                    Ofr::V(_) => 0,
                 })
                 .collect()
         };
@@ -197,8 +86,8 @@ impl<'a> Rule<'a> for NormalizeSharding {
         if !modified {
             return false;
         }
-        let (dh, sh) = split(ctx, &halos);
-        let (doffs, soffs) = split(ctx, &offs);
+        let (dh, sh) = Ofr::split(ctx, &halos);
+        let (doffs, soffs) = Ofr::split(ctx, &offs);
         let new = shard::ShardingOp {
             static_halo_sizes: Some(sh),
             dynamic_halo_sizes: dh,

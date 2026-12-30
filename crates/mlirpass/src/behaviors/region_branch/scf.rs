@@ -9,7 +9,8 @@ use mlirformat::{Const, Shaped, ApInt};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, scf};
 
-use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
+use crate::passes::Ofr;
+use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors, loop_inputs};
 
 /// 常量 `i1` 的值（`BoolAttr`）
 fn bool_const(ctx: &Context, a: Option<Attr>) -> Option<bool> {
@@ -20,25 +21,19 @@ fn bool_const(ctx: &Context, a: Option<Attr>) -> Option<bool> {
     Some(!k.values[0].int()?.is_zero())
 }
 
-/// 循环界：SSA 值，或静态写在属性里的 `index`（MLIR 的 `OpFoldResult`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Bound {
-    Value(ValueId),
-    Index(i64)}
-
 /// `scf.for` 的静态迭代次数
 pub(crate) fn static_trip_count(cx: &BranchCx<'_, '_>, f: &scf::For) -> Option<u128> {
     let konst = |v: ValueId| cx.constant(v);
-    trip_count(cx.ssa(), &konst, Bound::Value(f.lower_bound), Bound::Value(f.upper_bound), Bound::Value(f.step), !f.unsigned_cmp)
+    trip_count(cx.ssa(), &konst, Ofr::V(f.lower_bound), Ofr::V(f.upper_bound), Ofr::V(f.step), !f.unsigned_cmp)
 }
 
 /// 静态迭代次数（MLIR 的 `constantTripCount`，带 `computeUbMinusLb`）；`konst` 给出常量值
-pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn Fn(ValueId) -> Option<Attr>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
+pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn Fn(ValueId) -> Option<Attr>, lb: Ofr, ub: Ofr, step: Ofr, signed: bool) -> Option<u128> {
     let ctx = ssa.ctx();
     // 位宽与是否 index：静态界是 index
-    let kind = |b: Bound| match b {
-        Bound::Index(_) => (64, true),
-        Bound::Value(v) => match ssa.value(v).ty() {
+    let kind = |b: Ofr| match b {
+        Ofr::C(_) => (64, true),
+        Ofr::V(v) => match ssa.value(v).ty() {
             Ty::INDEX => (64, true),
             t => (Shaped::int_width_of(t, ctx).map_or(64, |x| x.0), false)}};
     if kind(lb) != kind(ub) {
@@ -47,9 +42,9 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn F
     let w = kind(lb).0;
     let mask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
     let sext = |x: u128| -> i128 { if w >= 128 { x as i128 } else { ((x << (128 - w)) as i128) >> (128 - w) } };
-    let int = |b: Bound| match b {
-        Bound::Index(i) => Some(i as u128 & mask),
-        Bound::Value(v) => {
+    let int = |b: Ofr| match b {
+        Ofr::C(i) => Some(i as u128 & mask),
+        Ofr::V(v) => {
             let a = konst(v)?;
             // 整数字面量直接解析，不做出 `Const`（不分配）
             if let AttrData::Int { ty: Some(ty), .. } | AttrData::WideInt { ty: Some(ty), .. } = ctx.attr_data(a) {
@@ -84,9 +79,9 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn F
         if ub_c.is_some() {
             return None;
         }
-        let (Bound::Value(lb), Bound::Value(ub)) = (lb, ub) else { return None };
+        let (Ofr::V(lb), Ofr::V(ub)) = (lb, ub) else { return None };
         // ub = addi lb, c（带 nsw / nuw）
-        let add = ssa.value(ub).defining_op().and_then(|d| ssa.op(d).get::<arith::AddI>())?;
+        let add = ssa.value(ub).defining::<arith::AddI>()?;
         if !add.overflow_flags.contains(if signed { IntegerOverflowFlags::nsw } else { IntegerOverflowFlags::nuw }) || add.lhs != lb {
             return None;
         }
@@ -124,9 +119,7 @@ impl<'a> RegionBranch<'a> for scf::For {
     }
 
     fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
-        match to {
-            Successor::Region(_) => 1..ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
-            Successor::Parent => 0..ssa.op(op).results().len()}
+        loop_inputs(ssa, op, to)
     }
 
     /// 归纳变量换成下界
@@ -156,12 +149,6 @@ impl<'a> RegionBranch<'a> for scf::If {
             out.push(if else_empty { Successor::Parent } else { Successor::Region(1) });
         }
         out
-    }
-
-    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
-        match to {
-            Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.op(op).results().len()}
     }
 }
 
@@ -206,12 +193,6 @@ impl<'a> RegionBranch<'a> for scf::ExecuteRegion {
             Point::Terminator(_) => smallvec![Successor::Parent]}
     }
 
-    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
-        match to {
-            Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.op(op).results().len()}
-    }
-
     fn inlinable(&self) -> bool {
         !self.no_inline
     }
@@ -236,12 +217,6 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
         match cases.iter().position(|&c| i128::from(c) == v.signed()) {
             Some(i) => smallvec![Successor::Region(1 + i)],
             None => smallvec![Successor::Region(0)]}
-    }
-
-    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
-        match to {
-            Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.op(op).results().len()}
     }
 }
 

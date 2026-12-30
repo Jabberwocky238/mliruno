@@ -2,7 +2,7 @@
 //! MachineScheduler（`GenericScheduler`，自顶向下）。各目标（`riscv_sched.rs`、`aarch64_sched.rs`）给调度表 [`Model`]：
 //!
 //! - 每个 op 登记一项 [`Sched`]：类别（[`Kind`]）与结果的延迟（拍）。延迟照 LLVM 里 rustc 缺省 CPU 的调度模型。
-//!   延迟只看 op 名的直接登记（[`Model::pure`] 等）；要看字段的由 op 实现 [`SchedOp`]（[`Model::typed`]）。
+//!   延迟只看 op 名的直接登记（[`Model::pure`] 等）；要看字段的连同取延迟的函数一起登记（[`Model::typed`]）。
 //! - **没登记的 op 报错**（不当屏障悄悄放过）。
 //!
 //! 依赖（都在块内）：
@@ -27,7 +27,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Ty, ValueId, Context};
 use mlircontext::{At, Def, OpRef, StaticSingleAssignment};
-use mlirformat::{Access, AccessKind, Entry, Table, Typed, Printer};
+use mlirformat::{Access, AccessKind, Table, Typed, Printer};
 use unoalloc::RegClass;
 
 use crate::analysis::live_through;
@@ -58,11 +58,6 @@ pub(super) struct Sched {
     pub(super) latency: u32,
 }
 
-/// 延迟看字段的 op 实现：给出这条指令的调度信息
-pub(super) trait SchedOp<'a>: Op {
-    fn sched(&self) -> Sched;
-}
-
 /// [`Model`] 的表项
 trait SchedEntry: Send + Sync {
     fn sched(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<Sched>;
@@ -77,15 +72,12 @@ impl SchedEntry for Fixed {
     }
 }
 
-impl<T: for<'a> SchedOp<'a>> SchedEntry for Typed<T> {
-    fn sched(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<Sched> {
-        op.get::<T>().map(|t| t.sched())
-    }
-}
+/// 只读写寄存器、延迟要看字段的一项
+struct ByFields<T>(fn(&T) -> u32);
 
-impl<T: for<'a> SchedOp<'a> + 'static> Entry<T> for dyn SchedEntry {
-    fn entry() -> Box<Self> {
-        Box::new(Typed::<T>::new())
+impl<T: Op> SchedEntry for ByFields<T> {
+    fn sched(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<Sched> {
+        op.get::<T>().map(|t| Sched { kind: Kind::Pure, latency: self.0(&t) })
     }
 }
 
@@ -113,11 +105,15 @@ impl Model {
     }
 
     /// 登记 `T`；登记过的换掉（一个 op 一项，后登记的算数：宿主可以改登记目标表里的 op）
-    fn fixed<T: Op>(&mut self, kind: Kind, latency: u32) -> &mut Self {
+    fn put<T: Op>(&mut self, e: Box<dyn SchedEntry>) -> &mut Self {
         let list = self.table.list_mut(Typed::<T>::name());
         list.clear();
-        list.push(Box::new(Fixed(Sched { kind, latency })));
+        list.push(e);
         self
+    }
+
+    fn fixed<T: Op>(&mut self, kind: Kind, latency: u32) -> &mut Self {
+        self.put::<T>(Box::new(Fixed(Sched { kind, latency })))
     }
 
     /// 只读写寄存器的 op，结果延迟 `latency`
@@ -140,10 +136,9 @@ impl Model {
         self.fixed::<T>(Kind::Barrier, latency)
     }
 
-    /// 延迟看字段的 op
-    pub(super) fn typed<T: for<'a> SchedOp<'a> + 'static>(&mut self) -> &mut Self {
-        self.table.add::<T>();
-        self
+    /// 只读写寄存器、延迟看字段的 op：`latency` 给出这条指令的
+    pub(super) fn typed<T: Op + 'static>(&mut self, latency: fn(&T) -> u32) -> &mut Self {
+        self.put::<T>(Box::new(ByFields(latency)))
     }
 
     fn sched(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<Sched, String> {

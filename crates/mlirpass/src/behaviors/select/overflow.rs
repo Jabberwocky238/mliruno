@@ -8,7 +8,7 @@ use mlircontext::{OpId, ValueId, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm;
 
-use super::{branch, cond_branch_condition, pass_args, value_width, ISel, ISelTarget, Select, SelectRule, Test};
+use super::{branch, cond_branch_condition, pass_args, value_width, ISel, ISelTarget, Select, select_as, Test};
 use crate::{Rewriter, RuleTable};
 
 /// 一次带溢出标志的加减
@@ -134,78 +134,48 @@ pub(super) fn select_branch<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut 
     true
 }
 
-/// 不能推迟到跳转跟前的：结果在原处算好。溢出位给同一块的跳转用时，跳转处再算一次只取标志（一条，比物化再判两条短）；
+/// 带溢出标志的加减。不能推迟到跳转跟前的：结果在原处算好。溢出位给同一块的跳转用时，跳转处再算一次只取标志（一条，比物化再判两条短）；
 /// 否则在原处物化成 0 / 1
-fn select<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId) -> bool {
-    let Some(o) = overflow_of(e.ir(), op) else { return false };
-    let Some(fields) = Fields::of(e.ir(), op) else { return false };
-    let again = match fields.branch(e.ir(), op) {
-        Some((_, true)) => return false,
-        Some((_, false)) => true,
-        None => false,
-    };
-    let Some((v, flags, cc)) = emit(ctx, e, o) else { return false };
-    if again {
+struct Checked;
+
+impl<'a> Select<'a> for Checked {
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let ctx = e.rw().ctx();
+        let Some(o) = overflow_of(e.ir(), op) else { return false };
+        let Some(fields) = Fields::of(e.ir(), op) else { return false };
+        let again = match fields.branch(e.ir(), op) {
+            Some((_, true)) => return false,
+            Some((_, false)) => true,
+            None => false,
+        };
+        let Some((v, flags, cc)) = emit(ctx, e, o) else { return false };
+        if again {
+            for x in fields.values {
+                e.replace(x, &[v]);
+            }
+            return true;
+        }
+        if !fields.bits.is_empty() {
+            let bit = e.setcc(flags, cc);
+            for x in fields.bits {
+                e.replace(x, &[bit]);
+            }
+        }
         for x in fields.values {
             e.replace(x, &[v]);
         }
-        return true;
-    }
-    if !fields.bits.is_empty() {
-        let bit = e.setcc(flags, cc);
-        for x in fields.bits {
-            e.replace(x, &[bit]);
-        }
-    }
-    for x in fields.values {
-        e.replace(x, &[v]);
-    }
-    e.rw().erase(op);
-    true
-}
-
-impl<'a> Select<'a> for llvm::SAddWithOverflowOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let ctx = e.rw().ctx();
-        select(ctx, e, op)
-    }
-}
-
-impl<'a> Select<'a> for llvm::SSubWithOverflowOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let ctx = e.rw().ctx();
-        select(ctx, e, op)
-    }
-}
-
-impl<'a> Select<'a> for llvm::UAddWithOverflowOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let ctx = e.rw().ctx();
-        select(ctx, e, op)
-    }
-}
-
-impl<'a> Select<'a> for llvm::USubWithOverflowOp {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let ctx = e.rw().ctx();
-        select(ctx, e, op)
+        e.rw().erase(op);
+        true
     }
 }
 
 /// 登记本文件的规则（有 [`ISel::arith_flags`] 的目标）
 pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
-    t.add(SelectRule::<T, llvm::SAddWithOverflowOp>::new(target)).add(SelectRule::<T, llvm::SSubWithOverflowOp>::new(target));
-    t.add(SelectRule::<T, llvm::UAddWithOverflowOp>::new(target)).add(SelectRule::<T, llvm::USubWithOverflowOp>::new(target));
+    select_as(t, target, |_: &llvm::SAddWithOverflowOp| Checked);
+    select_as(t, target, |_: &llvm::SSubWithOverflowOp| Checked);
+    select_as(t, target, |_: &llvm::UAddWithOverflowOp| Checked);
+    select_as(t, target, |_: &llvm::USubWithOverflowOp| Checked);
 }

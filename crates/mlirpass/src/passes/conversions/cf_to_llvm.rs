@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, Context};
+use mlircontext::{AttrData, BlockId, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{cf, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -189,7 +189,7 @@ impl CfToLlvm {
         let fail = b.ssa.region_mut(region).insert_block(i);
         let at = At::End(fail);
         let ptr = self.types.ptr(ctx);
-        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(ctx, MSG), res: ptr, ..Default::default() }, at);
+        let addr = b.op(&llvm::AddressOfOp { global_name: ctx.symbol_ref(MSG), res: ptr, ..Default::default() }, at);
         let base = b.ssa.op(addr).results()[0];
         let gep = b.value(
             &llvm::GEPOp {
@@ -269,7 +269,7 @@ impl CfToLlvm {
                 At::Start(top),
             );
             let old = b.ssa.op(addr).results()[0];
-            let v = b.value(&llvm::AddressOfOp { global_name: symbol(ctx, &name), res: self.types.ptr(ctx), ..Default::default() }, At::Before(addr));
+            let v = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: self.types.ptr(ctx), ..Default::default() }, At::Before(addr));
             b.ssa.value_mut(old).replace_all_uses(v);
             b.ssa.op_mut(addr).erase();
         }
@@ -290,17 +290,13 @@ fn msg_type(ctx: &Context, msg: &str) -> Ty {
     mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{} x i8>", msg.len() + 1))
 }
 
-fn symbol(ctx: &Context, name: &str) -> Attr {
-    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))
-}
-
 /// `llvm.call @callee(args)`，无结果
 fn call(b: &mut Build<'_, '_>, callee: &str, callee_operands: Vec<ValueId>, at: At) {
     let ctx = &b.ssa.ctx().clone();
     b.op(
         &llvm::CallOp {
             callee_operands,
-            callee: Some(symbol(ctx, callee)),
+            callee: Some(ctx.symbol_ref(callee)),
             op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
             ..Default::default()
         },

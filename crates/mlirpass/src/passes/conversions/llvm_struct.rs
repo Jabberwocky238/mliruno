@@ -106,3 +106,8 @@ pub(super) fn clashes(ctx: &Context, ty: Ty, defs: &BTreeMap<String, LlvmStruct>
     identified_defs(ctx, ty, &mut mine);
     mine.iter().any(|(n, body)| defs.get(n).is_some_and(|d| d != body))
 }
+
+/// 字面、不 packed 的 `!llvm.struct<(a, b)>` 的各成员类型
+pub(super) fn literal_fields(ctx: &Context, t: Ty) -> Option<Vec<Ty>> {
+    LlvmStruct::of(t, ctx).filter(|s| s.name.is_none() && !s.packed)?.fields
+}

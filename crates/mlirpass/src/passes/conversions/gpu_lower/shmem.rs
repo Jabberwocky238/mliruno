@@ -86,7 +86,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         };
         let at = At::Before(o);
         let pty = t.ptr_in(ctx, space);
-        let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: pty, ..Default::default() }, at);
+        let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: pty, ..Default::default() }, at);
         let zero = ctx.dense_array(32, &[0]);
         let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(elem)), res: pty, ..Default::default() }, at);
         let ty0 = Cursor::fixed_type(ctx, &Printer::type_text(ctx, ty).replacen("?x", "0x", 1));

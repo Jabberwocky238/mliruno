@@ -38,16 +38,9 @@ impl FunctionAttrs {
     }
 }
 
-/// 第 `i` 个参数已有属性 `name`
-fn has_arg_attr(ctx: &Context, attrs: &Option<Attr>, i: usize, name: &str) -> bool {
-    let Some(AttrData::Array(all)) = attrs.map(|x| ctx.attr_data(x)) else { return false };
-    let Some(AttrData::Dict(d)) = all.get(i).map(|x| ctx.attr_data(*x)) else { return false };
-    d.iter().any(|n| ctx.sym_str(n.0) == name)
-}
-
 /// 函数 `f` 的各参数是否已知不被捕获
 fn nocapture_of(ctx: &Context, f: &llvm::LLVMFuncOp, n: usize) -> Vec<bool> {
-    (0..n).map(|i| has_arg_attr(ctx, &f.arg_attrs, i, NOCAPTURE)).collect()
+    (0..n).map(|i| crate::analysis::arg_has(ctx, f.arg_attrs, i, NOCAPTURE)).collect()
 }
 
 /// 参数属性字典 `old` 加上不捕获

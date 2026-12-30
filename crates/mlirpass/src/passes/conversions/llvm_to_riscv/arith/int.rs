@@ -11,13 +11,13 @@
 //! - `mulsi_extended` / `mului_extended`：与 XLEN 等宽用 `mulh` / `mulhu`；不到一半宽的乘积放得下，乘完拆。
 
 use crate::passes::RvXlen;
-use core::marker::PhantomData;
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::{arith, index, riscv};
 
 use crate::passes::conversions::Cast;
+use crate::behaviors::op_rule;
 use crate::passes::conversions::llvm_to_riscv::{Bin, Class, Emit, int_op, min_max_value};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -75,131 +75,6 @@ fn expand<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Expand, lhs: ValueI
     };
     Cast::replace(e.rw, op, &[v]);
     true
-}
-
-/// 展开的二元运算的规则：根是 `T`
-struct Expanded<T, X> {
-    k: Expand,
-    _x: core::marker::PhantomData<fn() -> X>,
-    _t: PhantomData<fn() -> T>,
-}
-
-impl<T, X: RvXlen> Expanded<T, X> {
-    const fn new(k: Expand) -> Self {
-        Self { k, _x: core::marker::PhantomData, _t: PhantomData }
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<arith::MinSI, X> {
-    type Root = arith::MinSI;
-
-    fn rewrite(&self, r: &arith::MinSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<arith::MaxSI, X> {
-    type Root = arith::MaxSI;
-
-    fn rewrite(&self, r: &arith::MaxSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<arith::MinUI, X> {
-    type Root = arith::MinUI;
-
-    fn rewrite(&self, r: &arith::MinUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<arith::MaxUI, X> {
-    type Root = arith::MaxUI;
-
-    fn rewrite(&self, r: &arith::MaxUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<arith::CeilDivSI, X> {
-    type Root = arith::CeilDivSI;
-
-    fn rewrite(&self, r: &arith::CeilDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<arith::CeilDivUI, X> {
-    type Root = arith::CeilDivUI;
-
-    fn rewrite(&self, r: &arith::CeilDivUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<arith::FloorDivSI, X> {
-    type Root = arith::FloorDivSI;
-
-    fn rewrite(&self, r: &arith::FloorDivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<index::MinSOp, X> {
-    type Root = index::MinSOp;
-
-    fn rewrite(&self, r: &index::MinSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<index::MaxSOp, X> {
-    type Root = index::MaxSOp;
-
-    fn rewrite(&self, r: &index::MaxSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<index::MinUOp, X> {
-    type Root = index::MinUOp;
-
-    fn rewrite(&self, r: &index::MinUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<index::MaxUOp, X> {
-    type Root = index::MaxUOp;
-
-    fn rewrite(&self, r: &index::MaxUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<index::CeilDivSOp, X> {
-    type Root = index::CeilDivSOp;
-
-    fn rewrite(&self, r: &index::CeilDivSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<index::CeilDivUOp, X> {
-    type Root = index::CeilDivUOp;
-
-    fn rewrite(&self, r: &index::CeilDivUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Expanded<index::FloorDivSOp, X> {
-    type Root = index::FloorDivSOp;
-
-    fn rewrite(&self, r: &index::FloorDivSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        expand::<X>(rw, op, self.k, r.lhs, r.rhs)
-    }
 }
 
 // ---- 比较、选择 ----
@@ -316,49 +191,24 @@ fn mul_extended<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, lh
     true
 }
 
-/// arith.mulsi_extended
-struct MulSIExtended<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for MulSIExtended<X> {
-    type Root = arith::MulSIExtended;
-
-    fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        mul_extended::<X>(rw, op, true, r.lhs, r.rhs)
-    }
-}
-
-/// arith.mului_extended
-struct MulUIExtended<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for MulUIExtended<X> {
-    type Root = arith::MulUIExtended;
-
-    fn rewrite(&self, r: &arith::MulUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        mul_extended::<X>(rw, op, false, r.lhs, r.rhs)
-    }
-}
-
 /// 登记本文件的规则（寄存器宽 `xlen`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-
-    t.add(Expanded::<arith::MinSI, X>::new(Expand::MinS));
-    t.add(Expanded::<arith::MaxSI, X>::new(Expand::MaxS));
-    t.add(Expanded::<arith::MinUI, X>::new(Expand::MinU));
-    t.add(Expanded::<arith::MaxUI, X>::new(Expand::MaxU));
-    t.add(Expanded::<arith::CeilDivSI, X>::new(Expand::CeilDivS));
-    t.add(Expanded::<arith::CeilDivUI, X>::new(Expand::CeilDivU));
-    t.add(Expanded::<arith::FloorDivSI, X>::new(Expand::FloorDivS));
-    t.add(Expanded::<index::MinSOp, X>::new(Expand::MinS));
-    t.add(Expanded::<index::MaxSOp, X>::new(Expand::MaxS));
-    t.add(Expanded::<index::MinUOp, X>::new(Expand::MinU));
-    t.add(Expanded::<index::MaxUOp, X>::new(Expand::MaxU));
-    t.add(Expanded::<index::CeilDivSOp, X>::new(Expand::CeilDivS));
-    t.add(Expanded::<index::CeilDivUOp, X>::new(Expand::CeilDivU));
-    t.add(Expanded::<index::FloorDivSOp, X>::new(Expand::FloorDivS));
+    t.add(op_rule(|r: &arith::MinSI, op, rw| expand::<X>(rw, op, Expand::MinS, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MaxSI, op, rw| expand::<X>(rw, op, Expand::MaxS, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MinUI, op, rw| expand::<X>(rw, op, Expand::MinU, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MaxUI, op, rw| expand::<X>(rw, op, Expand::MaxU, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::CeilDivSI, op, rw| expand::<X>(rw, op, Expand::CeilDivS, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::CeilDivUI, op, rw| expand::<X>(rw, op, Expand::CeilDivU, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::FloorDivSI, op, rw| expand::<X>(rw, op, Expand::FloorDivS, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &index::MinSOp, op, rw| expand::<X>(rw, op, Expand::MinS, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &index::MaxSOp, op, rw| expand::<X>(rw, op, Expand::MaxS, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &index::MinUOp, op, rw| expand::<X>(rw, op, Expand::MinU, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &index::MaxUOp, op, rw| expand::<X>(rw, op, Expand::MaxU, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &index::CeilDivSOp, op, rw| expand::<X>(rw, op, Expand::CeilDivS, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &index::CeilDivUOp, op, rw| expand::<X>(rw, op, Expand::CeilDivU, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &index::FloorDivSOp, op, rw| expand::<X>(rw, op, Expand::FloorDivS, r.lhs, r.rhs)));
     t.add(SizeOf::<X> { _x: core::marker::PhantomData });
-    t.add(AddUIExtended::<X> { _x: core::marker::PhantomData }).add(SubUIExtended::<X> { _x: core::marker::PhantomData }).add(MulSIExtended::<X> { _x: core::marker::PhantomData }).add(MulUIExtended::<X> { _x: core::marker::PhantomData });
+    t.add(AddUIExtended::<X> { _x: core::marker::PhantomData }).add(SubUIExtended::<X> { _x: core::marker::PhantomData });
+    t.add(op_rule(|r: &arith::MulSIExtended, op, rw| mul_extended::<X>(rw, op, true, r.lhs, r.rhs)));
+    t.add(op_rule(|r: &arith::MulUIExtended, op, rw| mul_extended::<X>(rw, op, false, r.lhs, r.rhs)));
 }

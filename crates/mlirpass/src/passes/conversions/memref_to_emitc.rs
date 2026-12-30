@@ -17,7 +17,7 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{emitc, memref};
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::emitc_lower::{EmitcTypes, size_t};
+use super::emitc_lower::{EmitcTypes, constant, lvalue, size_t};
 use super::{Build, Cast, Lowering};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -120,19 +120,8 @@ fn elem_of(ctx: &Context, t: Ty) -> Option<Ty> {
     Some(Shaped::of(t, ctx)?.elem)
 }
 
-fn alignment(ctx: &Context, a: &Option<Attr>) -> Option<i64> {
-    match a.map(|x| ctx.attr_data(x)) {
-        Some(a @ AttrData::Int { .. }) => a.as_i64(),
-        _ => None,
-    }
-}
-
 fn ptr(ctx: &Context, t: Ty) -> Ty {
     emitc::PointerType { pointee: t }.ty(ctx)
-}
-
-fn lvalue(ctx: &Context, t: Ty) -> Ty {
-    emitc::LValueType { value: t }.ty(ctx)
 }
 
 fn void_ptr(ctx: &Context) -> Ty {
@@ -145,10 +134,6 @@ fn is(ctx: &Context, t: Ty, name: &str) -> bool {
 
 fn index_attr(ctx: &Context, n: i64) -> Attr {
     ctx.attr(AttrData::int(n as i128, Some(Ty::INDEX)))
-}
-
-fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
-    rw.create_value(&emitc::ConstantOp { value: attr, result, ..Default::default() }, before)
 }
 
 /// `#emitc.opaque<"">`：不初始化
@@ -238,7 +223,7 @@ impl<'a> Rule<'a> for AllocaRule {
         if !Shaped::of(r.memref, ctx).is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_))))) {
             return false;
         }
-        if alignment(ctx, &r.alignment).unwrap_or(1) > 1 {
+        if r.alignment.and_then(|x| ctx.attr_data(x).as_i64()).unwrap_or(1) > 1 {
             return false;
         }
         let Some(ty) = self.0.convert(ctx, r.memref) else { return false };
@@ -263,7 +248,7 @@ impl<'a> Rule<'a> for AllocRule {
         let Some(elem) = elem_of(ctx, r.memref).and_then(|e| self.0.convert(ctx, e)) else { return false };
         let Some(ty) = self.0.convert(ctx, r.memref) else { return false };
         let total = total_size(rw, &dims, elem, op);
-        let (callee, args) = match alignment(ctx, &r.alignment) {
+        let (callee, args) = match r.alignment.and_then(|x| ctx.attr_data(x).as_i64()) {
             Some(a) => {
                 let a = constant(rw, index_attr(ctx, a), size_t(ctx), op);
                 ("aligned_alloc", vec![a, total])
@@ -341,7 +326,7 @@ impl<'a> Rule<'a> for GlobalRule {
         let ctx = rw.ctx();
         let Some(s) = Shaped::of(r.type_, ctx) else { return false };
         let Some(shape) = s.shape.as_ref() else { return false };
-        if shape.iter().any(|d| !matches!(d, Dim::Static(_))) || alignment(ctx, &r.alignment).unwrap_or(1) > 1 {
+        if shape.iter().any(|d| !matches!(d, Dim::Static(_))) || r.alignment.and_then(|x| ctx.attr_data(x).as_i64()).unwrap_or(1) > 1 {
             return false;
         }
         let Some(mut ty) = self.0.convert(ctx, r.type_) else { return false };

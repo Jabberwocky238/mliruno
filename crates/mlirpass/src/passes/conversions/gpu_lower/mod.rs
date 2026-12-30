@@ -98,11 +98,10 @@ impl Lower {
         let modules: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<gpu::GPUModuleOp>()).collect();
         let types = self.types(v);
         // 先贪心改写（同上游 `populateGpuRewritePatterns` + `applyPatternsGreedily`：展开 global_id，顺带折叠、合并常量）
-        let mut pre = Canonicalize::new().top_down(false);
         let mut pre_rules = RuleTable::new();
         index::register_common(&mut pre_rules);
         all_reduce::register(&mut pre_rules);
-        *pre.rules_mut() = pre_rules;
+        let pre = Canonicalize::with_rules(pre_rules).top_down(false);
         for m in modules {
             Self::prepare(ssa, m, v);
             pre.run((exec, cx), ssa, m)?;

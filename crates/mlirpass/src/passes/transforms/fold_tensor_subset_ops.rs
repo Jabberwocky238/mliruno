@@ -37,10 +37,9 @@ impl<E: Executor + Sync> Pass<E> for FoldTensorSubsetOps {
     }
 
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let mut d = Canonicalize::new().top_down(false);
         let mut t = RuleTable::new();
         t.add(TransferReadOfExtractSlice).add(InsertSliceOfTransferWrite).add(MergeConsecutiveExtractSlice).add(InsertSliceOfInsertSlice);
-        *d.rules_mut() = t;
+        let d = Canonicalize::with_rules(t).top_down(false);
         d.run((exec, cx), ssa, op)
     }
 }

@@ -17,7 +17,7 @@ use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::cmp::int_compare;
-use super::{HighBits, Dest, ISel, value_width, ISelTarget, Select, SelectRule, Test, split_root, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
+use super::{HighBits, Dest, ISel, value_width, ISelTarget, Select, SelectRule, select_as, Test, split_root, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
 
@@ -694,59 +694,29 @@ fn bisect<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, mut c
     }
 }
 
-/// 登记本文件的规则（目标 `T`）
-/// cf.cond_br：与 llvm.cond_br 同一段选法
-impl<'a> Select<'a> for cf::CondBr {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        llvm::CondBrOp {
-            condition: self.condition,
-            true_dest: self.true_dest,
-            true_dest_operands: self.true_dest_operands.clone(),
-            false_dest: self.false_dest,
-            false_dest_operands: self.false_dest_operands.clone(),
-            branch_weights: self.branch_weights,
-            ..Default::default()
-        }
-        .select(op, e)
-    }
-}
-
-/// cf.br：同 llvm.br
-impl<'a> Select<'a> for cf::Br {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        llvm::BrOp { dest: self.dest, dest_operands: self.dest_operands.clone(), ..Default::default() }.select(op, e)
-    }
-}
-
-/// cf.switch：同 llvm.switch（case 值的读法一样，见 [`case_values`]）
-impl<'a> Select<'a> for cf::Switch {
-    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        llvm::SwitchOp {
-            value: self.flag,
-            default_operands: self.default_operands.clone(),
-            case_operands: self.case_operands.clone(),
-            case_values: self.case_values,
-            case_operand_segments: self.case_operand_segments,
-            default_destination: self.default_destination,
-            case_destinations: self.case_destinations.clone(),
-            ..Default::default()
-        }
-        .select(op, e)
-    }
-}
-
 /// cf 的控制流走公共的 Select（arith → 目标直接选）
 pub(crate) fn register_cf<T: ISelTarget>(t: &mut RuleTable, target: T) {
-    t.add(SelectRule::<T, cf::Br>::new(target)).add(SelectRule::<T, cf::CondBr>::new(target)).add(SelectRule::<T, cf::Switch>::new(target));
+    select_as(t, target, |o: &cf::Br| llvm::BrOp { dest: o.dest, dest_operands: o.dest_operands.clone(), ..Default::default() });
+    select_as(t, target, |o: &cf::CondBr| llvm::CondBrOp {
+        condition: o.condition,
+        true_dest: o.true_dest,
+        true_dest_operands: o.true_dest_operands.clone(),
+        false_dest: o.false_dest,
+        false_dest_operands: o.false_dest_operands.clone(),
+        branch_weights: o.branch_weights,
+        ..Default::default()
+    });
+    // case 值的读法一样，见 [`case_values`]
+    select_as(t, target, |o: &cf::Switch| llvm::SwitchOp {
+        value: o.flag,
+        default_operands: o.default_operands.clone(),
+        case_operands: o.case_operands.clone(),
+        case_values: o.case_values,
+        case_operand_segments: o.case_operand_segments,
+        default_destination: o.default_destination,
+        case_destinations: o.case_destinations.clone(),
+        ..Default::default()
+    });
 }
 
 pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {

@@ -13,8 +13,9 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv;
 
 use crate::passes::conversions::Cast;
+use crate::behaviors::op_rule;
 use super::emit::{Class, Emit, fits12};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{Rewriter, RuleTable};
 
 /// 二元整数运算（其余的走公共 Select）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +130,6 @@ pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, c
 
 // ---- 扩展、截断、常量 ----
 
-
 /// 整数最小 / 最大（`signed` 有符号，`max` 为最大，位宽 `w`）的值：`slt` / `sltu` 后用 [`select_value`] 选
 pub(in crate::passes::conversions) fn min_max_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {
     let lt = if signed { e.slt(a, b) } else { e.sltu(a, b) };
@@ -147,60 +147,10 @@ fn min_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, max: bo
     true
 }
 
-/// llvm.intr.smax
-struct SMax<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SMax<X> {
-    type Root = llvm::SMaxOp;
-
-    fn rewrite(&self, r: &llvm::SMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max::<X>(rw, op, true, true, r.a, r.b)
-    }
-}
-
-/// llvm.intr.smin
-struct SMin<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SMin<X> {
-    type Root = llvm::SMinOp;
-
-    fn rewrite(&self, r: &llvm::SMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max::<X>(rw, op, true, false, r.a, r.b)
-    }
-}
-
-/// llvm.intr.umax
-struct UMax<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for UMax<X> {
-    type Root = llvm::UMaxOp;
-
-    fn rewrite(&self, r: &llvm::UMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max::<X>(rw, op, false, true, r.a, r.b)
-    }
-}
-
-/// llvm.intr.umin
-struct UMin<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for UMin<X> {
-    type Root = llvm::UMinOp;
-
-    fn rewrite(&self, r: &llvm::UMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max::<X>(rw, op, false, false, r.a, r.b)
-    }
-}
-
-/// 登记本文件的规则
 /// 登记本文件的规则（llvm 的整数运算、比较、扩展截断、常量走公共的 Select，见 `isel.rs`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(SMax::<X> { _x: core::marker::PhantomData }).add(SMin::<X> { _x: core::marker::PhantomData }).add(UMax::<X> { _x: core::marker::PhantomData }).add(UMin::<X> { _x: core::marker::PhantomData });
+    t.add(op_rule(|r: &llvm::SMaxOp, op, rw| min_max::<X>(rw, op, true, true, r.a, r.b)));
+    t.add(op_rule(|r: &llvm::SMinOp, op, rw| min_max::<X>(rw, op, true, false, r.a, r.b)));
+    t.add(op_rule(|r: &llvm::UMaxOp, op, rw| min_max::<X>(rw, op, false, true, r.a, r.b)));
+    t.add(op_rule(|r: &llvm::UMinOp, op, rw| min_max::<X>(rw, op, false, false, r.a, r.b)));
 }

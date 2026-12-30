@@ -13,8 +13,8 @@ use functable::Executor;
 use mlircontext::{AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{func, memref};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::SymbolVisibility;
 
+use super::buffer_results_to_out_params::modifiable;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
 /// 去掉与参数等价的缓冲区返回值
@@ -64,12 +64,6 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         self.rw.ssa()
     }
 
-    /// 函数可以改：有函数体，且不是公开的（或允许改公开的）
-    fn modifiable(&self, f: &func::FuncOp) -> bool {
-        let public = SymbolVisibility::from_word(f.sym_visibility.as_deref()) == SymbolVisibility::Public;
-        (!public || self.pass.modify_public) && !self.ssa().region(f.body).blocks().is_empty()
-    }
-
     /// 剥掉 `memref.cast`
     fn uncast(&self, mut v: ValueId) -> ValueId {
         while let Some(c) = self.ssa().value(v).defining::<memref::CastOp>() {
@@ -95,7 +89,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
             }
             let AttrData::SymbolRef(path) = ctx.attr_data(call.callee) else { continue };
             let Some(&f) = path.last().and_then(|n| by_name.get(ctx.sym_str(*n))) else { continue };
-            if ssa.op(f).get::<func::FuncOp>().is_some_and(|fo| self.modifiable(&fo)) {
+            if ssa.op(f).get::<func::FuncOp>().is_some_and(|fo| modifiable(self.ssa(), &fo, self.pass.modify_public)) {
                 callers.entry(f).or_default().push(c);
             }
         }
@@ -106,7 +100,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
 
     fn drop_results(&mut self, ctx: &Context, f: OpId, calls: Vec<OpId>) {
         let Some(mut fo) = self.ssa().op(f).get::<func::FuncOp>() else { return };
-        if !self.modifiable(&fo) {
+        if !modifiable(self.ssa(), &fo, self.pass.modify_public) {
             return;
         }
         let blocks = self.ssa().region(fo.body).blocks().to_vec();

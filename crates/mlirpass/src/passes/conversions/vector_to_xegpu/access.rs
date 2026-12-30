@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use mlircontext::{OpId, Ty, ValueId, Attr, Context};
 use mlirformat::dialects::{arith, vector, xegpu};
 
-use super::{as_ofr, index_ptr, memref_meta, nd_desc, split_mixed, store_load_ok, tensor_desc, to_target_rank};
+use super::{as_ofr, index_ptr, memref_meta, nd_desc, store_load_ok, tensor_desc, to_target_rank};
+use crate::passes::affine_apply::Ofr;
 use crate::{Rewriter, Rule};
 
 fn is_memref(ctx: &Context, t: Ty) -> bool {
@@ -76,7 +77,7 @@ fn block_desc(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], vec
     let offs: Vec<_> = indices.iter().map(|&v| as_ofr(rw, v)).collect();
     let (src, offs) = to_target_rank(rw, base, offs, shape.len(), op)?;
     let d = nd_desc(rw, tensor_desc(ctx, &shape, ctx.elem(vec_ty), boundary), src, op)?;
-    let (offsets, const_offsets) = split_mixed(ctx, &offs);
+    let (offsets, const_offsets) = Ofr::split(ctx, &offs);
     Some((d, offsets, const_offsets))
 }
 

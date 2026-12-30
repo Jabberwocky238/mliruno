@@ -13,7 +13,7 @@ use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, vector, xegpu, xevm};
 
 use crate::passes::conversions::Build;
-use super::{Conv, Ofr, Tdesc, bits, encode, lanes, load_cc, mixed, store_cc, vec_of};
+use super::{Conv, Ofr, Tdesc, bits, encode, lanes, load_cc, mixed, store_cc};
 
 /// 子组宽度（上游 `executionSize`）与脉动阵列深度（`systolicDepth`）
 const EXEC: i64 = 16;
@@ -54,7 +54,7 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let at = At::Before(o);
     let src_ty = b.ty(r.source);
     let i32t = Ty::I32;
-    let payload_ty = vec_of(ctx, 8, i32t);
+    let payload_ty = ctx.vector(&[8], i32t);
     let mut payload = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0>"), ty: Some(payload_ty) }), result: payload_ty, ..Default::default() }, at);
     let memref = Shaped::memref(src_ty, ctx);
     let mut base = c.operand(b, r.source);
@@ -65,7 +65,7 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
         (Some(m), false) => {
             let Some(dims) = m.dims() else { return false };
             let Some((st, _)) = m.strides_and_offset(ctx) else { return false };
-            (dims.into_iter().map(Ofr::Const).collect::<Vec<_>>(), st.into_iter().map(Ofr::Const).collect::<Vec<_>>())
+            (dims.into_iter().map(Ofr::C).collect::<Vec<_>>(), st.into_iter().map(Ofr::C).collect::<Vec<_>>())
         }
         _ => (mixed(ctx, r.const_shape, &r.shape), mixed(ctx, r.const_strides, &r.strides)),
     };
@@ -82,7 +82,7 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let w = Conv::ofr(b, &sizes[rank - 1], i32t, at);
     let h = Conv::ofr(b, &sizes[rank - 2], i32t, at);
     let pitch = Conv::ofr(b, &strides[rank - 2], i32t, at);
-    let p64 = vec_of(ctx, 4, Ty::I64);
+    let p64 = ctx.vector(&[4], Ty::I64);
     let mut as64 = b.value(&vector::BitCastOp { source: payload, result: p64, ..Default::default() }, at);
     as64 = b.value(&vector::InsertOp { value_to_store: base, dest: as64, static_position: ctx.dense_array(64, &[0]), result: p64, ..Default::default() }, at);
     payload = b.value(&vector::BitCastOp { source: as64, result: payload_ty, ..Default::default() }, at);
@@ -134,7 +134,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     let i32t = Ty::I32;
     if rank >= 2 {
         let ebs = b.int_const(ctx, 32, ebits / 8, at);
-        let p64t = vec_of(ctx, 4, Ty::I64);
+        let p64t = ctx.vector(&[4], Ty::I64);
         let as64 = b.value(&vector::BitCastOp { source: payload, result: p64t, ..Default::default() }, at);
         let extract = |b: &mut Build<'_, '_>, v: ValueId, pos: i64, t: Ty| { let result = t; b.value(&vector::ExtractOp { source: v, static_position: ctx.dense_array(64, &[pos]), result, ..Default::default() }, at) };
         let base = extract(b, as64, 0, Ty::I64);
@@ -159,7 +159,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                 let mut src = val;
                 let t = b.ty(src);
                 if Shaped::of(t, ctx).and_then(|s| s.shape).is_some_and(|s| s.len() > 1) {
-                    src = b.value(&vector::ShapeCastOp { source: src, result: vec_of(ctx, lanes(ctx, t), ctx.elem(t)), ..Default::default() }, at);
+                    src = b.value(&vector::ShapeCastOp { source: src, result: ctx.vector(&[lanes(ctx, t)], ctx.elem(t)), ..Default::default() }, at);
                 }
                 let st = b.ty(src);
                 if Shaped::of(st, ctx).and_then(|s| s.shape).is_none() {
@@ -187,7 +187,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                     tile_w = tile_w * ebits / 32;
                     ebits = 32;
                 }
-                let flat = vec_of(ctx, lanes(ctx, res), ctx.elem(res));
+                let flat = ctx.vector(&[lanes(ctx, res)], ctx.elem(res));
                 let loaded = encode(ctx, flat, if vnni { Ty::I32 } else { ctx.int(ebits as u32) });
                 let v = b.value(
                     &xevm::BlockLoad2dOp { ptr, base_width: wb, base_height: h, base_pitch: pb, x: off_w, y: off_h, elem_size_in_bits: ctx.attr(AttrData::int(i128::from(ebits), Some(Ty::I32))), tile_width: ctx.attr(AttrData::int(i128::from(tile_w), Some(Ty::I32))), tile_height: ctx.attr(AttrData::int(i128::from(tile_h), Some(Ty::I32))), v_blocks: ctx.attr(AttrData::int(i128::from(td.array_len), Some(Ty::I32))), transpose: ctx.attr(AttrData::Bool(transpose)), pack_register: ctx.attr(AttrData::Bool(vnni)), cache_control: Some(cc), res: loaded, ..Default::default() },

@@ -414,7 +414,7 @@ impl FuncToLlvm {
     fn call_op(&self, ctx: &Context, name: &str, callee_operands: Vec<ValueId>, result: Option<Ty>) -> llvm::CallOp {
         llvm::CallOp {
             callee_operands,
-            callee: Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(name)]).into()))),
+            callee: Some(ctx.symbol_ref(name)),
             op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
             result: result.iter().copied().collect(),
             ..Default::default()

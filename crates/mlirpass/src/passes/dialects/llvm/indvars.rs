@@ -19,7 +19,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{AttrData, OpId, RegionId, Traits, ValueId, Ty};
+use mlircontext::{AttrData, OpId, RegionId, Traits, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -27,7 +27,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::InductionRanges;
 use crate::passes::conversions::Build;
-use super::vec_build::int_const;
+use super::vec_build::{byte_gep, int_const};
 
 use crate::analysis::{edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
@@ -212,21 +212,8 @@ impl IndVarSimplify {
                         continue;
                     }
                     let b = args[j];
-                    let ty = ssa.value(b).ty();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
-                    let repl = if d == 0 {
-                        args[i]
-                    } else {
-                        let g = llvm::GEPOp {
-                            base: args[i],
-                            dynamic_indices: alloc::vec::Vec::new(),
-                            raw_constant_indices: ctx.dense_array(32, &[d]),
-                            elem_type: ctx.attr(AttrData::Type(Ty::I8)),
-                            res: ty,
-                            ..Default::default()
-                        };
-                        Build::new(ssa, cx.dialects()).value(&g, at)
-                    };
+                    let repl = byte_gep(&mut Build::new(ssa, cx.dialects()), args[i], d, at);
                     ssa.value_mut(b).replace_all_uses(repl);
                     return true;
                 }

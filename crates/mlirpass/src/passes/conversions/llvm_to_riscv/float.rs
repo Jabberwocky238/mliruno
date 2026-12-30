@@ -15,11 +15,12 @@ use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
 use crate::passes::conversions::Cast;
+use crate::behaviors::op_rule;
 use super::abi::{f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, wide};
 use super::int::select_value;
 use crate::behaviors::FpWidth;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::{Rewriter, RuleTable};
 
 /// 舍入模式：向零
 const RTZ: u8 = 1;
@@ -131,20 +132,6 @@ pub(super) fn cvt_to_int<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wi
     }
 }
 
-/// llvm.bitcast：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
-struct Bitcast<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
-    type Root = llvm::BitcastOp;
-
-    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        bitcast::<X>(rw, op, r.arg, res)
-    }
-}
-
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
 pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
     let ctx = rw.ctx();
@@ -237,34 +224,6 @@ pub(super) fn min_max_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X
     }
 }
 
-/// llvm.intr.maxnum
-struct MaxNum<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
-    type Root = llvm::MaxNumOp;
-
-    fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, res)
-    }
-}
-
-/// llvm.intr.minnum
-struct MinNum<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
-    type Root = llvm::MinNumOp;
-
-    fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = r.res;
-        fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, res)
-    }
-}
-
 /// RV32 上 `f64` 常量池里的全局量的名字前缀：后接 16 位十六进制的位（`__mliruno_f64_3fb999999999999a`）
 pub(in crate::passes::conversions) const F64_POOL: &str = "__mliruno_f64_";
 
@@ -297,6 +256,8 @@ pub(super) fn fbits_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>,
 /// 登记本文件的规则
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
     // 浮点的加减乘除、取负、比较、与整数互转、精度转换：公共的 Select（`isel.rs`）；这里只剩公共层没有的
-    t.add(Bitcast::<X> { _x: core::marker::PhantomData });
-    t.add(MaxNum::<X> { _x: core::marker::PhantomData }).add(MinNum::<X> { _x: core::marker::PhantomData });
+    // llvm.bitcast：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
+    t.add(op_rule(|r: &llvm::BitcastOp, op, rw| bitcast::<X>(rw, op, r.arg, r.res)));
+    t.add(op_rule(|r: &llvm::MaxNumOp, op, rw| fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, r.res)));
+    t.add(op_rule(|r: &llvm::MinNumOp, op, rw| fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, r.res)));
 }

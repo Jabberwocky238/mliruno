@@ -9,21 +9,21 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, tensor};
 
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{DYNAMIC, mixed, preserves_static_information, split, tensor_shape};
+use crate::passes::Ofr;
+use super::bounds::{consumer_cast_source, DYNAMIC, tensor_shape};
 use super::reshape_compose::ReshapeCompose;
-use super::{Rewriter, Rule, RuleTable};
+use super::{Rewriter, Rule, RuleTable, op_rule};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ComposeExpandOfExpand);
     t.add(ComposeExpandOfCollapseOp);
     t.add(ConvertToStaticExpandShape);
-    t.add(FoldExpandWithSplat);
-    t.add(FoldExpandWithFromElements);
+    t.add(op_rule(|r: &tensor::ExpandShapeOp, op, rw| reshape_splat(rw, r.src, r.result, op)));
+    t.add(op_rule(|r: &tensor::ExpandShapeOp, op, rw| reshape_from_elements(rw, r.src, r.result, op)));
     t.add(ComposeCollapseOfCollapse);
     t.add(ComposeCollapseOfExpandOp);
-    t.add(FoldCollapseWithSplat);
-    t.add(FoldCollapseWithFromElements);
+    t.add(op_rule(|r: &tensor::CollapseShapeOp, op, rw| reshape_splat(rw, r.src, r.result, op)));
+    t.add(op_rule(|r: &tensor::CollapseShapeOp, op, rw| reshape_from_elements(rw, r.src, r.result, op)));
     t.add(FoldCollapseOfCastOp);
 }
 
@@ -192,9 +192,9 @@ pub(super) fn collapse_groups(src: &[i64], target: &[i64]) -> Option<Vec<Vec<usi
 }
 
 /// 新建 `tensor.expand_shape`
-fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Bound], result: Ty, before: OpId) -> ValueId {
+fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Ofr], result: Ty, before: OpId) -> ValueId {
     let ctx = rw.ctx();
-    let (output_shape, static_output_shape) = split(ctx, shape);
+    let (output_shape, static_output_shape) = Ofr::split(ctx, shape);
     rw.create_value(
         &tensor::ExpandShapeOp {
             src,
@@ -214,13 +214,6 @@ fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: 
     rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(ctx, gs), result, ..Default::default() }, before)
 }
 
-/// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
-fn consumer_cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
-    let ctx = rw.ctx();
-    let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
-    preserves_static_information(ctx, c.dest, rw.ssa().value(c.source).ty()).then_some(c.source)
-}
-
 /// `expand(expand(x))` → 一个 `expand`（MLIR 的 `ComposeReassociativeReshapeOps`）
 struct ComposeExpandOfExpand;
 
@@ -234,7 +227,7 @@ impl<'a> Rule<'a> for ComposeExpandOfExpand {
             return false;
         };
         let Some(gs) = compose(&a, &b) else { return false };
-        let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
+        let shape = Ofr::mixed_attr(ctx, r.static_output_shape, &r.output_shape);
         let v = expand(rw, inner.src, &gs, &shape, r.result, op);
         rw.replace(op, &[v]);
         true
@@ -281,7 +274,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
         let v = if src.len() > res.len() {
             collapse(rw, e.src, &composed, r.result, op)
         } else if src.len() < res.len() {
-            let orig = mixed(ctx, e.static_output_shape, &e.output_shape);
+            let orig = Ofr::mixed_attr(ctx, e.static_output_shape, &e.output_shape);
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
             expand(rw, e.src, &composed, &shape, r.result, op)
         } else {
@@ -354,7 +347,7 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapseOp {
             collapse(rw, c.src, &gs, r.result, op)
         } else {
             let Some(gs) = collapsing_groups(&eg, &cg, &res, &src) else { return false };
-            let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
+            let shape = Ofr::mixed_attr(ctx, r.static_output_shape, &r.output_shape);
             expand(rw, c.src, &gs, &shape, r.result, op)
         };
         rw.replace(op, &[v]);
@@ -412,13 +405,13 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
         let in_ty = ctx.tensor(&input, elem);
         let out_ty = ctx.tensor(&out, elem);
         let mut d = dynamic.into_iter();
-        let shape: Vec<Bound> = out
+        let shape: Vec<Ofr> = out
             .iter()
             .map(|&x| {
                 if x == DYNAMIC {
-                    Bound::Value(d.next().expect("动态大小个数一致"))
+                    Ofr::V(d.next().expect("动态大小个数一致"))
                 } else {
-                    Bound::Index(x)
+                    Ofr::C(x)
                 }
             })
             .collect();
@@ -446,50 +439,6 @@ fn reshape_from_elements(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Ty, op
         return false;
     }
     rw.replace_with(op, &tensor::FromElementsOp { elements: f.elements, result, ..Default::default() })
-}
-
-struct FoldExpandWithSplat;
-
-impl<'a> Rule<'a> for FoldExpandWithSplat {
-    type Root = tensor::ExpandShapeOp;
-
-    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result;
-        reshape_splat(rw, r.src, rty, op)
-    }
-}
-
-struct FoldCollapseWithSplat;
-
-impl<'a> Rule<'a> for FoldCollapseWithSplat {
-    type Root = tensor::CollapseShapeOp;
-
-    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result;
-        reshape_splat(rw, r.src, rty, op)
-    }
-}
-
-struct FoldExpandWithFromElements;
-
-impl<'a> Rule<'a> for FoldExpandWithFromElements {
-    type Root = tensor::ExpandShapeOp;
-
-    fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result;
-        reshape_from_elements(rw, r.src, rty, op)
-    }
-}
-
-struct FoldCollapseWithFromElements;
-
-impl<'a> Rule<'a> for FoldCollapseWithFromElements {
-    type Root = tensor::CollapseShapeOp;
-
-    fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let rty = r.result;
-        reshape_from_elements(rw, r.src, rty, op)
-    }
 }
 
 /// `collapse(cast(x))`，cast 只丢静态信息：直接折叠 `x`，结果类型变了再 `cast` 回去（MLIR 的 `FoldCollapseOfCastOp`）

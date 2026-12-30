@@ -101,7 +101,7 @@ impl<'a> Bufferize<'a> for arith::IndexCast {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, _: usize) -> Vec<Alias> {
-        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
+        Alias::result(a, op)
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {

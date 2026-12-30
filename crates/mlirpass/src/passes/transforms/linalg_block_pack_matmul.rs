@@ -65,8 +65,7 @@ impl LinalgBlockPackMatmul {
         t.add(PackMatmul(Packer { o: o.clone(), table: GeneralizeTable::upstream() }));
         t.add(PackBatchMatmul(Packer { o: o.clone(), table: GeneralizeTable::upstream() }));
         t.add(PackGeneric(Packer { o, table: GeneralizeTable::upstream() }));
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = t;
+        let driver = Canonicalize::with_rules(t);
         Self { driver }
     }
 }
@@ -388,7 +387,7 @@ impl Packer {
         let g = linalg::Generic {
             inputs: packed[..2].to_vec(),
             outputs: vec![packed[2]],
-            indexing_maps: ctx.attr(AttrData::Array(maps.iter().map(|m| m.attr(ctx)).collect())),
+            indexing_maps: ctx.affine_maps(&maps),
             iterator_types: ctx.attr(AttrData::Array(iters.iter().map(|&p| if p { linalg::IteratorType::parallel } else { linalg::IteratorType::reduction }.attr(ctx)).collect())),
             result_tensors: vec![init_ty],
             ..Default::default()

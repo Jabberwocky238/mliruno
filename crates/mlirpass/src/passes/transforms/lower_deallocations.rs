@@ -10,13 +10,13 @@
 //!
 //! 同上游的部分转换：只改 `dealloc`，不折叠、不去重常量。
 
-use crate::consts::{IrBuild, Signature};
+use crate::consts::{CtxBuild, IrBuild, Signature};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{AttrData, Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context};
+use mlircontext::{Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -233,7 +233,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let cast_retain_out = self.cast_dynamic(ctx, retain_out, Ty::I1);
         self.rw.create_at(
             &func::Call {
-                callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym("dealloc_helper")]).into())),
+                callee: ctx.symbol_ref("dealloc_helper"),
                 operands: alloc::vec![cast_dealloc, cast_retain, cast_conds, cast_dealloc_out, cast_retain_out],
                 ..Default::default()
             },

@@ -8,10 +8,12 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use functable::Executor;
-use mlircontext::{AttrData, OpId, Ty, ValueId, Context};
+use mlircontext::{AttrData, Op, OpId, Ty, ValueId};
 use mlirformat::dialects::{index, llvm};
 use mlircontext::StaticSingleAssignment;
 
+use super::arith_to_llvm::Expand;
+use crate::behaviors::op_rule;
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -51,256 +53,40 @@ impl<E: Executor + Sync> Pass<E> for IndexToLlvm {
 }
 
 fn register(t: &mut RuleTable, ty: LlvmTypes) {
-    t.add(Add(ty)).add(Sub(ty)).add(Mul(ty)).add(DivS(ty)).add(DivU(ty)).add(RemS(ty)).add(RemU(ty));
-    t.add(And(ty)).add(Or(ty)).add(XOr(ty)).add(Shl(ty)).add(ShrS(ty)).add(ShrU(ty));
-    t.add(MaxS(ty)).add(MaxU(ty)).add(MinS(ty)).add(MinU(ty));
-    t.add(Cmp(ty)).add(Constant(ty)).add(BoolConstant(ty)).add(SizeOf(ty)).add(CastS(ty)).add(CastU(ty));
+    // 一个二元 index op 换成同义的 llvm op
+    t.add(op_rule(move |r: &index::AddOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::AddOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::SubOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::SubOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::MulOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::MulOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::DivSOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::SDivOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::DivUOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::UDivOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::RemSOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::SRemOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::RemUOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::URemOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::AndOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::AndOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::OrOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::OrOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::XOrOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::XOrOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::ShlOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::ShlOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::ShrSOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::AShrOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::ShrUOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |lhs, rhs, res| llvm::LShrOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::MaxSOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |a, b, res| llvm::SMaxOp { a, b, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::MaxUOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |a, b, res| llvm::UMaxOp { a, b, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::MinSOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |a, b, res| llvm::SMinOp { a, b, res, ..Default::default() })));
+    t.add(op_rule(move |r: &index::MinUOp, op, rw| binary(rw, &ty, op, r.lhs, r.rhs, |a, b, res| llvm::UMinOp { a, b, res, ..Default::default() })));
+    t.add(Cmp(ty)).add(Constant(ty));
+    t.add(op_rule(move |r: &index::BoolConstantOp, op, rw| {
+        let ctx = rw.ctx();
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: ty.convert_attr(ctx, r.value), res: Ty::I1, ..Default::default() })
+    }));
+    t.add(SizeOf(ty));
+    t.add(op_rule(move |r: &index::CastSOp, op, rw| cast(rw, &ty, r.input, r.output, true, op)));
+    t.add(op_rule(move |r: &index::CastUOp, op, rw| cast(rw, &ty, r.input, r.output, false, op)));
     t.add(CeilDivS(ty)).add(CeilDivU(ty)).add(FloorDivS(ty));
 }
 
-/// 在根 op 之前出 llvm op 的小工具（整数都是 `index` 转成的类型）
-struct Emit<'r, 's, 'a> {
-    rw: &'r mut Rewriter<'s, 'a>,
-    at: OpId,
-    ty: Ty,
-}
-
-impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    fn new(rw: &'r mut Rewriter<'s, 'a>, t: &LlvmTypes, at: OpId) -> Self {
-        let ctx = rw.ctx();
-        Self { rw, at, ty: t.index(ctx) }
-    }
-
-    fn arg(&mut self, v: ValueId) -> ValueId {
-        let ty = self.ty;
-        Cast::to(self.rw, v, ty, self.at)
-    }
-
-    fn int(&mut self, ctx: &Context, v: i64) -> ValueId {
-        let res = self.ty;
-        Cast::make(self.rw, self.at, &llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(res))), res, ..Default::default() })
-    }
-
-    fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        Cast::make(self.rw, self.at, &llvm::ICmpOp { lhs, rhs, predicate, res: Ty::I1, ..Default::default() })
-    }
-
-    fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let res = self.ty;
-        Cast::make(self.rw, self.at, &llvm::AddOp { lhs, rhs, res, ..Default::default() })
-    }
-
-    fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let res = self.ty;
-        Cast::make(self.rw, self.at, &llvm::SubOp { lhs, rhs, res, ..Default::default() })
-    }
-
-    fn sdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let res = self.ty;
-        Cast::make(self.rw, self.at, &llvm::SDivOp { lhs, rhs, res, ..Default::default() })
-    }
-
-    fn select(&mut self, condition: ValueId, t: ValueId, f: ValueId) -> ValueId {
-        let res = self.ty;
-        Cast::make(self.rw, self.at, &llvm::SelectOp { condition, true_value: t, false_value: f, res, ..Default::default() })
-    }
-
-    fn and1(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        Cast::make(self.rw, self.at, &llvm::AndOp { lhs, rhs, res: Ty::I1, ..Default::default() })
-    }
-
-    fn done(self, v: ValueId) -> bool {
-        Cast::replace(self.rw, self.at, &[v]);
-        true
-    }
-}
-
-/// 一个二元 index op 换成同义的 llvm op（`$op { lhs, rhs, res }`）
-struct Add(LlvmTypes);
-impl<'a> Rule<'a> for Add {
-    type Root = index::AddOp;
-    fn rewrite(&self, r: &index::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs) = (e.arg(r.lhs), e.arg(r.rhs));
-        let v = e.add(lhs, rhs);
-        e.done(v)
-    }
-}
-
-struct Sub(LlvmTypes);
-impl<'a> Rule<'a> for Sub {
-    type Root = index::SubOp;
-    fn rewrite(&self, r: &index::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs) = (e.arg(r.lhs), e.arg(r.rhs));
-        let v = e.sub(lhs, rhs);
-        e.done(v)
-    }
-}
-
-struct Mul(LlvmTypes);
-impl<'a> Rule<'a> for Mul {
-    type Root = index::MulOp;
-    fn rewrite(&self, r: &index::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::MulOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct DivS(LlvmTypes);
-impl<'a> Rule<'a> for DivS {
-    type Root = index::DivSOp;
-    fn rewrite(&self, r: &index::DivSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs) = (e.arg(r.lhs), e.arg(r.rhs));
-        let v = e.sdiv(lhs, rhs);
-        e.done(v)
-    }
-}
-
-struct DivU(LlvmTypes);
-impl<'a> Rule<'a> for DivU {
-    type Root = index::DivUOp;
-    fn rewrite(&self, r: &index::DivUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::UDivOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct RemS(LlvmTypes);
-impl<'a> Rule<'a> for RemS {
-    type Root = index::RemSOp;
-    fn rewrite(&self, r: &index::RemSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::SRemOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct RemU(LlvmTypes);
-impl<'a> Rule<'a> for RemU {
-    type Root = index::RemUOp;
-    fn rewrite(&self, r: &index::RemUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::URemOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct And(LlvmTypes);
-impl<'a> Rule<'a> for And {
-    type Root = index::AndOp;
-    fn rewrite(&self, r: &index::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::AndOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct Or(LlvmTypes);
-impl<'a> Rule<'a> for Or {
-    type Root = index::OrOp;
-    fn rewrite(&self, r: &index::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::OrOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct XOr(LlvmTypes);
-impl<'a> Rule<'a> for XOr {
-    type Root = index::XOrOp;
-    fn rewrite(&self, r: &index::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::XOrOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct Shl(LlvmTypes);
-impl<'a> Rule<'a> for Shl {
-    type Root = index::ShlOp;
-    fn rewrite(&self, r: &index::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::ShlOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct ShrS(LlvmTypes);
-impl<'a> Rule<'a> for ShrS {
-    type Root = index::ShrSOp;
-    fn rewrite(&self, r: &index::ShrSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::AShrOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct ShrU(LlvmTypes);
-impl<'a> Rule<'a> for ShrU {
-    type Root = index::ShrUOp;
-    fn rewrite(&self, r: &index::ShrUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::LShrOp { lhs, rhs, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct MaxS(LlvmTypes);
-impl<'a> Rule<'a> for MaxS {
-    type Root = index::MaxSOp;
-    fn rewrite(&self, r: &index::MaxSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::SMaxOp { a, b, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct MaxU(LlvmTypes);
-impl<'a> Rule<'a> for MaxU {
-    type Root = index::MaxUOp;
-    fn rewrite(&self, r: &index::MaxUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::UMaxOp { a, b, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct MinS(LlvmTypes);
-impl<'a> Rule<'a> for MinS {
-    type Root = index::MinSOp;
-    fn rewrite(&self, r: &index::MinSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::SMinOp { a, b, res, ..Default::default() });
-        e.done(v)
-    }
-}
-
-struct MinU(LlvmTypes);
-impl<'a> Rule<'a> for MinU {
-    type Root = index::MinUOp;
-    fn rewrite(&self, r: &index::MinUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, &self.0, op);
-        let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty);
-        let v = Cast::make(e.rw, op, &llvm::UMinOp { a, b, res, ..Default::default() });
-        e.done(v)
-    }
+/// 一对一的二元运算：操作数换成 `index` 转成的整数类型，换成 `make` 给的 llvm op
+fn binary<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
+    let res = t.index(rw.ctx());
+    let (a, b) = (Cast::to(rw, lhs, res, op), Cast::to(rw, rhs, res, op));
+    Cast::replace_with(rw, op, &make(a, b, res))
 }
 
 /// index.cmp → llvm.icmp
@@ -308,6 +94,7 @@ struct Cmp(LlvmTypes);
 impl<'a> Rule<'a> for Cmp {
     type Root = index::CmpOp;
     fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         use index::IndexCmpPredicate as I;
         use llvm::ICmpPredicate as L;
         let p = match r.pred {
@@ -322,7 +109,7 @@ impl<'a> Rule<'a> for Cmp {
             I::ugt => L::Ugt,
             I::uge => L::Uge,
         };
-        let mut e = Emit::new(rw, &self.0, op);
+        let mut e = Expand::new(rw, op, self.0.index(ctx));
         let (lhs, rhs) = (e.arg(r.lhs), e.arg(r.rhs));
         let v = e.icmp(p, lhs, rhs);
         e.done(v)
@@ -355,24 +142,14 @@ impl<'a> Rule<'a> for Constant {
     }
 }
 
-/// index.bool.constant → llvm.mlir.constant : i1
-struct BoolConstant(LlvmTypes);
-impl<'a> Rule<'a> for BoolConstant {
-    type Root = index::BoolConstantOp;
-    fn rewrite(&self, r: &index::BoolConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: self.0.convert_attr(ctx, r.value), res: Ty::I1, ..Default::default() })
-    }
-}
-
 /// index.sizeof → `index` 位宽的常量
 struct SizeOf(LlvmTypes);
 impl<'a> Rule<'a> for SizeOf {
     type Root = index::SizeOfOp;
     fn rewrite(&self, _: &index::SizeOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let mut e = Emit::new(rw, &self.0, op);
-        let v = e.int(ctx, i64::from(self.0.index_bits()));
+        let mut e = Expand::new(rw, op, self.0.index(ctx));
+        let v = e.constant(i64::from(self.0.index_bits()));
         e.done(v)
     }
 }
@@ -398,22 +175,6 @@ fn cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, signe
     }
 }
 
-struct CastS(LlvmTypes);
-impl<'a> Rule<'a> for CastS {
-    type Root = index::CastSOp;
-    fn rewrite(&self, r: &index::CastSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        cast(rw, &self.0, r.input, r.output, true, op)
-    }
-}
-
-struct CastU(LlvmTypes);
-impl<'a> Rule<'a> for CastU {
-    type Root = index::CastUOp;
-    fn rewrite(&self, r: &index::CastUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        cast(rw, &self.0, r.input, r.output, false, op)
-    }
-}
-
 /// `ceildivs(n, m)`：同号且 `n != 0` 时 `(n + x) / m + 1`（`x = m > 0 ? -1 : 1`），否则 `-((-n) / m)`
 struct CeilDivS(LlvmTypes);
 impl<'a> Rule<'a> for CeilDivS {
@@ -421,9 +182,9 @@ impl<'a> Rule<'a> for CeilDivS {
     fn rewrite(&self, r: &index::CeilDivSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use llvm::ICmpPredicate::{Eq, Ne, Sgt};
-        let mut e = Emit::new(rw, &self.0, op);
+        let mut e = Expand::new(rw, op, self.0.index(ctx));
         let (n, m) = (e.arg(r.lhs), e.arg(r.rhs));
-        let (zero, one, minus_one) = (e.int(ctx, 0), e.int(ctx, 1), e.int(ctx, -1));
+        let (zero, one, minus_one) = (e.constant(0), e.constant(1), e.constant(-1));
         let m_pos = e.icmp(Sgt, m, zero);
         let x = e.select(m_pos, minus_one, one);
         let n_plus_x = e.add(n, x);
@@ -433,9 +194,9 @@ impl<'a> Rule<'a> for CeilDivS {
         let neg_q = e.sdiv(neg_n, m);
         let neg = e.sub(zero, neg_q);
         let n_pos = e.icmp(Sgt, n, zero);
-        let same = Cast::make(e.rw, op, &llvm::ICmpOp { lhs: n_pos, rhs: m_pos, predicate: Eq, res: Ty::I1, ..Default::default() });
+        let same = e.icmp(Eq, n_pos, m_pos);
         let nonzero = e.icmp(Ne, n, zero);
-        let c = e.and1(same, nonzero);
+        let c = e.and(same, nonzero);
         let v = e.select(c, pos, neg);
         e.done(v)
     }
@@ -447,12 +208,11 @@ impl<'a> Rule<'a> for CeilDivU {
     type Root = index::CeilDivUOp;
     fn rewrite(&self, r: &index::CeilDivUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let mut e = Emit::new(rw, &self.0, op);
+        let mut e = Expand::new(rw, op, self.0.index(ctx));
         let (n, m) = (e.arg(r.lhs), e.arg(r.rhs));
-        let (zero, one) = (e.int(ctx, 0), e.int(ctx, 1));
+        let (zero, one) = (e.constant(0), e.constant(1));
         let dec = e.sub(n, one);
-        let res = e.ty;
-        let q = Cast::make(e.rw, op, &llvm::UDivOp { lhs: dec, rhs: m, res, ..Default::default() });
+        let q = e.udiv(dec, m);
         let inc = e.add(q, one);
         let is_zero = e.icmp(llvm::ICmpPredicate::Eq, n, zero);
         let v = e.select(is_zero, zero, inc);
@@ -467,9 +227,9 @@ impl<'a> Rule<'a> for FloorDivS {
     fn rewrite(&self, r: &index::FloorDivSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         use llvm::ICmpPredicate::{Ne, Slt};
-        let mut e = Emit::new(rw, &self.0, op);
+        let mut e = Expand::new(rw, op, self.0.index(ctx));
         let (n, m) = (e.arg(r.lhs), e.arg(r.rhs));
-        let (zero, one, minus_one) = (e.int(ctx, 0), e.int(ctx, 1), e.int(ctx, -1));
+        let (zero, one, minus_one) = (e.constant(0), e.constant(1), e.constant(-1));
         let m_neg = e.icmp(Slt, m, zero);
         let x = e.select(m_neg, one, minus_one);
         let x_minus_n = e.sub(x, n);
@@ -477,9 +237,9 @@ impl<'a> Rule<'a> for FloorDivS {
         let neg = e.sub(minus_one, q);
         let pos = e.sdiv(n, m);
         let n_neg = e.icmp(Slt, n, zero);
-        let opposite = Cast::make(e.rw, op, &llvm::ICmpOp { lhs: n_neg, rhs: m_neg, predicate: Ne, res: Ty::I1, ..Default::default() });
+        let opposite = e.icmp(Ne, n_neg, m_neg);
         let nonzero = e.icmp(Ne, n, zero);
-        let c = e.and1(opposite, nonzero);
+        let c = e.and(opposite, nonzero);
         let v = e.select(c, neg, pos);
         e.done(v)
     }

@@ -10,14 +10,47 @@ use super::{Bits, BitsTable, Ext, Known, KnownMap};
 pub(super) fn register(t: &mut BitsTable) {
     t.narrow("aarch64.w", 32);
     t.add::<aarch64::Ubfm>().add::<aarch64::Sbfm>().add::<aarch64::Movz>().add::<aarch64::Movn>().add::<aarch64::Movk>().add::<aarch64::AndImm>();
-    t.add::<aarch64::Ldrb>().add::<aarch64::LdrbReg>().add::<aarch64::Ldrh>().add::<aarch64::LdrhReg>().add::<aarch64::Ldrsb>().add::<aarch64::LdrsbReg>();
-    t.add::<aarch64::LdarB>().add::<aarch64::LdarH>();
-    t.add::<aarch64::Ldrsh>().add::<aarch64::LdrshReg>().add::<aarch64::Ldrsw>().add::<aarch64::LdrswReg>();
-    t.add::<aarch64::Csel>().add::<aarch64::Csinc>().add::<aarch64::AndShift>().add::<aarch64::OrrShift>().add::<aarch64::EorShift>();
-    t.add::<aarch64::AddShift>().add::<aarch64::SubShift>().add::<aarch64::AddImm>().add::<aarch64::SubImm>().add::<aarch64::Madd>().add::<aarch64::Msub>();
-    t.add::<aarch64::Lsrv>().add::<aarch64::Lslv>().add::<aarch64::Asrv>().add::<aarch64::Udiv>().add::<aarch64::Sdiv>();
-    t.add::<aarch64::SubsImm>().add::<aarch64::SubsShift>().add::<aarch64::AddsImm>().add::<aarch64::AddsShift>();
-    t.add::<aarch64::Strb>().add::<aarch64::Strh>().add::<aarch64::Str>().add::<aarch64::StrbReg>().add::<aarch64::StrhReg>().add::<aarch64::StrReg>();
+    t.add::<aarch64::Csel>().add::<aarch64::Csinc>();
+    t.on(|_: &aarch64::Ldrb, _| Known::zext(8), |_, _, _| 64);
+    t.on(|_: &aarch64::LdrbReg, _| Known::zext(8), |_, _, _| 64);
+    t.on(|_: &aarch64::LdarB, _| Known::zext(8), |_, _, _| 64);
+    t.on(|_: &aarch64::Ldrh, _| Known::zext(16), |_, _, _| 64);
+    t.on(|_: &aarch64::LdrhReg, _| Known::zext(16), |_, _, _| 64);
+    t.on(|_: &aarch64::LdarH, _| Known::zext(16), |_, _, _| 64);
+    t.on(|_: &aarch64::Ldrsw, _| Known::sext(32), |_, _, _| 64);
+    t.on(|_: &aarch64::LdrswReg, _| Known::sext(32), |_, _, _| 64);
+    t.on(|o: &aarch64::Ldrsb, _| wide_sext(&o.rt, 8), |_, _, _| 64);
+    t.on(|o: &aarch64::LdrsbReg, _| wide_sext(&o.rt, 8), |_, _, _| 64);
+    t.on(|o: &aarch64::Ldrsh, _| wide_sext(&o.rt, 16), |_, _, _| 64);
+    t.on(|o: &aarch64::LdrshReg, _| wide_sext(&o.rt, 16), |_, _, _| 64);
+    // 逻辑运算与加减：低位只依赖低位
+    t.on(|o: &aarch64::AndShift, k| unshifted(o.amount, k.get(o.rn).zero.min(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    t.on(|o: &aarch64::OrrShift, k| unshifted(o.amount, k.get(o.rn).zero.max(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    t.on(|o: &aarch64::EorShift, k| unshifted(o.amount, k.get(o.rn).zero.max(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    // 进位最多多一位
+    t.on(|o: &aarch64::AddShift, k| unshifted(o.amount, (k.get(o.rn).zero.max(k.get(o.rm).zero) + 1).min(64)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    t.on(|_: &aarch64::SubShift, _| Known::UNKNOWN, |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    t.on(|_: &aarch64::AddImm, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    t.on(|_: &aarch64::SubImm, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    t.on(|_: &aarch64::Madd, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    t.on(|_: &aarch64::Msub, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    // 要全部位（`w` 形式只读低 32 位），比较（`cmp w`）也一样
+    t.on(|o: &aarch64::Lsrv, k| Known::zext(k.get(o.rn).zero), |o, _, _| w_cap(o.rd, 64));
+    t.on(|o: &aarch64::Udiv, k| Known::zext(k.get(o.rn).zero), |o, _, _| w_cap(o.rd, 64));
+    t.on(|_: &aarch64::Lslv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    t.on(|_: &aarch64::Asrv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    t.on(|_: &aarch64::Sdiv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    t.on(|_: &aarch64::SubsImm, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    t.on(|_: &aarch64::SubsShift, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    t.on(|_: &aarch64::AddsImm, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    t.on(|_: &aarch64::AddsShift, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    // 存数只读数据的低位；地址要全部位
+    t.on(|_: &aarch64::Strb, _| Known::UNKNOWN, |o, v, _| if o.rn == v { 64 } else { 8 });
+    t.on(|_: &aarch64::Strh, _| Known::UNKNOWN, |o, v, _| if o.rn == v { 64 } else { 16 });
+    t.on(|_: &aarch64::Str, _| Known::UNKNOWN, |o, v, _| if o.rn != v && o.kind == DataKind::W { 32 } else { 64 });
+    t.on(|_: &aarch64::StrbReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v { 64 } else { 8 });
+    t.on(|_: &aarch64::StrhReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v { 64 } else { 16 });
+    t.on(|_: &aarch64::StrReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v || o.kind != DataKind::W { 64 } else { 32 });
 }
 
 /// 立即数的有效位数
@@ -40,10 +73,16 @@ fn shifted(rn: ValueId, rm: ValueId, shift: u8, amount: u8, v: ValueId, r: u8) -
     }
 }
 
-fn wide_gpr(d: &DataReg) -> Option<bool> {
-    match d {
-        DataReg::Gpr(g) => Some(g.wide),
-        _ => None,
+/// 第二个操作数没移位时结果只有低 `bits` 位，移了就不知道
+fn unshifted(amount: u8, bits: u8) -> Known {
+    if amount == 0 { Known::zext(bits) } else { Known::UNKNOWN }
+}
+
+/// 符号扩展取数：取到 `x` 寄存器时是低 `w` 位的符号扩展
+fn wide_sext(rt: &DataReg, w: u8) -> Known {
+    match rt {
+        DataReg::Gpr(g) if g.wide => Known::sext(w),
+        _ => Known::UNKNOWN,
     }
 }
 
@@ -132,78 +171,6 @@ impl<'a> Bits<'a> for aarch64::AndImm {
     }
 }
 
-impl<'a> Bits<'a> for aarch64::Ldrb {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::zext(8)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::LdarB {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::zext(8)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::LdarH {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::zext(16)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::LdrbReg {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::zext(8)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Ldrh {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::zext(16)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::LdrhReg {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::zext(16)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Ldrsb {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        if wide_gpr(&self.rt) == Some(true) { Known::sext(8) } else { Known::UNKNOWN }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::LdrsbReg {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        if wide_gpr(&self.rt) == Some(true) { Known::sext(8) } else { Known::UNKNOWN }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Ldrsh {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        if wide_gpr(&self.rt) == Some(true) { Known::sext(16) } else { Known::UNKNOWN }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::LdrshReg {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        if wide_gpr(&self.rt) == Some(true) { Known::sext(16) } else { Known::UNKNOWN }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Ldrsw {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::sext(32)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::LdrswReg {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, _k: &KnownMap) -> Known {
-        Known::sext(32)
-    }
-}
-
 impl<'a> Bits<'a> for aarch64::Csel {
     fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
         k.get(self.rn).join(k.get(self.rm))
@@ -226,173 +193,3 @@ impl<'a> Bits<'a> for aarch64::Csinc {
     }
 }
 
-impl<'a> Bits<'a> for aarch64::AndShift {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
-        if self.amount == 0 { Known::zext(k.get(self.rn).zero.min(k.get(self.rm).zero)) } else { Known::UNKNOWN }
-    }
-
-    fn demand(&self, v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, shifted(self.rn, self.rm, self.shift, self.amount, v, r))
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::OrrShift {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
-        if self.amount == 0 { Known::zext(k.get(self.rn).zero.max(k.get(self.rm).zero)) } else { Known::UNKNOWN }
-    }
-
-    fn demand(&self, v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, shifted(self.rn, self.rm, self.shift, self.amount, v, r))
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::EorShift {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
-        if self.amount == 0 { Known::zext(k.get(self.rn).zero.max(k.get(self.rm).zero)) } else { Known::UNKNOWN }
-    }
-
-    fn demand(&self, v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, shifted(self.rn, self.rm, self.shift, self.amount, v, r))
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::AddShift {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
-        // 进位最多多一位
-        if self.amount == 0 { Known::zext((k.get(self.rn).zero.max(k.get(self.rm).zero) + 1).min(64)) } else { Known::UNKNOWN }
-    }
-
-    fn demand(&self, v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, shifted(self.rn, self.rm, self.shift, self.amount, v, r))
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::SubShift {
-    fn demand(&self, v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, shifted(self.rn, self.rm, self.shift, self.amount, v, r))
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::AddImm {
-    fn demand(&self, _v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, r)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::SubImm {
-    fn demand(&self, _v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, r)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Madd {
-    fn demand(&self, _v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, r)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Msub {
-    fn demand(&self, _v: ValueId, r: u8) -> u8 {
-        w_cap(self.rd, r)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Lsrv {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
-        Known::zext(k.get(self.rn).zero)
-    }
-
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Lslv {
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Asrv {
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Udiv {
-    fn known(&self, _ssa: &StaticSingleAssignment<'_>, k: &KnownMap) -> Known {
-        Known::zext(k.get(self.rn).zero)
-    }
-
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Sdiv {
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-/// 比较（`cmp w`）：`w` 形式只读低 32 位
-impl<'a> Bits<'a> for aarch64::SubsImm {
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::SubsShift {
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::AddsImm {
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::AddsShift {
-    fn demand(&self, _v: ValueId, _r: u8) -> u8 {
-        w_cap(self.rd, 64)
-    }
-}
-
-/// 存数只读数据的低位；地址要全部位
-impl<'a> Bits<'a> for aarch64::Strb {
-    fn demand(&self, v: ValueId, _r: u8) -> u8 {
-        if self.rn == v { 64 } else { 8 }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Strh {
-    fn demand(&self, v: ValueId, _r: u8) -> u8 {
-        if self.rn == v { 64 } else { 16 }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::Str {
-    fn demand(&self, v: ValueId, _r: u8) -> u8 {
-        if self.rn != v && self.kind == DataKind::W { 32 } else { 64 }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::StrbReg {
-    fn demand(&self, v: ValueId, _r: u8) -> u8 {
-        if self.rn == v || self.rm == v { 64 } else { 8 }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::StrhReg {
-    fn demand(&self, v: ValueId, _r: u8) -> u8 {
-        if self.rn == v || self.rm == v { 64 } else { 16 }
-    }
-}
-
-impl<'a> Bits<'a> for aarch64::StrReg {
-    fn demand(&self, v: ValueId, _r: u8) -> u8 {
-        if self.rn == v || self.rm == v || self.kind != aarch64::DataKind::W { 64 } else { 32 }
-    }
-}

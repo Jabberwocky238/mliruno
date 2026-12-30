@@ -6,7 +6,6 @@
 //! `div` 按选项 `complex-range` 用 Smith 的范围缩放（`improved`，本 pass 的缺省，与 complex-to-llvm 不同）或代数公式（`basic` / `none`）。
 //! op 的创建顺序与上游一致，输出逐行对得上。
 
-
 use functable::Executor;
 use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
@@ -14,6 +13,7 @@ use mlirformat::dialects::arith::{self, CmpFPredicate};
 use mlirformat::dialects::{complex, math};
 use mlircontext::StaticSingleAssignment;
 
+use crate::behaviors::op_rule;
 use super::{ComplexRange, Lowering};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -32,8 +32,20 @@ impl ComplexToStandard {
     /// `range` 是除法用的算法
     pub fn new(range: ComplexRange) -> Self {
         let mut rules = RuleTable::new();
-        rules.add(Abs).add(Angle).add(Atan2).add(Add).add(Sub).add(Equal).add(NotEqual).add(Conj).add(Cos).add(Exp).add(Expm1);
-        rules.add(Log1p).add(Log).add(Mul).add(Neg).add(Sign).add(Sin).add(Sqrt).add(Tan).add(Tanh).add(Powi).add(Pow).add(Rsqrt);
+        rules.add(Abs).add(Angle).add(Atan2);
+        rules.add(op_rule(|r: &complex::AddOp, op, rw| binary(rw, op, r.lhs, r.rhs, r.fastmath, true)));
+        rules.add(op_rule(|r: &complex::SubOp, op, rw| binary(rw, op, r.lhs, r.rhs, r.fastmath, false)));
+        rules.add(op_rule(|r: &complex::EqualOp, op, rw| compare(rw, op, r.lhs, r.rhs, true)));
+        rules.add(op_rule(|r: &complex::NotEqualOp, op, rw| compare(rw, op, r.lhs, r.rhs, false)));
+        rules.add(Conj);
+        rules.add(op_rule(|r: &complex::CosOp, op, rw| trigonometric(rw, op, r.complex, r.fastmath, true)));
+        rules.add(Exp).add(Expm1);
+        rules.add(Log1p).add(Log).add(Mul).add(Neg).add(Sign);
+        rules.add(op_rule(|r: &complex::SinOp, op, rw| trigonometric(rw, op, r.complex, r.fastmath, false)));
+        rules.add(Sqrt);
+        rules.add(op_rule(|r: &complex::TanOp, op, rw| tan_tanh(rw, op, r.complex, r.fastmath, true)));
+        rules.add(op_rule(|r: &complex::TanhOp, op, rw| tan_tanh(rw, op, r.complex, r.fastmath, false)));
+        rules.add(Powi).add(Pow).add(Rsqrt);
         rules.add(Div(range));
         Self { lowering: Lowering::partial(rules, &["complex"]) }
     }
@@ -98,11 +110,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.rw.ssa().value(v).ty()
     }
 
-    /// 驻留类型（complex op 的结果字段存句柄）
-    fn h(&self, t: Ty) -> Ty {
-        t
-    }
-
     fn v<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         self.rw.create_value(t, self.at)
     }
@@ -118,17 +125,17 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn re(&mut self, c: ValueId) -> ValueId {
-        let real = self.h(self.ety);
+        let real = self.ety;
         self.v(&complex::ReOp { complex: c, real, ..Default::default() })
     }
 
     fn im(&mut self, c: ValueId) -> ValueId {
-        let imaginary = self.h(self.ety);
+        let imaginary = self.ety;
         self.v(&complex::ImOp { complex: c, imaginary, ..Default::default() })
     }
 
     fn create(&mut self, ty: Ty, real: ValueId, imaginary: ValueId) -> ValueId {
-        let complex = self.h(ty);
+        let complex = ty;
         self.v(&complex::CreateOp { real, imaginary, complex, ..Default::default() })
     }
 
@@ -275,17 +282,17 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     // complex 的 op（之后接着转换）
 
     fn c_abs(&mut self, c: ValueId, fm: &Fm) -> ValueId {
-        let result = self.h(self.ety);
+        let result = self.ety;
         self.v(&complex::AbsOp { complex: c, fastmath: fm.0, result, ..Default::default() })
     }
 
     fn c_mul(&mut self, ty: Ty, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
-        let result = self.h(ty);
+        let result = ty;
         self.v(&complex::MulOp { lhs, rhs, fastmath: fm.0, result, ..Default::default() })
     }
 
     fn c_add(&mut self, ty: Ty, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
-        let result = self.h(ty);
+        let result = ty;
         self.v(&complex::AddOp { lhs, rhs, fastmath: fm.0, result, ..Default::default() })
     }
 
@@ -360,16 +367,16 @@ impl<'a> Rule<'a> for Atan2 {
         let rhs_sq = e.c_mul(ty, rhs, rhs, &fm);
         let lhs_sq = e.c_mul(ty, lhs, lhs, &fm);
         let sum = e.c_add(ty, rhs_sq, lhs_sq, &fm);
-        let res_ty = e.h(ty);
+        let res_ty = ty;
         let sqrt = e.v(&complex::SqrtOp { complex: sum, fastmath: fm.0, result: res_ty, ..Default::default() });
         let zero = e.cst(ctx, 0.0);
         let one = e.cst(ctx, 1.0);
         let i = e.create(ty, zero, one);
         let i_lhs = e.c_mul(ty, i, lhs, &fm);
         let rhs_plus = e.c_add(ty, rhs, i_lhs, &fm);
-        let res_ty = e.h(ty);
+        let res_ty = ty;
         let div = e.v(&complex::DivOp { lhs: rhs_plus, rhs: sqrt, fastmath: fm.0, result: res_ty, ..Default::default() });
-        let res_ty = e.h(ty);
+        let res_ty = ty;
         let log = e.v(&complex::LogOp { complex: div, fastmath: fm.0, result: res_ty, ..Default::default() });
         let neg_one = e.cst(ctx, -1.0);
         let neg_i = e.create(ty, zero, neg_one);
@@ -394,26 +401,6 @@ fn compare(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, eq: 
     e.done(res)
 }
 
-struct Equal;
-
-impl<'a> Rule<'a> for Equal {
-    type Root = complex::EqualOp;
-
-    fn rewrite(&self, r: &complex::EqualOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        compare(rw, op, r.lhs, r.rhs, true)
-    }
-}
-
-struct NotEqual;
-
-impl<'a> Rule<'a> for NotEqual {
-    type Root = complex::NotEqualOp;
-
-    fn rewrite(&self, r: &complex::NotEqualOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        compare(rw, op, r.lhs, r.rhs, false)
-    }
-}
-
 /// `add` / `sub`：实部、虚部各算
 fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastmath: Option<arith::FastMathFlags>, add: bool) -> bool {
     let ty = rw.ty_of(lhs);
@@ -426,26 +413,6 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastm
     let imag_rhs = e.im(rhs);
     let imag = if add { e.addf(imag_lhs, imag_rhs, &fm) } else { e.subf(imag_lhs, imag_rhs, &fm) };
     e.done_create(ty, real, imag)
-}
-
-struct Add;
-
-impl<'a> Rule<'a> for Add {
-    type Root = complex::AddOp;
-
-    fn rewrite(&self, r: &complex::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, r.lhs, r.rhs, r.fastmath, true)
-    }
-}
-
-struct Sub;
-
-impl<'a> Rule<'a> for Sub {
-    type Root = complex::SubOp;
-
-    fn rewrite(&self, r: &complex::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, r.lhs, r.rhs, r.fastmath, false)
-    }
 }
 
 /// `sin` / `cos`：`t = exp(y)`，用 `0.5·t`、`0.5/t`、`sin x`、`cos x` 组合
@@ -474,26 +441,6 @@ fn trigonometric(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: Opti
         (re, e.mulf(diff, cos, &fm))
     };
     e.done_create(ty, re, im)
-}
-
-struct Cos;
-
-impl<'a> Rule<'a> for Cos {
-    type Root = complex::CosOp;
-
-    fn rewrite(&self, r: &complex::CosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        trigonometric(rw, op, r.complex, r.fastmath, true)
-    }
-}
-
-struct Sin;
-
-impl<'a> Rule<'a> for Sin {
-    type Root = complex::SinOp;
-
-    fn rewrite(&self, r: &complex::SinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        trigonometric(rw, op, r.complex, r.fastmath, false)
-    }
 }
 
 struct Div(ComplexRange);
@@ -985,26 +932,6 @@ fn tan_tanh(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: Option<ar
     e.done_create(ty, re, im)
 }
 
-struct Tan;
-
-impl<'a> Rule<'a> for Tan {
-    type Root = complex::TanOp;
-
-    fn rewrite(&self, r: &complex::TanOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        tan_tanh(rw, op, r.complex, r.fastmath, true)
-    }
-}
-
-struct Tanh;
-
-impl<'a> Rule<'a> for Tanh {
-    type Root = complex::TanhOp;
-
-    fn rewrite(&self, r: &complex::TanhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        tan_tanh(rw, op, r.complex, r.fastmath, false)
-    }
-}
-
 /// `(a + bi)^(c + di) = |z|^c · exp(-d·arg z) · (cos q + i·sin q)`，`q = c·arg z + d·ln|z|`；特殊情形照 Kahan
 fn pow(ctx: &Context, e: &mut Emit<'_, '_, '_>, ty: Ty, lhs: ValueId, c: ValueId, d: ValueId, fm: &Fm) -> ValueId {
     let a = e.re(lhs);
@@ -1094,7 +1021,7 @@ impl<'a> Rule<'a> for Powi {
         let exponent = e.v(&arith::SIToFP { input: r.rhs, out, ..Default::default() });
         let zero = e.cst(ctx, 0.0);
         let complex_exponent = e.create(ty, exponent, zero);
-        let res_ty = e.h(ty);
+        let res_ty = ty;
         let res = e.v(&complex::PowOp { lhs: r.lhs, rhs: complex_exponent, fastmath: r.fastmath, result: res_ty, ..Default::default() });
         e.done(res)
     }

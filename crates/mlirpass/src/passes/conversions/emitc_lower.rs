@@ -5,7 +5,7 @@
 use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, TypeData, FloatKind, OpId, ShapedKind, Signedness, Ty, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, Dim, TypeData, FloatKind, OpId, ShapedKind, Signedness, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::emitc;
 
 use crate::Rewriter;
@@ -112,4 +112,14 @@ pub(super) fn adapt(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Ty, before: OpId)
         return v;
     }
     rw.create_value(&emitc::CastOp { source: v, dest: ty, ..Default::default() }, before)
+}
+
+/// `!emitc.lvalue<t>`
+pub(super) fn lvalue(ctx: &Context, t: Ty) -> Ty {
+    emitc::LValueType { value: t }.ty(ctx)
+}
+
+/// `emitc.constant`
+pub(super) fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
+    rw.create_value(&emitc::ConstantOp { value: attr, result, ..Default::default() }, before)
 }

@@ -73,6 +73,11 @@ impl Canonicalize {
         Self::default()
     }
 
+    /// 只用 `rules` 里的改写规则，其余同 [`Canonicalize::new`]
+    pub(crate) fn with_rules(rules: RuleTable) -> Self {
+        Self { rules, ..Self::default() }
+    }
+
     /// 各行为表（副作用、折叠、分支、region 分支）：外部扩展在这里登记自己的 op
     pub fn behaviors_mut(&mut self) -> &mut Behaviors {
         &mut self.behaviors

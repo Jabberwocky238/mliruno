@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{OpId, ShapedKind, Signedness, Ty, TypeData, ValueId, Context};
+use mlircontext::{OpId, ShapedKind, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{builtin, func, memref, vector};
@@ -98,10 +98,6 @@ enum Done {
     Updated,
 }
 
-fn int_ty(ctx: &Context, w: u32) -> Ty {
-    ctx.ty(TypeData::Integer { signedness: Signedness::Signless, width: w })
-}
-
 /// 向量的形状（不是向量时 `None`）
 fn vshape(ctx: &Context, t: Ty) -> Option<Vec<i64>> {
     match t {
@@ -152,7 +148,7 @@ impl Emu<'_, '_, '_> {
                 if width <= &self.w {
                     Some(t)
                 } else if *width == 2 * self.w {
-                    Some(ctx.vector(&[2], int_ty(ctx, self.w)))
+                    Some(ctx.vector(&[2], ctx.int(self.w)))
                 } else {
                     None
                 }
@@ -175,7 +171,7 @@ impl Emu<'_, '_, '_> {
                 }
                 let mut shape = Shaped::dims_of(t, ctx)?;
                 shape.push(2);
-                Some(ctx.vector(&shape, int_ty(ctx, self.w)))
+                Some(ctx.vector(&shape, ctx.int(self.w)))
             }
             _ if let Some(f) = Signature::of(ctx, t) => {
                 let mut g = f.clone();
@@ -636,8 +632,8 @@ impl Emu<'_, '_, '_> {
         let new = self.conv(old)?;
         let fp = self.ty(input);
         let half = match vshape(ctx, fp) {
-            Some(s) => ctx.vector(&s, int_ty(ctx, self.w)),
-            None => int_ty(ctx, self.w),
+            Some(s) => ctx.vector(&s, ctx.int(self.w)),
+            None => ctx.int(self.w),
         };
         let pow = self.float(fp, 2f64.powi(self.w as i32));
         let result_ty = fp;
@@ -771,8 +767,8 @@ impl Emu<'_, '_, '_> {
             } else if matches!(ctx.elem(in_ty), Ty::INDEX) {
                 self.conv(res)?;
                 let narrow = match vshape(ctx, res) {
-                    Some(s) => ctx.vector(&s, int_ty(ctx, self.w)),
-                    None => int_ty(ctx, self.w),
+                    Some(s) => ctx.vector(&s, ctx.int(self.w)),
+                    None => ctx.int(self.w),
                 };
                 let n = if unsigned {
                     self.rw.new_value(&arith::IndexCastUI { input: a[0], out: narrow, ..Default::default() }, self.at)

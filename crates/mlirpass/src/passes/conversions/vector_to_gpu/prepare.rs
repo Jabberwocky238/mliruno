@@ -3,7 +3,7 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId, Context, AttrTrait};
+use mlircontext::{OpId, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Const};
 use mlirformat::dialects::{arith, vector};
 
@@ -17,10 +17,6 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let shape: Vec<i64> = d.iter().rev().copied().collect();
     let result = ctx.vector(&shape, ctx.elem(t));
     rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result, ..Default::default() }, before)
-}
-
-fn maps_attr(ctx: &Context, ms: &[AffineMap]) -> Attr {
-    ctx.attr(AttrData::Array(ms.iter().map(|m| m.attr(ctx)).collect()))
 }
 
 /// 换成 `(m,k)(k,n)(m,n)`（MLIR `PrepareContractToGPUMMA`）
@@ -63,7 +59,7 @@ impl<'a> Rule<'a> for ContractToMma {
         } else {
             return false;
         }
-        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: maps_attr(ctx, &mnk(&canon)), ..c.clone() })
+        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: ctx.affine_maps(&mnk(&canon)), ..c.clone() })
     }
 }
 
@@ -124,7 +120,7 @@ impl<'a> Rule<'a> for MatmulToMmt {
         } else {
             return false;
         }
-        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: maps_attr(ctx, &mnk(&canon)), ..c.clone() })
+        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: ctx.affine_maps(&mnk(&canon)), ..c.clone() })
     }
 }
 

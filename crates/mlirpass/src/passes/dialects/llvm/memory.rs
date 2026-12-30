@@ -157,37 +157,56 @@ fn never_written(ssa: &StaticSingleAssignment<'_>, src: ValueId) -> bool {
         .all(|u| matches!(u.kind, UseKind::Copy { dst: false, volatile: false, call: false, .. } | UseKind::Lifetime | UseKind::Gep))
 }
 
-/// 源与目的是同一个地址的复制（`memcpy(p ← p)` / `memmove(p ← p)`，非易变）：什么都不改，删掉（同 LLVM）。zmij 的
-/// write_to_zmij_buffer 里有，还会让 LoadFromCopy反复改写
-struct SelfCopy;
+/// 在 `op` 之前算指针 `p` 加 `off` 字节
+fn byte_gep(rw: &mut Rewriter<'_, '_>, p: ValueId, off: i64, op: OpId) -> ValueId {
+    if off == 0 {
+        return p;
+    }
+    let (ctx, res) = (rw.ctx(), rw.ty_of(p));
+    rw.create_value(&llvm::GEPOp { base: p, raw_constant_indices: ctx.dense_array(32, &[off]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), res, ..Default::default() }, op)
+}
 
-impl<'a> Rule<'a> for SelfCopy {
-    type Root = llvm::MemcpyOp;
+/// `memcpy` / `memmove` 的操作数
+struct CopyArgs {
+    dst: ValueId,
+    src: ValueId,
+    len: ValueId,
+    is_volatile: Attr,
+}
 
-    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        if r.dst != r.src || ctx.attr_data(r.is_volatile).as_bool() != Some(false) {
-            return false;
-        }
-        rw.erase(op);
-        true
+/// 根是非易变的 `memcpy` / `memmove` 时做 `then`：对两个 op 一样的规则各登记一次
+struct OnCopy<T> {
+    parts: fn(&T) -> CopyArgs,
+    then: CopyRule,
+}
+
+type CopyRule = fn(&mut Rewriter<'_, '_>, OpId, CopyArgs) -> bool;
+
+fn memcpy(then: CopyRule) -> OnCopy<llvm::MemcpyOp> {
+    OnCopy { parts: |r| CopyArgs { dst: r.dst, src: r.src, len: r.len, is_volatile: r.is_volatile }, then }
+}
+
+fn memmove(then: CopyRule) -> OnCopy<llvm::MemmoveOp> {
+    OnCopy { parts: |r| CopyArgs { dst: r.dst, src: r.src, len: r.len, is_volatile: r.is_volatile }, then }
+}
+
+impl<'a, T: mlircontext::Op + 'static> Rule<'a> for OnCopy<T> {
+    type Root = T;
+
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let c = (self.parts)(r);
+        rw.ctx().attr_data(c.is_volatile).as_bool() == Some(false) && (self.then)(rw, op, c)
     }
 }
 
-/// [`SelfCopy`] 的 memmove 版
-struct SelfMove;
-
-impl<'a> Rule<'a> for SelfMove {
-    type Root = llvm::MemmoveOp;
-
-    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        if r.dst != r.src || ctx.attr_data(r.is_volatile).as_bool() != Some(false) {
-            return false;
-        }
-        rw.erase(op);
-        true
+/// 源与目的是同一个地址的复制（`memcpy(p ← p)` / `memmove(p ← p)`，非易变）：什么都不改，删掉（同 LLVM）。zmij 的
+/// write_to_zmij_buffer 里有，还会让 LoadFromCopy反复改写
+fn self_copy(rw: &mut Rewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
+    if c.dst != c.src {
+        return false;
     }
+    rw.erase(op);
+    true
 }
 
 /// [`SelectCopy`] 两边的长度至多这么多字节（定长复制就地展开成一两对读写）
@@ -226,187 +245,137 @@ impl<'a> Rule<'a> for SelectCopy {
     }
 }
 
-/// 从没写过的对象 `memcpy` 出去
-struct CopyFromUninit;
-
-impl<'a> Rule<'a> for CopyFromUninit {
-    type Root = llvm::MemcpyOp;
-
-    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        if !(ctx.attr_data(r.is_volatile).as_bool() == Some(false)) || !never_written(rw.ssa(), r.src) {
-            return false;
-        }
-        rw.erase(op);
-        true
+/// 从没写过的对象复制出去
+fn copy_from_uninit(rw: &mut Rewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
+    if !never_written(rw.ssa(), c.src) {
+        return false;
     }
-}
-
-/// 从没写过的对象 `memmove` 出去
-struct MoveFromUninit;
-
-impl<'a> Rule<'a> for MoveFromUninit {
-    type Root = llvm::MemmoveOp;
-
-    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        if !(ctx.attr_data(r.is_volatile).as_bool() == Some(false)) || !never_written(rw.ssa(), r.src) {
-            return false;
-        }
-        rw.erase(op);
-        true
-    }
+    rw.erase(op);
+    true
 }
 
 /// 经临时槽的复制直接从源复制（LLVM MemCpyOpt 的 memcpy-memcpy 转发）：`memcpy(T ← S, n)` 之后同一块里 `memcpy(D ← T, n)`，
 /// T 是只被这两次复制（与 lifetime）用到的 `alloca`、两次之间没有可能改到 S 的写时，第二次改成直接从 S 复制；T 随后只写不读，
 /// [`WriteOnlyAlloca`] 把它连同第一次复制删掉。链（S → T1 → T2 → D）反复转发到底。D 与 S 不能证明是不同的 `alloca` 时
-/// 用 `memmove`（原来经 T 中转时重叠也对）。serde_json 的 BTreeMap<String, Value>::insert：同一个 32 字节的 K / V 在五六个
+/// 用 `memmove`（原来经 T 中转时重叠也对）。第二次复制 `op` 本身是 `memmove` 的也一样。serde_json 的 BTreeMap<String, Value>::insert：同一个 32 字节的 K / V 在五六个
 /// 栈槽之间一路倒手，每次插入 177 条（LLVM 52 条）
-struct MemcpyForward;
-
-impl<'a> Rule<'a> for MemcpyForward {
-    type Root = llvm::MemcpyOp;
-
-    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        self.forward(op, r.dst, r.src, r.len, r.is_volatile, rw)
+fn forward_copy(rw: &mut Rewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, src: t, len: len0, is_volatile }: CopyArgs) -> bool {
+    let ctx = rw.ctx();
+    let ssa = rw.ssa();
+    let Some(n) = ssa.const_u64(len0) else { return false };
+    if ssa.value(t).defining::<llvm::AllocaOp>().is_none() {
+        return false;
     }
-}
-
-/// [`MemcpyForward`] 的 memmove 版（第二次复制是 `memmove(D ← T)`）
-struct MemmoveForward(MemcpyForward);
-
-impl<'a> Rule<'a> for MemmoveForward {
-    type Root = llvm::MemmoveOp;
-
-    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        self.0.forward(op, r.dst, r.src, r.len, r.is_volatile, rw)
+    let Some(blk) = ssa.op(op).parent_block() else { return false };
+    // T 的用处：这次复制（源）、恰好一次写满它的复制（目的）、lifetime
+    let uses = analysis::uses_of(ssa, t, &LlvmLayout::<P64>::new());
+    let mut first: Option<OpId> = None;
+    for u in &uses {
+        if u.op == op {
+            continue;
+        }
+        match u.kind {
+            UseKind::Lifetime => {}
+            UseKind::Copy { dst: true, volatile: false, call: false, .. } if first.is_none() => first = Some(u.op),
+            // T 还被别的复制读出（同一份临时值复制给好几处：BTreeMap::insert 的 Value
+            // 在 %22 之后既复制给 %17 又复制给 %18）：每次读各自判断能不能直接从 S 复制，读全转走后 T 只写不读
+            UseKind::Copy { dst: false, volatile: false, call: false, .. } => {}
+            _ => return false,
+        }
     }
-}
-
-impl MemcpyForward {
-    /// 第二次复制 `op`：`D ← T`（`dst ← t`，长 `len`）
-    fn forward(&self, op: OpId, dst0: ValueId, t: ValueId, len0: ValueId, vol: Attr, rw: &mut Rewriter<'_, '_>) -> bool {
-        let ctx = rw.ctx();
-        if ctx.attr_data(vol).as_bool() != Some(false) {
-            return false;
-        }
-        let ssa = rw.ssa();
-        let Some(n) = ssa.const_u64(len0) else { return false };
-        if ssa.value(t).defining::<llvm::AllocaOp>().is_none() {
-            return false;
-        }
-        let Some(blk) = ssa.op(op).parent_block() else { return false };
-        // T 的用处：这次复制（源）、恰好一次写满它的复制（目的）、lifetime
-        let uses = analysis::uses_of(ssa, t, &LlvmLayout::<P64>::new());
-        let mut first: Option<OpId> = None;
-        for u in &uses {
-            if u.op == op {
-                continue;
-            }
-            match u.kind {
-                UseKind::Lifetime => {}
-                UseKind::Copy { dst: true, volatile: false, call: false, .. } if first.is_none() => first = Some(u.op),
-                // T 还被别的复制读出（同一份临时值复制给好几处：BTreeMap::insert 的 Value
-                // 在 %22 之后既复制给 %17 又复制给 %18）：每次读各自判断能不能直接从 S 复制，读全转走后 T 只写不读
-                UseKind::Copy { dst: false, volatile: false, call: false, .. } => {}
-                _ => return false,
-            }
-        }
-        let Some(c1) = first else { return false };
-        let m1 = match ssa.op(c1).get::<llvm::MemcpyOp>() {
+    let Some(c1) = first else { return false };
+    let m1 = match ssa.op(c1).get::<llvm::MemcpyOp>() {
+        Some(m) => (m.dst, m.src, m.len, ctx.attr_data(m.is_volatile).as_bool()),
+        None => match ssa.op(c1).get::<llvm::MemmoveOp>() {
             Some(m) => (m.dst, m.src, m.len, ctx.attr_data(m.is_volatile).as_bool()),
-            None => match ssa.op(c1).get::<llvm::MemmoveOp>() {
-                Some(m) => (m.dst, m.src, m.len, ctx.attr_data(m.is_volatile).as_bool()),
-                None => return false,
-            },
-        };
-        if m1.0 != t || m1.3 != Some(false) || ssa.const_u64(m1.2) != Some(n) {
+            None => return false,
+        },
+    };
+    if m1.0 != t || m1.3 != Some(false) || ssa.const_u64(m1.2) != Some(n) {
+        return false;
+    }
+    let src = m1.1;
+    let root = root_of(ssa, src);
+    let guarded = match root {
+        Root::Arg(a) => noalias_unescaped(ssa, a),
+        Root::Alloca(a) => unescaped(ssa, ssa.op(a).results()[0]),
+        _ => false,
+    };
+    let Some(b1) = ssa.op(c1).parent_block() else { return false };
+    // S 自己的 lifetime 标记夹在中间时删掉它（只是把 S 的生命期放长）；S 不是 alloca 时，写进
+    // 地址没逃逸的 alloca 不算改到 S
+    let mut drop_life: Vec<OpId> = Vec::new();
+    // 从 `from`（不含）往后到 `to`（不含；None 到块尾）之间的 op 都改不到 S
+    let mut clean = |from: Option<OpId>, first: Option<OpId>, to: Option<OpId>| {
+        let mut at = from.map_or(first, |f| ssa.op(f).next());
+        while let Some(o) = at {
+            if Some(o) == to {
+                return true;
+            }
+            let x = ssa.op(o);
+            let own_life = matches!(root, Root::Alloca(_))
+                && (x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>())
+                && x.operands().first().is_some_and(|&p| root_of(ssa, p) == root);
+            if own_life {
+                drop_life.push(o);
+            } else if may_write(rw, o, root, guarded) {
+                return false;
+            }
+            at = ssa.op(o).next();
+        }
+        to.is_none()
+    };
+    if b1 == blk {
+        // 同一块：第一次在前，之间不写 S
+        if !ssa.op(c1).is_before(op) || !clean(Some(c1), None, Some(op)) {
             return false;
         }
-        let src = m1.1;
-        let root = root_of(ssa, src);
-        let guarded = match root {
-            Root::Arg(a) => noalias_unescaped(ssa, a),
-            Root::Alloca(a) => unescaped(ssa, ssa.op(a).results()[0]),
-            _ => false,
-        };
-        let Some(b1) = ssa.op(c1).parent_block() else { return false };
-        // S 自己的 lifetime 标记夹在中间时删掉它（只是把 S 的生命期放长）；S 不是 alloca 时，写进
-        // 地址没逃逸的 alloca 不算改到 S
-        let mut drop_life: Vec<OpId> = Vec::new();
-        // 从 `from`（不含）往后到 `to`（不含；None 到块尾）之间的 op 都改不到 S
-        let mut clean = |from: Option<OpId>, first: Option<OpId>, to: Option<OpId>| {
-            let mut at = from.map_or(first, |f| ssa.op(f).next());
-            while let Some(o) = at {
-                if Some(o) == to {
-                    return true;
-                }
-                let x = ssa.op(o);
-                let own_life = matches!(root, Root::Alloca(_))
-                    && (x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>())
-                    && x.operands().first().is_some_and(|&p| root_of(ssa, p) == root);
-                if own_life {
-                    drop_life.push(o);
-                } else if may_write(rw, o, root, guarded) {
-                    return false;
-                }
-                at = ssa.op(o).next();
-            }
-            to.is_none()
-        };
-        if b1 == blk {
-            // 同一块：第一次在前，之间不写 S
-            if !ssa.op(c1).is_before(op) || !clean(Some(c1), None, Some(op)) {
+    } else {
+        // 跨块：第一次所在块支配第二次所在块；从第一次到第二次的每条路上都不写 S（第一次之后的块尾、中间的块、第二次之前的
+        // 块首）；两个块不在经过中间块的环上
+        let Some(r) = ssa.block(blk).parent() else { return false };
+        // 先用驱动的支配关系缓存排掉第一次所在块不支配第二次所在块的（同下面 cfg.dominates 的判断，纯判断提前）：
+        // 免得每个跨块的 memcpy 都建一遍整个 CFG（regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）
+        // 有驱动的支配关系缓存时用它（支配、前驱后继都在里面），不必每个跨块的 memcpy 都建一遍整个 CFG
+        // （regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）；没有时照旧建 Cfg。两者给的可达性相同
+        let mid: Vec<mlircontext::BlockId> = if let Some(m) = rw.dom_memo()
+            && let Some(f) = m.get(ssa, r)
+        {
+            let (Some(&i1), Some(&i2)) = (f.index.get(&b1), f.index.get(&blk)) else { return false };
+            if !f.dominates(b1, blk) {
                 return false;
             }
+            let Some(mid) = between(&*f, i1, i2) else { return false };
+            mid
         } else {
-            // 跨块：第一次所在块支配第二次所在块；从第一次到第二次的每条路上都不写 S（第一次之后的块尾、中间的块、第二次之前的
-            // 块首）；两个块不在经过中间块的环上
-            let Some(r) = ssa.block(blk).parent() else { return false };
-            // 先用驱动的支配关系缓存排掉第一次所在块不支配第二次所在块的（同下面 cfg.dominates 的判断，纯判断提前）：
-            // 免得每个跨块的 memcpy 都建一遍整个 CFG（regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）
-            // 有驱动的支配关系缓存时用它（支配、前驱后继都在里面），不必每个跨块的 memcpy 都建一遍整个 CFG
-            // （regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）；没有时照旧建 Cfg。两者给的可达性相同
-            let mid: Vec<mlircontext::BlockId> = if let Some(m) = rw.dom_memo()
-                && let Some(f) = m.get(ssa, r)
-            {
-                let (Some(&i1), Some(&i2)) = (f.index.get(&b1), f.index.get(&blk)) else { return false };
-                if !f.dominates(b1, blk) {
-                    return false;
-                }
-                let Some(mid) = between(&*f, i1, i2) else { return false };
-                mid
-            } else {
-                let Some(cfg) = crate::analysis::Cfg::new(ssa, r) else { return false };
-                let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
-                if !cfg.dominates(i1, i2) {
-                    return false;
-                }
-                let Some(mid) = between(&cfg, i1, i2) else { return false };
-                mid
-            };
-            if !clean(Some(c1), None, None) || !clean(None, ssa.block(blk).first_op(), Some(op)) {
+            let Some(cfg) = crate::analysis::Cfg::new(ssa, r) else { return false };
+            let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
+            if !cfg.dominates(i1, i2) {
                 return false;
             }
-            if !mid.iter().all(|&b| clean(None, ssa.block(b).first_op(), None)) {
-                return false;
-            }
+            let Some(mid) = between(&cfg, i1, i2) else { return false };
+            mid
+        };
+        if !clean(Some(c1), None, None) || !clean(None, ssa.block(blk).first_op(), Some(op)) {
+            return false;
         }
-        for o in drop_life {
-            rw.erase(o);
+        if !mid.iter().all(|&b| clean(None, ssa.block(b).first_op(), None)) {
+            return false;
         }
-        let ssa = rw.ssa();
-        let disjoint = matches!((root_of(ssa, dst0), root), (Root::Alloca(a), Root::Alloca(b)) if a != b);
-        let (dst, len, is_volatile) = (dst0, len0, vol.clone());
-        if disjoint {
-            rw.create(&llvm::MemcpyOp { dst, src, len, is_volatile, ..Default::default() }, op);
-        } else {
-            rw.create(&llvm::MemmoveOp { dst, src, len, is_volatile, ..Default::default() }, op);
-        }
-        rw.erase(op);
-        true
     }
+    for o in drop_life {
+        rw.erase(o);
+    }
+    let ssa = rw.ssa();
+    let disjoint = matches!((root_of(ssa, dst0), root), (Root::Alloca(a), Root::Alloca(b)) if a != b);
+    let (dst, len) = (dst0, len0);
+    if disjoint {
+        rw.create(&llvm::MemcpyOp { dst, src, len, is_volatile, ..Default::default() }, op);
+    } else {
+        rw.create(&llvm::MemmoveOp { dst, src, len, is_volatile, ..Default::default() }, op);
+    }
+    rw.erase(op);
+    true
 }
 
 /// `o` 可能改到根是 `src`（[`root_of`]）的内存：lifetime 看是不是同一个 alloca；其余按访存事实，写 / 释放的地址都落在别的
@@ -542,24 +511,16 @@ impl<'a> Rule<'a> for MemSwap {
         if !ssa.value(t).uses().iter().all(|u| u.op == op || u.op == o3 || lifetime(u.op)) {
             return false;
         }
-        let pty = ssa.value(a).ty();
         let ity = Ty::I64;
         let one = || Some(ctx.attr(AttrData::int(1, Some(Ty::I64))));
         // 每 16 字节一组：先读 a 的两个字、再读 b 的两个字，再按同样次序交叉写回。同基址、偏移差 8 的两次读 / 写紧挨着，
         // 分配后的成对合并（aarch64 pair_ldst）合成 ldp / stp，每 16 字节 4 条（同 LLVM 的两读两写 q 寄存器）；原来逐 8 字节
         // "读 a、读 b、写 a、写 b"交错，一条也合不上，每 16 字节 8 条（regex search 交换 curr / next 每字节 48 条，LLVM 24 条）
-        let at = |rw: &mut Rewriter<'_, 'a>, p: ValueId, off: u64| {
-            if off == 0 {
-                return p;
-            }
-            let g = llvm::GEPOp { base: p, raw_constant_indices: ctx.dense_array(32, &[off as i64]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), res: pty, ..Default::default() };
-            rw.create_value(&g, op)
-        };
         let mut k = 0u64;
         while k < n {
             let words: u64 = if n - k >= 16 { 2 } else { 1 };
-            let pa: Vec<ValueId> = (0..words).map(|j| at(rw, a, k + 8 * j)).collect();
-            let pb: Vec<ValueId> = (0..words).map(|j| at(rw, b, k + 8 * j)).collect();
+            let pa: Vec<ValueId> = (0..words).map(|j| byte_gep(rw, a, (k + 8 * j) as i64, op)).collect();
+            let pb: Vec<ValueId> = (0..words).map(|j| byte_gep(rw, b, (k + 8 * j) as i64, op)).collect();
             let xs: Vec<ValueId> = pa.iter().map(|&p| rw.create_value(&llvm::LoadOp { addr: p, alignment: one(), res: ity, ..Default::default() }, op)).collect();
             let ys: Vec<ValueId> = pb.iter().map(|&p| rw.create_value(&llvm::LoadOp { addr: p, alignment: one(), res: ity, ..Default::default() }, op)).collect();
             for (&p, &y) in pa.iter().zip(&ys) {
@@ -577,40 +538,12 @@ impl<'a> Rule<'a> for MemSwap {
     }
 }
 
-/// 小的 `memcpy`
-struct SmallMemcpy;
-
-impl<'a> Rule<'a> for SmallMemcpy {
-    type Root = llvm::MemcpyOp;
-
-    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        if ctx.attr_data(r.is_volatile).as_bool() != Some(false) {
-            return false;
-        }
-        let Some(n) = small_len(rw.ssa(), r.len) else { return false };
-        copy_once(rw, op, r.dst, r.src, n);
-        rw.erase(op);
-        true
-    }
-}
-
-/// 小的 `memmove`（先读后写，重叠也对）
-struct SmallMemmove;
-
-impl<'a> Rule<'a> for SmallMemmove {
-    type Root = llvm::MemmoveOp;
-
-    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ctx = rw.ctx();
-        if ctx.attr_data(r.is_volatile).as_bool() != Some(false) {
-            return false;
-        }
-        let Some(n) = small_len(rw.ssa(), r.len) else { return false };
-        copy_once(rw, op, r.dst, r.src, n);
-        rw.erase(op);
-        true
-    }
+/// 小的 `memcpy` / `memmove`（先读后写，重叠也对）
+fn small_copy(rw: &mut Rewriter<'_, '_>, op: OpId, c: CopyArgs) -> bool {
+    let Some(n) = small_len(rw.ssa(), c.len) else { return false };
+    copy_once(rw, op, c.dst, c.src, n);
+    rw.erase(op);
+    true
 }
 
 /// `llvm.call @memcpy / @memmove(dst, src, n)`：按名字当库函数（同 LLVM 的 TargetLibraryInfo；调用带 `nobuiltins` 时不动）
@@ -682,15 +615,9 @@ impl<'a> Rule<'a> for SmallCompareCall {
         let h_res = ty;
         let cmp_ty = ctx.int(8 * w.max(4) as u32);
         let h_cmp = cmp_ty;
-        let pty = ssa.value(a).ty();
         let one = || Some(ctx.attr(AttrData::int(1, Some(Ty::I64))));
         let read = |rw: &mut Rewriter<'_, 'a>, p: ValueId, off: u64| {
-            let addr = if off == 0 {
-                p
-            } else {
-                let g = llvm::GEPOp { base: p, raw_constant_indices: ctx.dense_array(32, &[off as i64]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), res: pty, ..Default::default() };
-                rw.create_value(&g, op)
-            };
+            let addr = byte_gep(rw, p, off as i64, op);
             let v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op);
             // 不足 32 位的零扩展到 32 位再比：窄的读本来就零扩展，在 `i8` / `i16` 上比要先各做一次符号扩展
             if w < 4 { rw.create_value(&llvm::ZExtOp { arg: v, res: h_cmp, ..Default::default() }, op) } else { v }
@@ -871,21 +798,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
         if between.iter().any(|&o| may_write(rw, o, sr, false) || may_write(rw, o, dr, false)) {
             return false;
         }
-        let addr = if off == 0 {
-            src
-        } else {
-            let res_id = rw.ssa().value(src).ty();
-            rw.create_value(
-                &llvm::GEPOp {
-                    base: src,
-                    raw_constant_indices: ctx.dense_array(32, &[off]),
-                    elem_type: ctx.attr(AttrData::Type(Ty::I8)),
-                    res: res_id,
-                    ..Default::default()
-                },
-                op,
-            )
-        };
+        let addr = byte_gep(rw, src, off, op);
         let one = Some(ctx.attr(AttrData::int(1, Some(Ty::I64))));
         rw.replace_with(op, &llvm::LoadOp { addr, alignment: one, res: r.res, ..Default::default() })
     }
@@ -1101,11 +1014,11 @@ impl<'a> Rule<'a> for StoreMerge {
 }
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(SelfCopy).add(SelfMove).add(SelectCopy);
+    t.add(memcpy(self_copy)).add(memmove(self_copy)).add(SelectCopy);
     t.add(MemSwap);
     t.add(LoadFromCopy);
     t.add(HeapWriteOnly);
-    t.add(WriteOnlyAlloca).add(MemcpyForward).add(MemmoveForward(MemcpyForward)).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(SmallCompareCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
+    t.add(WriteOnlyAlloca).add(memcpy(forward_copy)).add(memmove(forward_copy)).add(memcpy(copy_from_uninit)).add(memmove(copy_from_uninit)).add(memcpy(small_copy)).add(memmove(small_copy)).add(SmallCopyCall).add(SmallCompareCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]

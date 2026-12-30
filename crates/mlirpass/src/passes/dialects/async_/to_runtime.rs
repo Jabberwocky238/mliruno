@@ -212,7 +212,7 @@ impl<'c> Lowering<'c> {
         ssa.op_mut(br).erase();
         // 原处换成调用
         let results = output_types.clone();
-        let call = self.build(ssa).op(&func::Call { callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), operands: inputs, results, ..Default::default() }, At::Before(exec));
+        let call = self.build(ssa).op(&func::Call { callee: ctx.symbol_ref(&name), operands: inputs, results, ..Default::default() }, At::Before(exec));
         let rs = ssa.op(call).results().to_vec();
         ssa.op_mut(exec).replace(&rs);
     }
@@ -311,7 +311,7 @@ impl<'c> Lowering<'c> {
 }
 
 /// `!async.value<T>` 的 `T`；不是时为 `None`
-fn value_inner(ctx: &Context, t: Ty) -> Option<Ty> {
+pub(super) fn value_inner(ctx: &Context, t: Ty) -> Option<Ty> {
     async_::ValueType::of(t, ctx).map(|v| v.value)
 }
 

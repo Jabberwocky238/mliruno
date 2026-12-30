@@ -66,7 +66,7 @@ fn konst_ints(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
 /// `tosa.const_shape` 给出的各值（`tosa::getConstShapeValues`）
 fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
     let ctx = rw.ctx();
-    let c = rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstShapeOp>())?;
+    let c = rw.ssa().value(v).defining::<tosa::ConstShapeOp>()?;
     Const::elements(ctx, c.values)?.ints(ctx)
 }
 

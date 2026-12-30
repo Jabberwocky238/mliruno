@@ -9,8 +9,7 @@ use mlirformat::{AffineExpr, AffineMap, Const};
 use mlircontext::Mapping;
 use mlirformat::dialects::tensor;
 
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{DYNAMIC, bound_int, mixed, preserves_static_information, split, tensor_shape};
+use super::bounds::{DYNAMIC, bound_int, preserves_static_information, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 use crate::passes::{ComposedApply, Ofr};
 
@@ -24,7 +23,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// 一列填充量都确定是 0
-fn all_zero(rw: &Rewriter<'_, '_>, bs: &[Bound]) -> bool {
+fn all_zero(rw: &Rewriter<'_, '_>, bs: &[Ofr]) -> bool {
     bs.iter().all(|&b| bound_int(rw, b) == Some(0))
 }
 
@@ -44,10 +43,10 @@ pub(super) fn constant_padding_value(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -
 }
 
 /// 新建 `tensor.pad`（region 由调用方填）
-fn create_pad(rw: &mut Rewriter<'_, '_>, source: ValueId, low: &[Bound], high: &[Bound], nofold: bool, result: Ty, before: OpId) -> OpId {
+fn create_pad(rw: &mut Rewriter<'_, '_>, source: ValueId, low: &[Ofr], high: &[Ofr], nofold: bool, result: Ty, before: OpId) -> OpId {
     let ctx = rw.ctx();
-    let (low, static_low) = split(ctx, low);
-    let (high, static_high) = split(ctx, high);
+    let (low, static_low) = Ofr::split(ctx, low);
+    let (high, static_high) = Ofr::split(ctx, high);
     rw.create(
         &tensor::PadOp {
             source,
@@ -71,7 +70,7 @@ impl<'a> Rule<'a> for FoldStaticZeroPadding {
 
     fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        if !all_zero(rw, &mixed(ctx, r.static_low, &r.low)) || !all_zero(rw, &mixed(ctx, r.static_high, &r.high)) || r.nofold {
+        if !all_zero(rw, &Ofr::mixed_attr(ctx, r.static_low, &r.low)) || !all_zero(rw, &Ofr::mixed_attr(ctx, r.static_high, &r.high)) || r.nofold {
             return false;
         }
         rw.replace_with(op, &tensor::CastOp { source: r.source, dest: r.result, ..Default::default() })
@@ -119,7 +118,7 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
             rw.set_operand(op, 0, c.source);
             return true;
         }
-        let n = create_pad(rw, r.source, &mixed(ctx, r.static_low, &r.low), &mixed(ctx, r.static_high, &r.high), r.nofold, ty, op);
+        let n = create_pad(rw, r.source, &Ofr::mixed_attr(ctx, r.static_low, &r.low), &Ofr::mixed_attr(ctx, r.static_high, &r.high), r.nofold, ty, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.clone_region(r.region, nr, &mut Mapping::default());
         let v = rw.ssa().op(n).results()[0];
@@ -142,7 +141,7 @@ impl<'a> Rule<'a> for FoldTargetTensorCast {
             return false;
         }
         let cdest = c.dest;
-        let n = create_pad(rw, r.source, &mixed(ctx, r.static_low, &r.low), &mixed(ctx, r.static_high, &r.high), r.nofold, cdest, op);
+        let n = create_pad(rw, r.source, &Ofr::mixed_attr(ctx, r.static_low, &r.low), &Ofr::mixed_attr(ctx, r.static_high, &r.high), r.nofold, cdest, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.region, nr);
         let v = rw.ssa().op(n).results()[0];
@@ -155,13 +154,13 @@ impl<'a> Rule<'a> for FoldTargetTensorCast {
 /// 切片的步长都是 1
 fn unit_strides(rw: &Rewriter<'_, '_>, s: &tensor::ExtractSliceOp) -> bool {
     let ctx = rw.ctx();
-    mixed(ctx, s.static_strides, &s.strides).iter().all(|&b| bound_int(rw, b) == Some(1))
+    Ofr::mixed_attr(ctx, s.static_strides, &s.strides).iter().all(|&b| bound_int(rw, b) == Some(1))
 }
 
 /// 有填充的维：高或低填充量不确定为 0（MLIR 的 `getPaddedDims`）
 fn padded_dims(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -> Vec<bool> {
     let ctx = rw.ctx();
-    let (low, high) = (mixed(ctx, p.static_low, &p.low), mixed(ctx, p.static_high, &p.high));
+    let (low, high) = (Ofr::mixed_attr(ctx, p.static_low, &p.low), Ofr::mixed_attr(ctx, p.static_high, &p.high));
     low.iter().zip(&high).map(|(&l, &h)| bound_int(rw, l) != Some(0) || bound_int(rw, h) != Some(0)).collect()
 }
 
@@ -186,7 +185,7 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
         if !unit_strides(rw, &inner_slice) || !unit_strides(rw, &outer_slice) {
             return false;
         }
-        if !all_zero(rw, &mixed(ctx, r.static_low, &r.low)) || !all_zero(rw, &mixed(ctx, outer_pad.static_low, &outer_pad.low)) {
+        if !all_zero(rw, &Ofr::mixed_attr(ctx, r.static_low, &r.low)) || !all_zero(rw, &Ofr::mixed_attr(ctx, outer_pad.static_low, &outer_pad.low)) {
             return false;
         }
         let (Some(iv), Some(ov)) = (constant_padding_value(rw, r), constant_padding_value(rw, &outer_pad)) else {
@@ -200,7 +199,7 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
         if inner_dims.iter().zip(&outer_dims).any(|(&a, &b)| a && b) {
             return false;
         }
-        let (io, oo) = (mixed(ctx, inner_slice.static_offsets, &inner_slice.offsets), mixed(ctx, outer_slice.static_offsets, &outer_slice.offsets));
+        let (io, oo) = (Ofr::mixed_attr(ctx, inner_slice.static_offsets, &inner_slice.offsets), Ofr::mixed_attr(ctx, outer_slice.static_offsets, &outer_slice.offsets));
         let mut offsets = Vec::with_capacity(rank);
         for i in 0..rank {
             if !inner_dims[i] && bound_int(rw, io[i]) == Some(0) {
@@ -211,7 +210,7 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
                 return false;
             }
         }
-        let (is, os) = (mixed(ctx, inner_slice.static_sizes, &inner_slice.sizes), mixed(ctx, outer_slice.static_sizes, &outer_slice.sizes));
+        let (is, os) = (Ofr::mixed_attr(ctx, inner_slice.static_sizes, &inner_slice.sizes), Ofr::mixed_attr(ctx, outer_slice.static_sizes, &outer_slice.sizes));
         let Some(inner_src) = tensor_shape(ctx, rw.ssa().value(inner_slice.source).ty()) else { return false };
         let mut sizes = is.clone();
         for i in 0..rank {
@@ -223,23 +222,23 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
             }
             sizes[i] = os[i];
         }
-        let (ih, oh) = (mixed(ctx, r.static_high, &r.high), mixed(ctx, outer_pad.static_high, &outer_pad.high));
-        let high: Vec<Bound> = (0..rank)
+        let (ih, oh) = (Ofr::mixed_attr(ctx, r.static_high, &r.high), Ofr::mixed_attr(ctx, outer_pad.static_high, &outer_pad.high));
+        let high: Vec<Ofr> = (0..rank)
             .map(|i| {
                 if outer_dims[i] {
                     oh[i]
                 } else if inner_dims[i] {
                     ih[i]
                 } else {
-                    Bound::Index(0)
+                    Ofr::C(0)
                 }
             })
             .collect();
         // 新切片：类型按大小推出（不降秩）
-        let static_sizes: Vec<i64> = sizes.iter().map(|b| if let Bound::Index(k) = b { *k } else { DYNAMIC }).collect();
+        let static_sizes: Vec<i64> = sizes.iter().map(|b| if let Ofr::C(k) = b { *k } else { DYNAMIC }).collect();
         let elem = ctx.elem(rw.ssa().value(outer_slice.source).ty());
-        let (offsets, static_offsets) = split(ctx, &offsets);
-        let (sz, static_sz) = split(ctx, &sizes);
+        let (offsets, static_offsets) = Ofr::split(ctx, &offsets);
+        let (sz, static_sz) = Ofr::split(ctx, &sizes);
         let sv = rw.create_value(
             &tensor::ExtractSliceOp {
                 source: outer_slice.source,
@@ -254,7 +253,7 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
             },
             op,
         );
-        let n = create_pad(rw, sv, &mixed(ctx, r.static_low, &r.low), &high, r.nofold, r.result, op);
+        let n = create_pad(rw, sv, &Ofr::mixed_attr(ctx, r.static_low, &r.low), &high, r.nofold, r.result, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.region, nr);
         let v = rw.ssa().op(n).results()[0];
@@ -312,8 +311,8 @@ impl<'a> Rule<'a> for FoldStaticPadding {
         let elem = ctx.elem(r.result);
         let mut lv = new_low.into_iter();
         let mut hv = new_high.into_iter();
-        let low: Option<Vec<Bound>> = low.iter().map(|&x| if x == DYNAMIC { lv.next().map(Bound::Value) } else { Some(Bound::Index(x)) }).collect();
-        let high: Option<Vec<Bound>> = high.iter().map(|&x| if x == DYNAMIC { hv.next().map(Bound::Value) } else { Some(Bound::Index(x)) }).collect();
+        let low: Option<Vec<Ofr>> = low.iter().map(|&x| if x == DYNAMIC { lv.next().map(Ofr::V) } else { Some(Ofr::C(x)) }).collect();
+        let high: Option<Vec<Ofr>> = high.iter().map(|&x| if x == DYNAMIC { hv.next().map(Ofr::V) } else { Some(Ofr::C(x)) }).collect();
         let (Some(low), Some(high)) = (low, high) else { return false };
         let n = create_pad(rw, r.source, &low, &high, r.nofold, ctx.tensor(&out, elem), op);
         let nr = rw.ssa().op(n).regions()[0];
@@ -324,20 +323,20 @@ impl<'a> Rule<'a> for FoldStaticPadding {
 }
 
 /// 两个填充量相加：组合后折叠的 `d0 + d1`（MLIR 的 `makeComposedFoldedAffineApply`），在 `before` 前建
-fn add_padding(rw: &mut Rewriter<'_, '_>, a: Bound, b: Bound, before: OpId) -> Bound {
+fn add_padding(rw: &mut Rewriter<'_, '_>, a: Ofr, b: Ofr, before: OpId) -> Ofr {
     let ctx = rw.ctx();
-    let ofr = |rw: &Rewriter<'_, '_>, x: Bound| match bound_int(rw, x) {
+    let ofr = |rw: &Rewriter<'_, '_>, x: Ofr| match bound_int(rw, x) {
         Some(k) => Ofr::C(k),
         None => match x {
-            Bound::Value(v) => Ofr::V(v),
-            Bound::Index(k) => Ofr::C(k),
+            Ofr::V(v) => Ofr::V(v),
+            Ofr::C(k) => Ofr::C(k),
         },
     };
     let (x, y) = (ofr(rw, a), ofr(rw, b));
     let map = AffineMap { dims: 2, syms: 0, results: alloc::vec![AffineExpr::Dim(0).add(AffineExpr::Dim(1))] };
     match ComposedApply::new(rw, before).apply(ctx, &map, &[x, y]) {
-        Ofr::C(k) => Bound::Index(k),
-        Ofr::V(v) => Bound::Value(v),
+        Ofr::C(k) => Ofr::C(k),
+        Ofr::V(v) => Ofr::V(v),
     }
 }
 
@@ -357,13 +356,13 @@ impl<'a> Rule<'a> for FoldConsecutiveConstantPadding {
             (Some(a), Some(b)) if a == b => {}
             _ => return false,
         }
-        let (ch, ph) = (mixed(ctx, r.static_high, &r.high), mixed(ctx, p.static_high, &p.high));
-        let (cl, pl) = (mixed(ctx, r.static_low, &r.low), mixed(ctx, p.static_low, &p.low));
+        let (ch, ph) = (Ofr::mixed_attr(ctx, r.static_high, &r.high), Ofr::mixed_attr(ctx, p.static_high, &p.high));
+        let (cl, pl) = (Ofr::mixed_attr(ctx, r.static_low, &r.low), Ofr::mixed_attr(ctx, p.static_low, &p.low));
         if ch.len() != ph.len() || cl.len() != pl.len() {
             return false;
         }
-        let high: Vec<Bound> = ch.into_iter().zip(ph).map(|(x, y)| add_padding(rw, x, y, op)).collect();
-        let low: Vec<Bound> = cl.into_iter().zip(pl).map(|(x, y)| add_padding(rw, x, y, op)).collect();
+        let high: Vec<Ofr> = ch.into_iter().zip(ph).map(|(x, y)| add_padding(rw, x, y, op)).collect();
+        let low: Vec<Ofr> = cl.into_iter().zip(pl).map(|(x, y)| add_padding(rw, x, y, op)).collect();
         let n = create_pad(rw, p.source, &low, &high, r.nofold, r.result, op);
         let nr = rw.ssa().op(n).regions()[0];
         rw.inline_region(r.region, nr);

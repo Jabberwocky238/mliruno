@@ -24,10 +24,9 @@ pub struct MathUpliftToFma {
 
 impl Default for MathUpliftToFma {
     fn default() -> Self {
-        let mut driver = Canonicalize::new();
         let mut t = RuleTable::new();
         t.add(UpliftFma);
-        *driver.rules_mut() = t;
+        let driver = Canonicalize::with_rules(t);
         Self { driver }
     }
 }
@@ -74,10 +73,9 @@ pub struct MathSincosFusion {
 
 impl Default for MathSincosFusion {
     fn default() -> Self {
-        let mut driver = Canonicalize::new();
         let mut t = RuleTable::new();
         t.add(SincosFusion);
-        *driver.rules_mut() = t;
+        let driver = Canonicalize::with_rules(t);
         Self { driver }
     }
 }

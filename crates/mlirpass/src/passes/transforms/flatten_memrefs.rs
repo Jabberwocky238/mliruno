@@ -20,8 +20,7 @@ use mlirformat::dialects::{memref, vector};
 use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::behaviors::MemRefCast;
-use crate::passes::affine_apply::{ComposedApply, Ofr};
+use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 const DYNAMIC: i64 = i64::MIN;
@@ -42,11 +41,10 @@ impl<E: Executor + Sync> Pass<E> for FlattenMemRefs {
     }
 
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let mut d = Canonicalize::new().top_down(false);
         let mut t = RuleTable::new();
         t.add(LoadFlatten).add(StoreFlatten).add(VectorLoadFlatten).add(VectorStoreFlatten).add(TransferReadFlatten).add(TransferWriteFlatten).add(AllocFlatten).add(AllocaFlatten);
         t.add(MaskedLoadFlatten).add(MaskedStoreFlatten).add(PrefetchFlatten);
-        *d.rules_mut() = t;
+        let d = Canonicalize::with_rules(t).top_down(false);
         d.run((exec, cx), ssa, op)
     }
 }
@@ -63,7 +61,7 @@ fn flattenable(ctx: &Context, ty: Ty) -> bool {
 
 /// 最内维步长为 1
 fn unit_trailing_stride(ctx: &Context, ty: Ty) -> bool {
-    MemRefCast::strides_offset(ctx, ty).is_some_and(|(s, _)| s.last() == Some(&1))
+    crate::behaviors::strides_and_offset(ctx, ty).is_some_and(|(s, _)| s.last() == Some(&1))
 }
 
 /// 一维、`strided<[1], offset: off>` 的 memref 类型
@@ -78,7 +76,7 @@ fn flat_type(ctx: &Context, src: Ty, size: i64, offset: i64) -> Ty {
 fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId]) -> Option<(ValueId, ValueId)> {
     let ctx = rw.ctx();
     let ty = rw.ty_of(src);
-    let (strides, offset) = MemRefCast::strides_offset(ctx, ty)?;
+    let (strides, offset) = crate::behaviors::strides_and_offset(ctx, ty)?;
     let shape = Shaped::dims_of(ty, ctx)?;
     let rank = shape.len();
     let space = Shaped::of(ty, ctx).and_then(|s| s.memory_space(ctx));
@@ -200,9 +198,8 @@ impl<'a> Rule<'a> for VectorStoreFlatten {
 /// 读写可以展平：次恒等映射、不越界、至多一维（一维时最内维步长为 1）（上游 `canFlattenTransferOp`）
 fn transfer_ok(ctx: &Context, map: Attr, in_bounds: Attr, vec_ty: Ty, mem_ty: Ty) -> bool {
     let Some(m) = AffineMap::of(map, ctx) else { return false };
-    let minor_identity = m.results.iter().enumerate().all(|(i, e)| *e == AffineExpr::Dim(m.dims - m.results.len() as u32 + i as u32));
     let in_b = matches!(ctx.attr_data(in_bounds), AttrData::Array(xs) if xs.iter().all(|x| matches!(ctx.attr_data(*x), AttrData::Bool(true))));
-    minor_identity && in_b && vector_ok(ctx, vec_ty, mem_ty)
+    minor_identity(&m) && in_b && vector_ok(ctx, vec_ty, mem_ty)
 }
 
 /// 新的置换映射：一维的次恒等（`(d0) -> (d0)`，零维时 `(d0) -> ()`）
@@ -257,7 +254,7 @@ fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty, dynamic_sizes: &[Valu
     if !flattenable(ctx, ty) {
         return None;
     }
-    let (strides, offset) = MemRefCast::strides_offset(ctx, ty)?;
+    let (strides, offset) = crate::behaviors::strides_and_offset(ctx, ty)?;
     if offset == DYNAMIC || strides.contains(&DYNAMIC) {
         return None;
     }

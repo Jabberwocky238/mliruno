@@ -38,8 +38,7 @@ impl Default for ArmSmeVectorLegalization {
     fn default() -> Self {
         let mut rules = RuleTable::new();
         rules.add(FoldExtractFromSmeMask).add(LiftIllegalTranspose).add(TransposeStoreViaZa).add(ColumnReadToLoop);
-        let mut pre = Canonicalize::new();
-        *pre.rules_mut() = rules;
+        let pre = Canonicalize::with_rules(rules);
         Self { behaviors: Behaviors::upstream(), pre }
     }
 }

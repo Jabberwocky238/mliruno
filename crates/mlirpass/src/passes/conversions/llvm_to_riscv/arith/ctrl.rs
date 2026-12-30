@@ -15,6 +15,7 @@ use mlircontext::At;
 use mlirformat::dialects::{cf, func, riscv};
 
 use crate::passes::conversions::Cast;
+use crate::behaviors::op_rule;
 use mlirformat::dialects::riscv::RiscvPsabi;
 
 use crate::passes::conversions::llvm_lower::NarrowExt;
@@ -41,19 +42,6 @@ impl<'a, X: RvXlen> Rule<'a> for Assert<X> {
         rw.create_at(&riscv::Ebreak::default(), At::End(fail));
         rw.erase(op);
         true
-    }
-}
-
-/// func.return
-struct Return<X> {
-    cc: RiscvPsabi<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Return<X> {
-    type Root = func::Return;
-
-    fn rewrite(&self, r: &func::Return, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ret(rw, op, self.cc, &r.operands, NarrowExt::None)
     }
 }
 
@@ -134,5 +122,6 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 /// 登记本文件的规则（调用约定 `cc`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(Assert::<X> { _x: core::marker::PhantomData });
-    t.add(Return { cc }).add(Call { cc }).add(CallIndirect { cc }).add(Constant::<X> { _x: core::marker::PhantomData });
+    t.add(op_rule(move |r: &func::Return, op, rw| ret(rw, op, cc, &r.operands, NarrowExt::None)));
+    t.add(Call { cc }).add(CallIndirect { cc }).add(Constant::<X> { _x: core::marker::PhantomData });
 }

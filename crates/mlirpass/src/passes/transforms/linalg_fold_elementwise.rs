@@ -7,12 +7,13 @@
 use alloc::vec::Vec;
 
 use functable::Executor;
+use crate::consts::CtxBuild;
 use mlircontext::{Op as _, OpId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlircontext::StaticSingleAssignment;
 
 use super::linalg_generalize::{GeneralizeTable, maps_of};
-use super::linalg_morph::{maps_attr, move_body, place, replace};
+use super::linalg_morph::{move_body, place, replace};
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
 
@@ -29,8 +30,7 @@ impl Default for LinalgFoldIntoElementwise {
 
 impl LinalgFoldIntoElementwise {
     pub fn new() -> Self {
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = RuleTable::new();
+        let driver = Canonicalize::with_rules(RuleTable::new());
         Self { table: GeneralizeTable::upstream(), driver }
     }
 }
@@ -96,7 +96,7 @@ impl LinalgFoldIntoElementwise {
             return None;
         }
         new_maps.extend(maps.last().cloned());
-        let new = linalg::Elementwise { inputs, outputs: e.outputs.clone(), kind: e.kind, indexing_maps: Some(maps_attr(ctx, &new_maps)), result_tensors: e.result_tensors.clone(), ..Default::default() };
+        let new = linalg::Elementwise { inputs, outputs: e.outputs.clone(), kind: e.kind, indexing_maps: Some(ctx.affine_maps(&new_maps)), result_tensors: e.result_tensors.clone(), ..Default::default() };
         let new = place(cx, ssa, new.to_op(ssa.ctx()), op);
         move_body(ssa, e.region, new);
         replace(ssa, op, new);

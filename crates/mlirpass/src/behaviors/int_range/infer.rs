@@ -30,83 +30,35 @@ pub enum CmpPred {
     Uge,
 }
 
-fn uadd_sat(a: ApInt, b: ApInt) -> ApInt {
-    let (r, ov) = a.uadd_ov(b);
-    if ov { ApInt::all_ones(a.width) } else { r }
+/// 无符号运算的结果与溢出标志，溢出时取上界 / 下界 `bound`
+fn usat((r, ov): (ApInt, bool), bound: ApInt) -> ApInt {
+    if ov { bound } else { r }
 }
-fn sadd_sat(a: ApInt, b: ApInt) -> ApInt {
-    let (r, ov) = a.sadd_ov(b);
-    if !ov {
-        r
-    } else if a.is_negative() {
-        ApInt::signed_min(a.width)
-    } else {
-        ApInt::signed_max(a.width)
+/// 有符号运算的结果与溢出标志，溢出时按真值的符号（`neg` 为负）取极值
+fn ssat((r, ov): (ApInt, bool), neg: bool) -> ApInt {
+    match (ov, neg) {
+        (false, _) => r,
+        (true, true) => ApInt::signed_min(r.width),
+        (true, false) => ApInt::signed_max(r.width),
     }
 }
-fn usub_sat(a: ApInt, b: ApInt) -> ApInt {
-    let (r, ov) = a.usub_ov(b);
-    if ov { ApInt::zero(a.width) } else { r }
-}
-fn ssub_sat(a: ApInt, b: ApInt) -> ApInt {
-    let (r, ov) = a.ssub_ov(b);
-    if !ov {
-        r
-    } else if a.is_negative() {
-        ApInt::signed_min(a.width)
-    } else {
-        ApInt::signed_max(a.width)
-    }
-}
-fn umul_sat(a: ApInt, b: ApInt) -> ApInt {
-    let (r, ov) = a.umul_ov(b);
-    if ov { ApInt::all_ones(a.width) } else { r }
-}
-fn smul_sat(a: ApInt, b: ApInt) -> ApInt {
-    let (r, ov) = a.smul_ov(b);
-    if !ov {
-        r
-    } else if a.is_negative() != b.is_negative() {
-        ApInt::signed_min(a.width)
-    } else {
-        ApInt::signed_max(a.width)
-    }
+/// 标志 `wrap`（nuw / nsw）说不会溢出时用 `sat` 饱和，否则溢出就给不出（`None`）
+fn clamp(r: (ApInt, bool), wrap: bool, sat: impl Fn((ApInt, bool)) -> ApInt) -> Option<ApInt> {
+    if wrap { Some(sat(r)) } else { (!r.1).then_some(r.0) }
 }
 /// 移位量（不小于位宽时 `None`）
 fn amount(r: ApInt, w: u32) -> Option<u32> {
     let k = r.unsigned();
     (k < u128::from(w)).then_some(k as u32)
 }
-fn ushl_ov(l: ApInt, r: ApInt) -> (ApInt, bool) {
+/// 左移与是否溢出：`back` 移回来（逻辑 / 算术右移）不等于原值即溢出
+fn shl_ov(l: ApInt, r: ApInt, back: impl Fn(ApInt, u32) -> ApInt) -> (ApInt, bool) {
     match amount(r, l.width) {
         Some(k) => {
             let x = l.shl(k);
-            (x, x.lshr(k) != l)
+            (x, back(x, k) != l)
         }
         None => (ApInt::zero(l.width), true),
-    }
-}
-fn sshl_ov(l: ApInt, r: ApInt) -> (ApInt, bool) {
-    match amount(r, l.width) {
-        Some(k) => {
-            let x = l.shl(k);
-            (x, x.ashr(k) != l)
-        }
-        None => (ApInt::zero(l.width), true),
-    }
-}
-fn ushl_sat(l: ApInt, r: ApInt) -> ApInt {
-    let (x, ov) = ushl_ov(l, r);
-    if ov { ApInt::all_ones(l.width) } else { x }
-}
-fn sshl_sat(l: ApInt, r: ApInt) -> ApInt {
-    let (x, ov) = sshl_ov(l, r);
-    if !ov {
-        x
-    } else if l.is_negative() {
-        ApInt::signed_min(l.width)
-    } else {
-        ApInt::signed_max(l.width)
     }
 }
 
@@ -158,13 +110,7 @@ impl ConstantIntRanges {
         let nuw = f.contains(IntegerOverflowFlags::nuw);
         let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = bounds_by(
-            |x, y| {
-                if nuw {
-                    return Some(uadd_sat(x, y));
-                }
-                let (z, ov) = x.uadd_ov(y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(x.uadd_ov(y), nuw, |r| usat(r, ApInt::all_ones(x.width))),
             l.umin,
             r.umin,
             l.umax,
@@ -172,13 +118,7 @@ impl ConstantIntRanges {
             false,
         );
         let s = bounds_by(
-            |x, y| {
-                if nsw {
-                    return Some(sadd_sat(x, y));
-                }
-                let (z, ov) = x.sadd_ov(y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(x.sadd_ov(y), nsw, |r| ssat(r, x.is_negative())),
             l.smin,
             r.smin,
             l.smax,
@@ -193,13 +133,7 @@ impl ConstantIntRanges {
         let nuw = f.contains(IntegerOverflowFlags::nuw);
         let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = bounds_by(
-            |x, y| {
-                if nuw {
-                    return Some(usub_sat(x, y));
-                }
-                let (z, ov) = x.usub_ov(y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(x.usub_ov(y), nuw, |r| usat(r, ApInt::zero(x.width))),
             l.umin,
             r.umax,
             l.umax,
@@ -207,13 +141,7 @@ impl ConstantIntRanges {
             false,
         );
         let s = bounds_by(
-            |x, y| {
-                if nsw {
-                    return Some(ssub_sat(x, y));
-                }
-                let (z, ov) = x.ssub_ov(y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(x.ssub_ov(y), nsw, |r| ssat(r, x.is_negative())),
             l.smin,
             r.smax,
             l.smax,
@@ -228,25 +156,13 @@ impl ConstantIntRanges {
         let nuw = f.contains(IntegerOverflowFlags::nuw);
         let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = min_max_by(
-            |x, y| {
-                if nuw {
-                    return Some(umul_sat(x, y));
-                }
-                let (z, ov) = x.umul_ov(y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(x.umul_ov(y), nuw, |r| usat(r, ApInt::all_ones(x.width))),
             &[l.umin, l.umax],
             &[r.umin, r.umax],
             false,
         );
         let s = min_max_by(
-            |x, y| {
-                if nsw {
-                    return Some(smul_sat(x, y));
-                }
-                let (z, ov) = x.smul_ov(y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(x.smul_ov(y), nsw, |r| ssat(r, x.is_negative() != y.is_negative())),
             &[l.smin, l.smax],
             &[r.smin, r.smax],
             true,
@@ -371,24 +287,31 @@ impl ConstantIntRanges {
         ConstantIntRanges::from_unsigned(umin, umax)
     }
 
-    pub fn max_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    /// 上下界各取两边中 `better` 的那个
+    fn pick_bounds(a: &[ConstantIntRanges], signed: bool, better: fn(ApInt, ApInt) -> bool) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
-        ConstantIntRanges::from_signed(if sgt(l.smin, r.smin) { l.smin } else { r.smin }, if sgt(l.smax, r.smax) { l.smax } else { r.smax })
+        let pick = |x, y| if better(x, y) { x } else { y };
+        if signed {
+            ConstantIntRanges::from_signed(pick(l.smin, r.smin), pick(l.smax, r.smax))
+        } else {
+            ConstantIntRanges::from_unsigned(pick(l.umin, r.umin), pick(l.umax, r.umax))
+        }
+    }
+
+    pub fn max_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+        Self::pick_bounds(a, true, sgt)
     }
 
     pub fn max_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
-        let (l, r) = (a[0], a[1]);
-        ConstantIntRanges::from_unsigned(if ugt(l.umin, r.umin) { l.umin } else { r.umin }, if ugt(l.umax, r.umax) { l.umax } else { r.umax })
+        Self::pick_bounds(a, false, ugt)
     }
 
     pub fn min_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
-        let (l, r) = (a[0], a[1]);
-        ConstantIntRanges::from_signed(if slt(l.smin, r.smin) { l.smin } else { r.smin }, if slt(l.smax, r.smax) { l.smax } else { r.smax })
+        Self::pick_bounds(a, true, slt)
     }
 
     pub fn min_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
-        let (l, r) = (a[0], a[1]);
-        ConstantIntRanges::from_unsigned(if ult(l.umin, r.umin) { l.umin } else { r.umin }, if ult(l.umax, r.umax) { l.umax } else { r.umax })
+        Self::pick_bounds(a, false, ult)
     }
 
     /// 上下界不同的那些低位都放开（上游 `widenBitwiseBounds`）
@@ -427,25 +350,13 @@ impl ConstantIntRanges {
         let nuw = f.contains(IntegerOverflowFlags::nuw);
         let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = min_max_by(
-            |x, y| {
-                if nuw {
-                    return Some(ushl_sat(x, y));
-                }
-                let (z, ov) = ushl_ov(x, y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(shl_ov(x, y, ApInt::lshr), nuw, |r| usat(r, ApInt::all_ones(x.width))),
             &[l.umin, l.umax],
             &[r.umin, r.umax],
             false,
         );
         let s = min_max_by(
-            |x, y| {
-                if nsw {
-                    return Some(sshl_sat(x, y));
-                }
-                let (z, ov) = sshl_ov(x, y);
-                (!ov).then_some(z)
-            },
+            |x, y| clamp(shl_ov(x, y, ApInt::ashr), nsw, |r| ssat(r, x.is_negative())),
             &[l.smin, l.smax],
             &[r.umin, r.umax],
             true,
@@ -532,6 +443,22 @@ impl ConstantIntRanges {
 }
 
 impl CmpPred {
+    /// `a` 与 `b` 满足这个谓词
+    pub(crate) fn holds(self, a: ApInt, b: ApInt) -> bool {
+        match self {
+            Self::Eq => a == b,
+            Self::Ne => a != b,
+            Self::Slt => slt(a, b),
+            Self::Sle => sle(a, b),
+            Self::Sgt => sgt(a, b),
+            Self::Sge => sge(a, b),
+            Self::Ult => ult(a, b),
+            Self::Ule => ule(a, b),
+            Self::Ugt => ugt(a, b),
+            Self::Uge => uge(a, b),
+        }
+    }
+
     /// 取反（比较不成立时的谓词）
     pub fn invert(self) -> Self {
         match self {

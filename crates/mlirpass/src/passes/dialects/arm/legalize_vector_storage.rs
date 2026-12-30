@@ -19,6 +19,7 @@ use mlirformat::dialects::{memref, vector};
 use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::groups_attr;
+use crate::passes::affine_apply::minor_identity;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// arm-sve-legalize-vector-storage
@@ -30,8 +31,7 @@ impl Default for ArmSveLegalizeVectorStorage {
     fn default() -> Self {
         let mut rules = RuleTable::new();
         rules.add(LegalizeTransferRead);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }
@@ -50,12 +50,6 @@ impl<E: Executor + Sync> Pass<E> for ArmSveLegalizeVectorStorage {
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.driver.run((exec, cx), ssa, op)
     }
-}
-
-/// 次恒等：结果是最内的几维、按顺序
-fn minor_identity(map: &AffineMap) -> bool {
-    let (n, k) = (map.dims as usize, map.results.len());
-    k <= n && map.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if *d as usize == n - k + i))
 }
 
 /// 与 `ty` 同类型、只换形状

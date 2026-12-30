@@ -8,7 +8,7 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::affine;
 
-use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
+use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors, loop_inputs};
 
 /// 只有一个常量结果的界（MLIR `getConstantBound` 用到的 `isSingleConstant`）
 fn single_constant(ctx: &Context, map: Attr) -> Option<i64> {
@@ -44,9 +44,7 @@ impl<'a> RegionBranch<'a> for affine::ForOp {
     }
 
     fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
-        match to {
-            Successor::Region(_) => 1..ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
-            Successor::Parent => 0..ssa.op(op).results().len()}
+        loop_inputs(ssa, op, to)
     }
 
     fn inlinable(&self) -> bool {
@@ -61,12 +59,6 @@ impl<'a> RegionBranch<'a> for affine::IfOp {
         }
         let else_empty = cx.ssa().region(self.else_region).blocks().is_empty();
         smallvec![Successor::Region(0), if else_empty { Successor::Parent } else { Successor::Region(1) }]
-    }
-
-    fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Range<usize> {
-        match to {
-            Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.op(op).results().len()}
     }
 
     fn inlinable(&self) -> bool {

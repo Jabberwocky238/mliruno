@@ -6,13 +6,14 @@ use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::consts::IrBuild;
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, Context};
 use mlirformat::{AffineExpr, AffineMap, Const, Scalar, Shaped};
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::dialects::{arith, gpu, memref, nvgpu, vector};
 
 use super::slice::user_contract;
-use super::{Mapping, fixed_dims, index, is_vec, minor_identity, perm_map, xfer_indices};
+use super::{Mapping, fixed_dims, is_vec, minor_identity, perm_map, xfer_indices};
 use crate::Rewriter;
 
 const THREADS_PER_ROW: i64 = 4;
@@ -257,7 +258,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
         let loaded = if is_vec(ctx, f.reg) { f.reg } else { ctx.vector(&[1], f.reg) };
         for i in 0..vshape[0] {
             let coords = lane_value_coord(ctx, w)?;
-            let id = index(rw, i * f.per_reg, op);
+            let id = rw.index_const(ctx, i * f.per_reg, At::Before(op));
             let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
             let el = rw.create_value(&vector::LoadOp { base: t.base, indices: idx, result: loaded, ..Default::default() }, op);
             result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: ctx.dense_i64(&[i]), result: vt, ..Default::default() }, op);
@@ -266,7 +267,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
         let loaded = if is_vec(ctx, f.reg) { ctx.elem(f.reg) } else { f.reg };
         for i in 0..vshape[0] {
             for j in 0..vshape[1] {
-                let id = index(rw, i * f.per_reg + j, op);
+                let id = rw.index_const(ctx, i * f.per_reg + j, At::Before(op));
                 let coords = lane_value_coord(ctx, w)?;
                 let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
                 let el = rw.create_value(&memref::LoadOp { memref: t.base, indices: idx, result: loaded, ..Default::default() }, op);
@@ -290,7 +291,7 @@ fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
     let lane = rw.create_value(&gpu::LaneIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let row = ctx.vector(&[f.per_reg], ctx.elem(vt));
     for i in 0..fixed_dims(ctx, vt)?[0] {
-        let id = index(rw, i * f.per_reg, op);
+        let id = rw.index_const(ctx, i * f.per_reg, At::Before(op));
         let coords = lane_value_coord(ctx, &w)?;
         let el = rw.create_value(&vector::ExtractOp { source: m, static_position: ctx.dense_i64(&[i]), result: row, ..Default::default() }, op);
         let idx = xfer_indices(rw, &pm, &t.indices, &coords, &[lane, id], op);

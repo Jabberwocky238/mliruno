@@ -17,6 +17,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 use super::{Entry, Table, Typed};
 use mlircontext::{BlockId, Op, OpId, RegionId, Ty, ValueId};
@@ -146,6 +147,27 @@ impl<T: for<'a> SlotAccess<'a>> AccessHandler for Typed<T> {
     }
 }
 
+/// op `T` 用到槽（操作数 `addr`）时对它的访问由 `access` 给（见 [`PromoteTable::discard`] / [`PromoteTable::forward`]）
+struct ByAddr<T, F> {
+    addr: F,
+    access: fn(&StaticSingleAssignment<'_>, OpId) -> Access,
+    _o: PhantomData<fn() -> T>,
+}
+
+impl<T: Op, F: Fn(&T) -> ValueId + Send + Sync> AccessHandler for ByAddr<T, F> {
+    fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access> {
+        ((self.addr)(&ssa.op(op).get::<T>()?) == slot).then(|| (self.access)(ssa, op))
+    }
+
+    fn loaded(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, reaching: ValueId) -> ValueId {
+        reaching
+    }
+
+    fn stored(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: ValueId) -> Option<ValueId> {
+        None
+    }
+}
+
 /// "可提升的内存槽"的注册表：分配 op 与访存 op 各一张（完整 op 名 → 实现）。由用到它的 pass 保存
 impl<T: for<'a> Allocation<'a> + 'static> Entry<T> for dyn AllocHandler {
     fn entry() -> Box<Self> {
@@ -176,13 +198,8 @@ impl PromoteTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         t.add_allocation::<dialects::memref::AllocaOp>().add_access::<dialects::memref::LoadOp>().add_access::<dialects::memref::StoreOp>();
-        t.add_allocation::<dialects::llvm::AllocaOp>().add_access::<dialects::llvm::LoadOp>().add_access::<dialects::llvm::StoreOp>();
-        t.add_access::<dialects::llvm::LifetimeStartOp>().add_access::<dialects::llvm::LifetimeEndOp>();
-        t.add_access::<dialects::llvm::InvariantStartOp>().add_access::<dialects::llvm::InvariantEndOp>().add_access::<dialects::llvm::DbgDeclareOp>();
-        t.add_access::<dialects::llvm::BitcastOp>().add_access::<dialects::llvm::AddrSpaceCastOp>().add_access::<dialects::llvm::GEPOp>();
-        t.add_access::<dialects::llvm::LaunderInvariantGroupOp>().add_access::<dialects::llvm::StripInvariantGroupOp>();
-        t.add_access::<dialects::llvm::MemsetOp>().add_access::<dialects::llvm::MemsetInlineOp>();
-        t.add_access::<dialects::llvm::MemcpyOp>().add_access::<dialects::llvm::MemcpyInlineOp>().add_access::<dialects::llvm::MemmoveOp>();
+        t.add_allocation::<dialects::llvm::AllocaOp>();
+        t.llvm();
         t.add_region::<dialects::scf::ExecuteRegion>().add_region::<dialects::scf::For>().add_region::<dialects::scf::If>().add_region::<dialects::scf::IndexSwitch>();
         t.add_region::<dialects::scf::While>().add_region::<dialects::scf::ForallOp>().add_region::<dialects::scf::ParallelOp>().add_region::<dialects::scf::ReduceOp>();
         t
@@ -198,6 +215,16 @@ impl PromoteTable {
     pub fn add_access<T: for<'a> SlotAccess<'a> + 'static>(&mut self) -> &mut Self {
         self.accesses.add::<T>();
         self
+    }
+
+    /// 登记访存 op `T`：地址是 `addr` 的用法为 [`Access::Discard`]
+    fn discard<T: Op + 'static>(&mut self, addr: impl Fn(&T) -> ValueId + Send + Sync + 'static) {
+        self.accesses.push(Typed::<T>::name(), Box::new(ByAddr { addr, access: |_, _| Access::Discard, _o: PhantomData }));
+    }
+
+    /// 登记访存 op `T`：地址是 `addr` 的用法为 [`Access::Forward`]（结果是别名）
+    fn forward<T: Op + 'static>(&mut self, addr: impl Fn(&T) -> ValueId + Send + Sync + 'static) {
+        self.accesses.push(Typed::<T>::name(), Box::new(ByAddr { addr, access: |ssa, op| Access::Forward(ssa.op(op).results()[0]), _o: PhantomData }));
     }
 
     /// 登记可提升区域的 op `T`（同名的旧登记被替换）

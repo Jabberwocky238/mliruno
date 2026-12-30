@@ -24,17 +24,17 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::bufferize::ViewTypes;
 use crate::behaviors::fold::cast_foldable_into_consumer;
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{bound_int, fold_constants, mixed, split, DYNAMIC};
-use super::{Rewriter, Rule, RuleTable};
+use crate::passes::Ofr;
+use super::bounds::{bound_int, fold_constants, DYNAMIC};
+use super::{Rewriter, Rule, RuleTable, op_rule};
 use crate::passes::SubViewParts;
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AllocConst);
     t.add(AllocaConst);
-    t.add(DeadAlloc);
-    t.add(DeadAlloca);
-    t.add(DeadRealloc);
+    t.add(op_rule(|_: &memref::AllocOp, op, rw| erase_dead(rw, op)));
+    t.add(op_rule(|_: &memref::AllocaOp, op, rw| erase_dead(rw, op)));
+    t.add(op_rule(|_: &memref::ReallocOp, op, rw| erase_dead(rw, op)));
     t.add(FoldEmptyCopy);
     t.add(FoldSelfCopy);
     t.add(DimOfMemRefReshape);
@@ -54,7 +54,7 @@ struct ConstSizes {
 impl ConstSizes {
     fn of(rw: &Rewriter<'_, '_>, ty: Ty, sizes: &[ValueId]) -> Option<Self> {
         let ctx = rw.ctx();
-        let konst = |v: ValueId| bound_int(rw, Bound::Value(v)).filter(|&n| n >= 0);
+        let konst = |v: ValueId| bound_int(rw, Ofr::V(v)).filter(|&n| n >= 0);
         if !sizes.iter().any(|&v| konst(v).is_some()) {
             return None;
         }
@@ -76,30 +76,27 @@ impl ConstSizes {
     }
 }
 
-/// 分配结果 `v` 只被 dealloc 用、或只作 store 的目标：删掉这些用处与分配本身
-struct Dead;
-
-impl Dead {
-    fn erase(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> bool {
-        let ssa = rw.ssa();
-        let users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
-        let live = users.iter().any(|&u| match ssa.op(u).get::<memref::StoreOp>() {
-            Some(st) => st.value == v,
-            None => !ssa.op(u).is::<memref::DeallocOp>(),
-        });
-        if live {
-            return false;
-        }
-        let mut seen = Vec::new();
-        for u in users {
-            if !seen.contains(&u) {
-                seen.push(u);
-                rw.erase(u);
-            }
-        }
-        rw.erase(op);
-        true
+/// 分配 `op` 的结果只被 dealloc 用、或只作 store 的目标：删掉这些用处与分配本身
+fn erase_dead(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    let ssa = rw.ssa();
+    let v = ssa.op(op).results()[0];
+    let users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
+    let live = users.iter().any(|&u| match ssa.op(u).get::<memref::StoreOp>() {
+        Some(st) => st.value == v,
+        None => !ssa.op(u).is::<memref::DeallocOp>(),
+    });
+    if live {
+        return false;
     }
+    let mut seen = Vec::new();
+    for u in users {
+        if !seen.contains(&u) {
+            seen.push(u);
+            rw.erase(u);
+        }
+    }
+    rw.erase(op);
+    true
 }
 
 struct AllocConst;
@@ -123,39 +120,6 @@ impl<'a> Rule<'a> for AllocaConst {
         let Some(c) = ConstSizes::of(rw, r.memref, &r.dynamic_sizes) else { return false };
         let new = rw.create_value(&memref::AllocaOp { dynamic_sizes: c.dynamic, memref: c.ty, ..r.clone() }, op);
         rw.replace_with(op, &memref::CastOp { source: new, dest: r.memref, ..Default::default() })
-    }
-}
-
-struct DeadAlloc;
-
-impl<'a> Rule<'a> for DeadAlloc {
-    type Root = memref::AllocOp;
-
-    fn rewrite(&self, _: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let v = rw.ssa().op(op).results()[0];
-        Dead::erase(rw, op, v)
-    }
-}
-
-struct DeadAlloca;
-
-impl<'a> Rule<'a> for DeadAlloca {
-    type Root = memref::AllocaOp;
-
-    fn rewrite(&self, _: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let v = rw.ssa().op(op).results()[0];
-        Dead::erase(rw, op, v)
-    }
-}
-
-struct DeadRealloc;
-
-impl<'a> Rule<'a> for DeadRealloc {
-    type Root = memref::ReallocOp;
-
-    fn rewrite(&self, _: &memref::ReallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let v = rw.ssa().op(op).results()[0];
-        Dead::erase(rw, op, v)
     }
 }
 
@@ -244,9 +208,9 @@ impl<'a> Rule<'a> for DimOfMemRefReshape {
 struct SubViewType;
 
 impl SubViewType {
-    fn infer(ssa: &StaticSingleAssignment<'_>, src: Ty, old: &memref::SubViewOp, bounds: [&[Bound]; 3]) -> Option<Ty> {
+    fn infer(ssa: &StaticSingleAssignment<'_>, src: Ty, old: &memref::SubViewOp, bounds: [&[Ofr]; 3]) -> Option<Ty> {
         let ctx = ssa.ctx();
-        let stat = |bs: &[Bound]| bs.iter().map(|b| if let Bound::Index(i) = b { *i } else { DYNAMIC }).collect::<Vec<i64>>();
+        let stat = |bs: &[Ofr]| bs.iter().map(|b| if let Ofr::C(i) = b { *i } else { DYNAMIC }).collect::<Vec<i64>>();
         let (o, s, t) = (stat(bounds[0]), stat(bounds[1]), stat(bounds[2]));
         let full = ViewTypes::subview(ctx, src, &o, &s, &t, &s)?;
         // `strided<..>` 不允许步长为 0（上游推不出类型，规则不改）
@@ -267,11 +231,11 @@ impl SubViewType {
     }
 
     /// 在 `op` 前建子视图，类型与原结果不同时 `memref.cast` 回去，替换 `op`
-    fn replace<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, old: &memref::SubViewOp, source: ValueId, bounds: [&[Bound]; 3], ty: Ty) {
+    fn replace<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, old: &memref::SubViewOp, source: ValueId, bounds: [&[Ofr]; 3], ty: Ty) {
         let ctx = rw.ctx();
-        let (offsets, static_offsets) = split(ctx, bounds[0]);
-        let (sizes, static_sizes) = split(ctx, bounds[1]);
-        let (strides, static_strides) = split(ctx, bounds[2]);
+        let (offsets, static_offsets) = Ofr::split(ctx, bounds[0]);
+        let (sizes, static_sizes) = Ofr::split(ctx, bounds[1]);
+        let (strides, static_strides) = Ofr::split(ctx, bounds[2]);
         let n = rw.create_value(&memref::SubViewOp { source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: ty, ..Default::default() }, op);
         let v = if ty != old.result { rw.create_value(&memref::CastOp { source: n, dest: old.result, ..Default::default() }, op) } else { n };
         rw.replace(op, &[v]);
@@ -285,9 +249,9 @@ impl<'a> Rule<'a> for SubViewConstantArgumentFolder {
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let mut offsets = mixed(ctx, r.static_offsets, &r.offsets);
-        let mut sizes = mixed(ctx, r.static_sizes, &r.sizes);
-        let mut strides = mixed(ctx, r.static_strides, &r.strides);
+        let mut offsets = Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets);
+        let mut sizes = Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes);
+        let mut strides = Ofr::mixed_attr(ctx, r.static_strides, &r.strides);
         let a = fold_constants(rw, &mut offsets, true, false);
         let b = fold_constants(rw, &mut sizes, true, false);
         let c = fold_constants(rw, &mut strides, false, false);
@@ -298,11 +262,11 @@ impl<'a> Rule<'a> for SubViewConstantArgumentFolder {
         let Some(shape) = Shaped::of(src, ctx).and_then(|s| s.shape).map(<[Dim]>::to_vec) else { return false };
         // 上游 `verifyInBoundsSlice`：静态切片要落在源形状之内
         for (i, d) in shape.iter().enumerate() {
-            let (Dim::Static(n), Some(Bound::Index(o))) = (d, offsets.get(i)) else { continue };
+            let (Dim::Static(n), Some(Ofr::C(o))) = (d, offsets.get(i)) else { continue };
             if o >= n {
                 return false;
             }
-            if let (Some(Bound::Index(s)), Some(Bound::Index(t))) = (sizes.get(i), strides.get(i))
+            if let (Some(Ofr::C(s)), Some(Ofr::C(t))) = (sizes.get(i), strides.get(i))
                 && *s > 0
                 && o + (s - 1) * t >= *n
             {
@@ -328,7 +292,7 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
         }
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.source) else { return false };
         let src = rw.ssa().value(source).ty();
-        let (offsets, sizes, strides) = (mixed(ctx, r.static_offsets, &r.offsets), mixed(ctx, r.static_sizes, &r.sizes), mixed(ctx, r.static_strides, &r.strides));
+        let (offsets, sizes, strides) = (Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets), Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes), Ofr::mixed_attr(ctx, r.static_strides, &r.strides));
         let Some(ty) = SubViewType::infer(rw.ssa(), src, r, [&offsets, &sizes, &strides]) else { return false };
         let n = rw.create_value(&memref::SubViewOp { source, result: ty, ..r.clone() }, op);
         // 同类型的 cast 会被折掉，不建
@@ -351,12 +315,12 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
         if ss.len() != rs.len() {
             return false;
         }
-        let k = |b: Bound| bound_int(rw, b);
-        let all = |bs: Vec<Bound>, want: &dyn Fn(usize, Option<i64>) -> bool| bs.into_iter().enumerate().all(|(i, b)| want(i, k(b)));
-        if !all(mixed(ctx, r.static_offsets, &r.offsets), &|_, x| x == Some(0)) || !all(mixed(ctx, r.static_strides, &r.strides), &|_, x| x == Some(1)) {
+        let k = |b: Ofr| bound_int(rw, b);
+        let all = |bs: Vec<Ofr>, want: &dyn Fn(usize, Option<i64>) -> bool| bs.into_iter().enumerate().all(|(i, b)| want(i, k(b)));
+        if !all(Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets), &|_, x| x == Some(0)) || !all(Ofr::mixed_attr(ctx, r.static_strides, &r.strides), &|_, x| x == Some(1)) {
             return false;
         }
-        if !all(mixed(ctx, r.static_sizes, &r.sizes), &|i, x| matches!((x, ss.get(i)), (Some(n), Some(Dim::Static(m))) if n == *m)) {
+        if !all(Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes), &|i, x| matches!((x, ss.get(i)), (Some(n), Some(Dim::Static(m))) if n == *m)) {
             return false;
         }
         let v = if src == r.result { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: r.result, ..Default::default() }, op) };

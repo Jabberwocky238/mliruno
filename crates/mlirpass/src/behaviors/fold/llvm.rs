@@ -17,11 +17,23 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::arith::{binary, bool_scalar, filled, int_at, konst, unary};
-use super::{Fold, Folded, Materialize};
+use super::{FoldTable, Fold, Folded, Materialize};
 
-impl<'a> Fold<'a> for llvm::ConstantOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(alloc::vec![Folded::Attr(self.value)])
+impl FoldTable {
+    /// llvm 方言的折叠
+    pub(super) fn llvm(&mut self) {
+        self.add::<llvm::ExtractValueOp>().add::<llvm::BitcastOp>().add::<llvm::AddrSpaceCastOp>().add::<llvm::ICmpOp>().add::<llvm::GEPOp>();
+        self.add::<llvm::ShuffleVectorOp>().add::<llvm::ZExtOp>().add::<llvm::ShlOp>().add::<llvm::OrOp>().add::<llvm::DSOLocalEquivalentOp>();
+        self.add::<llvm::ZeroOp>();
+        self.on(|o: &llvm::ConstantOp, _, _| Some(alloc::vec![Folded::Attr(o.value)]));
+        // `llvm.mlir.addressof @g` 的值是符号 `@g`（`AddressOfOp::fold`），物化回 `addressof`
+        self.on(|o: &llvm::AddressOfOp, _, _| Some(alloc::vec![Folded::Attr(o.global_name)]));
+        // `llvm.mlir.metadata_as_value` 的值是它包的元数据（`MetadataAsValueOp::fold`），物化回自己（结果是 `!llvm.metadata`）
+        self.on(|o: &llvm::MetadataAsValueOp, _, _| Some(alloc::vec![Folded::Attr(o.metadata)]));
+        // `llvm.mlir.poison` 的值是 `#llvm.poison`（`PoisonOp::fold`），因此算常量，canonicalize 合并、上提它
+        self.on(|_: &llvm::PoisonOp, ssa, _| Some(alloc::vec![Folded::Attr(llvm::PoisonAttr.attr(ssa.ctx()))]));
+        // `llvm.mlir.undef` 的值是 `#llvm.undef`（`UndefOp::fold`）
+        self.on(|_: &llvm::UndefOp, ssa, _| Some(alloc::vec![Folded::Attr(llvm::UndefAttr.attr(ssa.ctx()))]));
     }
 }
 
@@ -246,13 +258,6 @@ impl<'a> Fold<'a> for llvm::OrOp {
     }
 }
 
-/// `llvm.mlir.addressof @g` 的值是符号 `@g`（`AddressOfOp::fold`），物化回 `addressof`
-impl<'a> Fold<'a> for llvm::AddressOfOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(alloc::vec![Folded::Attr(self.global_name)])
-    }
-}
-
 impl<'a> Materialize<'a> for llvm::AddressOfOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
@@ -276,13 +281,6 @@ impl<'a> Materialize<'a> for llvm::DSOLocalEquivalentOp {
         let AttrData::Extended { name, params, .. } = ctx.attr_data(value) else { return None };
         let [f] = params[..] else { return None };
         (ctx.sym_str(*name) == "llvm.dso_local_equivalent").then(|| Self { function_name: f, res: ty, ..Default::default() })
-    }
-}
-
-/// `llvm.mlir.metadata_as_value` 的值是它包的元数据（`MetadataAsValueOp::fold`），物化回自己（结果是 `!llvm.metadata`）
-impl<'a> Fold<'a> for llvm::MetadataAsValueOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        Some(alloc::vec![Folded::Attr(self.metadata)])
     }
 }
 
@@ -316,22 +314,6 @@ impl<'a> Materialize<'a> for llvm::ZeroOp {
 /// `!llvm.ptr`（任意地址空间）
 fn is_ptr(ctx: &Context, ty: Ty) -> bool {
     llvm::LlvmPtr::of(ty, ctx).is_some()
-}
-
-/// `llvm.mlir.poison` 的值是 `#llvm.poison`（`PoisonOp::fold`），因此算常量，canonicalize 合并、上提它
-impl<'a> Fold<'a> for llvm::PoisonOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        Some(alloc::vec![Folded::Attr(llvm::PoisonAttr.attr(ctx))])
-    }
-}
-
-/// `llvm.mlir.undef` 的值是 `#llvm.undef`（`UndefOp::fold`）
-impl<'a> Fold<'a> for llvm::UndefOp {
-    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let ctx = ssa.ctx();
-        Some(alloc::vec![Folded::Attr(llvm::UndefAttr.attr(ctx))])
-    }
 }
 
 impl<'a> Materialize<'a> for llvm::PoisonOp {

@@ -30,8 +30,7 @@ impl TosaDowngrade1p1To1p0 {
     pub fn new() -> Self {
         let mut rules = RuleTable::new();
         rules.add(BoolFp32CastRewrite).add(BoolGatherRewrite).add(BoolScatterRewrite).add(MatMulTRewrite);
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }

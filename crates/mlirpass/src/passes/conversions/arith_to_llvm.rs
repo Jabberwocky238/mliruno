@@ -7,11 +7,12 @@
 use mlirformat::dialects::llvm::IntegerOverflowFlags;
 
 use functable::Executor;
-use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{AttrData, Op, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, llvm};
 use mlircontext::StaticSingleAssignment;
 
+use crate::behaviors::op_rule;
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, nd_lead, positions, llvm_fastmath, llvm_overflow, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -53,18 +54,108 @@ impl<E: Executor + Sync> Pass<E> for ArithToLlvm {
 /// 登记 arith → llvm 的全部规则
 pub(super) fn register(t: &mut RuleTable, ty: LlvmTypes) {
     t.add(Constant(ty));
-    t.add(AddI(ty)).add(SubI(ty)).add(MulI(ty)).add(DivSI(ty)).add(DivUI(ty)).add(RemSI(ty)).add(RemUI(ty));
-    t.add(AndI(ty)).add(OrI(ty)).add(XOrI(ty)).add(ShLI(ty)).add(ShRSI(ty)).add(ShRUI(ty));
-    t.add(MaxSI(ty)).add(MaxUI(ty)).add(MinSI(ty)).add(MinUI(ty));
-    t.add(AddF(ty)).add(SubF(ty)).add(MulF(ty)).add(DivF(ty)).add(RemF(ty)).add(NegF(ty));
-    t.add(ConstrainedAddF(ty)).add(ConstrainedSubF(ty)).add(ConstrainedMulF(ty)).add(ConstrainedDivF(ty));
-    t.add(MaximumF(ty)).add(MinimumF(ty)).add(MaxNumF(ty)).add(MinNumF(ty));
-    t.add(ExtSI(ty)).add(ExtUI(ty)).add(TruncI(ty)).add(ExtF(ty)).add(TruncF(ty)).add(ConstrainedTruncF(ty)).add(ConvertF(ty));
-    t.add(SIToFP(ty)).add(UIToFP(ty)).add(FPToSI(ty)).add(FPToUI(ty)).add(Bitcast(ty));
-    t.add(IndexCast(ty)).add(IndexCastUI(ty));
+    t.add(op_rule(move |r: &arith::AddI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::AddOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::SubI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::SubOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MulI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::MulOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::DivSI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::SDivOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::DivUI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::UDivOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::RemSI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::SRemOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::RemUI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::URemOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::AndI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::AndOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::OrI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::OrOp { lhs, rhs, is_disjoint: false, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::XOrI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::XOrOp { lhs, rhs, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::ShLI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::ShlOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::ShRSI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::AShrOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::ShRUI, op, rw| {
+        int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |lhs, rhs, res| llvm::LShrOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MaxSI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |a, b, res| llvm::SMaxOp { a, b, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::MaxUI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |a, b, res| llvm::UMaxOp { a, b, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::MinSI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |a, b, res| llvm::SMinOp { a, b, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::MinUI, op, rw| int2(rw, &ty, op, [r.lhs, r.rhs], r.result, |a, b, res| llvm::UMinOp { a, b, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::AddF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |lhs, rhs, res| llvm::FAddOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::SubF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |lhs, rhs, res| llvm::FSubOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MulF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |lhs, rhs, res| llvm::FMulOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::DivF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |lhs, rhs, res| llvm::FDivOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::RemF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, None, |lhs, rhs, res| llvm::FRemOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::NegF, op, rw| {
+        float1(rw, &ty, op, r.operand, r.result, None, |operand, res| llvm::FNegOp { operand, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::AddF, op, rw| {
+        constrained2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |arg_0, arg_1, res, roundingmode| llvm::ConstrainedFAddIntr { arg_0, arg_1, roundingmode, fp_exception_behavior: llvm::FPExceptionBehavior::Ignore, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::SubF, op, rw| {
+        constrained2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |arg_0, arg_1, res, roundingmode| llvm::ConstrainedFSubIntr { arg_0, arg_1, roundingmode, fp_exception_behavior: llvm::FPExceptionBehavior::Ignore, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MulF, op, rw| {
+        constrained2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |arg_0, arg_1, res, roundingmode| llvm::ConstrainedFMulIntr { arg_0, arg_1, roundingmode, fp_exception_behavior: llvm::FPExceptionBehavior::Ignore, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::DivF, op, rw| {
+        constrained2(rw, &ty, op, [r.lhs, r.rhs], r.result, r.roundingmode, |arg_0, arg_1, res, roundingmode| llvm::ConstrainedFDivIntr { arg_0, arg_1, roundingmode, fp_exception_behavior: llvm::FPExceptionBehavior::Ignore, res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MaximumF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, None, |a, b, res| llvm::MaximumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MinimumF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, None, |a, b, res| llvm::MinimumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MaxNumF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, None, |a, b, res| llvm::MaxNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::MinNumF, op, rw| {
+        float2(rw, &ty, op, [r.lhs, r.rhs], r.result, None, |a, b, res| llvm::MinNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::ExtSI, op, rw| int1(rw, &ty, op, r.input, r.out, |arg, res| llvm::SExtOp { arg, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::ExtUI, op, rw| int1(rw, &ty, op, r.input, r.out, |arg, res| llvm::ZExtOp { arg, non_neg: r.non_neg, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::TruncI, op, rw| {
+        int1(rw, &ty, op, r.input, r.out, |arg, res| llvm::TruncOp { arg, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
+    }));
+    t.add(op_rule(move |r: &arith::ExtF, op, rw| {
+        float1(rw, &ty, op, r.input, r.out, None, |arg, res| llvm::FPExtOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    // arith.truncf → llvm.fptrunc（只转缺省舍入）
+    t.add(op_rule(move |r: &arith::TruncF, op, rw| {
+        float1(rw, &ty, op, r.input, r.out, r.roundingmode, |arg, res| llvm::FPTruncOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
+    }));
+    t.add(ConstrainedTruncF(ty)).add(ConvertF(ty));
+    t.add(op_rule(move |r: &arith::SIToFP, op, rw| int1(rw, &ty, op, r.input, r.out, |arg, res| llvm::SIToFPOp { arg, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::UIToFP, op, rw| int1(rw, &ty, op, r.input, r.out, |arg, res| llvm::UIToFPOp { arg, non_neg: r.non_neg, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::FPToSI, op, rw| float1(rw, &ty, op, r.input, r.out, None, |arg, res| llvm::FPToSIOp { arg, res, ..Default::default() })));
+    t.add(op_rule(move |r: &arith::FPToUI, op, rw| float1(rw, &ty, op, r.input, r.out, None, |arg, res| llvm::FPToUIOp { arg, res, ..Default::default() })));
+    t.add(Bitcast(ty));
+    t.add(op_rule(move |r: &arith::IndexCast, op, rw| unroll(rw, &ty, op) || index_cast(rw, &ty, r.input, r.out, true, false, op)));
+    t.add(op_rule(move |r: &arith::IndexCastUI, op, rw| unroll(rw, &ty, op) || index_cast(rw, &ty, r.input, r.out, false, r.non_neg, op)));
     t.add(CmpI(ty)).add(CmpF(ty)).add(Select(ty));
     t.add(CeilDivSI(ty)).add(CeilDivUI(ty)).add(FloorDivSI(ty));
-    t.add(AddUIExtended(ty)).add(SubUIExtended(ty)).add(MulSIExtended(ty)).add(MulUIExtended(ty));
+    t.add(AddUIExtended(ty)).add(SubUIExtended(ty));
+    t.add(op_rule(move |r: &arith::MulSIExtended, op, rw| mul_extended(rw, &ty, r.lhs, r.rhs, r.low, true, op)));
+    t.add(op_rule(move |r: &arith::MulUIExtended, op, rw| mul_extended(rw, &ty, r.lhs, r.rhs, r.low, false, op)));
 }
 
 // ---- 共用 ----
@@ -79,7 +170,6 @@ impl LlvmTypes {
             _ => true,
         }
     }
-
 }
 
 /// 二元 op 的两个操作数转好类型；结果类型不能直接表示时为 `None`
@@ -104,6 +194,43 @@ fn unary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: 
     Some((v, t.convert(ctx, in_ty), t.convert(ctx, out)))
 }
 
+/// 一对一的整数二元运算：多维向量先按行展开（[`unroll`]），操作数转好类型后换成 `make` 给的 llvm op
+fn int2<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, [lhs, rhs]: [ValueId; 2], out: Ty, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
+    if unroll(rw, t, op) {
+        return true;
+    }
+    let Some((a, b, res)) = binary(rw, t, lhs, rhs, out, op) else { return false };
+    Cast::replace_with(rw, op, &make(a, b, res))
+}
+
+/// 一对一的一元运算，做法同 [`int2`]
+fn int1<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, input: ValueId, out: Ty, make: impl FnOnce(ValueId, Ty) -> T) -> bool {
+    if unroll(rw, t, op) {
+        return true;
+    }
+    let Some((arg, _, res)) = unary(rw, t, input, out, op) else { return false };
+    Cast::replace_with(rw, op, &make(arg, res))
+}
+
+/// 浮点二元运算：带舍入方式的只展开、不转（LLVM 普通浮点指令只有缺省舍入），其余同 [`int2`]
+fn float2<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, xs: [ValueId; 2], out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, ValueId, Ty) -> T) -> bool {
+    !LlvmTypes::unsupported_fp(rw, op) && if rounding.is_some() { unroll(rw, t, op) } else { int2(rw, t, op, xs, out, make) }
+}
+
+/// 浮点一元运算，做法同 [`float2`]
+fn float1<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, input: ValueId, out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, Ty) -> T) -> bool {
+    !LlvmTypes::unsupported_fp(rw, op) && if rounding.is_some() { unroll(rw, t, op) } else { int1(rw, t, op, input, out, make) }
+}
+
+/// 带舍入方式的浮点二元运算 → `llvm.intr.experimental.constrained.*`（不带 fastmath，异常行为由 `make` 填 `ignore`，同 MLIR 的 `Constrained*OpLowering`）
+fn constrained2<T: Op>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId, [lhs, rhs]: [ValueId; 2], out: Ty, rounding: Option<arith::RoundingMode>, make: impl FnOnce(ValueId, ValueId, Ty, llvm::RoundingMode) -> T) -> bool {
+    if LlvmTypes::unsupported_fp(rw, op) {
+        return false;
+    }
+    let Some(m) = rounding else { return false };
+    let Some((a, b, res)) = binary(rw, t, lhs, rhs, out, op) else { return false };
+    Cast::replace_with(rw, op, &make(a, b, res, llvm_rounding(m)))
+}
 
 // ---- 常量 ----
 
@@ -125,644 +252,7 @@ impl<'a> Rule<'a> for Constant {
     }
 }
 
-// ---- 整数运算 ----
-
-/// arith.addi → llvm.add
-struct AddI(LlvmTypes);
-
-impl<'a> Rule<'a> for AddI {
-    type Root = arith::AddI;
-
-    fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::AddOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
-    }
-}
-
-/// arith.subi → llvm.sub
-struct SubI(LlvmTypes);
-
-impl<'a> Rule<'a> for SubI {
-    type Root = arith::SubI;
-
-    fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SubOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
-    }
-}
-
-/// arith.muli → llvm.mul
-struct MulI(LlvmTypes);
-
-impl<'a> Rule<'a> for MulI {
-    type Root = arith::MulI;
-
-    fn rewrite(&self, r: &arith::MulI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::MulOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
-    }
-}
-
-/// arith.divsi → llvm.sdiv
-struct DivSI(LlvmTypes);
-
-impl<'a> Rule<'a> for DivSI {
-    type Root = arith::DivSI;
-
-    fn rewrite(&self, r: &arith::DivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SDivOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
-    }
-}
-
-/// arith.divui → llvm.udiv
-struct DivUI(LlvmTypes);
-
-impl<'a> Rule<'a> for DivUI {
-    type Root = arith::DivUI;
-
-    fn rewrite(&self, r: &arith::DivUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::UDivOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
-    }
-}
-
-/// arith.remsi → llvm.srem
-struct RemSI(LlvmTypes);
-
-impl<'a> Rule<'a> for RemSI {
-    type Root = arith::RemSI;
-
-    fn rewrite(&self, r: &arith::RemSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SRemOp { lhs, rhs, res, ..Default::default() })
-    }
-}
-
-/// arith.remui → llvm.urem
-struct RemUI(LlvmTypes);
-
-impl<'a> Rule<'a> for RemUI {
-    type Root = arith::RemUI;
-
-    fn rewrite(&self, r: &arith::RemUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::URemOp { lhs, rhs, res, ..Default::default() })
-    }
-}
-
-/// arith.andi → llvm.and
-struct AndI(LlvmTypes);
-
-impl<'a> Rule<'a> for AndI {
-    type Root = arith::AndI;
-
-    fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::AndOp { lhs, rhs, res, ..Default::default() })
-    }
-}
-
-/// arith.ori → llvm.or
-struct OrI(LlvmTypes);
-
-impl<'a> Rule<'a> for OrI {
-    type Root = arith::OrI;
-
-    fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::OrOp { lhs, rhs, is_disjoint: false, res, ..Default::default() })
-    }
-}
-
-/// arith.xori → llvm.xor
-struct XOrI(LlvmTypes);
-
-impl<'a> Rule<'a> for XOrI {
-    type Root = arith::XOrI;
-
-    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::XOrOp { lhs, rhs, res, ..Default::default() })
-    }
-}
-
-/// arith.shli → llvm.shl
-struct ShLI(LlvmTypes);
-
-impl<'a> Rule<'a> for ShLI {
-    type Root = arith::ShLI;
-
-    fn rewrite(&self, r: &arith::ShLI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ShlOp { lhs, rhs, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
-    }
-}
-
-/// arith.shrsi → llvm.ashr
-struct ShRSI(LlvmTypes);
-
-impl<'a> Rule<'a> for ShRSI {
-    type Root = arith::ShRSI;
-
-    fn rewrite(&self, r: &arith::ShRSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::AShrOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
-    }
-}
-
-/// arith.shrui → llvm.lshr
-struct ShRUI(LlvmTypes);
-
-impl<'a> Rule<'a> for ShRUI {
-    type Root = arith::ShRUI;
-
-    fn rewrite(&self, r: &arith::ShRUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::LShrOp { lhs, rhs, is_exact: r.is_exact, res, ..Default::default() })
-    }
-}
-
-/// arith.maxsi → llvm.intr.smax
-struct MaxSI(LlvmTypes);
-
-impl<'a> Rule<'a> for MaxSI {
-    type Root = arith::MaxSI;
-
-    fn rewrite(&self, r: &arith::MaxSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SMaxOp { a, b, res, ..Default::default() })
-    }
-}
-
-/// arith.maxui → llvm.intr.umax
-struct MaxUI(LlvmTypes);
-
-impl<'a> Rule<'a> for MaxUI {
-    type Root = arith::MaxUI;
-
-    fn rewrite(&self, r: &arith::MaxUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::UMaxOp { a, b, res, ..Default::default() })
-    }
-}
-
-/// arith.minsi → llvm.intr.smin
-struct MinSI(LlvmTypes);
-
-impl<'a> Rule<'a> for MinSI {
-    type Root = arith::MinSI;
-
-    fn rewrite(&self, r: &arith::MinSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SMinOp { a, b, res, ..Default::default() })
-    }
-}
-
-/// arith.minui → llvm.intr.umin
-struct MinUI(LlvmTypes);
-
-impl<'a> Rule<'a> for MinUI {
-    type Root = arith::MinUI;
-
-    fn rewrite(&self, r: &arith::MinUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::UMinOp { a, b, res, ..Default::default() })
-    }
-}
-
-// ---- 浮点运算（带舍入方式的不转：LLVM 普通浮点指令只有缺省舍入） ----
-
-/// arith.addf → llvm.fadd
-struct AddF(LlvmTypes);
-
-impl<'a> Rule<'a> for AddF {
-    type Root = arith::AddF;
-
-    fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        if r.roundingmode.is_some() {
-            return false;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FAddOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.subf → llvm.fsub
-struct SubF(LlvmTypes);
-
-impl<'a> Rule<'a> for SubF {
-    type Root = arith::SubF;
-
-    fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        if r.roundingmode.is_some() {
-            return false;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FSubOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.mulf → llvm.fmul
-struct MulF(LlvmTypes);
-
-impl<'a> Rule<'a> for MulF {
-    type Root = arith::MulF;
-
-    fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        if r.roundingmode.is_some() {
-            return false;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FMulOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.divf → llvm.fdiv
-struct DivF(LlvmTypes);
-
-impl<'a> Rule<'a> for DivF {
-    type Root = arith::DivF;
-
-    fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        if r.roundingmode.is_some() {
-            return false;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FDivOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.remf → llvm.frem
-struct RemF(LlvmTypes);
-
-impl<'a> Rule<'a> for RemF {
-    type Root = arith::RemF;
-
-    fn rewrite(&self, r: &arith::RemF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FRemOp { lhs, rhs, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.negf → llvm.fneg
-struct NegF(LlvmTypes);
-
-impl<'a> Rule<'a> for NegF {
-    type Root = arith::NegF;
-
-    fn rewrite(&self, r: &arith::NegF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((operand, _, res)) = unary(rw, &self.0, r.operand, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FNegOp { operand, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.maximumf → llvm.intr.maximum
-struct MaximumF(LlvmTypes);
-
-impl<'a> Rule<'a> for MaximumF {
-    type Root = arith::MaximumF;
-
-    fn rewrite(&self, r: &arith::MaximumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::MaximumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.minimumf → llvm.intr.minimum
-struct MinimumF(LlvmTypes);
-
-impl<'a> Rule<'a> for MinimumF {
-    type Root = arith::MinimumF;
-
-    fn rewrite(&self, r: &arith::MinimumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::MinimumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.maxnumf → llvm.intr.maxnum
-struct MaxNumF(LlvmTypes);
-
-impl<'a> Rule<'a> for MaxNumF {
-    type Root = arith::MaxNumF;
-
-    fn rewrite(&self, r: &arith::MaxNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::MaxNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.minnumf → llvm.intr.minnum
-struct MinNumF(LlvmTypes);
-
-impl<'a> Rule<'a> for MinNumF {
-    type Root = arith::MinNumF;
-
-    fn rewrite(&self, r: &arith::MinNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let result = r.result;
-        let Some((a, b, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::MinNumOp { a, b, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
 // ---- 类型转换 ----
-
-/// arith.extsi → llvm.sext
-struct ExtSI(LlvmTypes);
-
-impl<'a> Rule<'a> for ExtSI {
-    type Root = arith::ExtSI;
-
-    fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
-    }
-}
-
-/// arith.extui → llvm.zext
-struct ExtUI(LlvmTypes);
-
-impl<'a> Rule<'a> for ExtUI {
-    type Root = arith::ExtUI;
-
-    fn rewrite(&self, r: &arith::ExtUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg: r.non_neg, res, ..Default::default() })
-    }
-}
-
-/// arith.trunci → llvm.trunc
-struct TruncI(LlvmTypes);
-
-impl<'a> Rule<'a> for TruncI {
-    type Root = arith::TruncI;
-
-    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: llvm_overflow(r.overflow_flags), res, ..Default::default() })
-    }
-}
-
-/// arith.extf → llvm.fpext
-struct ExtF(LlvmTypes);
-
-impl<'a> Rule<'a> for ExtF {
-    type Root = arith::ExtF;
-
-    fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPExtOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.truncf → llvm.fptrunc（只转缺省舍入）
-struct TruncF(LlvmTypes);
-
-impl<'a> Rule<'a> for TruncF {
-    type Root = arith::TruncF;
-
-    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        if r.roundingmode.is_some() {
-            return false;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg, fastmath_flags: llvm_fastmath(r.fastmath), res, ..Default::default() })
-    }
-}
-
-/// arith.sitofp → llvm.sitofp
-struct SIToFP(LlvmTypes);
-
-impl<'a> Rule<'a> for SIToFP {
-    type Root = arith::SIToFP;
-
-    fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SIToFPOp { arg, res, ..Default::default() })
-    }
-}
-
-/// arith.uitofp → llvm.uitofp
-struct UIToFP(LlvmTypes);
-
-impl<'a> Rule<'a> for UIToFP {
-    type Root = arith::UIToFP;
-
-    fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::UIToFPOp { arg, non_neg: r.non_neg, res, ..Default::default() })
-    }
-}
-
-/// arith.fptosi → llvm.fptosi
-struct FPToSI(LlvmTypes);
-
-impl<'a> Rule<'a> for FPToSI {
-    type Root = arith::FPToSI;
-
-    fn rewrite(&self, r: &arith::FPToSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPToSIOp { arg, res, ..Default::default() })
-    }
-}
-
-/// arith.fptoui → llvm.fptoui
-struct FPToUI(LlvmTypes);
-
-impl<'a> Rule<'a> for FPToUI {
-    type Root = arith::FPToUI;
-
-    fn rewrite(&self, r: &arith::FPToUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        let Some((arg, _, res)) = unary(rw, &self.0, r.input, out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPToUIOp { arg, res, ..Default::default() })
-    }
-}
 
 /// arith.bitcast → llvm.bitcast（转换后两边类型相同时直接用操作数）
 struct Bitcast(LlvmTypes);
@@ -787,7 +277,6 @@ impl<'a> Rule<'a> for Bitcast {
     }
 }
 
-/// `index_cast` / `index_castui`：转换后按位宽比较，宽了扩展、窄了截断、一样直接用
 /// memref 之间的转换（`index_cast` / `bitcast`）：两边转成同一个描述符就是原值（同 MLIR：转换后类型相同则直接替换）
 fn same_descriptor(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, op: OpId) -> bool {
     let ctx = rw.ctx();
@@ -801,6 +290,7 @@ fn same_descriptor(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out
     true
 }
 
+/// `index_cast` / `index_castui`：转换后按位宽比较，宽了扩展、窄了截断、一样直接用
 fn index_cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty, signed: bool, non_neg: bool, op: OpId) -> bool {
     let ctx = rw.ctx();
     if same_descriptor(rw, t, input, out, op) {
@@ -819,36 +309,6 @@ fn index_cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: Ty,
         Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
     } else {
         Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg, res, ..Default::default() })
-    }
-}
-
-/// arith.index_cast → llvm.sext / llvm.trunc / 不变
-struct IndexCast(LlvmTypes);
-
-impl<'a> Rule<'a> for IndexCast {
-    type Root = arith::IndexCast;
-
-    fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        index_cast(rw, &self.0, r.input, out, true, false, op)
-    }
-}
-
-/// arith.index_castui → llvm.zext / llvm.trunc / 不变
-struct IndexCastUI(LlvmTypes);
-
-impl<'a> Rule<'a> for IndexCastUI {
-    type Root = arith::IndexCastUI;
-
-    fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if unroll(rw, &self.0, op) {
-            return true;
-        }
-        let out = r.out;
-        index_cast(rw, &self.0, r.input, out, false, r.non_neg, op)
     }
 }
 
@@ -980,8 +440,8 @@ impl<'a> Rule<'a> for AddUIExtended {
 // ---- ceildivsi / ceildivui / floordivsi（同 MLIR arith-to-llvm 先跑的 `populateCeilFloorDivExpandOpsPatterns`，
 // 展开成的 arith 运算直接写成对应的 llvm op）----
 
-/// 展开时用的小工具：在 `op` 之前建 llvm op，类型都是 `ty`
-struct Expand<'r, 'x, 'y> {
+/// 展开时用的小工具（index 的转换也用）：在 `op` 之前建 llvm op，类型都是 `ty`
+pub(super) struct Expand<'r, 'x, 'y> {
     rw: &'r mut Rewriter<'x, 'y>,
     op: OpId,
     ty: Ty,
@@ -989,48 +449,64 @@ struct Expand<'r, 'x, 'y> {
 }
 
 impl Expand<'_, '_, '_> {
-    fn new<'r, 'x, 'y>(rw: &'r mut Rewriter<'x, 'y>, op: OpId, ty: Ty) -> Expand<'r, 'x, 'y> {
+    pub(super) fn new<'r, 'x, 'y>(rw: &'r mut Rewriter<'x, 'y>, op: OpId, ty: Ty) -> Expand<'r, 'x, 'y> {
         let ctx = rw.ctx();
         let bool_ty = Shaped::with_elem(ty, Ty::I1, ctx);
         Expand { rw, op, ty, bool_ty }
     }
 
-    fn constant(&mut self, v: i64) -> ValueId {
+    /// `v` 当作 `ty` 类型用
+    pub(super) fn arg(&mut self, v: ValueId) -> ValueId {
+        Cast::to(self.rw, v, self.ty, self.op)
+    }
+
+    pub(super) fn constant(&mut self, v: i64) -> ValueId {
         let ctx = self.rw.ctx();
         LlvmConst::new(self.rw, self.op).int(ctx, self.ty, v)
     }
 
-    fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         Cast::make(self.rw, self.op, &llvm::ICmpOp { lhs, rhs, predicate, res: self.bool_ty, ..Default::default() })
     }
 
-    fn and(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn and(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         Cast::make(self.rw, self.op, &llvm::AndOp { lhs, rhs, res: self.bool_ty, ..Default::default() })
     }
 
-    fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         Cast::make(self.rw, self.op, &llvm::AddOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: self.ty, ..Default::default() })
     }
 
-    fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         Cast::make(self.rw, self.op, &llvm::SubOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: self.ty, ..Default::default() })
     }
 
-    fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         Cast::make(self.rw, self.op, &llvm::MulOp { lhs, rhs, overflow_flags: IntegerOverflowFlags::none, res: self.ty, ..Default::default() })
     }
 
-    fn sdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn sdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         Cast::make(self.rw, self.op, &llvm::SDivOp { lhs, rhs, is_exact: false, res: self.ty, ..Default::default() })
     }
 
-    fn udiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn udiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         Cast::make(self.rw, self.op, &llvm::UDivOp { lhs, rhs, is_exact: false, res: self.ty, ..Default::default() })
     }
 
+    pub(super) fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
+        Cast::make(self.rw, self.op, &llvm::SelectOp { condition, true_value, false_value, fastmath_flags: None, res: self.ty, ..Default::default() })
+    }
+
+    /// 用 `v` 替换掉 `op`
+    pub(super) fn done(self, v: ValueId) -> bool {
+        Cast::replace(self.rw, self.op, &[v]);
+        true
+    }
+
     /// `cond ? t : f` 替换掉 `op`
-    fn select_replace(self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> bool {
-        Cast::replace_with(self.rw, self.op, &llvm::SelectOp { condition, true_value, false_value, fastmath_flags: None, res: self.ty, ..Default::default() })
+    fn select_replace(mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> bool {
+        let v = self.select(condition, true_value, false_value);
+        self.done(v)
     }
 }
 
@@ -1148,30 +624,6 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
     true
 }
 
-/// arith.mulsi_extended
-struct MulSIExtended(LlvmTypes);
-
-impl<'a> Rule<'a> for MulSIExtended {
-    type Root = arith::MulSIExtended;
-
-    fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let low = r.low;
-        mul_extended(rw, &self.0, r.lhs, r.rhs, low, true, op)
-    }
-}
-
-/// arith.mului_extended
-struct MulUIExtended(LlvmTypes);
-
-impl<'a> Rule<'a> for MulUIExtended {
-    type Root = arith::MulUIExtended;
-
-    fn rewrite(&self, r: &arith::MulUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let low = r.low;
-        mul_extended(rw, &self.0, r.lhs, r.rhs, low, false, op)
-    }
-}
-
 /// `!llvm.struct<(a, b, ..)>`
 pub(super) fn llvm_struct(ctx: &Context, fields: &[Ty]) -> Ty {
     llvm::LlvmStruct { fields: Some(fields.to_vec()), ..Default::default() }.ty(ctx)
@@ -1187,78 +639,6 @@ pub(super) fn llvm_rounding(m: arith::RoundingMode) -> llvm::RoundingMode {
         arith::RoundingMode::to_nearest_even => llvm::RoundingMode::Tonearest,
         arith::RoundingMode::toward_zero => llvm::RoundingMode::Towardzero,
         arith::RoundingMode::upward => llvm::RoundingMode::Upward,
-    }
-}
-
-/// arith.addf（带舍入模式）→ llvm.intr.experimental.constrained.fadd（不带 fastmath，异常行为 `ignore`）
-struct ConstrainedAddF(LlvmTypes);
-
-impl<'a> Rule<'a> for ConstrainedAddF {
-    type Root = arith::AddF;
-
-    fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        let Some(m) = r.roundingmode else { return false };
-        let result = r.result;
-        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        Cast::replace_with(rw, op, &llvm::ConstrainedFAddIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
-    }
-}
-
-/// arith.subf（带舍入模式）→ llvm.intr.experimental.constrained.fsub
-struct ConstrainedSubF(LlvmTypes);
-
-impl<'a> Rule<'a> for ConstrainedSubF {
-    type Root = arith::SubF;
-
-    fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        let Some(m) = r.roundingmode else { return false };
-        let result = r.result;
-        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        Cast::replace_with(rw, op, &llvm::ConstrainedFSubIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
-    }
-}
-
-/// arith.mulf（带舍入模式）→ llvm.intr.experimental.constrained.fmul
-struct ConstrainedMulF(LlvmTypes);
-
-impl<'a> Rule<'a> for ConstrainedMulF {
-    type Root = arith::MulF;
-
-    fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        let Some(m) = r.roundingmode else { return false };
-        let result = r.result;
-        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        Cast::replace_with(rw, op, &llvm::ConstrainedFMulIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
-    }
-}
-
-/// arith.divf（带舍入模式）→ llvm.intr.experimental.constrained.fdiv
-struct ConstrainedDivF(LlvmTypes);
-
-impl<'a> Rule<'a> for ConstrainedDivF {
-    type Root = arith::DivF;
-
-    fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if LlvmTypes::unsupported_fp(rw, op) {
-            return false;
-        }
-        let Some(m) = r.roundingmode else { return false };
-        let result = r.result;
-        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, result, op) else { return false };
-        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
-        Cast::replace_with(rw, op, &llvm::ConstrainedFDivIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
     }
 }
 

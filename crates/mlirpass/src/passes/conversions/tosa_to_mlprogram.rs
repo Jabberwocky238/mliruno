@@ -8,13 +8,13 @@
 //! 部分转换：其余 tosa op 原样留着。
 
 use alloc::string::String;
-use alloc::vec;
 
 use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::{ml_program, tosa};
 use mlircontext::StaticSingleAssignment;
 
+use crate::consts::CtxBuild;
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -56,10 +56,6 @@ fn symbol_name(ctx: &Context, a: Attr) -> Option<String> {
     }
 }
 
-fn symbol_ref(ctx: &Context, name: String) -> Attr {
-    ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into()))
-}
-
 struct VariableToGlobal;
 
 impl<'a> Rule<'a> for VariableToGlobal {
@@ -84,7 +80,7 @@ impl<'a> Rule<'a> for VariableWriteToStore {
     fn rewrite(&self, w: &tosa::VariableWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
         let Some(name) = symbol_name(ctx, w.name.0) else { return false };
-        rw.create(&ml_program::GlobalStoreOp { global: symbol_ref(ctx, name), value: w.input1, ..Default::default() }, op);
+        rw.create(&ml_program::GlobalStoreOp { global: ctx.symbol_ref(&name), value: w.input1, ..Default::default() }, op);
         rw.erase(op);
         true
     }
@@ -99,6 +95,6 @@ impl<'a> Rule<'a> for VariableReadToLoad {
         let ctx = rw.ctx();
         let Some(name) = symbol_name(ctx, r.name.0) else { return false };
         let result = r.output1;
-        rw.replace_with(op, &ml_program::GlobalLoadOp { global: symbol_ref(ctx, name), result, ..Default::default() })
+        rw.replace_with(op, &ml_program::GlobalLoadOp { global: ctx.symbol_ref(&name), result, ..Default::default() })
     }
 }

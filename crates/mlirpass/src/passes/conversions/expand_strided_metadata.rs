@@ -41,11 +41,9 @@ pub struct ExpandStridedMetadata {
 
 impl Default for ExpandStridedMetadata {
     fn default() -> Self {
-        let mut tidy = Canonicalize::new();
         let mut t = RuleTable::new();
         t.add(ExtractStridedMetadataConstants);
-        *tidy.rules_mut() = t;
-        Self { behaviors: Behaviors::upstream(), tidy }
+        Self { behaviors: Behaviors::upstream(), tidy: Canonicalize::with_rules(t) }
     }
 }
 

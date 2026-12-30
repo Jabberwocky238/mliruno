@@ -28,8 +28,7 @@ impl Default for LinalgInlineScalarOperands {
 
 impl LinalgInlineScalarOperands {
     pub fn new() -> Self {
-        let mut driver = Canonicalize::new();
-        *driver.rules_mut() = RuleTable::new();
+        let driver = Canonicalize::with_rules(RuleTable::new());
         Self { driver }
     }
 }

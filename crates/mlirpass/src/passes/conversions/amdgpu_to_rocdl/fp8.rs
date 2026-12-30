@@ -7,7 +7,7 @@ use mlircontext::{At, Context};
 use mlircontext::{FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, bitcast, i1, i32_attr, int, make};
+use super::{I32, bitcast, i1, i32_attr, make, ocp_fp8};
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
@@ -24,11 +24,6 @@ const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX950: Chipset = Chipset::new(9, 5, 0);
 const GFX1250: Chipset = Chipset::new(12, 5, 0);
 const F32: Ty = Ty::F32;
-
-/// 有 OCP fp8 指令（gfx95x、gfx12+）
-fn ocp_fp8(c: Chipset) -> bool {
-    (c.major == 9 && c.minor >= 5) || c.major >= 12
-}
 
 /// 有 fp8 打包转换指令（gfx942 或 OCP）
 fn has_fp8(c: Chipset) -> bool {
@@ -106,7 +101,7 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
         }
         let mut src = Cast::operand(rw, &self.0, r.source, op);
         if Shaped::of(st, ctx).is_none() || ctx.element_count(st).unwrap_or(0) < 4 {
-            let v4i8 = ctx.vector(&[4], int(ctx, 8));
+            let v4i8 = ctx.vector(&[4], ctx.int(8));
             src = widen(rw, op, src, st, v4i8, false);
         }
         let src = bitcast(rw, op, src, I32);
@@ -220,8 +215,8 @@ impl<'a> Rule<'a> for ScaledExtPacked {
         let st = rw.ty_of(r.source);
         let (Some(k), Some(w)) = (ctx.ty_data(ctx.elem(st)).float(), wide(ctx, r.res)) else { return false };
         let packed = match k {
-            FloatKind::F8E5M2 | FloatKind::F8E4M3FN => ctx.vector(&[4], int(ctx, 8)),
-            FloatKind::F4E2M1FN => ctx.vector(&[8], int(ctx, 4)),
+            FloatKind::F8E5M2 | FloatKind::F8E4M3FN => ctx.vector(&[4], ctx.int(8)),
+            FloatKind::F4E2M1FN => ctx.vector(&[8], ctx.int(4)),
             _ => return false,
         };
         let mut src = Cast::operand(rw, &self.0, r.source, op);
@@ -265,7 +260,7 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         if !matches!(k, FloatKind::F8E5M2 | FloatKind::F8E4M3FN | FloatKind::F4E2M1FN) {
             return false;
         }
-        let int_res = if k == FloatKind::F4E2M1FN { I32 } else { ctx.vector(&[2], int(ctx, 16)) };
+        let int_res = if k == FloatKind::F4E2M1FN { I32 } else { ctx.vector(&[2], ctx.int(16)) };
         let old = existing(rw, &self.0, op, r.existing, int_res, true);
         let mut src = Cast::operand(rw, &self.0, r.source, op);
         let scale = Cast::operand(rw, &self.0, r.scale, op);

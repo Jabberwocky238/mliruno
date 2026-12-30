@@ -16,8 +16,9 @@ use mlirformat::dialects::{arith, bufferization, func, memref};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::AccessKind;
-use crate::behaviors::region_branch::{Bound, BranchCx};
-use super::bounds::bound_int;
+use crate::behaviors::region_branch::BranchCx;
+use crate::passes::Ofr;
+use super::bounds::{bool_constant, bound_int};
 use super::bufferization::{DeallocUpdate, Effects};
 use super::{Rewriter, Rule, RuleTable};
 use crate::Behaviors;
@@ -251,7 +252,7 @@ impl<'a> Rule<'a> for RemoveRetainedMemrefsGuaranteedToNotAlias {
         if keep.iter().all(|&k| k) {
             return false;
         }
-        let consts: Vec<Option<ValueId>> = keep.iter().map(|&k| (!k).then(|| DeallocUpdate::constant_bool(rw, false, op))).collect();
+        let consts: Vec<Option<ValueId>> = keep.iter().map(|&k| (!k).then(|| bool_constant(rw, false, op))).collect();
         let retained: Vec<ValueId> = r.retained.iter().zip(&keep).filter(|(_, k)| **k).map(|(&v, _)| v).collect();
         let results = DeallocUpdate::create(rw, r.memrefs.clone(), r.conditions.clone(), retained, op);
         let mut next = results.into_iter();
@@ -311,7 +312,7 @@ impl<'a> Rule<'a> for RetainedMemrefAliasingAlwaysDeallocatedMemref {
         let mut uses: Vec<(usize, ValueId)> = Vec::new();
         let (mut memrefs, mut conditions) = (Vec::new(), Vec::new());
         for (&m, &c) in r.memrefs.iter().zip(&r.conditions) {
-            let one = matches!(bound_int(rw, Bound::Value(c)), Some(1) | Some(-1));
+            let one = matches!(bound_int(rw, Ofr::V(c)), Some(1) | Some(-1));
             let mut drop = false;
             for (i, &ret) in r.retained.iter().enumerate() {
                 if !one {

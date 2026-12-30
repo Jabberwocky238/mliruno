@@ -48,13 +48,9 @@ fn log2(x: i64) -> i64 {
     63 - i64::from(x.max(1).leading_zeros())
 }
 
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    let ctx = rw.ctx();
-    rw.index_const(ctx, k, At::Before(before))
-}
-
 /// 最内维下标异或上次内维的几位（MLIR `permuteVectorOffset`）
 fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let (src, tgt) = (dims.len() - 2, dims.len() - 1);
     let every = (LINE_BYTES / ((dims[tgt] * bits) / 8).max(1)).max(1);
     let n = log2(VECTOR_BITS / bits);
@@ -63,13 +59,13 @@ fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, 
     if every > 1 {
         mask <<= log2(every);
     }
-    let c = index(rw, mask, before);
+    let c = rw.index_const(ctx, mask, At::Before(before));
     let mut v = rw.create_value(&arith::AndI { lhs: idx[src], rhs: c, result: Ty::INDEX, ..Default::default() }, before);
     let shift = |rw: &mut Rewriter<'_, '_>, v: ValueId, k: i64, left: bool| {
-        let c = index(rw, k, before);
+        let c = rw.index_const(ctx, k, At::Before(before));
         // createOrFold：两边都是常量时折成常量
         if let (Some(a), Some(b)) = (rw.ssa().const_int(v).and_then(ApInt::as_i64), rw.ssa().const_int(c).and_then(ApInt::as_i64)) {
-            return index(rw, if left { a << b } else { ((a as u64) >> b) as i64 }, before);
+            return rw.index_const(ctx, if left { a << b } else { ((a as u64) >> b) as i64 }, At::Before(before));
         }
         if left {
             rw.create_value(&arith::ShLI { lhs: v, rhs: c, result: Ty::INDEX, ..Default::default() }, before)

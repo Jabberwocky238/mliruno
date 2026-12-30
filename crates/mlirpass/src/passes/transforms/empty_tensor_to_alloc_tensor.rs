@@ -16,10 +16,9 @@ pub struct EmptyTensorToAllocTensor {
 
 impl Default for EmptyTensorToAllocTensor {
     fn default() -> Self {
-        let mut driver = Canonicalize::new().top_down(false);
         let mut rules = RuleTable::new();
         rules.add(EmptyToAlloc);
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules).top_down(false);
         Self { driver }
     }
 }

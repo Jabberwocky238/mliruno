@@ -17,6 +17,7 @@ use mlirformat::dialects::llvm::{IntegerOverflowFlags, LlvmPtr, LlvmArray, LlvmS
 use mlirformat::Shaped;
 
 use crate::passes::conversions::{Cast, LlvmTypes};
+use crate::passes::conversions::llvm_const::total_bits;
 use super::index::{I32, LOCAL_SIZE, id_range, lane_id, ockl_dim, to_index};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
@@ -82,15 +83,8 @@ fn members(ctx: &Context, t: Ty) -> Option<Vec<Ty>> {
     Some(alloc::vec![LlvmArray::of(t, ctx).map(|a| a.elem)?; n])
 }
 
-fn width(ctx: &Context, t: Ty) -> Option<u32> {
-    if Shaped::of(t, ctx).is_some() {
-        return Some(ctx.bit_width(ctx.elem(t))? * u32::try_from(ctx.element_count(t)?).ok()?);
-    }
-    ctx.bit_width(t)
-}
-
 fn plain(ctx: &Context, t: Ty) -> bool {
-    width(ctx, t).is_some() && (Shaped::of(t, ctx).is_some() || matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_)))
+    total_bits(ctx, t).is_some() && (Shaped::of(t, ctx).is_some() || matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_)))
 }
 
 fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
@@ -116,7 +110,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty, out: &m
         out.push(src);
         return;
     }
-    let (sb, db) = (width(ctx, st).unwrap_or(0), width(ctx, dst).unwrap_or(32));
+    let (sb, db) = (total_bits(ctx, st).unwrap_or(0), total_bits(ctx, dst).unwrap_or(32));
     if sb == db {
         out.push(bitcast(rw, op, src, dst));
         return;
@@ -158,14 +152,14 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, 
         *k += 1;
         return src[*k - 1];
     }
-    let db = width(ctx, dst).unwrap_or(32);
+    let db = total_bits(ctx, dst).unwrap_or(32);
     let front = src[*k];
     let ft = rw.ssa().value(front).ty();
     if ft == dst {
         *k += 1;
         return front;
     }
-    let fb = width(ctx, ft).unwrap_or(32);
+    let fb = total_bits(ctx, ft).unwrap_or(32);
     if fb >= db {
         *k += 1;
         let mut res = front;

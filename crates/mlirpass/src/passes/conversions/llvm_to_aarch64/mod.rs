@@ -38,13 +38,14 @@ pub(crate) use isel::Aarch64;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Ty, Attr};
-use mlirformat::{ABI, AbiLoc, Reg, Printer};
+use mlirformat::{ABI, AbiLoc, Reg};
 use mlirformat::dialects::aarch64::{self, Aapcs64, DarwinArm64, DataReg, FpSize, Gpr, Lo12};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
 use self::emit::{Class, R31, XV};
+use super::call_shape::{param_classes, retype_block_args};
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::{Build, Split};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
@@ -124,25 +125,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
         let mut b = Build::new(ssa, cx.dialects());
         let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
         entry_args::<A>(pass, &mut b, entry, attrs)?;
-        for &blk in rest {
-            for a in b.ssa.block(blk).args().to_vec() {
-                let ty = b.ty(a);
-                if let Some(c) = Class::of(ctx, ty) {
-                    b.retype_arg(a, c.virt(ctx));
-                    continue;
-                }
-                if !emit::is_wide(ctx, ty) {
-                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
-                }
-                // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
-                let g: Ty = XV.ty(ctx);
-                b.ssa.value_mut(a).set_ty(g);
-                let hi = b.ssa.block_mut(blk).add_arg(g, None);
-                let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
-                let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
-                b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
-            }
-        }
+        retype_block_args(pass, ctx, &mut b, rest, emit::virt)?;
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
         mem::frame_objects(&mut rw, f);
         Ok(true)
@@ -230,14 +213,7 @@ fn join_vectors(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
 fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, attrs: Option<Attr>) -> Result<(), PassError> {
     let ctx = &b.ssa.ctx().clone();
     let args = b.ssa.block(entry).args().to_vec();
-    let mut classes = Vec::with_capacity(args.len());
-    for &a in &args {
-        let ty = b.ty(a);
-        match Class::parts(ctx, ty) {
-            Some(cs) => classes.push(cs),
-            None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty)))),
-        }
-    }
+    let classes = param_classes(pass, ctx, b, &args)?;
     let locs = ctrl::Conv::<A>::of_attrs(ctx, attrs, args.len()).assign(&classes);
     let first = b.ssa.block(entry).first_op();
     let at = move || match first {

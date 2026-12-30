@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, Op, ShapedKind, Sym, Ty, TypeData, ValueId};
-use mlirformat::Shaped;
+use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{arith, llvm, ub};
 use mlircontext::At;
 
@@ -49,6 +49,18 @@ pub(crate) trait CtxBuild {
 
     /// 各维都是静态（也不可伸缩）时的形状
     fn static_shape(&self, t: Ty) -> Option<Vec<i64>>;
+
+    /// 顶层符号引用 `@name`
+    fn symbol_ref(&self, name: &str) -> Attr;
+
+    /// 没有值的具名属性
+    fn unit_attr(&self, name: &str) -> (Sym, Attr);
+
+    /// 仿射映射的数组（`indexing_maps`）
+    fn affine_maps(&self, ms: &[AffineMap]) -> Attr;
+
+    /// 向量类型的（各维长度，各维是否可伸缩）
+    fn vector_shape(&self, t: Ty) -> Option<(Vec<i64>, Vec<bool>)>;
 }
 
 impl CtxBuild for Context {
@@ -105,6 +117,24 @@ impl CtxBuild for Context {
 
     fn static_shape(&self, t: Ty) -> Option<Vec<i64>> {
         Shaped::of(t, self)?.shape?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect()
+    }
+
+    fn symbol_ref(&self, name: &str) -> Attr {
+        self.attr(AttrData::SymbolRef([self.sym(name)].into()))
+    }
+
+    fn unit_attr(&self, name: &str) -> (Sym, Attr) {
+        (self.sym(name), self.attr(AttrData::Unit))
+    }
+
+    fn affine_maps(&self, ms: &[AffineMap]) -> Attr {
+        self.attr(AttrData::Array(ms.iter().map(|m| m.attr(self)).collect()))
+    }
+
+    fn vector_shape(&self, t: Ty) -> Option<(Vec<i64>, Vec<bool>)> {
+        let s = Shaped::vector(t, self)?;
+        let dims = s.shape.as_ref()?;
+        Some((dims.iter().map(Shaped::dim_len).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
     }
 }
 

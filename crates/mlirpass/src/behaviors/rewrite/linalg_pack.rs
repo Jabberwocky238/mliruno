@@ -16,8 +16,8 @@ use mlirformat::Const;
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{DYNAMIC, bound_int, mixed, preserves_static_information, split, tensor_like, tensor_shape};
+use crate::passes::Ofr;
+use super::bounds::{consumer_cast_source, DYNAMIC, bound_int, tensor_like, tensor_shape};
 use super::linalg::dps_init;
 use super::{Rewriter, Rule, RuleTable};
 
@@ -45,21 +45,17 @@ fn invert(p: &[i64]) -> Vec<i64> {
     inv
 }
 
-fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
-    rw.ssa().value(v).ty()
-}
-
 /// 两个分块大小相同（同一个值或同一个常量）
-fn same_tile(rw: &Rewriter<'_, '_>, a: Bound, b: Bound) -> bool {
+fn same_tile(rw: &Rewriter<'_, '_>, a: Ofr, b: Ofr) -> bool {
     match (a, b) {
-        (Bound::Value(x), Bound::Value(y)) if x == y => true,
+        (Ofr::V(x), Ofr::V(y)) if x == y => true,
         _ => matches!((bound_int(rw, a), bound_int(rw, b)), (Some(x), Some(y)) if x == y),
     }
 }
 
 /// pack 与 unpack 的分块位置与外层排列相同（上游 `hasSameInnerOuterAttribute`、`haveSameTiles`）
 #[allow(clippy::too_many_arguments)]
-fn same_tiling(rw: &Rewriter<'_, '_>, pos_a: Attr, perm_a: Option<Attr>, tiles_a: Vec<Bound>, pos_b: Attr, perm_b: Option<Attr>, tiles_b: Vec<Bound>) -> bool {
+fn same_tiling(rw: &Rewriter<'_, '_>, pos_a: Attr, perm_a: Option<Attr>, tiles_a: Vec<Ofr>, pos_b: Attr, perm_b: Option<Attr>, tiles_b: Vec<Ofr>) -> bool {
     let ctx = rw.ctx();
     if dense(ctx, Some(pos_a)) != dense(ctx, Some(pos_b)) {
         return false;
@@ -75,18 +71,11 @@ fn is_static(ctx: &Context, t: Ty) -> bool {
     tensor_shape(ctx, t).is_some_and(|s| s.iter().all(|&d| d != DYNAMIC))
 }
 
-/// 更静态的 `tensor.cast` 的源（上游 `canFoldIntoConsumerOp`）
-fn cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
-    let ctx = rw.ctx();
-    let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
-    preserves_static_information(ctx, c.dest, rw.ssa().value(c.source).ty()).then_some(c.source)
-}
-
 /// 换成新类型后的分块大小：新打包类型尾部静态的维直接用（上游 `getNewMixedTileSizes`）
-fn new_tiles(ctx: &Context, packed: Ty, tiles: &[Bound]) -> Option<Vec<Bound>> {
+fn new_tiles(ctx: &Context, packed: Ty, tiles: &[Ofr]) -> Option<Vec<Ofr>> {
     let shape = tensor_shape(ctx, packed)?;
     let tail = &shape[shape.len().checked_sub(tiles.len())?..];
-    Some(tail.iter().zip(tiles).map(|(&d, &t)| if d == DYNAMIC { t } else { Bound::Index(d) }).collect())
+    Some(tail.iter().zip(tiles).map(|(&d, &t)| if d == DYNAMIC { t } else { Ofr::C(d) }).collect())
 }
 
 /// 用新的 source / dest 补静态形状（上游 `inferStaticShape`）：`outer_to_src` 由外层（dest 一侧的非分块维）映到源侧；
@@ -122,7 +111,7 @@ fn infer_static(src: &[i64], dst: &[i64], rank: usize, inner: &[i64], perm: &[i6
 /// `v` 换成形状 `shape` 的类型（不同时加 `tensor.cast`）
 fn cast_to_shape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], before: OpId) -> Option<ValueId> {
     let ctx = rw.ctx();
-    let t = ty(rw, v);
+    let t = rw.ty_of(v);
     if tensor_shape(ctx, t)? == shape {
         return Some(v);
     }
@@ -135,7 +124,7 @@ fn cast_to_shape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], before: O
 /// pack 不需要填充：分块全静态，动态的源维分块为 1，各静态维整除（上游 `paddingIsNotNeeded`）
 fn padding_not_needed(rw: &Rewriter<'_, '_>, r: &linalg::PackOp) -> bool {
     let ctx = rw.ctx();
-    let Some(src) = tensor_shape(ctx, ty(rw, r.source)) else { return false };
+    let Some(src) = tensor_shape(ctx, rw.ty_of(r.source)) else { return false };
     let tiles = dense(ctx, Some(r.static_inner_tiles));
     if tiles.contains(&DYNAMIC) {
         return false;
@@ -161,21 +150,21 @@ impl<'a> Rule<'a> for PackCanonicalize {
 
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let dest_ty = ty(rw, r.dest);
+        let dest_ty = rw.ty_of(r.dest);
         if Shaped::tensor(dest_ty, ctx).is_none() {
             return false;
         }
         if let Some(u) = rw.ssa().value(r.source).defining::<linalg::UnPackOp>() {
-            let same = ty(rw, u.source) == dest_ty
+            let same = rw.ty_of(u.source) == dest_ty
                 && r.padding_value.is_empty()
                 && same_tiling(
                     rw,
                     r.inner_dims_pos,
                     r.outer_dims_perm,
-                    mixed(ctx, r.static_inner_tiles, &r.inner_tiles),
+                    Ofr::mixed_attr(ctx, r.static_inner_tiles, &r.inner_tiles),
                     u.inner_dims_pos,
                     u.outer_dims_perm,
-                    mixed(ctx, u.static_inner_tiles, &u.inner_tiles),
+                    Ofr::mixed_attr(ctx, u.static_inner_tiles, &u.inner_tiles),
                 );
             if same {
                 rw.replace(op, &[u.source]);
@@ -186,13 +175,13 @@ impl<'a> Rule<'a> for PackCanonicalize {
             rw.set_operand_group(op, 2, &[]);
             return true;
         }
-        let (Some(src), Some(dst)) = (tensor_shape(ctx, ty(rw, r.source)), tensor_shape(ctx, dest_ty)) else { return false };
+        let (Some(src), Some(dst)) = (tensor_shape(ctx, rw.ty_of(r.source)), tensor_shape(ctx, dest_ty)) else { return false };
         let inner = dense(ctx, Some(r.inner_dims_pos));
         let perm = dense(ctx, r.outer_dims_perm);
         let Some((ns, nd)) = infer_static(&src, &dst, src.len(), &inner, &perm, false) else { return false };
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
-        let new_ty = ty(rw, dest);
+        let new_ty = rw.ty_of(dest);
         let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::PackOp { source, dest, result: result_ty, ..r.clone() }, op);
         let v = if new_ty == dest_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
@@ -220,7 +209,7 @@ impl<'a> Rule<'a> for FoldFillWithPack {
         if rw.ssa().value(r.dest).uses().len() != 1 {
             return false;
         }
-        let t = ty(rw, r.dest);
+        let t = rw.ty_of(r.dest);
         rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![r.dest], result_tensors: vec![t], ..Default::default() })
     }
 }
@@ -232,21 +221,21 @@ impl<'a> Rule<'a> for FoldTensorCastPack {
 
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let old_ty = ty(rw, r.dest);
+        let old_ty = rw.ty_of(r.dest);
         if Shaped::tensor(old_ty, ctx).is_none() {
             return false;
         }
-        let (s, d) = (cast_source(rw, r.source), cast_source(rw, r.dest));
+        let (s, d) = (consumer_cast_source(rw, r.source), consumer_cast_source(rw, r.dest));
         if s.is_none() && d.is_none() {
             return false;
         }
         let (source, dest) = (s.unwrap_or(r.source), d.unwrap_or(r.dest));
-        let new_ty = ty(rw, dest);
-        let Some(tiles) = new_tiles(ctx, new_ty, &mixed(ctx, r.static_inner_tiles, &r.inner_tiles)) else { return false };
-        if tiles.iter().any(|t| matches!(t, Bound::Index(0))) {
+        let new_ty = rw.ty_of(dest);
+        let Some(tiles) = new_tiles(ctx, new_ty, &Ofr::mixed_attr(ctx, r.static_inner_tiles, &r.inner_tiles)) else { return false };
+        if tiles.iter().any(|t| matches!(t, Ofr::C(0))) {
             return false;
         }
-        let (inner_tiles, static_inner_tiles) = split(ctx, &tiles);
+        let (inner_tiles, static_inner_tiles) = Ofr::split(ctx, &tiles);
         let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::PackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: old_ty, ..Default::default() }, op) };
@@ -263,7 +252,7 @@ impl<'a> Rule<'a> for PackSplat {
 
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let t = ty(rw, r.dest);
+        let t = rw.ty_of(r.dest);
         if Shaped::tensor(t, ctx).is_none() || !is_static(ctx, t) {
             return false;
         }
@@ -283,14 +272,14 @@ impl<'a> Rule<'a> for PackSplat {
 /// unpack 的结果只被零偏移、步长 1、只切掉填充的 `tensor.extract_slice` 用（上游 `canFoldSliceOp`）
 fn can_fold_slice(rw: &Rewriter<'_, '_>, r: &linalg::UnPackOp, s: &tensor::ExtractSliceOp) -> bool {
     let ctx = rw.ctx();
-    let (Some(after), Some(dest), Some(src)) = (tensor_shape(ctx, s.result), tensor_shape(ctx, ty(rw, r.dest)), tensor_shape(ctx, ty(rw, r.source))) else {
+    let (Some(after), Some(dest), Some(src)) = (tensor_shape(ctx, s.result), tensor_shape(ctx, rw.ty_of(r.dest)), tensor_shape(ctx, rw.ty_of(r.source))) else {
         return false;
     };
     if after.len() != dest.len() {
         return false;
     }
-    let zero = mixed(ctx, s.static_offsets, &s.offsets).into_iter().all(|b| bound_int(rw, b) == Some(0));
-    let one = mixed(ctx, s.static_strides, &s.strides).into_iter().all(|b| bound_int(rw, b) == Some(1));
+    let zero = Ofr::mixed_attr(ctx, s.static_offsets, &s.offsets).into_iter().all(|b| bound_int(rw, b) == Some(0));
+    let one = Ofr::mixed_attr(ctx, s.static_strides, &s.strides).into_iter().all(|b| bound_int(rw, b) == Some(1));
     if !zero || !one {
         return false;
     }
@@ -323,21 +312,21 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
 
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let dest_ty = ty(rw, r.dest);
+        let dest_ty = rw.ty_of(r.dest);
         if Shaped::tensor(dest_ty, ctx).is_none() {
             return false;
         }
         if let Some(p) = rw.ssa().value(r.source).defining::<linalg::PackOp>() {
-            let same = ty(rw, p.source) == dest_ty
+            let same = rw.ty_of(p.source) == dest_ty
                 && p.padding_value.is_empty()
                 && same_tiling(
                     rw,
                     p.inner_dims_pos,
                     p.outer_dims_perm,
-                    mixed(ctx, p.static_inner_tiles, &p.inner_tiles),
+                    Ofr::mixed_attr(ctx, p.static_inner_tiles, &p.inner_tiles),
                     r.inner_dims_pos,
                     r.outer_dims_perm,
-                    mixed(ctx, r.static_inner_tiles, &r.inner_tiles),
+                    Ofr::mixed_attr(ctx, r.static_inner_tiles, &r.inner_tiles),
                 );
             if !same {
                 return false;
@@ -362,13 +351,13 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
                 return true;
             }
         }
-        let (Some(src), Some(dst)) = (tensor_shape(ctx, ty(rw, r.source)), tensor_shape(ctx, dest_ty)) else { return false };
+        let (Some(src), Some(dst)) = (tensor_shape(ctx, rw.ty_of(r.source)), tensor_shape(ctx, dest_ty)) else { return false };
         let inner = dense(ctx, Some(r.inner_dims_pos));
         let perm = dense(ctx, r.outer_dims_perm);
         let Some((ns, nd)) = infer_static(&src, &dst, dst.len(), &inner, &perm, true) else { return false };
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
-        let new_ty = ty(rw, dest);
+        let new_ty = rw.ty_of(dest);
         let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::UnPackOp { source, dest, result: result_ty, ..r.clone() }, op);
         rw.replace_with(op, &tensor::CastOp { source: v, dest: dest_ty, ..Default::default() })
@@ -382,18 +371,18 @@ impl<'a> Rule<'a> for FoldTensorCastUnPack {
 
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let old_ty = ty(rw, r.dest);
+        let old_ty = rw.ty_of(r.dest);
         if Shaped::tensor(old_ty, ctx).is_none() {
             return false;
         }
-        let (s, d) = (cast_source(rw, r.source), cast_source(rw, r.dest));
+        let (s, d) = (consumer_cast_source(rw, r.source), consumer_cast_source(rw, r.dest));
         if s.is_none() && d.is_none() {
             return false;
         }
         let (source, dest) = (s.unwrap_or(r.source), d.unwrap_or(r.dest));
-        let Some(tiles) = new_tiles(ctx, ty(rw, source), &mixed(ctx, r.static_inner_tiles, &r.inner_tiles)) else { return false };
-        let (inner_tiles, static_inner_tiles) = split(ctx, &tiles);
-        let new_ty = ty(rw, dest);
+        let Some(tiles) = new_tiles(ctx, rw.ty_of(source), &Ofr::mixed_attr(ctx, r.static_inner_tiles, &r.inner_tiles)) else { return false };
+        let (inner_tiles, static_inner_tiles) = Ofr::split(ctx, &tiles);
+        let new_ty = rw.ty_of(dest);
         let result_ty: Vec<Ty> = [new_ty].to_vec();
         let v = rw.create_value(&linalg::UnPackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: old_ty, ..Default::default() }, op) };
@@ -409,7 +398,7 @@ impl<'a> Rule<'a> for UnPackSplat {
 
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        let t = ty(rw, r.dest);
+        let t = rw.ty_of(r.dest);
         if Shaped::tensor(t, ctx).is_none() || !is_static(ctx, t) {
             return false;
         }

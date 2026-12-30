@@ -11,7 +11,6 @@ mod prepare;
 mod slice;
 mod wmma;
 
-use crate::consts::IrBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -19,10 +18,10 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{scf, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
-use crate::passes::affine_apply::{ComposedApply, Ofr};
+use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// vector 到 gpu 矩阵 op
@@ -40,8 +39,7 @@ impl VectorToGpu {
         } else {
             rules.add(prepare::ContractToMma).add(prepare::FoldTransposeIntoRead);
         }
-        let mut prepare = Canonicalize::new().top_down(false);
-        *prepare.rules_mut() = rules;
+        let prepare = Canonicalize::with_rules(rules).top_down(false);
         Self { use_nvgpu, prepare, behaviors: Behaviors::upstream() }
     }
 }
@@ -104,16 +102,6 @@ fn fixed_dims(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
     }
     let d = Shaped::dims_of(ty, ctx)?;
     (!Shaped::of(ty, ctx).is_some_and(|s| s.shape.as_ref().is_some_and(|x| x.iter().any(|d| matches!(d, mlircontext::Dim::Scalable(_)))))).then_some(d)
-}
-
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.index_const(rw.ctx(), k, At::Before(before))
-}
-
-/// 次恒等：结果是最内的几维、按顺序（MLIR `isMinorIdentity`）
-fn minor_identity(map: &AffineMap) -> bool {
-    let (n, k) = (map.dims as usize, map.results.len());
-    k <= n && map.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if *d as usize == n - k + i))
 }
 
 /// memref 的各维步长（静态布局）

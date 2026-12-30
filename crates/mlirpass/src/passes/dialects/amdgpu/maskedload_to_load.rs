@@ -35,8 +35,7 @@ impl Default for AmdgpuMaskedloadToLoad {
     fn default() -> Self {
         let mut rules = RuleTable::new();
         rules.add(BufferMaskedLoad).add(FullMaskedLoad).add(FullMaskedStore);
-        let mut driver = Canonicalize::new().top_down(false);
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules).top_down(false);
         Self { driver }
     }
 }

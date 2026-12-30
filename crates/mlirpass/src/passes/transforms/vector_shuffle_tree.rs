@@ -24,10 +24,9 @@ pub struct LowerVectorToFromElementsToShuffleTree {
 
 impl Default for LowerVectorToFromElementsToShuffleTree {
     fn default() -> Self {
-        let mut driver = Canonicalize::new();
         let mut rules = RuleTable::new();
         rules.add(ShuffleTree);
-        *driver.rules_mut() = rules;
+        let driver = Canonicalize::with_rules(rules);
         Self { driver }
     }
 }

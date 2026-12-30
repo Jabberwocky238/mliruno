@@ -91,8 +91,7 @@ impl<E: Executor + Sync> Pass<E> for IntRangeOptimizations {
             materialize_known(&mut rw, &mut ranges, o);
         }
         drop(rw);
-        let mut driver = Canonicalize::new().fold(false).region_simplify(RegionSimplify::Disabled).top_down(false);
-        *driver.rules_mut() = RuleTable::new();
+        let driver = Canonicalize::with_rules(RuleTable::new()).fold(false).region_simplify(RegionSimplify::Disabled).top_down(false);
         driver.run((exec, cx), ssa, op)
     }
 }
@@ -294,8 +293,7 @@ impl<E: Executor + Sync> Pass<E> for IntRangeNarrowing {
             }
         }
         drop(rw);
-        let mut driver = Canonicalize::new().top_down(false);
-        *driver.rules_mut() = RuleTable::new();
+        let driver = Canonicalize::with_rules(RuleTable::new()).top_down(false);
         driver.run((exec, cx), ssa, op)
     }
 }

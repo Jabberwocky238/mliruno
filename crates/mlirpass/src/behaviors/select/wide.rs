@@ -15,7 +15,7 @@ use alloc::string::String;
 use mlircontext::{OpId, Ty, ValueId, AttrData, Context};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::{HighBits, ISel, Ret, int_cond, wide_of};
+use super::{HighBits, ISel, Ret, int_cond, unsigned_predicate, wide_of};
 use crate::Rewriter;
 
 /// 结果是不是 `i128`
@@ -292,15 +292,8 @@ pub(super) fn compare<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: V
         }
         _ => {
             // 低半总按无符号比
-            let unsigned = match p {
-                ICmpPredicate::Slt => ICmpPredicate::Ult,
-                ICmpPredicate::Sle => ICmpPredicate::Ule,
-                ICmpPredicate::Sgt => ICmpPredicate::Ugt,
-                ICmpPredicate::Sge => ICmpPredicate::Uge,
-                q => q,
-            };
             let fl = e.cmp(a0, b0);
-            let lo = e.setcc(fl, int_cond::<E>(unsigned, E::XLEN));
+            let lo = e.setcc(fl, int_cond::<E>(unsigned_predicate(p), E::XLEN));
             let fh = e.cmp(a1, b1);
             let hi = e.setcc(fh, int_cond::<E>(p, E::XLEN));
             e.select(fh, E::EQ, lo, hi)

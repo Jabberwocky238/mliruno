@@ -7,14 +7,13 @@
 //! `arith.constant`。
 
 use crate::passes::RvXlen;
-use core::marker::PhantomData;
 
-use mlircontext::OpId;
 use mlirformat::dialects::llvm::FCmpPredicate;
 use mlirformat::dialects::arith;
 
+use crate::behaviors::op_rule;
 use crate::passes::conversions::llvm_to_riscv::{MinMax, fcmp, fmin_max};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::RuleTable;
 
 /// `arith.cmpf` 的谓词对应的 llvm 谓词
 const fn cmpf_predicate(p: arith::CmpFPredicate) -> FCmpPredicate {
@@ -38,70 +37,11 @@ const fn cmpf_predicate(p: arith::CmpFPredicate) -> FCmpPredicate {
     }
 }
 
-/// arith.cmpf
-struct CmpF<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for CmpF<X> {
-    type Root = arith::CmpF;
-
-    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fcmp::<X>(rw, op, cmpf_predicate(r.predicate), r.lhs, r.rhs)
-    }
-}
-
-/// 浮点最小 / 最大的规则：根是 `T`
-struct FMinMax<T, X> {
-    k: MinMax,
-    max: bool,
-    _x: core::marker::PhantomData<fn() -> X>,
-    _t: PhantomData<fn() -> T>,
-}
-
-impl<T, X: RvXlen> FMinMax<T, X> {
-    const fn new(k: MinMax, max: bool) -> Self {
-        Self { k, max, _x: core::marker::PhantomData, _t: PhantomData }
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MinNumF, X> {
-    type Root = arith::MinNumF;
-
-    fn rewrite(&self, r: &arith::MinNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, r.result)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MaxNumF, X> {
-    type Root = arith::MaxNumF;
-
-    fn rewrite(&self, r: &arith::MaxNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, r.result)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MinimumF, X> {
-    type Root = arith::MinimumF;
-
-    fn rewrite(&self, r: &arith::MinimumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, r.result)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MaximumF, X> {
-    type Root = arith::MaximumF;
-
-    fn rewrite(&self, r: &arith::MaximumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, r.result)
-    }
-}
-
 /// 登记本文件的规则（寄存器宽 `xlen`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(FMinMax::<arith::MinNumF, X>::new(MinMax::Num, false));
-    t.add(FMinMax::<arith::MaxNumF, X>::new(MinMax::Num, true));
-    t.add(FMinMax::<arith::MinimumF, X>::new(MinMax::Imum, false));
-    t.add(FMinMax::<arith::MaximumF, X>::new(MinMax::Imum, true));
-    t.add(CmpF::<X> { _x: core::marker::PhantomData });
+    t.add(op_rule(|r: &arith::MinNumF, op, rw| fmin_max::<X>(rw, op, MinMax::Num, false, r.lhs, r.rhs, r.result)));
+    t.add(op_rule(|r: &arith::MaxNumF, op, rw| fmin_max::<X>(rw, op, MinMax::Num, true, r.lhs, r.rhs, r.result)));
+    t.add(op_rule(|r: &arith::MinimumF, op, rw| fmin_max::<X>(rw, op, MinMax::Imum, false, r.lhs, r.rhs, r.result)));
+    t.add(op_rule(|r: &arith::MaximumF, op, rw| fmin_max::<X>(rw, op, MinMax::Imum, true, r.lhs, r.rhs, r.result)));
+    t.add(op_rule(|r: &arith::CmpF, op, rw| fcmp::<X>(rw, op, cmpf_predicate(r.predicate), r.lhs, r.rhs)));
 }

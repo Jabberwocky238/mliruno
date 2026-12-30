@@ -10,8 +10,8 @@ use mlirformat::dialects::memref;
 
 use crate::behaviors::bufferize::ViewTypes;
 use crate::behaviors::fold::cast_foldable_into_consumer;
-use crate::behaviors::region_branch::Bound;
-use super::bounds::{bound_int, mixed, split, DYNAMIC};
+use crate::passes::Ofr;
+use super::bounds::{bound_int, DYNAMIC};
 use super::reshape_compose::ReshapeCompose;
 use super::tensor_reshape::{collapsing_groups, compose, groups, groups_attr};
 use super::{Rewriter, Rule, RuleTable};
@@ -39,9 +39,9 @@ impl MemReshape {
         Some(Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &DYNAMIC }).copied().collect())
     }
 
-    fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Bound], result: Ty, before: OpId) -> ValueId {
+    fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Ofr], result: Ty, before: OpId) -> ValueId {
         let ctx = rw.ctx();
-        let (output_shape, static_output_shape) = split(ctx, shape);
+        let (output_shape, static_output_shape) = Ofr::split(ctx, shape);
         rw.create_value(&memref::ExpandShapeOp { src, output_shape, reassociation: groups_attr(ctx, gs), static_output_shape, result, ..Default::default() }, before)
     }
 
@@ -70,7 +70,7 @@ impl<'a> Rule<'a> for ComposeExpandOfExpand {
         }
         let (Some(a), Some(b)) = (groups(ctx, inner.reassociation), groups(ctx, r.reassociation)) else { return false };
         let Some(gs) = compose(&a, &b) else { return false };
-        let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
+        let shape = Ofr::mixed_attr(ctx, r.static_output_shape, &r.output_shape);
         let v = MemReshape::expand(rw, inner.src, &gs, &shape, r.result, op);
         rw.replace(op, &[v]);
         true
@@ -119,7 +119,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpand {
         let v = if src.len() > res.len() {
             MemReshape::collapse(rw, e.src, &composed, r.result, op)
         } else if src.len() < res.len() {
-            let orig = mixed(ctx, e.static_output_shape, &e.output_shape);
+            let orig = Ofr::mixed_attr(ctx, e.static_output_shape, &e.output_shape);
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
             MemReshape::expand(rw, e.src, &composed, &shape, r.result, op)
         } else {
@@ -164,7 +164,7 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapse {
             MemReshape::collapse(rw, c.src, &gs, r.result, op)
         } else {
             let Some(gs) = collapsing_groups(&eg, &cg, &res, &src) else { return false };
-            let shape = mixed(ctx, r.static_output_shape, &r.output_shape);
+            let shape = Ofr::mixed_attr(ctx, r.static_output_shape, &r.output_shape);
             MemReshape::expand(rw, c.src, &gs, &shape, r.result, op)
         };
         rw.replace(op, &[v]);
@@ -182,12 +182,12 @@ impl<'a> Rule<'a> for ExpandShapeOpMemRefCastFolder {
         let ctx = rw.ctx();
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.src) else { return false };
         let Some(gs) = groups(ctx, r.reassociation) else { return false };
-        let mut shape = mixed(ctx, r.static_output_shape, &r.output_shape);
+        let mut shape = Ofr::mixed_attr(ctx, r.static_output_shape, &r.output_shape);
         let mut sizes = Vec::with_capacity(shape.len());
         for b in shape.iter_mut() {
             match bound_int(rw, *b) {
                 Some(n) => {
-                    *b = Bound::Index(n);
+                    *b = Ofr::C(n);
                     sizes.push(n);
                 }
                 None => sizes.push(DYNAMIC),

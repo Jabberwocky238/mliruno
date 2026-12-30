@@ -23,7 +23,8 @@ pub(super) struct Folded {
     pub(super) indices: Vec<ValueId>,
 }
 
-fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
+/// memref 的秩
+pub(super) fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
     let ctx = rw.ctx();
     let t = rw.ssa().value(v).ty();
     Some(Shaped::memref(t, ctx)?.shape?.len())
