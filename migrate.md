@@ -1,0 +1,188 @@
+# mlirpass 框架改造：交接文档
+
+写于 2026-12-30，基于本地 master `8e51a6769`（未推送）。下文的行号和计数都以它为准，动手前请重新核对。
+
+**状态：方案已和用户逐点讨论，代码一行未动。** 全部落地后可以删掉本文件，长期有效的结论写进 `SPEC.md`。
+
+## 1. 要做成什么样
+
+三处改动互相依赖，是同一件事：
+
+| 改动 | 现在 | 改后 | 用户意见 |
+|---|---|---|---|
+| 改 IR 的途径 | 四种：`Rewriter`、`Build`、`dialects.create_op`、直接 `ssa.xxx_mut()` | 只有 `Rewriter` | 已认可 |
+| `PassCx` | `ctx` + `dialects`，每个 pass 都带着 | 删掉 | 已认可 |
+| 行为表 | 约 19 张按 op 名查的表，每个 pass 自己建、自己存 | 一张 `Behaviors`，整条流水线共用 | 用户要求写入本文交接 |
+
+框架层面最后只有两张表：
+
+- **`Behaviors`**：op 是什么样的。整条流水线一份，所有 pass 借用。
+- **`RuleTable`**：这次要把 op 改成什么。每个用规则的 pass 自带一份。
+
+`mlirformat` 的 `Dialects`（op 编号、打印、校验、访存事实）不属于 mlirpass 框架，保持原样。
+
+目标签名：
+
+```rust
+pub trait Pass<E: Executor + Sync>: Send + Sync {
+    fn run(&self, exec: &E, rw: &mut Rewriter<'_, '_, ()>, op: OpId) -> Result<(), PassError>;
+}
+
+pub struct Rewriter<'s, 'a, L = Log> {
+    ssa: &'s mut StaticSingleAssignment<'a>,
+    ctx: &'s Context,           // 见 3.2 的“借用”
+    dialects: &'s Dialects,
+    behaviors: &'s Behaviors,   // 只是引用，不必建表
+    listen: L,                  // Log：记改动；()：什么都不记
+}
+```
+
+## 2. 为什么改
+
+### 2.1 `Rewriter` 被绕开
+它把改 IR、行为表、改动日志绑在一起，自写算法只需要第一件：
+
+- `Rewriter::new` 要 `&Behaviors`，不用行为表的 pass 也得先建一份。
+- 日志每次都写进 `Vec`，但只有规则驱动等少数几处读。`canonicalize.rs` 自己有 3 处写明“不经 Rewriter、不分配”。
+- 缺操作：换后继、替换部分使用、在中间插块参数、挪块等都没有。
+
+结果：137 个文件约 1000 处直接改 `ssa`；又造了 `Build`（约 170 处 `Build::new`），与 `Rewriter` 重复，还多出 `IrBuild` trait（`consts.rs`）兼容两边。
+
+### 2.2 `PassCx` 多余
+`ssa.ctx()` 已经能拿到 `Context`，传两份还可能不一致（`Rewriter::new` 里有个 `assert!` 专门防这个）。
+
+### 2.3 行为表每个 pass 各存一份
+- 非测试代码里有 68 处 `Behaviors::upstream()`，另有几十处单张表的 `upstream()`。
+- 有的在循环里建：`passes/dialects/llvm/loop_rotate.rs:781`、`passes/reify.rs:179`。
+- 只有 5 个 pass 开放 `behaviors_mut`，其余的外部方言登记不进去。`docc` 现在要给 LICM、规范化、SCCP 逐个登记。
+- 每次查表都对 op 全名做哈希。op 有整数编号（`Operation::kind()`），但编号由 `Dialects` 给，pass 建表时手里没有它。
+
+## 3. 设计
+
+### 3.1 `Behaviors`：一张表，行是 op，列是行为
+
+```rust
+pub struct Behaviors {
+    index: Vec<u32>,            // op 编号 → 行号；没登记行为的 op 没有行
+    rows: Vec<OpBehaviors>,
+    constants: /* 方言 → 常量怎么物化，按登记次序试 */,
+}
+
+struct OpBehaviors {
+    fold: Option<Box<dyn FoldHandler>>,
+    branch: Option<Box<dyn BranchHandler>>,
+    // ……
+}
+
+b.op::<arith::AddI>().fold().int_range().combine();
+b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭包)`
+```
+
+用 `index` + `rows` 两层，是因为机器方言的 op 很多，给每个编号都留一整行会浪费内存。
+
+**并进来的列**（现在的表 → 列）：
+
+- `FoldTable.folds`、`BranchTable`、`CombineTable`、`SpeculateTable`、`IntRangeTable`、`WidenTable`、`BufferizeTable`、`PartitionTable`：各一列
+- `RegionBranchTable`：两列（带 region 的 op、终结符）
+- `PromoteTable`：三列（分配、读写、region）
+- `GeneralizeTable`（现在在 `passes/transforms/linalg_generalize.rs`，trait 要一起挪到 `behaviors`）
+- 机器层：`BitsTable`、`Roles`（跟着架构特性开关）
+
+**不并进来的：**
+
+| 现在 | 去处 |
+|---|---|
+| `RuleTable` | 留在 pass |
+| `InlineTable` | 三个方言名 / op 名集合，是内联 pass 的配置，留在 pass；名字可以不再叫 Table |
+| `IntRangeTable.edges`、`BitsTable.narrow_multi` | 开关，改成用到它的 pass 或分析的选项。`docc` 用了 `narrow_edges()` |
+| `IntRangeTable.widths`、`BitsTable.narrow` | 类型占多少位，是类型的事实，不是 op 的。放哪里未定，见第 6 节 |
+| `sched.rs` 的 `Model` | 已核对：每个目标一张，和发射宽度、寄存器压力放在一起，宿主可以改登记。是调度 pass 的机器参数，留在那里 |
+| `Table<dyn SymbolOp>` | 在 `mlirformat`，本次不动 |
+
+**注意：**
+
+- 编号来自某一个 `Dialects`，所以 `Behaviors` 要按它来建，也只能配它用；用错时要报错，不能悄悄查到别的 op。
+- 没有编号的 op 一律答“不知道”。以前按名字查得到、现在没编号的情况要逐个看：`Dialects::stamp_kinds` 可以补编号。
+- 登记的 op 不在这个 `Dialects` 里时，跳过该行即可（IR 里不会有它的编号）。
+- 非测试代码里没有发现删减或定制过的表，都是完整的 `upstream()`，所以共用后产物应当不变。`docc` 的定制在它自己仓库里。
+- 列是固定的字段，静态类型，不要用 `Any` 向下转型，也不要按字符串分派。
+
+### 3.2 `Rewriter<L>`
+
+- **`L`**：一个小 trait，回调“新建 / 改动 / 删除”，对应现在的 `Change`。`()` 的实现为空，编译后没有开销。注意有些方法为了记日志会先收集使用者列表，这类收集也只能在 `L` 要记时做。
+- **默认参数是 `Log`**，所以 `Rule::rewrite(.., rw: &mut Rewriter<'_, 'a>)` 的写法不变，规则基本不用改。
+- **从 `()` 到 `Log`**：pass 拿到的是 `Rewriter<()>`，规则驱动要从它借出一个带日志的，例如 `rw.logged()`。
+- **驱动专用的字段**（`branch_map`、`dom_memo`、`trace`）跟着 `Log` 走。
+- **`old_casts`**：`Rewriter` 和 `Build` 都有，只有方言转换用。建议作为参数交给 `Cast`，不留在 `Rewriter` 上。
+- **借用（最容易踩的坑）**：现在 `rw.ctx()` 返回 `&'s Context`，不占着 `rw`，大量规则先取 `ctx` 再改 IR。若改成从 `ssa.ctx()` 取，会占着 `ssa`，几千处编译不过。所以字段 `ctx: &'s Context` 要保留，由最外层（`PassManager::run`、借出子 IR 处）`ssa.ctx().clone()` 一次再借进来。`Context` 内部是 `Arc`，clone 很便宜。
+- **`Build` 独有、要搬过来的**：`op_with_props`、`cast_to`、`retype_arg`、`split_at`；`move_region_before` 与 `inline_region_before` 是同一件事，留一个。
+- **补齐的操作**，按现在直接调用的次数：
+
+  | 次数 | 操作 |
+  |---|---|
+  | 40 以上 | `op.erase` 282、`value.replace_all_uses` 124、`block.add_arg` 68、`op.update` 66、`op.set_operand` 62、`op.replace` 52、`op.insert` 49、`region.add_block` 47 |
+  | 20 到 40 | `op.clone_op` 38、`op.edit` 31、`op.move_to` 31、`value.set_ty` 26、`block.erase_arg` 26、`op.set_successor` 20 |
+  | 20 以下 | `region.splice` 18、`region.insert_block` 18、`op.split_block` 16、`value.replace_uses_if` 15、`block.move_to` 10、`block.erase` 9、`block.splice` 7、`block.insert_arg` 6、`op.detach` 6、`region.erase` 4 |
+
+- **不要留 `ssa_mut()` 这类后门**，否则又会被绕开。缺什么操作就补什么。
+
+### 3.3 流水线入口
+`PassManager::run` 接收执行器、`&Dialects`、`&Behaviors` 和 `ssa`，由它建 `Rewriter<()>` 传给各 pass。`manager.rs` 的 `run_each` 把函数借出成子 IR 时，在每个任务里为子 IR 建一个 `Rewriter<()>`。`run_top` 的签名同步改。
+
+## 4. 落地步骤
+
+每一步单独可编译、可验证、单独提交。
+
+1. **小修（与大改无关，可先做）**：`loop_rotate.rs:781`、`reify.rs:179` 不在循环里建表。`loop_unswitch.rs:291`、`:384`，`slp_vectorize.rs:728`，`switch_table.rs:271` 在函数里临时建表，看调用频率一并处理。
+2. **`Behaviors` 合成一张表，流水线共用。** 先借用现成的 `PassCx` 传 `&Behaviors`，各 pass 删掉自己的表。这样不用等签名改完。
+   - 顺手清掉分析里自己建表的地方：`analysis/int_ranges/mod.rs:31`、`int_range_opts.rs:31`。
+   - 5 个 `behaviors_mut` 和 `promote_mut`、`widen_mut`、`int_range_mut` 等入口随之消失，改为在流水线那一份上登记。
+3. **`Rewriter<L>`**：加 `L`，补齐操作，删 `Build`、`IrBuild`。
+4. **按目录分批**把 `ssa.xxx_mut()`、`dialects.create_op` 换成 `Rewriter`：`passes/conversions`（约 240 处）、`passes/dialects`（约 400 处）、`passes/transforms`（约 340 处）、`behaviors`（约 30 处）。
+5. **改 `Pass::run` 签名，删 `PassCx`。** 这一步之后 pass 拿不到可变的 `ssa`，编译器会替你找出漏网的。
+6. **改 `SPEC.md`**：第 595 行“行为表的归属只有两种”改为“op 的事实在 `Behaviors`，规则归 pass”；同段“注册表”“`Rewriter`”的说明、第 7 节目录说明一起更新。`behaviors/mod.rs` 开头的模块说明也写着“由 pass 自己保存”，同改。
+
+**做完的标志**（非测试代码）：
+
+- `grep` 不到 `PassCx`、`struct Build`、`IrBuild`
+- `passes/` 里没有 `ssa.(op|value|block|region)_mut(`，也没有 `dialects.create_op`
+- `Behaviors::upstream` 只在流水线入口和测试里出现
+- `behaviors/` 里没有 `XxxTable`，只剩 `RuleTable`
+
+## 5. 验证
+
+产物必须逐字节不变。每一步都做：
+
+- **测试**：`cargo test -p mlirpass -p mliruno -p mlirtarget -p mlirformat --all-features --lib --bins --tests`。`8e51a6769` 是 2899 过、0 败。不跑 mlirformat 文档测试。
+- **单特性 check**：`dialect-aarch64`、`dialect-x86`、`dialect-riscv`、全关，各跑 `mlirformat`、`mlirpass`、`mlirtarget`。
+- **`uno-opt` 用例对比**：同一批输入，改前改后的输出和退出码比对（上次 10022 个，0 不同）。
+- **目标文件对比**：用 `exts/rustc_codegen_mliruno` 的后端编三个架构、`-O0` / `-O3`，逐字节比；再开 `MLIRUNO_UNWIND=1`、`-Cpanic=unwind` 比一遍，否则走不到 invoke / landing pad。
+- **编译速度**：后端编 regex-lite（`-O3`）基线约 0.71 秒。第 2 步应该变快或持平，第 3、4 步不能变慢。
+- **新增测试要有正例和反例**：例如外部方言只登记一次、多个 pass 都能看到；配错 `Dialects` 时报错；`Rewriter<()>` 与 `Rewriter<Log>` 改出的 IR 相同。
+
+上一轮用的脚本在 `/private/tmp/claude-502/s/033483328207/scratchpad/`：`v5.sh`（四路一起跑）、`arch.sh`、`cmp.js`、`objs.sh`、`objsw.sh`、`objdiff.sh`；基线是 `base3.json`、`base2/uno-opt`、`base2/backend-sc4.dylib`。那是临时目录，重启会清空；没了就按上面的说明重写，基线从 `8e51a6769` 编。脚本里引用了别的会话的编译目录，换成自己的。
+
+## 6. 还没定，先问用户
+
+- **文件夹怎么分。** `behaviors/` 里现在混着行为表、改写框架（`rewrite/mod.rs`）、规则（`rewrite/*`、`select/`）和缓冲化；25 个文件反过来引用 `passes`。用户要求靠依赖顺序解决、增加一个文件夹，但否掉了“加 `rules/`、框架留在 `behaviors`”的方案。后来提的“改写框架自成一层”还没有答复。**本次不要顺手搬目录。**
+- **类型占多少位**（`calvx.ptr`、`aarch64.w`、`x86.r32`）登记在哪里。
+- **分析结果**由各 pass 自己算、跨 pass 不复用，还没讨论。
+
+## 7. 下游
+
+`docc`（约 34 个文件用到 `PassCx`，另有行为登记）、`j8`、`jellygas` 各 1 个文件。它们升级到新版 mliruno 时再改，这次不动。仓库内的 `exts/`、`src/main/uno-opt.rs`、`tests/` 要一起改。
+
+## 8. 顺带发现，未修，不在本次范围
+
+- `memref.subview` 的动态大小个数与静态数组对不上时，校验器没拦住，`canonicalize` 会崩。应在 `mlirformat` 的 `SubViewOp` 校验里报错。
+- `passes/conversions/memref_to_llvm.rs` 的 `one` 有 634 行，逐个试 op 类型，还用 `starts_with("memref.")` 判断，应拆成规则。
+- `MachineOp` 有 185 份实现，很多只写一句 `plain_operands() -> true`；做 `Roles` 那一列时可以顺便改成登记时给出。
+- `behaviors/select/intr.rs` 开头关于 `ctpop` 的说明已过时：aarch64 的专用规则在 `llvm_to_aarch64/intr.rs`；x86 没看到用 `popcnt`。
+
+## 9. 干活的规矩
+
+- 直接在 `~/mliruno` 改，不建 worktree、不复制仓库。可能有别的会话同时在改，动 `behaviors/` 前先打招呼。
+- 不用全局变量，尽量不用 `'static`；禁 `pub mod`；可见性取最小；不扩展过程宏，`macro_rules!` 里不套属性宏；不加锁。
+- 执行器写成泛型，放第一个参数。
+- 不跑 `cargo fmt`，不手传 `RUSTFLAGS`；脚本只用 bash 或 js。
+- 测完直接提交本地 master，只提交自己的路径，不 `--amend`；不推送、不发版。
