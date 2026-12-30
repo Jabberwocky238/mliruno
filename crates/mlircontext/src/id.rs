@@ -8,6 +8,8 @@ pub trait Id: Copy {
     fn seg(self) -> u32;
     /// 段内序号
     fn index(self) -> u32;
+    /// 段 `seg` 里的第 `index` 个
+    fn at(seg: u32, index: u32) -> Self;
 }
 
 macro_rules! ids {
@@ -55,6 +57,11 @@ macro_rules! ids {
             #[inline]
             fn index(self) -> u32 {
                 self.0.get() as u32
+            }
+
+            #[inline]
+            fn at(seg: u32, index: u32) -> Self {
+                Self::at(seg, index)
             }
         }
     )*};

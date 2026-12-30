@@ -11,7 +11,7 @@ use core::num::ParseIntError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use mlircontext::{At, BlockId, Context, ControlFlowGraph, Fork, OpId, RegionId, StaticSingleAssignment};
 
 use crate::cursor::BYTES_PER_OP;
@@ -482,7 +482,7 @@ impl Dialects {
     /// [`declare`](Self::declare) 登记。
     ///
     /// 函数之间互不相干：分成若干批，各批读进一个 fork 出的 IR，再按次序并回来
-    pub fn parse_asm_file(&self, ns: &str, comments: &[&str], ctx: &Context, src: &str, exec: &MultiThreadExecutor) -> Result<ControlFlowGraph, ParseError> {
+    pub fn parse_asm_file(&self, (exec, ctx): (&impl Executor, &Context), ns: &str, comments: &[&str], src: &str) -> Result<ControlFlowGraph, ParseError> {
         let (funcs, globals) = Self::scan_asm(src, comments)?;
         let mut cfg = ControlFlowGraph::new(ctx);
         // 每批的字数差不多
@@ -506,7 +506,7 @@ impl Dialects {
         });
         let top = cfg.top();
         for out in outs {
-            cfg.absorb(out?, top);
+            cfg.absorb(exec, out?, top);
         }
         Ok(cfg)
     }

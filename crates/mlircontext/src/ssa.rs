@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 
 use crate::cfg::{Slab, gone};
 use crate::{
@@ -30,16 +30,16 @@ pub enum Def {
 }
 
 #[derive(Debug, Default)]
-struct ValueData {
+pub(crate) struct ValueData {
     /// 图里没有定义的为 `None`
-    def: Option<Def>,
+    pub(crate) def: Option<Def>,
     /// 按 [`Use`] 的次序
-    uses: Ids<Use>,
+    pub(crate) uses: Ids<Use>,
 }
 
 /// 定义与使用表，内容全由图决定：有定义或有人用的值各一项。
 #[derive(Debug)]
-pub(crate) struct Table(Slab<ValueId, ValueData>);
+pub(crate) struct Table(pub(crate) Slab<ValueId, ValueData>);
 
 impl Table {
     /// 走一遍图建成；借出去的 op 不看
@@ -56,15 +56,6 @@ impl Table {
             table.add_uses(cfg, op);
         }
         table
-    }
-
-    /// 并入另一张图的表。同一个值两边都有：一边定义，另一边在用
-    pub(crate) fn absorb(&mut self, other: Self) {
-        self.0.absorb_with(other.0, |a, b| {
-            a.def = a.def.or(b.def);
-            a.uses.extend(b.uses);
-            a.uses.sort_unstable();
-        });
     }
 
     fn entry(&mut self, v: ValueId) -> &mut ValueData {
@@ -88,7 +79,7 @@ impl Table {
         }
     }
 
-    fn add_use(&mut self, v: ValueId, u: Use) {
+    pub(crate) fn add_use(&mut self, v: ValueId, u: Use) {
         let uses = &mut self.entry(v).uses;
         // 多数是接在末尾
         let at = if uses.last().is_none_or(|x| *x < u) { uses.len() } else { uses.partition_point(|x| *x < u) };
@@ -360,12 +351,12 @@ impl<'c> StaticSingleAssignment<'c> {
 }
 
 impl Lend for StaticSingleAssignment<'_> {
-    fn lend(&mut self, ops: &[OpId], exec: &MultiThreadExecutor) -> Vec<Loan<'_>> {
-        self.cfg.lend(ops, exec)
+    fn lend(&mut self, exec: &impl Executor, ops: &[OpId]) -> Vec<Loan<'_>> {
+        self.cfg.lend(exec, ops)
     }
 
-    fn unlend(&mut self, child: ControlFlowGraph) -> Result<(), LendError> {
-        self.cfg.unlend(child)
+    fn unlend(&mut self, exec: &impl Executor, children: Vec<ControlFlowGraph>) -> Result<(), LendError> {
+        self.cfg.unlend(exec, children)
     }
 }
 
@@ -374,8 +365,8 @@ impl Fork for StaticSingleAssignment<'_> {
         self.cfg.fork()
     }
 
-    fn absorb(&mut self, other: ControlFlowGraph, at: BlockId) {
-        self.cfg.absorb(other, at);
+    fn absorb(&mut self, exec: &impl Executor, other: ControlFlowGraph, at: BlockId) {
+        self.cfg.absorb(exec, other, at);
     }
 }
 
@@ -914,13 +905,13 @@ mod tests {
         assert!(ssa.undefined().eq(built.undefined()));
     }
 
-    fn exec() -> MultiThreadExecutor {
-        MultiThreadExecutor::default()
+    fn exec() -> functable::MultiThreadExecutor {
+        functable::MultiThreadExecutor::default()
     }
 
     /// 只借一个
     fn lend(ssa: &mut Ssa<'_>, op: OpId) -> ControlFlowGraph {
-        ssa.lend(&[op], &exec()).remove(0).take().unwrap()
+        ssa.lend(&exec(), &[op]).remove(0).take().unwrap()
     }
 
     /// 在块 `b` 里随机改 `steps` 步，由 `seed` 决定；`forget` 时每步之前丢掉缓存
@@ -1251,7 +1242,7 @@ mod tests {
         let mut ssa = Ssa::new(&mut cfg);
         fs.extend((0..60).map(|_| function(&mut ssa)));
         let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
-        let loans = ssa.lend(&heads, &exec());
+        let loans = ssa.lend(&exec(), &heads);
         let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
             let hs: Vec<_> = loans
                 .into_iter()
@@ -1271,14 +1262,14 @@ mod tests {
             hs.into_iter().map(|h| h.join().unwrap()).collect()
         });
         assert_eq!(ssa.all_values().count(), 0, "都借出去了");
-        kids.into_iter().for_each(|k| ssa.unlend(k).unwrap());
+        ssa.unlend(&exec(), kids).unwrap();
         check(&ssa);
         assert_eq!((ssa.undefined().count(), ssa.all_values().count()), (0, fs.len() * 4));
         assert!(ssa.block(ssa.cfg().top()).ops().eq(fs.iter().map(|f| f.0)));
         assert!(fs.iter().all(|f| ssa.block(f.1).len() == 2 && !ssa.op(f.3).exists()));
     }
 
-    /// 并进来的图带着表时直接并表；归还时本图没有表就不建，否则分批借还时每批都要走一遍全图
+    /// 并进来的图带着表时直接并表；借出时表分给各份、归还时并回来；本图没有表就不为归还去建
     #[test]
     fn tables_follow_merges() {
         let (mut cfg, _) = setup();
@@ -1296,23 +1287,23 @@ mod tests {
             .collect();
         let top = cfg.top();
         for fork in forks {
-            cfg.absorb(fork, top);
-            assert!(cfg.table.is_some());
+            cfg.absorb(&exec(), fork, top);
+            assert!(cfg.table.get_mut().is_some());
             check(&Ssa::new(&mut cfg));
         }
         let mut ssa = Ssa::new(&mut cfg);
         let op = ssa.block(top).first_op().unwrap();
-        let mut kid = lend(&mut ssa, op);
-        check(&Ssa::new(&mut kid));
-        ssa.unlend(kid).unwrap();
-        assert!(!ssa.cfg.table.is_some(), "没有为归还重建");
-        check(&ssa);
-        // 借出期间本图查过，归还的就并进来
-        let kid = lend(&mut ssa, op);
-        check(&ssa);
-        ssa.unlend(kid).unwrap();
-        assert!(ssa.cfg.table.is_some());
-        check(&ssa);
+        for has in [true, false] {
+            if !has {
+                ssa.cfg.table.take();
+            }
+            let mut kid = lend(&mut ssa, op);
+            assert!(kid.table.get_mut().is_some() == has && ssa.cfg.table.get_mut().is_some() == has);
+            check(&Ssa::new(&mut kid));
+            ssa.unlend(&exec(), vec![kid]).unwrap();
+            assert_eq!(ssa.cfg.table.get_mut().is_some(), has, "归还不重建");
+            check(&ssa);
+        }
     }
 
     /// 能在线程间传、能同时读
@@ -1375,7 +1366,7 @@ mod tests {
             for round in 0..5 {
                 let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
                 let mut jobs: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
-                for (i, l) in ssa.lend(&heads, &exec()).into_iter().enumerate() {
+                for (i, l) in ssa.lend(&exec(), &heads).into_iter().enumerate() {
                     jobs[i % threads].push((i, l));
                 }
                 let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
@@ -1394,7 +1385,7 @@ mod tests {
                     hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
                 });
                 // 归还的次序随线程数而变
-                kids.into_iter().for_each(|k| ssa.unlend(k).unwrap());
+                ssa.unlend(&exec(), kids).unwrap();
                 check(&ssa);
             }
             table(&ssa)
@@ -1423,7 +1414,7 @@ mod tests {
             s.spawn(move || {
                 let mut o = Ssa::new(outer);
                 let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
-                let loans = o.lend(&heads, &exec());
+                let loans = o.lend(&exec(), &heads);
                 let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
                     let edit = |(l, b): (Loan<'_>, BlockId)| {
                         let mut kid = l.take().unwrap();
@@ -1433,11 +1424,11 @@ mod tests {
                     let hs: Vec<_> = loans.into_iter().zip(&fs).map(|(l, f)| s.spawn(move || edit((l, f.1)))).collect();
                     hs.into_iter().map(|h| h.join().unwrap()).collect()
                 });
-                kids.into_iter().for_each(|k| o.unlend(k).unwrap());
+                o.unlend(&exec(), kids).unwrap();
                 check(&o);
             });
         });
-        ssa.unlend(outer).unwrap();
+        ssa.unlend(&exec(), vec![outer]).unwrap();
         check(&ssa);
         assert_eq!((ssa.block(body).len(), ssa.undefined().count()), (12, 0));
     }
@@ -1467,7 +1458,7 @@ mod tests {
         });
         let top = ssa.cfg().top();
         for (part, hole, user) in parts {
-            ssa.absorb(part, top);
+            ssa.absorb(&exec(), part, top);
             assert_eq!((ssa.value(hole).ty(), ssa.value(hole).uses().len()), (Ty::I8, 2));
             let v = ssa.op(user).results()[0];
             assert!(ssa.value(v).defining_op() == Some(user));
@@ -1514,13 +1505,13 @@ mod tests {
         let mut ssa = Ssa::new(&mut cfg);
         assert!(ssa.undefined().eq([hole]) && ssa.value(hole).uses().is_empty());
         let kid = lend(&mut ssa, func);
-        ssa.unlend(kid).unwrap();
+        ssa.unlend(&exec(), vec![kid]).unwrap();
         ssa.op_mut(t).set_operand(0, hole);
         cfg.op_mut(t).edit(|_, _| ());
         let mut ssa = Ssa::new(&mut cfg);
         assert_eq!((ssa.value(hole).ty(), ssa.value(hole).uses()), (Ty::I8, &[Use { op: t, index: 0 }][..]));
         // 占位值算外面的值，用着它的借不出
-        assert!(ssa.lend(&[func], &exec()).remove(0).take().is_err());
+        assert!(ssa.lend(&exec(), &[func]).remove(0).take().is_err());
         ssa.op_mut(t).erase();
         assert!(ssa.value(hole).exists() && ssa.undefined().eq([hole]));
         check(&ssa);
@@ -1565,7 +1556,7 @@ mod tests {
         let g = function(&mut Ssa::new(&mut part));
         part.set_resource(blob("new"));
         let top = cfg.top();
-        cfg.absorb(part, top);
+        cfg.absorb(&exec(), part, top);
         assert_eq!((cfg.block(top).last_op(), cfg.block(top).len()), (Some(g.0), 2));
         assert_eq!((cfg.resources(), cfg.resource(d, d)), (&[blob("new")][..], None));
         assert_eq!(Ssa::new(&mut cfg).undefined().count(), 0);

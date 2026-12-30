@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use functable::MultiThreadExecutor;
+use functable::Executor;
 
 use crate::{BlockId, ControlFlowGraph, LendError, Loan, OpId};
 
@@ -123,22 +123,20 @@ pub trait Lend {
     /// # let mut cfg = ControlFlowGraph::new(&Context::new());
     /// # let (op, top) = (cfg.create(Operation::default()), cfg.top());
     /// # cfg.op_mut(op).insert(At::End(top));
-    /// let children: Vec<ControlFlowGraph> = cfg.lend(&[op], &exec).into_iter().map(Loan::take).collect::<Result<_, _>>()?;
+    /// let children: Vec<ControlFlowGraph> = cfg.lend(&exec, &[op]).into_iter().map(Loan::take).collect::<Result<_, _>>()?;
     /// assert!(cfg.op(op).is_lent() && children[0].op(op).exists());
-    /// for child in children {
-    ///     cfg.unlend(child)?;
-    /// }
+    /// cfg.unlend(&exec, children)?;
     /// # Ok::<(), mlircontext::LendError>(())
     /// ```
     ///
     /// # Panics
     ///
     /// 有两份重叠：同一个 op，或一个在另一个里面；或里面有已借出去的
-    fn lend(&mut self, ops: &[OpId], exec: &MultiThreadExecutor) -> Vec<Loan<'_>>;
+    fn lend(&mut self, exec: &impl Executor, ops: &[OpId]) -> Vec<Loan<'_>>;
 
-    /// 归还 [`lend`](Self::lend) 出去的图。里面的 op 可以改过，也可以换成别的 op（顶替原来的位置）或删掉（位置也去掉），
+    /// 归还 [`lend`](Self::lend) 出去的几张图，按 `exec` 并行搬回原位；有一张归还不了就都不归还。里面的 op 可以改过，也可以换成别的 op（顶替原来的位置）或删掉（位置也去掉），
     /// 后两种须已把原来的 op 删了
-    fn unlend(&mut self, child: ControlFlowGraph) -> Result<(), LendError>;
+    fn unlend(&mut self, exec: &impl Executor, children: Vec<ControlFlowGraph>) -> Result<(), LendError>;
 }
 
 /// 另建一份，再合进来
@@ -151,7 +149,7 @@ pub trait Fork {
     /// # Panics
     ///
     /// `other` 与本图不是一家
-    fn absorb(&mut self, other: ControlFlowGraph, at: BlockId);
+    fn absorb(&mut self, exec: &impl Executor, other: ControlFlowGraph, at: BlockId);
 }
 
 #[cfg(test)]

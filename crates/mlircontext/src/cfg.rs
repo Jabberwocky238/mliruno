@@ -17,11 +17,11 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use functable::{Executor, MultiThreadExecutor};
+use functable::Executor;
 use smallvec::SmallVec;
 
 use crate::lazy::Lazy;
-use crate::ssa::Table;
+use crate::ssa::{Table, ValueData};
 use crate::{BlockId, Context, Fork, Id, IdMap, IdSet, Ids, Lend, LendError, Op, OpId, Operation, Part, RegionId, Sym, Ty, ValueId};
 
 /// op 放进块里的位置
@@ -247,6 +247,15 @@ impl<T> Row<T> {
         };
         dense.chain(sparse.iter().map(|(i, x)| (*i, x))).filter_map(|(i, x)| Some((i, x.as_ref()?)))
     }
+
+    /// 同 [`entries`](Self::entries)，搬出来
+    fn into_entries(self) -> impl Iterator<Item = (u32, T)> {
+        let (base, dense, sparse) = match self.store {
+            Store::Dense { base, items } => (base, items, Vec::new()),
+            Store::Sparse { items, .. } => (0, Vec::new(), items),
+        };
+        (base..).zip(dense).chain(sparse).filter_map(|(i, x)| Some((i, x?)))
+    }
 }
 
 /// 表里要搬走的几项：各自的 id 与所在的槽
@@ -282,7 +291,7 @@ impl<'s, T> Span<'s, T> {
 
     /// `keys`（升序）各自的槽
     fn pick<K: Id + fmt::Debug>(self, keys: impl Iterator<Item = K>, mut give: impl FnMut(K, &'s mut Option<T>)) {
-        let mut give = |k: K, slot: Option<&'s mut Option<T>>| give(k, slot.filter(|s| s.is_some()).unwrap_or_else(|| gone(k)));
+        let mut give = |k: K, slot: Option<&'s mut Option<T>>| give(k, slot.unwrap_or_else(|| gone(k)));
         match self {
             Span::Dense { base, items } => {
                 let mut at = ascending(items);
@@ -314,7 +323,7 @@ impl<'s, K: Id + fmt::Debug, T> Share<'s, K, T> {
     }
 }
 
-impl<K: Id + Ord + fmt::Debug, T> Slab<K, T> {
+impl<K: Id + Ord + fmt::Debug + Send + Sync, T: Send + Sync> Slab<K, T> {
     pub(crate) fn new() -> Self {
         Self { rows: Vec::new(), _k: PhantomData }
     }
@@ -386,33 +395,61 @@ impl<K: Id + Ord + fmt::Debug, T> Slab<K, T> {
         self.rows.iter().flat_map(|r| r.entries().map(move |(i, x)| (r.seg, i, x)))
     }
 
-    /// 并入 `other` 的各项，两边不能有同一个 id。没有的段整行搬来，已有的段逐项放回原位（借出时原位留着空槽）
-    fn absorb(&mut self, other: Self) {
-        self.absorb_with(other, |_, _| panic!("两边有同一个 id"));
-    }
-
-    /// 同 [`absorb`](Self::absorb)，两边都有的由 `merge` 合成一项
-    pub(crate) fn absorb_with(&mut self, other: Self, mut merge: impl FnMut(&mut T, T)) {
-        for row in other.rows {
-            // 搬空了的行不要，否则段越积越多
-            if row.entries().next().is_none() {
-                continue;
+    /// 并入 `others` 的各项，与本表都有的由 `merge` 合成一项；`others` 之间不能有同一个 id。没有的段整行搬来；已有的段放回原位
+    /// （借出时原位留着空槽），各张表各放各的，按 `exec` 并行
+    pub(crate) fn absorb(&mut self, exec: &impl Executor, others: Vec<Self>, merge: impl Fn(&mut T, T) + Sync) {
+        // 原位都有槽的行，各张表一份，连同其中的 id；其余的行
+        let mut home: Vec<(Vec<Row<T>>, Vec<K>)> = Vec::new();
+        let mut rest = Vec::new();
+        for other in others {
+            let mut rows = Vec::new();
+            for row in other.rows {
+                // 搬空了的行不要，否则段越积越多
+                let Some((first, _)) = row.entries().next() else { continue };
+                let fits = self.find(row.seg).is_ok_and(|r| match &self.rows[r].store {
+                    Store::Dense { base, .. } => *base <= first && row.next() <= self.rows[r].next(),
+                    Store::Sparse { pages, .. } => row.entries().all(|(i, _)| pages.find(i).is_some()),
+                });
+                if fits { rows.push(row) } else { rest.push(row) }
             }
+            if !rows.is_empty() {
+                home.push((rows, Vec::new()));
+            }
+        }
+        let batch = home.len().div_ceil(exec.threads() * 4).max(1);
+        exec.scope(|s| {
+            for part in home.chunks_mut(batch) {
+                s.execute(move || part.iter_mut().for_each(|(rows, keys)| keys.extend(rows.iter().flat_map(|r| r.entries().map(|(i, _)| K::at(r.seg, i))))), None);
+            }
+        });
+        let (rows, keys): (Vec<_>, Vec<_>) = home.into_iter().unzip();
+        let put = |slot: &mut Option<T>, x: T| match slot {
+            Some(old) => merge(old, x),
+            None => *slot = Some(x),
+        };
+        let mut work = rows.into_iter().zip(self.split(keys)).peekable();
+        exec.scope(|s| {
+            while work.peek().is_some() {
+                let part: Vec<_> = work.by_ref().take(batch).collect();
+                let put = &put;
+                s.execute(move || {
+                    for (rows, share) in part {
+                        let items = rows.into_iter().flat_map(Row::into_entries);
+                        share.slots().into_iter().zip(items).for_each(|((_, slot), (_, x))| put(slot, x));
+                    }
+                }, None);
+            }
+        });
+        for row in rest {
             match self.find(row.seg) {
                 Err(r) => self.rows.insert(r, row),
                 Ok(r) => {
                     let into = &mut self.rows[r];
-                    let mut put = |i: u32, x: Option<T>| {
-                        let Some(x) = x else { return };
+                    for (i, x) in row.into_entries() {
                         match into.slot(i) {
-                            Some(Some(old)) => merge(old, x),
-                            Some(slot) => *slot = Some(x),
+                            Some(slot) => put(slot, x),
                             None => into.put(i, x),
                         }
-                    };
-                    match row.store {
-                        Store::Dense { base, items } => (base..).zip(items).for_each(|(i, x)| put(i, x)),
-                        Store::Sparse { items, .. } => items.into_iter().for_each(|(i, x)| put(i, x)),
                     }
                 }
             }
@@ -524,6 +561,8 @@ pub struct Loan<'s> {
     ops: Share<'s, OpId, OpNode>,
     blocks: Share<'s, BlockId, BlockData>,
     regions: Share<'s, RegionId, RegionData>,
+    /// 里面定义的值在原图的定义与使用表里的各项；原图没有表时为 `None`
+    table: Option<Share<'s, ValueId, ValueData>>,
 }
 
 impl Loan<'_> {
@@ -538,15 +577,18 @@ impl Loan<'_> {
         fn out<T>(slot: &mut Option<T>) -> T {
             slot.take().expect("分给这一份的槽都有内容")
         }
-        let Self { op, why, mut child, ops, blocks, regions } = self;
+        let Self { op, why, mut child, ops, blocks, regions, table } = self;
         let (ops, blocks, regions) = (ops.slots(), blocks.slots(), regions.slots());
         if let Some(why) = why.or_else(|| Self::reaches_out(&ops, &blocks)) {
             return Err(LendError::NotLendable { op, why });
         }
         child.ops = Slab::gather(ops, |k, s| if k == op { s.as_mut().map(OpNode::lend).expect("分给这一份的槽都有内容") } else { out(s) });
-        child.blocks.absorb(Slab::gather(blocks, |_, s| out(s)));
+        let top = child.blocks.take(child.top);
+        child.blocks = Slab::gather(blocks, |_, s| out(s));
+        child.blocks.put(child.top, top);
         child.regions = Slab::gather(regions, |_, s| out(s));
         child.settle(op);
+        child.table.put(table.map(|t| Box::new(Table(Slab::gather(t.slots(), |_, s| out(s))))));
         Ok(child)
     }
 
@@ -982,6 +1024,8 @@ struct Inside {
     ops: Vec<OpId>,
     blocks: Vec<BlockId>,
     regions: Vec<RegionId>,
+    /// 里面定义的值
+    values: Vec<ValueId>,
 }
 
 impl ControlFlowGraph {
@@ -991,22 +1035,48 @@ impl ControlFlowGraph {
             x.ops.extend(self.op(op).preorder());
             x.regions.extend(x.ops.iter().flat_map(|&o| self.op(o).regions()));
             x.blocks.extend(x.regions.iter().flat_map(|&r| self.region(r).blocks()));
+            x.values.extend(x.ops.iter().flat_map(|&o| self.op(o).results()));
+            x.values.extend(x.blocks.iter().flat_map(|&b| self.block(b).args()));
             x.ops.sort_unstable();
             x.regions.sort_unstable();
             x.blocks.sort_unstable();
+            x.values.sort_unstable();
         }
         x
     }
 
-    /// 取走两边的表，合成并图以后的；都没有时为 `None`，以后查到再建。子图多半在各自的线程里建过表，留着它们，合好的大图就不必
-    /// 重新走一遍（几个线程一起第一次查时，还会各走一遍）。只有一边有时给另一边补上，免得一家接一家地并时反复重建
-    fn join_tables(&mut self, child: &mut Self) -> Option<Box<Table>> {
-        let (mine, theirs) = (self.table.take(), child.table.take());
-        if mine.is_none() && theirs.is_none() {
+    /// 取走本图与各子图的表，合成并图以后的；都没有时为 `None`，以后查到再建。子图多半在各自的线程里建过表，留着它们，合好的大图就不必
+    /// 重新走一遍（几个线程一起第一次查时，还会各走一遍）。有的有、有的没有时补上，免得一批接一批地并时反复重建
+    fn join_tables(&mut self, exec: &impl Executor, children: &mut [Self]) -> Option<Box<Table>> {
+        let mine = self.table.take();
+        if mine.is_none() && children.iter_mut().all(|c| c.table.get_mut().is_none()) {
             return None;
         }
         let mut table = mine.unwrap_or_else(|| Box::new(Table::build(self)));
-        table.absorb(theirs.map_or_else(|| Table::build(child), |t| *t));
+        // 各子图的表，另拿出其中没有定义的值：几个子图可以都在用
+        type Parts = (Option<Box<Table>>, Vec<(ValueId, ValueData)>);
+        let mut parts: Vec<Parts> = children.iter().map(|_| Parts::default()).collect();
+        let batch = children.len().div_ceil(exec.threads() * 4).max(1);
+        exec.scope(|s| {
+            for (children, parts) in children.chunks_mut(batch).zip(parts.chunks_mut(batch)) {
+                s.execute(move || {
+                    for (c, part) in children.iter_mut().zip(parts) {
+                        let mut t = c.table.take().unwrap_or_else(|| Box::new(Table::build(c)));
+                        let undefined: Vec<ValueId> = t.0.entries().filter(|x| x.2.def.is_none()).map(|(seg, i, _)| ValueId::at(seg, i)).collect();
+                        part.1 = undefined.into_iter().map(|v| (v, t.0.take(v))).collect();
+                        part.0 = Some(t);
+                    }
+                }, None);
+            }
+        });
+        let (tables, undefined): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        // 两边都有的：一边定义，另一边在用
+        table.0.absorb(exec, tables.into_iter().flatten().map(|t| t.0).collect(), |a, b| {
+            a.def = a.def.or(b.def);
+            a.uses.extend(b.uses);
+            a.uses.sort_unstable();
+        });
+        undefined.into_iter().flatten().for_each(|(v, d)| d.uses.into_iter().for_each(|u| table.add_use(v, u)));
         Some(table)
     }
 }
@@ -1016,12 +1086,13 @@ impl Fork for ControlFlowGraph {
         Self::in_family(self.segs.clone(), self.ctx.clone())
     }
 
-    fn absorb(&mut self, mut other: ControlFlowGraph, at: BlockId) {
+    fn absorb(&mut self, exec: &impl Executor, mut other: ControlFlowGraph, at: BlockId) {
         assert!(Arc::ptr_eq(&self.segs, &other.segs), "不是同一家的 ControlFlowGraph，id 可能相撞");
-        let table = self.join_tables(&mut other);
-        self.ops.absorb(other.ops);
-        self.blocks.absorb(other.blocks);
-        self.regions.absorb(other.regions);
+        let clash = "两边有同一个 id";
+        let table = self.join_tables(exec, core::slice::from_mut(&mut other));
+        self.ops.absorb(exec, vec![other.ops], |_, _| panic!("{clash}"));
+        self.blocks.absorb(exec, vec![other.blocks], |_, _| panic!("{clash}"));
+        self.regions.absorb(exec, vec![other.regions], |_, _| panic!("{clash}"));
         self.block_mut(other.top).splice(At::End(at));
         assert!(self.blocks.take(other.top).preds.is_empty(), "顶块不能当后继");
         other.resources.into_iter().for_each(|r| self.set_resource(r));
@@ -1032,7 +1103,7 @@ impl Fork for ControlFlowGraph {
 }
 
 impl Lend for ControlFlowGraph {
-    fn lend(&mut self, ops: &[OpId], exec: &MultiThreadExecutor) -> Vec<Loan<'_>> {
+    fn lend(&mut self, exec: &impl Executor, ops: &[OpId]) -> Vec<Loan<'_>> {
         let mut inside: Vec<Inside> = ops.iter().map(|_| Inside::default()).collect();
         let batch = ops.len().div_ceil(exec.threads() * 4).max(1);
         let cfg = &*self;
@@ -1042,48 +1113,70 @@ impl Lend for ControlFlowGraph {
             }
         });
         let children: Vec<ControlFlowGraph> = ops.iter().map(|_| self.fork()).collect();
-        self.table.take();
         self.version += 1;
-        let (mut whys, mut parts, mut blocks, mut regions) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut whys, mut parts, mut blocks, mut regions, mut values) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for x in inside {
             whys.push(x.why);
             parts.push(x.ops);
             blocks.push(x.blocks);
             regions.push(x.regions);
+            values.push(x.values);
         }
-        let shares = self.ops.split(parts).into_iter().zip(self.blocks.split(blocks)).zip(self.regions.split(regions));
-        ops.iter().zip(whys).zip(shares).zip(children).map(|(((&op, why), ((ops, blocks), regions)), child)| Loan { op, why, child, ops, blocks, regions }).collect()
+        // 表也分开借出，各份带着自己的走，归还时并回来：借还多少次都不必重新走图
+        let tables: Vec<_> = match self.table.get_mut() {
+            Some(t) => t.0.split(values).into_iter().map(Some).collect(),
+            None => ops.iter().map(|_| None).collect(),
+        };
+        let shares = self.ops.split(parts).into_iter().zip(self.blocks.split(blocks)).zip(self.regions.split(regions)).zip(tables);
+        ops.iter().zip(whys).zip(shares).zip(children).map(|(((&op, why), (((ops, blocks), regions), table)), child)| Loan { op, why, child, ops, blocks, regions, table }).collect()
     }
 
-    fn unlend(&mut self, mut child: ControlFlowGraph) -> Result<(), LendError> {
-        let top = child.block(child.top);
-        let (now, one) = (top.first_op(), top.len() <= 1);
-        let op = child.root.filter(|_| Arc::ptr_eq(&self.segs, &child.segs)).ok_or(LendError::NotLent)?;
-        if !self.op(op).is_lent() || !one || (now != Some(op) && child.ops.get(op).is_some()) {
+    fn unlend(&mut self, exec: &impl Executor, mut children: Vec<ControlFlowGraph>) -> Result<(), LendError> {
+        // 都能归还才动手：（借的是哪个 op, 现在顶层的 op）
+        let mut roots = Vec::with_capacity(children.len());
+        for child in &children {
+            let top = child.block(child.top);
+            let (now, one) = (top.first_op(), top.len() <= 1);
+            let op = child.root.filter(|_| Arc::ptr_eq(&self.segs, &child.segs)).ok_or(LendError::NotLent)?;
+            if !self.op(op).is_lent() || !one || (now != Some(op) && child.ops.get(op).is_some()) {
+                return Err(LendError::NotLent);
+            }
+            roots.push((op, now));
+        }
+        if roots.iter().map(|r| r.0).collect::<IdSet<OpId>>().len() < roots.len() {
             return Err(LendError::NotLent);
         }
-        // 借出时本图的表清掉了：不为归还重建，否则分批借还时每批都要走一遍全图
-        let table = if self.table.is_some() { self.join_tables(&mut child) } else { None };
-        if let Some(o) = now {
-            child.op_mut(o).detach();
-        }
-        child.blocks.take(child.top);
-        if now == Some(op) {
-            // 位置一直留在这里，只放回内容
-            self.ops.at_mut(op).op = child.ops.take(op).op;
-        }
-        self.ops.absorb(child.ops);
-        self.blocks.absorb(child.blocks);
-        self.regions.absorb(child.regions);
-        if now != Some(op) {
-            if let (Some(o), Some(_)) = (now, self.op(op).parent_block()) {
-                self.op_mut(o).insert(At::Before(op));
+        // 本图没有表就不为归还去建，否则分批借还时每批都要走一遍全图
+        let table = if self.table.get_mut().is_some() { self.join_tables(exec, &mut children) } else { None };
+        let (mut ops, mut blocks, mut regions) = (Vec::new(), Vec::new(), Vec::new());
+        for (mut child, &(op, now)) in children.into_iter().zip(&roots) {
+            if let Some(o) = now {
+                child.op_mut(o).detach();
             }
-            self.op_mut(op).detach();
-            self.ops.take(op);
+            child.blocks.take(child.top);
+            if now == Some(op) {
+                // 位置一直留在这里，只放回内容
+                self.ops.at_mut(op).op = child.ops.take(op).op;
+            }
+            ops.push(child.ops);
+            blocks.push(child.blocks);
+            regions.push(child.regions);
+            child.resources.into_iter().for_each(|r| self.set_resource(r));
+            self.forwards.extend(child.forwards);
         }
-        child.resources.into_iter().for_each(|r| self.set_resource(r));
-        self.forwards.extend(child.forwards);
+        let clash = "两边有同一个 id";
+        self.ops.absorb(exec, ops, |_, _| panic!("{clash}"));
+        self.blocks.absorb(exec, blocks, |_, _| panic!("{clash}"));
+        self.regions.absorb(exec, regions, |_, _| panic!("{clash}"));
+        for (op, now) in roots {
+            if now != Some(op) {
+                if let (Some(o), Some(_)) = (now, self.op(op).parent_block()) {
+                    self.op_mut(o).insert(At::Before(op));
+                }
+                self.op_mut(op).detach();
+                self.ops.take(op);
+            }
+        }
         self.table.put(table);
         self.version += 1;
         Ok(())
@@ -1705,8 +1798,8 @@ mod tests {
         }
     }
 
-    fn exec() -> MultiThreadExecutor {
-        MultiThreadExecutor::default()
+    fn exec() -> functable::MultiThreadExecutor {
+        functable::MultiThreadExecutor::default()
     }
 
     fn panics(cfg: &ControlFlowGraph, f: impl FnOnce(&mut ControlFlowGraph)) -> bool {
@@ -1722,7 +1815,7 @@ mod tests {
 
     /// 只借一个
     fn lend(cfg: &mut ControlFlowGraph, op: OpId) -> Result<ControlFlowGraph, LendError> {
-        cfg.lend(&[op], &exec()).remove(0).take()
+        cfg.lend(&exec(), &[op]).remove(0).take()
     }
 
     /// 顶层一个函数，里面是菱形：0 → 1、2 → 3；返回函数与四个块
@@ -1754,12 +1847,12 @@ mod tests {
         let want: Vec<Vec<OpId>> = bs.iter().map(|&b| body(&cfg, b)).collect();
         for order in [vec![5, 3, 1, 4, 0, 2], vec![0, 2], vec![4, 5, 1]] {
             let ops: Vec<OpId> = order.iter().map(|&i| fs[i]).collect();
-            let kids: Vec<_> = cfg.lend(&ops, &exec()).into_iter().map(|l| l.take().unwrap()).collect();
+            let kids: Vec<_> = cfg.lend(&exec(), &ops).into_iter().map(|l| l.take().unwrap()).collect();
             for (&i, kid) in order.iter().zip(&kids) {
                 check(kid);
                 assert!(cfg.op(fs[i]).is_lent() && body(kid, bs[i]) == want[i]);
             }
-            kids.into_iter().for_each(|k| cfg.unlend(k).unwrap());
+            cfg.unlend(&exec(), kids).unwrap();
             check(&cfg);
             assert!(bs.iter().zip(&want).all(|(&b, w)| body(&cfg, b) == *w));
         }
@@ -1781,14 +1874,14 @@ mod tests {
         let want: Vec<Vec<OpId>> = bs.iter().map(|&b| cfg.block(b).ops().collect()).collect();
         let mut kid = lend(&mut cfg, m).unwrap();
         assert!(matches!(kid.ops.rows[0].store, Store::Sparse { .. }));
-        let inner: Vec<_> = kid.lend(&fs, &exec()).into_iter().map(|l| l.take().unwrap()).collect();
+        let inner: Vec<_> = kid.lend(&exec(), &fs).into_iter().map(|l| l.take().unwrap()).collect();
         for (k, (&b, want)) in inner.iter().zip(bs.iter().zip(&want)) {
             check(k);
             assert!(k.block(b).ops().eq(want.iter().copied()));
         }
-        inner.into_iter().for_each(|k| kid.unlend(k).unwrap());
+        kid.unlend(&exec(), inner).unwrap();
         check(&kid);
-        cfg.unlend(kid).unwrap();
+        cfg.unlend(&exec(), vec![kid]).unwrap();
         check(&cfg);
         assert!(bs.iter().zip(&want).all(|(&b, w)| cfg.block(b).ops().eq(w.iter().copied())));
     }
@@ -1931,13 +2024,13 @@ mod tests {
         });
         let top = cfg.top();
         for p in parts.into_iter().rev() {
-            cfg.absorb(p, top);
+            cfg.absorb(&exec(), p, top);
         }
         check(&cfg);
         assert!(cfg.block(top).ops().eq(made.iter().rev().copied()));
         let values: IdSet<ValueId> = made.iter().map(|&o| cfg.op(o).data().results()[0]).collect();
         assert_eq!(values.len(), 4);
-        assert!(panics(&cfg, |c| c.absorb(ControlFlowGraph::new(&Context::new()), top)));
+        assert!(panics(&cfg, |c| c.absorb(&exec(), ControlFlowGraph::new(&Context::new()), top)));
     }
 
     /// 改控制流的都让版本变大，不改的（加在中间的 op、改内容）不变
@@ -2048,9 +2141,8 @@ mod tests {
         k.op_mut(new).insert(at);
         kids[2].op_mut(fs[2]).erase();
         kids.iter().for_each(check);
-        for k in kids.into_iter().rev() {
-            cfg.unlend(k).unwrap();
-        }
+        kids.reverse();
+        cfg.unlend(&exec(), kids).unwrap();
         check(&cfg);
         assert!(cfg.block(top).ops().eq([fs[0], new].into_iter().chain(fs[3..].iter().copied())));
         assert_eq!((cfg.block(b).last_op(), cfg.block(b).len()), (Some(added), 4));
@@ -2084,13 +2176,17 @@ mod tests {
         assert_eq!(why(&mut cfg, fs[1]), "里面跳到了外面的块");
         cfg.op_mut(jump).erase();
         // 不是借出的、顶层多了一个的、别家的，都归还不了
-        assert_eq!(cfg.unlend(cfg.fork()), Err(LendError::NotLent));
+        assert_eq!(cfg.unlend(&exec(), vec![cfg.fork()]), Err(LendError::NotLent));
         let mut kid = lend(&mut cfg, fs[1]).unwrap();
         let top = kid.top();
         put(&mut kid, Operation::default(), top);
-        assert_eq!(cfg.clone().unlend(kid.clone()), Err(LendError::NotLent));
+        assert_eq!(cfg.clone().unlend(&exec(), vec![kid.clone()]), Err(LendError::NotLent));
         let (mut other, _) = functions(2, 1);
-        assert_eq!(other.unlend(kid), Err(LendError::NotLent));
+        assert_eq!(other.unlend(&exec(), vec![kid]), Err(LendError::NotLent));
+        // 同一个归还两次
+        let (mut twice, fs) = functions(2, 1);
+        let kid = lend(&mut twice, fs[0]).unwrap();
+        assert_eq!(twice.unlend(&exec(), vec![kid.clone(), kid]), Err(LendError::NotLent));
     }
 
     /// 一次借一批、各线程同时查同时搬：与逐个借出的结果相同；借不出的不碍着别的；重叠的不许
@@ -2102,7 +2198,7 @@ mod tests {
             // 各用各的段号
             c.segs = Arc::new(AtomicU32::new(1));
             let mut kids: Vec<ControlFlowGraph> = if many {
-                let mut loans = c.lend(&fs, &exec());
+                let mut loans = c.lend(&exec(), &fs);
                 std::thread::scope(|s| {
                     let mut hs = Vec::new();
                     while !loans.is_empty() {
@@ -2119,8 +2215,10 @@ mod tests {
                 let b = k.region(k.op(f).regions()[0]).blocks()[0];
                 put(k, Operation::default().with_result(Ty::I8), b);
             }
-            for k in kids {
-                c.unlend(k).unwrap();
+            if many {
+                c.unlend(&exec(), kids).unwrap();
+            } else {
+                kids.into_iter().for_each(|k| c.unlend(&exec(), vec![k]).unwrap());
             }
             check(&c);
             c.block(c.top()).ops().flat_map(|o| c.op(o).preorder().collect::<Vec<_>>()).collect::<Vec<_>>()
@@ -2128,17 +2226,17 @@ mod tests {
         let (one, many) = (run(false), run(true));
         assert_eq!(one.len(), 120 * 6);
         assert_eq!(one, many);
-        assert!(panics(&cfg, |c| drop(c.lend(&[fs[0], fs[0]], &exec()))), "同一个 op 要了两次");
+        assert!(panics(&cfg, |c| drop(c.lend(&exec(), &[fs[0], fs[0]]))), "同一个 op 要了两次");
         let mut c = cfg.clone();
         let inner = c.op(fs[1]).preorder().last().unwrap();
-        let taken: Vec<_> = c.lend(&[fs[0], inner, fs[2]], &exec()).into_iter().map(|l| (l.op(), l.take())).collect();
+        let taken: Vec<_> = c.lend(&exec(), &[fs[0], inner, fs[2]]).into_iter().map(|l| (l.op(), l.take())).collect();
         assert!(taken.iter().map(|x| (x.0, x.1.is_ok())).eq([(fs[0], true), (inner, false), (fs[2], true)]));
         // 没 take 的没借出
-        drop(c.lend(&[fs[3]], &exec()));
+        drop(c.lend(&exec(), &[fs[3]]));
         assert_eq!([0, 1, 2, 3].map(|i| c.op(fs[i]).is_lent()), [true, false, true, false]);
         let (cfg, f, b) = diamond();
         let inner = cfg.block(b[3]).last_op().unwrap();
-        assert!(panics(&cfg, |c| drop(c.lend(&[f, inner], &exec()))), "一个在另一个里面");
+        assert!(panics(&cfg, |c| drop(c.lend(&exec(), &[f, inner]))), "一个在另一个里面");
     }
 
     /// 稀疏行：零散的下标逐个查得到，夹在中间的、两端之外的查不到；补进新下标、并回原表都对
@@ -2157,7 +2255,7 @@ mod tests {
         assert_eq!((s.get(OpId::at(3, 9_000_000)), s.get(OpId::at(3, 9_000_001)), s.get(OpId::at(3, 8_999_999))), (Some(&9), Some(&10), None));
         let mut home = Slab::gather(vec![(OpId::at(3, 40_000), ()), (OpId::at(3, 40_001), ())], |k, ()| k.index());
         assert!(matches!(home.rows[0].store, Store::Dense { base: 40_000, .. }));
-        home.absorb(s);
+        home.absorb(&exec(), vec![s], |_, _| unreachable!());
         assert_eq!((home.get(ids[0]), home.get(OpId::at(3, 40_001)), home.entries().count()), (Some(&0), Some(&40_001), 95));
     }
 }

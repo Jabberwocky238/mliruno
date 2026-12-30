@@ -760,7 +760,7 @@ fn branch_condition_checked() {
     let verify = |ir: &str| {
         let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
-        ds.verify(&ctx, &s, s.block(s.cfg().top()).first_op().unwrap(), &crate::test_exec()).is_ok()
+        ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
     assert!(verify(&ir) && verify(&ir.replace("[cond = 1]", "[cond = 7]")));
     assert!(!verify(&ir.replace("[cond = 1]", "[cond = 2]")) && !verify(&ir.replace("[cond = 1]", "[cond = 8]")));

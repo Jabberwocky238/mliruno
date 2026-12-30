@@ -627,7 +627,7 @@ fn alu_ir_text() {
     let verify = |ir: &str| {
         let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
-        ds.verify(&ctx, &s, s.block(s.cfg().top()).first_op().unwrap(), &crate::test_exec()).is_ok()
+        ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
     assert!(verify(&ir));
     let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
@@ -706,7 +706,7 @@ fn ldst_ir_text() {
     let verify = |ir: &str| {
         let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
-        ds.verify(&ctx, &s, s.block(s.cfg().top()).first_op().unwrap(), &crate::test_exec()).is_ok()
+        ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
     assert!(verify(&ir));
     let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
@@ -737,7 +737,7 @@ fn ldst_ir_text() {
         let ir = ir.replace(good, bad);
         let accepted = ds.parse(&ctx, &ir, &crate::test_exec()).is_ok_and(|mut cfg| {
             let s = StaticSingleAssignment::new(&mut cfg);
-            ds.verify(&ctx, &s, s.block(s.cfg().top()).first_op().unwrap(), &crate::test_exec()).is_ok()
+            ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
         });
         assert!(!accepted, "改成 {bad} 应当报错");
     }
@@ -786,7 +786,7 @@ fn convert_ir_text() {
     let verify = |ir: &str| {
         let mut cfg = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
         let s = StaticSingleAssignment::new(&mut cfg);
-        ds.verify(&ctx, &s, s.block(s.cfg().top()).first_op().unwrap(), &crate::test_exec()).is_ok()
+        ds.verify((&crate::test_exec(), &ctx), &s, s.block(s.cfg().top()).first_op().unwrap()).is_ok()
     };
     assert!(verify(&ir));
     let mut cfg = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
@@ -826,7 +826,7 @@ fn asm_file() {
     for i in 0..200 {
         src += &format!("f{i}: // 函数\n\t.cfi_startproc\n\tnop\n.L{i}: ; 环\n\tadd x0, x0, #{i} // 注释: 有冒号\n\tcbnz x0, .L{i} ; 又一种\n\tbl f{}\n\tret\n\t.cfi_endproc\n", (i + 1) % 200);
     }
-    let read = |src: &str, exec: &functable::MultiThreadExecutor| ds.parse_asm_file("aarch64", &["//", ";"], &ctx, src, exec);
+    let read = |src: &str, exec: &functable::MultiThreadExecutor| ds.parse_asm_file((exec, &ctx), "aarch64", &["//", ";"], src);
     let show = |exec: &functable::MultiThreadExecutor| {
         let mut cfg = read(&src, exec).unwrap();
         let ssa = StaticSingleAssignment::new(&mut cfg);
@@ -863,11 +863,11 @@ fn verify_reports_first() {
     });
     let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
     let root = ssa.block(ssa.cfg().top()).first_op().unwrap();
-    assert!(ds.verify(&ctx, &ssa, root, &crate::test_exec()).is_ok());
+    assert!(ds.verify((&crate::test_exec(), &ctx), &ssa, root).is_ok());
     for k in [4999, 3210, 700] {
         let mut op = ssa.op(ops[k]).get::<AddImm>().unwrap();
         op.imm = Lo12::Imm(4096);
         let new = ssa.op_mut(ops[k]).rewrite(&op, None).unwrap();
-        assert_eq!(ds.verify(&ctx, &ssa, root, &crate::test_exec()).unwrap_err().0, new);
+        assert_eq!(ds.verify((&crate::test_exec(), &ctx), &ssa, root).unwrap_err().0, new);
     }
 }

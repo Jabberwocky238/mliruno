@@ -182,7 +182,7 @@ fn run(cli: &Cli) -> Result<bool, String> {
         let exec = MultiThreadExecutor::default();
         // aarch64 的 `;` 也是注释（同 llvm-mc 的 Darwin 风格）
         let comments = if arch.ns == "aarch64" { &[arch.comment, ";"][..] } else { &[arch.comment] };
-        let mut cfg = arch.dialects.parse_asm_file(arch.ns, comments, &ctx, &src, &exec).map_err(|e| format!("{name}:{}: {}", src[..e.offset().min(src.len())].matches('\n').count() + 1, e.message()))?;
+        let mut cfg = arch.dialects.parse_asm_file((&exec, &ctx), arch.ns, comments, &src).map_err(|e| format!("{name}:{}: {}", src[..e.offset().min(src.len())].matches('\n').count() + 1, e.message()))?;
         let ssa = StaticSingleAssignment::new(&mut cfg);
         let mut obj = Memory::new();
         ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module::new(&arch.dialects, &ctx, &ssa, ssa.cfg().top()))

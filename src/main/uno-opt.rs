@@ -2015,7 +2015,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadEx
         let Some(v) = &verifier else { return Ok(()) };
         for root in ssa.block(ssa.cfg().top()).ops() {
             // op 自己的约束（op 定义里的 traits），再做全局校验
-            if let Err((op, m)) = dialects.verify(ctx, ssa, root, exec) {
+            if let Err((op, m)) = dialects.verify((exec, ctx), ssa, root) {
                 let message = m.line(ssa.op(op).name());
                 return Err(match ssa.op(op).source_offset() {
                     Some(offset) => {

@@ -1290,7 +1290,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let top = cfg.top();
         for out in outs {
             let (fork, done) = out.expect("every task ran")?;
-            cfg.absorb(fork, top);
+            cfg.absorb(exec, fork, top);
             for (target, r) in done {
                 cfg.region_mut(r).splice(target, 0);
                 cfg.region_mut(r).erase();

@@ -195,17 +195,18 @@ impl CodegenBackend for MlirunoBackend {
                 // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
                 let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
                 let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-                (put.0)(shim, job(name, ModuleKind::Allocator, allocator::module_ir(tcx, dialects.0, &methods)), false);
+                (put.0)(shim, job(name, ModuleKind::Allocator, allocator::module_ir(exec, tcx, dialects.0, &methods)), false);
             }
             // `par_for_each_in` 只给共享借用，各格子经原子指针交出去：谁换到非空的，格子就归谁
             let units: Vec<_> = codegen_units.iter().zip(outs).enumerate().map(|(i, (cgu, out))| (i + 1 == codegen_units.len(), cgu, IntoDynSyncSend(AtomicPtr::new(out)))).collect();
             // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
             let unwind = machine.is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
             // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
+            let shared = IntoDynSyncSend(exec);
             par_for_each_in(&units[..], |(last, cgu, out)| {
                 // 整个捕获：只捕获 `.0` 就丢了包装上的 DynSync（`dialects` 同）
-                let (put, dialects) = (&put, &dialects);
-                if let Some(m) = module::codegen_cgu(tcx, dialects.0, cgu.name(), unwind) {
+                let (put, dialects, shared) = (&put, &dialects, &shared);
+                if let Some(m) = module::codegen_cgu(shared.0, tcx, dialects.0, cgu.name(), unwind) {
                     // SAFETY: 指针由 `done` 里这一格的独占借用得来，`done` 比 scope 活得长；swap 换成空指针，只有这一次拿得到它
                     let out = unsafe { out.0.swap(core::ptr::null_mut(), Ordering::Relaxed).as_mut() };
                     (put.0)(out.expect("一个 CGU 只生成一次"), job(cgu.name().to_string(), ModuleKind::Regular, m), *last);

@@ -39,7 +39,7 @@ use core::sync::atomic::AtomicPtr;
 use core::sync::atomic::Ordering::{AcqRel, Acquire};
 use std::collections::HashMap;
 
-use functable::{Executor, FnSet, FnSetOf, FnTable, Local, MultiThreadExecutor};
+use functable::{Executor, FnSet, FnSetOf, FnTable, Local};
 use mlircontext::{At, Context, IdMap, Op, OpId, Operation, Slot, StaticSingleAssignment, TraitNameType, Traits, Ty, TypeData, ValueId};
 use smallvec::SmallVec;
 
@@ -896,7 +896,7 @@ impl Dialects {
 
     /// 校验 `root` 及其内部各 op 自己的约束（[`IRVerify`]，经记录按名字调到），报第一个不满足的 op 与消息；
     /// 跨 op 的全局约束（支配、符号引用）不在这里。各 op 互不相干，分批并行
-    pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), (OpId, VerifyMsg)> {
+    pub fn verify(&self, (exec, ctx): (&impl Executor, &Context), ssa: &StaticSingleAssignment<'_>, root: OpId) -> Result<(), (OpId, VerifyMsg)> {
         let check = |op: OpId| self.entry(ssa.ctx(), ssa.op(op).data())?.verify(ctx, ssa, op).err().map(|m| (op, m));
         // 按层展开到够分为止，其余由各任务自己往里走；每份是一个 op，与要不要连同里面的一起查。次序仍是先序
         let batches = exec.threads() * 4;

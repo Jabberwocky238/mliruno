@@ -999,10 +999,10 @@ impl Split {
         if units.len() < 2 {
             return work(ssa, root, &[], Vec::new());
         }
-        // 借不出的留给外层；借出的搬成单独的图，各在一个任务里做，做完依次归还
+        // 借不出的留给外层；借出的搬成单独的图，各在一个任务里做，做完一起归还
         let mut results: Vec<Option<(ControlFlowGraph, Result<T, PassError>)>> = units.iter().map(|_| None).collect();
         exec.scope(|s| {
-            for (loan, out) in ssa.lend(&units, exec).into_iter().zip(results.iter_mut()) {
+            for (loan, out) in ssa.lend(exec, &units).into_iter().zip(results.iter_mut()) {
                 s.execute(move || {
                     let op = loan.op();
                     if let Ok(mut child) = loan.take() {
@@ -1012,13 +1012,14 @@ impl Split {
                 }, None);
             }
         });
-        let (mut done, mut outs) = (Vec::new(), Vec::new());
+        let (mut done, mut children, mut outs) = (Vec::new(), Vec::new(), Vec::new());
         for (&op, r) in units.iter().zip(results) {
             let Some((child, ran)) = r else { continue };
-            ssa.unlend(child).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e}")).at(op))?;
             done.push(op);
+            children.push(child);
             outs.push(ran);
         }
+        ssa.unlend(exec, children).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e}")).at(root))?;
         let outs = outs.into_iter().collect::<Result<Vec<T>, PassError>>()?;
         work(ssa, root, &done, outs)
     }

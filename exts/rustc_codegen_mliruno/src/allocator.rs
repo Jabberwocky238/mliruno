@@ -23,7 +23,7 @@ fn func(cx: Cx<'_, '_>, sym: &str, params: &[IrTy], ret: Option<IrTy>) -> LLVMFu
 }
 
 /// 垫片模块（各 op 用 #[mlir::op] 结构体直接建）
-pub(crate) fn module_ir(tcx: TyCtxt<'_>, dialects: &Dialects, methods: &[AllocatorMethod]) -> ModuleIr {
+pub(crate) fn module_ir(exec: &impl functable::Executor, tcx: TyCtxt<'_>, dialects: &Dialects, methods: &[AllocatorMethod]) -> ModuleIr {
     let mut m = ModuleIr::new(dialects);
     let ctx = m.cfg.ctx().clone();
     let cx = Cx::new(tcx, &ctx);
@@ -70,6 +70,6 @@ pub(crate) fn module_ir(tcx: TyCtxt<'_>, dialects: &Dialects, methods: &[Allocat
     let f = b.top(&func(cx, &unstable, &[], None));
     let e = b.add_block(f, 0);
     b.push(e, &ReturnOp::default());
-    m.absorb(b);
+    m.absorb(exec, b);
     m
 }

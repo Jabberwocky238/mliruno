@@ -42,8 +42,8 @@ impl ModuleIr {
     }
 
     /// 把一个部分的顶层 op 依次接到模块体末尾
-    pub(crate) fn absorb(&mut self, part: Built) {
-        self.cfg.absorb(part.cfg, self.body);
+    pub(crate) fn absorb(&mut self, exec: &impl functable::Executor, part: Built) {
+        self.cfg.absorb(exec, part.cfg, self.body);
     }
 
     /// `--emit=llvm-ir`：按 custom 形式打印整个模块（同原来读入文本再打印的 `validate`）

@@ -41,10 +41,11 @@ impl<T: Send + Sync> Lazy<T> {
         unsafe { &*p }
     }
 
-    /// 已经建了
+    /// 已经建了的内容
     #[inline]
-    pub(crate) fn is_some(&mut self) -> bool {
-        !self.0.get_mut().is_null()
+    pub(crate) fn get_mut(&mut self) -> Option<&mut T> {
+        // SAFETY: 见类型说明；`&mut self` 期间没有别的引用
+        unsafe { self.0.get_mut().as_mut() }
     }
 
     /// 拿走内容，留下空的

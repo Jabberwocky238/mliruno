@@ -24,7 +24,7 @@ use crate::globals::Unit;
 /// 各函数在从模块派生的部分里各自翻译（rustc 以多线程模式运行时并行，见 `par_map`），每个函数用自己的局部 [`Unit`]；
 /// 再按 `items_in_deterministic_order` 的顺序并入 CGU 的 `Unit`、报错。模块体的次序：全局量、函数、声明、入口包装
 /// `unwind`：生成展开用的 invoke / landingpad
-pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, dialects: &Dialects, name: Symbol, unwind: bool) -> Option<ModuleIr> {
+pub(crate) fn codegen_cgu(exec: &impl functable::Executor, tcx: TyCtxt<'_>, dialects: &Dialects, name: Symbol, unwind: bool) -> Option<ModuleIr> {
     let cgu = tcx.codegen_unit(name);
     let items = cgu.items_in_deterministic_order(tcx);
     let mut m = ModuleIr::new(dialects);
@@ -84,15 +84,15 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, dialects: &Dialects, name: Symbol, un
             return None;
         }
     };
-    m.absorb(globals);
+    m.absorb(exec, globals);
     for f in funcs {
-        m.absorb(f);
+        m.absorb(exec, f);
     }
-    m.absorb(decls);
+    m.absorb(exec, decls);
     defined.extend(declared);
     let mut entry = m.part();
     if entry_wrapper(cx, cgu, &defined, &mut entry).is_some() {
-        m.absorb(entry);
+        m.absorb(exec, entry);
     }
     Some(m)
 }

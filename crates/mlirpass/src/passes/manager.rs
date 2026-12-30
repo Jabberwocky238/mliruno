@@ -273,7 +273,7 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut StaticSing
     for chunk in ops.chunks(exec.threads() * 32) {
         let mut results: Vec<Option<Result<(ControlFlowGraph, Result<(), PassError>), LendError>>> = chunk.iter().map(|_| None).collect();
         exec.scope(|s| {
-            for (loan, out) in ssa.lend(chunk, exec).into_iter().zip(results.iter_mut()) {
+            for (loan, out) in ssa.lend(exec, chunk).into_iter().zip(results.iter_mut()) {
                 s.execute(move || {
                     let op = loan.op();
                     *out = Some(loan.take().map(|mut child| {
@@ -284,17 +284,18 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut StaticSing
             }
         });
         // 先全部归还，再报次序上第一个错
-        let mut first = Ok(());
+        let (mut first, mut children) = (Ok(()), Vec::with_capacity(chunk.len()));
         for (&op, r) in chunk.iter().zip(results) {
             let ran = match r.expect("任务都跑完了") {
                 Ok((child, ran)) => {
-                    ssa.unlend(child).expect("归还借出的 op");
+                    children.push(child);
                     ran
                 }
                 Err(e) => Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())).at(op)),
             };
             first = first.and(ran);
         }
+        ssa.unlend(exec, children).expect("归还借出的 op");
         first?;
     }
     Ok(())

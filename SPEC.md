@@ -33,8 +33,9 @@
 
 - 整个 mliruno 是**并行计算优先**的架构。
 - 性能要求：单线程不要求比谁快；**多线程必须快于所有编译器**。
-- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构：接口都接收执行器参数 `&functable::MultiThreadExecutor`，
-  直接传具体类型，不另做封装；直接在原签名上加这个参数，不另开 `_in` 之类的并行版本。
+- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构：接口都接收执行器参数 `exec: &impl functable::Executor`，
+  写 trait，不写具体的执行器类型，放在第一个；同时要 `Context` 的，两个打包成第一个参数 `(exec, ctx): (&impl Executor, &Context)`；直接在原签名上加这个参数，不另开 `_in` 之类的并行版本。要做成 `dyn` 的 trait（`Pass`、`Target`）方法不能带泛型，
+  它们与只供它们用的内部函数仍写 `&MultiThreadExecutor`；早先写成具体类型的其余接口逐步改过来。
 - 只有入口（如命令行工具的 `main`）才建执行器，一路传下去；只要一个线程就 `MultiThreadExecutor::from(NonZeroUsize::MIN)`，它不起池线程。
 - 池线程的栈是 4 MiB：会随输入长度加深的递归改用堆上的待办表。
 - 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收执行器（见 6.2）。
