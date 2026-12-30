@@ -24,10 +24,12 @@ use alloc::vec::Vec;
 use functable::Executor;
 use crate::consts::ConstQuery;
 use mlircontext::{Attr, AttrData, BlockId, IdSet, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::AccessKind;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::Build;
+use crate::behaviors::MemEffects;
 use crate::analysis::{SlotUses, ordered, plain_store_of, uses_of, UseKind};
 use crate::layout::{LlvmLayout, LlvmTy, P64, PtrWidth};
 use crate::{Pass, PassCx, PassError};
@@ -174,17 +176,13 @@ fn presplit(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, mi
             let name = x.name();
             // 写到别的栈槽（两边都是 alloca 时，与它们都不是同一个）不重叠，不挡（sha256 的 compress256：
             // `load %a; load %b; store → %c; store → %d`，第二对之间夹着第一对的写，原来一律当挡路）
-            let other_slot = name == "llvm.store"
+            let other_slot = x.is::<llvm::StoreOp>()
                 && src.is_some()
                 && dst.is_some()
                 && llvm::StoreOp::addr_of(ssa, o).is_some_and(|w| {
                     let r = crate::analysis::root_alloca(ssa, w);
                     r.is_some() && r != src && r != dst
                 });
-            if (name == "llvm.store" && !other_slot) || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
-                writes = true;
-                break;
-            }
             if name.starts_with("llvm.intr.lifetime") {
                 let p = x.operands().first().copied();
                 if name.ends_with(".end") && p.is_some_and(|p| in_root(p, src)) {
@@ -194,9 +192,13 @@ fn presplit(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, mi
                 if dst.is_some() && p.is_some_and(|p| in_root(p, dst)) {
                     dst_touch = true;
                 }
-            }
-            if llvm::LoadOp::addr_of(ssa, o).is_some_and(|p| in_root(p, dst)) {
-                dst_touch = true;
+            } else if !other_slot {
+                // 没声明访存的（调用、原子读改写、`fence` 等）当作会写
+                let Some(acc) = cx.dialects().effects(ctx, ssa, o).filter(|acc| !acc.iter().any(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free))) else {
+                    writes = true;
+                    break;
+                };
+                dst_touch |= acc.iter().any(|a| a.kind == AccessKind::Read && a.addr.is_none_or(|p| in_root(p, dst)));
             }
             at = x.next();
         }
