@@ -250,7 +250,7 @@ impl Flow {
             let name = alloc::format!("{ns}.fallthrough");
             let kind = dialects.kind_of(&name).ok_or_else(|| alloc::format!("方言 {ns} 没有 `{name}`，块不能落空"))?;
             let mut state = Operation::new(ssa.ctx().sym(&name)).with_operands([]).with_successor(b);
-            dialects.stamp_as(ssa.ctx(), &mut state, Some(kind));
+            state.set_kind(Some(kind));
             let op = ssa.create(state);
             ssa.op_mut(op).insert(At::End(self.block));
         }

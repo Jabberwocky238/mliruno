@@ -6,37 +6,34 @@
 //!   取出的 `&T` 与表同寿；
 //! - 查重用的**表链**：开放寻址哈希表（线性探测），过半满时 CAS 挂上一张两倍大的新表，旧表里的项留在原地、不搬。
 //!
-//! 槽是 `AtomicU64`：0 空；[`SEALED`] 封存（原本是空槽）；否则高 32 位哈希标签（最高位恒为 1）、低 32 位编号 + 1。
+//! 槽是 `AtomicU64`：0 空；[`SEALED`] 封存（原本是空槽，不再放东西）；否则高 32 位哈希标签（最高位恒为 1）、低 32 位编号 + 1。
 //!
 //! 驻留 `x`：
-//! 1. 沿表链从旧到新逐张查：遇到空槽或封存槽，这张表里就没有。只有确认旧表里没有、且旧表已封存，才往新表走，
+//! 1. 沿表链从旧到新逐张查：遇到空槽或封存槽，这张表里就没有。只有确认旧表里没有、且以后也不会有，才往新表走，
 //!    所以按从旧到新；早驻留的常用类型都在第一张，查它们一次命中。
 //! 2. 没查到、这张表还没挂下一张：先在数组里取编号、写好值，再对查停下的空槽 `CAS(0 → 项)` 发布（没有"待发布"
 //!    状态，谁也不用等谁）。CAS 失败就重查这张：输给同一个值，用胜者的编号（自己取的编号作废，见下）；输给别的值
 //!    或封存标记，照常往后。
-//! 3. 这张表已挂了下一张：自己把这张表剩下的空槽逐个 `CAS(0 → SEALED)` 封完（别的线程同时封也无妨，CAS 幂等），
-//!    再重查这张；重查停在封存槽，才去下一张。
+//! 3. 这张表已挂了下一张：对查停下的空槽 `CAS(0 → SEALED)`，再重查这张；重查停在封存槽，才去下一张。
 //!
-//! 为什么不会重复驻留：只在一张表**封完之后**才往它的下一张插，封完的表没有空槽，里面的项从此固定。往新表插 `x`
-//! 之前已在封完的旧表里重查过（第 3 步：查过之后、封到之前可能有人刚在旧表里放下同一个值，所以封完要重查），
-//! 所以 `x` 若在旧表里一定查得到；查不到就说明旧表里永远不会有 `x`。同一张表里的并发插入由那一槽的 CAS 排他。
+//! 为什么不会重复驻留：往下一张插 `x` 之前，`x` 在这张表里的探测序列已经停在封存槽上。封存槽与它前面的项从此不变，
+//! 所以谁在这张表里找 `x` 都停在同一处：`x` 这时不在表里，以后也放不进来。同一张表里的并发插入由那一槽的 CAS 排他。
 //!
 //! 编号顺序分配；两个线程几乎同时驻留同一个新值时，CAS 输的一方事先取的编号作废（数组里那一槽的值不再被引用，
 //! 析构时照常释放），编号因此可能有空洞。不留空洞就得先占槽后写值，后到的线程须等占槽者写完才能比较，违背
 //! "不等别人"；两害取其轻，留空洞（只在真撞上时出现）。
 //!
-//! 内存序：写值 → `ready`（Release）→ 槽 CAS（AcqRel，失败 Acquire）；探测读 Acquire；读块指针、表链指针 Acquire，
-//! 建块、挂表 CAS AcqRel；封存标志 Release / Acquire。编号随并行调度而不确定，句柄因此不实现 `Ord`，产物不依赖编号。
+//! 内存序：写值 → 槽 CAS（AcqRel，失败 Acquire）；探测读 Acquire；读块指针、表链指针 Acquire，建块、挂表 CAS AcqRel。
+//! 编号随并行调度而不确定，句柄因此不实现 `Ord`，产物不依赖编号。
 
 use alloc::alloc::{alloc_zeroed, dealloc, handle_alloc_error, Layout};
 use alloc::boxed::Box;
-use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::hash::{BuildHasher, BuildHasherDefault, Hash};
 use core::mem::MaybeUninit;
 use core::ptr;
-use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize};
+use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
+use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize};
 
 use crate::IdHasher;
 
@@ -51,11 +48,8 @@ const SEALED: u64 = u64::MAX;
 /// 编号上限（编号 + 1 放进低 32 位，且不能撞上 [`SEALED`]）
 const MAX_ID: usize = u32::MAX as usize - 2;
 
-/// 数组的一槽：拿到编号的线程独占，写好值后置 `ready`
-struct Slot<T> {
-    ready: AtomicBool,
-    value: UnsafeCell<MaybeUninit<T>>,
-}
+/// 数组的一槽：拿到编号的线程独占，写好值才发布编号
+type Slot<T> = UnsafeCell<MaybeUninit<T>>;
 
 /// 编号 `i` 在第几块、块内第几槽
 #[inline]
@@ -82,12 +76,11 @@ impl<T> Arena<T> {
         if !p.is_null() {
             return p;
         }
-        let fresh: Box<[Slot<T>]> = (0..FIRST << k).map(|_| Slot { ready: AtomicBool::new(false), value: UnsafeCell::new(MaybeUninit::uninit()) }).collect::<Vec<_>>().into_boxed_slice();
-        let fresh = Box::into_raw(fresh) as *mut Slot<T>;
+        let fresh = Box::into_raw(Box::<[Slot<T>]>::new_uninit_slice(FIRST << k)).cast::<Slot<T>>();
         match self.chunks[k].compare_exchange(ptr::null_mut(), fresh, AcqRel, Acquire) {
             Ok(_) => fresh,
             Err(won) => {
-                // SAFETY: `fresh` 刚由上面的 `Box<[Slot<T>]>` 转来、长 `FIRST << k`，没有发布出去
+                // SAFETY: `fresh` 刚由上面的 `Box` 转来、长 `FIRST << k`，没有发布出去；槽未初始化也是合法的
                 drop(unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(fresh, FIRST << k)) });
                 won
             }
@@ -101,9 +94,7 @@ impl<T> Arena<T> {
         let (k, off) = locate(i);
         // SAFETY: 编号 `i` 只分给了本线程，这一槽只有本线程写；块不搬家
         unsafe {
-            let slot = &*self.chunk(k).add(off);
-            (*slot.value.get()).write(value);
-            slot.ready.store(true, Release);
+            (*UnsafeCell::raw_get(self.chunk(k).add(off))).write(value);
         }
         i
     }
@@ -114,30 +105,27 @@ impl<T> Arena<T> {
         let (k, off) = locate(i);
         let p = self.chunks[k].load(Acquire);
         debug_assert!(!p.is_null());
-        // SAFETY: 编号是 `push` 写好值、置了 `ready` 之后才经哈希表（Release / Acquire）发布的；块与表同寿
-        unsafe {
-            let slot = &*p.add(off);
-            debug_assert!(slot.ready.load(Acquire));
-            (*slot.value.get()).assume_init_ref()
-        }
+        // SAFETY: 编号是 `push` 写好值之后才经哈希表（Release / Acquire）发布的；块与表同寿
+        unsafe { (*UnsafeCell::raw_get(p.add(off))).assume_init_ref() }
     }
 }
 
 impl<T> Drop for Arena<T> {
     fn drop(&mut self) {
+        // 超过上限的那几次 `push` 只加了 `len`，没有写
+        let mut left = (*self.len.get_mut()).min(MAX_ID + 1);
         for (k, c) in self.chunks.iter_mut().enumerate() {
             let p = *c.get_mut();
             if p.is_null() {
-                continue;
+                break;
             }
             // SAFETY: 块由 `chunk` 以 `Box<[Slot<T>]>`（长 `FIRST << k`）建成；`&mut self`：没有并发
             let mut chunk = unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(p, FIRST << k)) };
-            for s in chunk.iter_mut() {
-                if *s.ready.get_mut() {
-                    // SAFETY: `ready` 的槽写过值
-                    unsafe { s.value.get_mut().assume_init_drop() };
-                }
+            for s in chunk.iter_mut().take(left) {
+                // SAFETY: 取到编号的 `push` 都写好了值才返回
+                unsafe { s.get_mut().assume_init_drop() };
             }
+            left = left.saturating_sub(FIRST << k);
         }
     }
 }
@@ -148,10 +136,8 @@ struct Table {
     len: usize,
     /// 已占的槽数
     count: AtomicUsize,
-    /// 下一张（两倍大）；挂上之后这张开始封存
+    /// 下一张（两倍大）；挂上之后这张不再放新的
     next: AtomicPtr<Table>,
-    /// 已有线程把这张封完（之后的线程不必再扫）
-    sealed: AtomicBool,
 }
 
 impl Table {
@@ -164,24 +150,13 @@ impl Table {
         if slots.is_null() {
             handle_alloc_error(layout);
         }
-        Box::new(Self { slots, len, count: AtomicUsize::new(0), next: AtomicPtr::new(ptr::null_mut()), sealed: AtomicBool::new(false) })
+        Box::new(Self { slots, len, count: AtomicUsize::new(0), next: AtomicPtr::new(ptr::null_mut()) })
     }
 
     #[inline]
     fn slot(&self, i: usize) -> &AtomicU64 {
         // SAFETY: `i < len`（调用方按掩码取）；槽与表同寿
         unsafe { &*self.slots.add(i) }
-    }
-
-    /// 把这张表剩下的空槽都封存（自己扫完，不等别人；别的线程同时封也无妨）
-    fn seal(&self) {
-        if self.sealed.load(Acquire) {
-            return;
-        }
-        for i in 0..self.len {
-            let _ = self.slot(i).compare_exchange(0, SEALED, AcqRel, Acquire);
-        }
-        self.sealed.store(true, Release);
     }
 
     /// 下一张表（还没有就挂上一张两倍大的；同时挂的输家释放自己那张）
@@ -263,12 +238,10 @@ impl<T, K: ?Sized, E: Fn(&T, &K) -> bool, M: FnOnce() -> T> Candidate<T> for ByK
 }
 
 /// 无锁驻留表：同一个值只存一份，编号相同 ⇔ 值相同。做法见本文件开头
-pub struct Interner<T> {
+pub(crate) struct Interner<T> {
     arena: Arena<T>,
     /// 表链的第一张
     first: Box<Table>,
-    /// 驻留了多少个不同的值
-    distinct: AtomicUsize,
 }
 
 // SAFETY: 值只经 `&T` 共享读；写只发生在占到槽的线程独占的数组槽里，发布走原子量
@@ -278,7 +251,7 @@ unsafe impl<T: Send> Send for Interner<T> {}
 
 impl<T> core::fmt::Debug for Interner<T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Interner").field("len", &self.distinct.load(Relaxed)).finish_non_exhaustive()
+        f.debug_struct("Interner").field("len", &self.arena.len.load(Relaxed)).finish_non_exhaustive()
     }
 }
 
@@ -290,8 +263,8 @@ impl<T: Hash + Eq> Default for Interner<T> {
 
 impl<T: Hash + Eq> Interner<T> {
     /// 空表
-    pub fn new() -> Self {
-        Self { arena: Arena::new(), first: Table::new(FIRST_TABLE_BITS), distinct: AtomicUsize::new(0) }
+    pub(crate) fn new() -> Self {
+        Self { arena: Arena::new(), first: Table::new(FIRST_TABLE_BITS) }
     }
 
     /// 在表 `t` 里找满足 `same` 的值（标签 `tag`，起点 `h`）
@@ -317,35 +290,16 @@ impl<T: Hash + Eq> Interner<T> {
     }
 
     /// 驻留 `value`：已有相同的值就给出它的编号（`value` 丢弃），否则存入、给出新编号
-    pub fn intern(&self, value: T) -> u32 {
+    pub(crate) fn intern(&self, value: T) -> u32 {
         let h = BuildHasherDefault::<IdHasher>::default().hash_one(&value);
         self.insert(h, &mut Owned(Some(value)))
     }
 
     /// 按借来的 `key` 驻留：已有与它相同（`eq`）的值就给出编号，否则 `make` 出一个存入（只在真要存时才 `make`，
     /// 免得每次都先拷一份）。`key` 的哈希须与 `make` 出的值的哈希相同
-    pub fn intern_by<K: Hash + ?Sized>(&self, key: &K, eq: impl Fn(&T, &K) -> bool, make: impl FnOnce() -> T) -> u32 {
+    pub(crate) fn intern_by<K: Hash + ?Sized>(&self, key: &K, eq: impl Fn(&T, &K) -> bool, make: impl FnOnce() -> T) -> u32 {
         let h = BuildHasherDefault::<IdHasher>::default().hash_one(key);
         self.insert(h, &mut ByKey { key, eq, make: Some(make) })
-    }
-
-    /// 只查不插：已驻留过与 `key` 相同（`eq`）的值就给出编号，否则为 `None`（不往表里放）。`key` 的哈希须与存入的值的
-    /// 哈希相同。沿表链从旧到新查：值只会在某一张表里，且在它的探测序列上、前面没有空槽
-    pub fn find_by<K: Hash + ?Sized>(&self, key: &K, eq: impl Fn(&T, &K) -> bool) -> Option<u32> {
-        let h = BuildHasherDefault::<IdHasher>::default().hash_one(key);
-        let tag = h >> 32 | 1 << 31;
-        let mut t: &Table = &self.first;
-        loop {
-            if let Probe::Found(id) = self.probe(t, |s| eq(s, key), tag, h) {
-                return Some(id);
-            }
-            let next = t.next.load(Acquire);
-            if next.is_null() {
-                return None;
-            }
-            // SAFETY: 挂上的表与表链同寿
-            t = unsafe { &*next };
-        }
     }
 
     fn insert(&self, h: u64, cand: &mut impl Candidate<T>) -> u32 {
@@ -361,15 +315,12 @@ impl<T: Hash + Eq> Interner<T> {
             };
             match found {
                 Probe::Found(id) => return id,
-                // 停在封存槽：这张已封（封存槽只在挂了下一张之后出现），确认封完再去下一张
-                Probe::Absent(None) => {
-                    t.seal();
-                    t = t.grow();
-                }
+                // 停在封存槽（只在挂了下一张之后出现）：这张里没有，以后也不会有
+                Probe::Absent(None) => t = t.grow(),
                 Probe::Absent(Some(at)) => {
-                    // 已挂了下一张：自己把这张封完，再重查这张
+                    // 已挂了下一张：封住停下的这一槽，再重查这张（可能有人刚在这里放下同一个值）
                     if !t.next.load(Acquire).is_null() {
-                        t.seal();
+                        let _ = t.slot(at).compare_exchange(0, SEALED, AcqRel, Acquire);
                         continue;
                     }
                     let id = match mine {
@@ -381,7 +332,6 @@ impl<T: Hash + Eq> Interner<T> {
                         }
                     };
                     if t.slot(at).compare_exchange(0, tag << 32 | (u64::from(id) + 1), AcqRel, Acquire).is_ok() {
-                        self.distinct.fetch_add(1, Relaxed);
                         // 过半满：挂上下一张（之后的插入去那里）
                         if t.count.fetch_add(1, Relaxed) + 1 > t.len / 2 {
                             t.grow();
@@ -396,19 +346,8 @@ impl<T: Hash + Eq> Interner<T> {
 
     /// 编号 `id` 的值（`id` 须由本表的 [`intern`](Self::intern) 给出）
     #[inline]
-    pub fn get(&self, id: u32) -> &T {
+    pub(crate) fn get(&self, id: u32) -> &T {
         self.arena.get(id as usize)
-    }
-
-    /// 驻留了多少个不同的值
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.distinct.load(Relaxed)
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 }
 
@@ -417,6 +356,8 @@ mod tests {
     use super::*;
     use alloc::format;
     use alloc::string::String;
+    use alloc::sync::Arc;
+    use alloc::vec::Vec;
 
     #[test]
     fn same_value_same_id() {
@@ -426,7 +367,6 @@ mod tests {
         assert_eq!((a, b), (0, 1));
         assert_eq!(t.intern(String::from("i32")), a);
         assert_eq!(t.get(b), "f32");
-        assert_eq!(t.len(), 2);
     }
 
     /// 跨数组块、跨多张表（第一张 4096 槽，过半就扩）：编号顺序、查得回
@@ -453,7 +393,6 @@ mod tests {
         for w in &per[1..] {
             assert_eq!(w, &per[0]);
         }
-        assert_eq!(t.len(), n);
         let mut ids = per[0].clone();
         for (x, &id) in per[0].iter().enumerate() {
             assert_eq!(t.get(id), &format!("v{x}"));
@@ -463,6 +402,28 @@ mod tests {
         assert_eq!(ids.len(), n);
         // 每个值最多 7 个线程输给胜者
         assert!(t.arena.len.load(Relaxed) <= n * 8);
+    }
+
+    /// 存进去的值析构时都释放，作废编号的、跨块的也一样
+    #[test]
+    fn values_are_dropped_once() {
+        #[derive(PartialEq, Eq)]
+        struct Counted(u32, Arc<()>);
+        impl Hash for Counted {
+            fn hash<H: core::hash::Hasher>(&self, h: &mut H) {
+                self.0.hash(h);
+            }
+        }
+        let live = Arc::new(());
+        let t = Interner::new();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| (0..5000).for_each(|x| _ = t.intern(Counted(x, live.clone()))));
+            }
+        });
+        assert_eq!(Arc::strong_count(&live), 1 + t.arena.len.load(Relaxed));
+        drop(t);
+        assert_eq!(Arc::strong_count(&live), 1);
     }
 
     #[test]

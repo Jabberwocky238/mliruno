@@ -960,16 +960,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
         self.expect("{")?;
         self.list("}", |p| {
             p.ws();
-            // 带引号的名字：引号里是合法的 bare-id 时与不带引号的写法是同一个属性（MLIR 打印时也只在必要时加引号），去掉引号存
-            let name = if p.peek() == Some(b'"') {
-                let quoted = p.skip_string()?;
-                let inner = &quoted[1..quoted.len() - 1];
-                if Cursor::is_bare_id(inner) { inner } else { quoted }
-            } else {
-                p.ident()?
-            };
+            // 存名字的内容；加不加引号由打印决定
+            let name = if p.peek() == Some(b'"') { Printer::unescape(p.raw_string()?) } else { p.ident()?.into() };
             let value = if p.eat("=") { p.attr()? } else { Attr::UNIT };
-            Ok((p.ctx.sym(name), value))
+            Ok((p.ctx.sym(&name), value))
         })
     }
 
@@ -1144,7 +1138,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         *state.props_mut() = placed;
         state.set_attrs(attrs);
         state.set_loc(loc);
-        self.dialects.stamp_as(ctx, &mut state, Some(kind));
+        state.set_kind(Some(kind));
         let id = self.build(ssa, state, regions);
         // 读进来是每类一组；经结构体整理成它的分组（平铺的 operand、结果、后继、region 不变），否则之后按结构体
         // 写回会因分组不同被拒
@@ -1193,7 +1187,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if state.loc().is_none() {
             state.set_loc(self.opt_loc()?);
         }
-        dialects.stamp_as(&self.ctx, &mut state, Some(kind));
+        state.set_kind(Some(kind));
         Ok(self.build(ssa, state, frame.regions))
     }
 

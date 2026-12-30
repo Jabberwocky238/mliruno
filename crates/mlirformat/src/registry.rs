@@ -848,19 +848,9 @@ impl Dialects {
         self.op(self.kind_of(name)?)
     }
 
-    /// 按名字给 `op` 填上编号（没注册的为 `None`），并登记这个编号的 property 名：`op` 只存 property 的值，名字按编号取，
-    /// 不登记就打印不出、按名字查不到。建 op 之前都要经这里（登记过的只是查一次表）
+    /// 按名字给 `op` 填上编号（没注册的为 `None`）：properties 只存值，名字按编号从 `ctx` 取，没有编号就打印不出、按名字查不到
     pub(crate) fn stamp(&self, ctx: &Context, op: &mut Operation) {
-        let kind = self.kind_of(ctx.sym_str(op.name()));
-        self.stamp_as(ctx, op, kind);
-    }
-
-    /// 同 [`stamp`](Self::stamp)，编号已知
-    pub(crate) fn stamp_as(&self, ctx: &Context, op: &mut Operation, kind: Option<u32>) {
-        if let Some((k, r)) = kind.and_then(|k| Some((k, self.op(k)?))) {
-            ctx.declare_slots(k, r.slots, r.segs);
-        }
-        op.set_kind(kind);
+        op.set_kind(self.kind_of(ctx.sym_str(op.name())));
     }
 
     /// `op` 的编号：优先用它记下的编号（名字核对一致才用），否则按名字查

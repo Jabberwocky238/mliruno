@@ -7,9 +7,10 @@ use alloc::vec::Vec;
 
 use fixedbitset::FixedBitSet;
 
+use crate::interner::Interner;
 use crate::traits::{KNOWN_BITS, known_bit};
 use crate::ty::{PRESETS, preset};
-use crate::{Attr, AttrData, Dim, IdMap, Interner, KindSlots, Operation, ShapedKind, Signedness, Slot, Sym, TraitNameType, Ty, TypeData};
+use crate::{Attr, AttrData, Dim, IdMap, Operation, ShapedKind, Signedness, Slot, Sym, TraitNameType, Ty, TypeData};
 
 /// 方言类型或方言属性的写法：参数（`Extended` 的 `params`）与名字之后的文字互转，由方言登记进 [`Context`]
 #[derive(Debug, Clone, Copy)]
@@ -40,6 +41,8 @@ struct Inner {
     bits: IdMap<&'static TraitNameType, u32>,
     /// op 编号 → 它的 trait 位集
     ops: Vec<FixedBitSet>,
+    /// op 编号 → 它的 property 名，按存的次序；没登记的为 `None`
+    props: Vec<Option<Box<[Sym]>>>,
     /// 方言类型的写法，按带方言前缀的名字（`gpu.mma_matrix`）
     type_syntax: IdMap<Sym, Syntax>,
     /// 方言属性的写法，同上
@@ -47,8 +50,6 @@ struct Inner {
     types: Interner<TypeData>,
     attrs: Interner<AttrData>,
     syms: Interner<Box<str>>,
-    /// 各 op 的 property 名，按注册编号
-    kinds: Interner<KindSlots>,
 }
 
 /// 预置的类型、单元属性、空串已在各自的固定编号上
@@ -61,7 +62,7 @@ impl Default for Inner {
         }
         let (unit, empty) = (attrs.intern(AttrData::Unit), syms.intern(Box::from("")));
         debug_assert_eq!((unit, empty), (Attr::UNIT.index(), Sym::EMPTY.index()));
-        Self { bits: IdMap::default(), ops: Vec::new(), type_syntax: IdMap::default(), attr_syntax: IdMap::default(), types, attrs, syms, kinds: Interner::new() }
+        Self { bits: IdMap::default(), ops: Vec::new(), props: Vec::new(), type_syntax: IdMap::default(), attr_syntax: IdMap::default(), types, attrs, syms }
     }
 }
 
@@ -83,7 +84,7 @@ impl Context {
     }
 
     /// trait `name` 的位号（第一次见到时分配）
-    pub fn trait_bit(&mut self, name: &'static TraitNameType) -> u32 {
+    fn trait_bit(&mut self, name: &'static TraitNameType) -> u32 {
         if let Some(b) = known_bit(name) {
             return b;
         }
@@ -225,16 +226,20 @@ impl Context {
 
     // ---- op 的 property 名 ----
 
-    /// 按槽位表 `slots` 登记编号为 `kind` 的 op 的 property 名（注册时；同一编号只记第一次的）；`segs`：有没有 operand /
-    /// 结果分段属性
-    pub fn declare_slots(&self, kind: u32, slots: &[Slot], segs: [bool; 2]) {
-        let names = || Slot::prop_names(slots, segs).map(|n| self.sym(n)).collect();
-        self.0.kinds.intern_by(&kind, |k, &kind| k.kind() == kind, || KindSlots::new(kind, names()));
+    /// 按槽位表 `slots` 登记编号为 `kind` 的 op 的 property 名（覆盖之前的记录）；`segs`：有没有 operand / 结果分段属性
+    pub fn declare_slots(&mut self, kind: u32, slots: &[Slot], segs: [bool; 2]) {
+        let names = Slot::prop_names(slots, segs).map(|n| self.sym(n)).collect();
+        let (props, k) = (&mut self.registry().props, kind as usize);
+        if props.len() <= k {
+            props.resize_with(k + 1, || None);
+        }
+        props[k] = Some(names);
     }
 
-    /// 编号为 `kind` 的 op 的 property 名；没登记过为 `None`
-    pub fn kind_slots(&self, kind: u32) -> Option<&KindSlots> {
-        self.0.kinds.find_by(&kind, |k, &kind| k.kind() == kind).map(|id| self.0.kinds.get(id))
+    /// 编号为 `kind` 的 op 的 property 名，按存的次序：各 property 槽，再是分段属性（有的话）；没登记过为 `None`
+    #[inline]
+    pub fn prop_names(&self, kind: u32) -> Option<&[Sym]> {
+        self.0.props.get(kind as usize)?.as_deref()
     }
 }
 
@@ -302,14 +307,12 @@ mod tests {
     #[test]
     fn slots_by_kind() {
         const SLOTS: &[Slot] = &[Slot::prop("value")];
-        let t = Context::new();
+        let mut t = Context::new();
         t.declare_slots(7, SLOTS, [true, false]);
-        let k = t.kind_slots(7).unwrap();
-        assert!(k.prop_names().iter().map(|&n| t.sym_str(n)).eq(["value", "operandSegmentSizes"]));
-        // 同一编号只记第一次的
+        assert!(t.prop_names(7).unwrap().iter().map(|&n| t.sym_str(n)).eq(["value", "operandSegmentSizes"]));
+        assert!(t.prop_names(3).is_none() && t.prop_names(8).is_none());
         t.declare_slots(7, &[], [false, false]);
-        assert_eq!(t.kind_slots(7).unwrap().prop_names().len(), 2);
-        assert!(t.kind_slots(8).is_none());
+        assert_eq!(t.prop_names(7), Some(&[][..]));
     }
 
     /// 复制出的是同一个上下文；类型与属性的写法各登记各的

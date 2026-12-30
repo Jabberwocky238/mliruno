@@ -7,7 +7,7 @@ use mlircontext::{Context, Ty, ValueId};
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
-pub use attrs::{AddrSpace, ElemType, ExtfDstElemType, ExtfDstElemTypes, ExtfSrcElemType, ExtfSrcElemTypes, LoadCacheControl, MMAShape, MMATypes, MemScope, StoreCacheControl, TruncfDstElemType, TruncfDstElemTypes, TruncfSrcElemType, TruncfSrcElemTypes};
+pub use attrs::{AddrSpace, ElemType, ExtfDstElemType, ExtfDstElemTypes, ExtfSrcElemType, ExtfSrcElemTypes, LoadCacheControl, MMAShape, MMATypes, MemScope, StoreCacheControl, TruncfDstElemType, TruncfDstElemTypes, TruncfSrcElemType, TruncfSrcElemTypes, XeVMTarget};
 
 #[mlir::dialect(
     "xevm",
@@ -21,7 +21,8 @@ pub use attrs::{AddrSpace, ElemType, ExtfDstElemType, ExtfDstElemTypes, ExtfSrcE
         MemScope,
         StoreCacheControl,
         TruncfDstElemType,
-        TruncfSrcElemType
+        TruncfSrcElemType,
+        XeVMTarget,
     )
 )]
 pub struct XevmDialect;

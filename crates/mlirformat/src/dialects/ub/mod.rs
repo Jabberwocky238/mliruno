@@ -5,7 +5,13 @@ use mlircontext::Ty;
 
 use crate::mlir;
 
-#[mlir::dialect("ub")]
+mod attrs;
+pub use attrs::PoisonAttr;
+
+#[mlir::dialect(
+    "ub",
+    attrs(PoisonAttr)
+)]
 pub struct UbDialect;
 
 impl UbDialect {

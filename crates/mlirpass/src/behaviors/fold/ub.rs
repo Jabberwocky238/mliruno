@@ -1,7 +1,7 @@
 //! ub 方言的折叠与常量物化（MLIR `UBOps.cpp`）：`ub.poison` 的值是它的属性，整个是 poison 的值物化成 `ub.poison`。
 
 use crate::consts::CtxBuild;
-use mlircontext::{Attr, OpId, Ty, Context};
+use mlircontext::{Attr, AttrTrait, OpId, Ty, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::ub;
 
@@ -12,7 +12,7 @@ use super::{Fold, Folded, Materialize};
 
 /// 整个值都是 poison：`#ub.poison`
 pub(super) fn poison(ctx: &Context) -> Attr {
-    crate::consts::raw_attr(ctx, "ub.poison", "")
+    ub::PoisonAttr.attr(ctx)
 }
 
 impl<'a> Fold<'a> for ub::PoisonOp {

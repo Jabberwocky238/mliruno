@@ -2,9 +2,9 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, Dim, Op, ShapedKind, Sym, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, Op, ShapedKind, Sym, Ty, TypeData, ValueId};
 use mlirformat::Shaped;
-use mlirformat::dialects::{arith, llvm};
+use mlirformat::dialects::{arith, llvm, ub};
 use mlircontext::At;
 
 /// 常量查询在数据层（mlirformat），这里只取个短路径
@@ -93,7 +93,7 @@ impl CtxBuild for Context {
     }
 
     fn is_poison(&self, a: Attr) -> bool {
-        matches!(self.attr_data(a), AttrData::Extended { name, .. } if self.sym_str(*name) == "ub.poison")
+        ub::PoisonAttr::of(a, self).is_some()
     }
 
     fn scalar_int_width(&self, t: Ty) -> Option<u32> {
@@ -127,12 +127,6 @@ impl Signature {
     pub(crate) fn ty(&self, ctx: &Context) -> Ty {
         ctx.ty(TypeData::Function { inputs: self.inputs.clone().into(), results: self.results.clone().into() })
     }
-}
-
-/// 按写法建方言属性：只给 mlirformat 里还没有结构体的几种（`emitc.opaque`、`llvm.mmra_tag`、`llvm.poison`、`llvm.undef`、
-/// `ub.poison`、`nvvm` / `rocdl` / `xevm` 的 `target`）
-pub(crate) fn raw_attr(ctx: &Context, name: &str, body: &str) -> Attr {
-    mlirformat::Cursor::parse_attr(ctx, &alloc::format!("#{name}{body}")).expect("正文是本 crate 自己拼的，写法固定")
 }
 
 /// 改 IR 的句柄（[`crate::Rewriter`]、转换用的 `Build`）上新建常量

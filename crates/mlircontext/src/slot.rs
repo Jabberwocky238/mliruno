@@ -5,10 +5,7 @@
 //! 属性字段的读写按它取写法（mlirformat 的 `PropValue`）；不必为每个 op 手写读写，就能按槽通用地编解码（如 CalVX 的
 //! `.cvx` / `.cvxo`）。
 
-use alloc::boxed::Box;
-use core::hash::{Hash, Hasher};
-
-use crate::{Context, Part, Signedness, Sym, Ty, TypeData};
+use crate::{Context, Part, Signedness, Ty, TypeData};
 
 /// 槽里有几个
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,45 +73,6 @@ impl Slot {
             (Signedness::Signless, t.strip_prefix('i')?)
         };
         Some(ctx.ty(TypeData::Integer { signedness, width: w.parse().ok()? }))
-    }
-}
-
-/// 一种 op 的 property 名，按注册编号登记（[`Context::declare_slots`]）：properties 按槽位次序只存值，名字从这里取
-#[derive(Debug)]
-pub struct KindSlots {
-    kind: u32,
-    /// 按存的次序（[`Slot::prop_names`]）
-    names: Box<[Sym]>,
-}
-
-/// 只按编号比较、入哈希（与按编号查的键 `u32` 同哈希）
-impl Hash for KindSlots {
-    fn hash<H: Hasher>(&self, h: &mut H) {
-        self.kind.hash(h);
-    }
-}
-
-impl PartialEq for KindSlots {
-    fn eq(&self, o: &Self) -> bool {
-        self.kind == o.kind
-    }
-}
-
-impl Eq for KindSlots {}
-
-impl KindSlots {
-    pub(crate) fn new(kind: u32, names: Box<[Sym]>) -> Self {
-        Self { kind, names }
-    }
-
-    pub(crate) fn kind(&self) -> u32 {
-        self.kind
-    }
-
-    /// properties 的名字，按存的次序：各 property 槽，再是分段属性（有的话）
-    #[inline]
-    pub fn prop_names(&self) -> &[Sym] {
-        &self.names
     }
 }
 

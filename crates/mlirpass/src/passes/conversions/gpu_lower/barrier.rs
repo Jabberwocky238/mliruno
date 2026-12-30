@@ -39,7 +39,7 @@ fn fences(rw: &mut Rewriter<'_, '_>, spaces: &Option<Attr>, scope: &str, before:
     };
     let attrs: Vec<(Sym, Attr)> = tag
         .map(|t| {
-            let ext = crate::consts::raw_attr(ctx, "llvm.mmra_tag", &alloc::format!("<\"amdgpu-synchronize-as\":\"{t}\">"));
+            let ext = llvm::MMRATag { prefix: "amdgpu-synchronize-as".into(), suffix: t.into() }.attr(ctx);
             (ctx.sym("llvm.mmra"), ext)
         })
         .into_iter()

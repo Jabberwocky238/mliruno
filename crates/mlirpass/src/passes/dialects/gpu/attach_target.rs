@@ -9,10 +9,11 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Context};
-use mlirformat::dialects::gpu;
+use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId};
+use mlirformat::dialects::{gpu, nvvm::NVVMTarget, rocdl::ROCDLTarget, xevm::XeVMTarget};
 use mlircontext::StaticSingleAssignment;
 
+use crate::consts::CtxBuild;
 use crate::{Pass, PassCx, PassError};
 
 /// 目标属性的种类
@@ -23,33 +24,15 @@ pub enum TargetKind {
     Xevm,
 }
 
-impl TargetKind {
-    fn dialect(self) -> &'static str {
-        match self {
-            TargetKind::Nvvm => "nvvm",
-            TargetKind::Rocdl => "rocdl",
-            TargetKind::Xevm => "xevm",
-        }
-    }
-
-    /// 属性里 (triple, chip) 的默认值
-    fn defaults(self) -> (&'static str, &'static str) {
-        match self {
-            TargetKind::Nvvm => ("nvptx64-nvidia-cuda", "sm_75"),
-            TargetKind::Rocdl => ("amdgcn-amd-amdhsa", "gfx900"),
-            TargetKind::Xevm => ("spirv64-unknown-unknown", "bmg"),
-        }
-    }
-}
-
 /// 给 `gpu.module` 加目标属性；选项同上游（`module=` 正则、`O=`、`triple=`、`chip=`、`l=` 等）
 pub struct AttachTarget {
     kind: TargetKind,
     module: String,
-    triple: String,
-    chip: String,
+    /// 没给的取属性的缺省值
+    triple: Option<String>,
+    chip: Option<String>,
     features: String,
-    abi: String,
+    abi: Option<String>,
     opt: u32,
     /// 打开的布尔开关（上游 `getFlags` 的名字）
     flags: Vec<&'static str>,
@@ -61,8 +44,7 @@ pub struct AttachTarget {
 
 impl AttachTarget {
     pub fn new(kind: TargetKind) -> Self {
-        let (triple, chip) = kind.defaults();
-        Self { kind, module: String::new(), triple: triple.to_string(), chip: chip.to_string(), features: String::new(), abi: String::from("600"), opt: 2, flags: Vec::new(), link: Vec::new(), cmd_options: String::new(), verify: true }
+        Self { kind, module: String::new(), triple: None, chip: None, features: String::new(), abi: None, opt: 2, flags: Vec::new(), link: Vec::new(), cmd_options: String::new(), verify: true }
     }
 
     fn flag(&mut self, name: &'static str, on: bool) {
@@ -82,12 +64,12 @@ impl AttachTarget {
         let kind = self.kind;
         match (kind, key) {
             (_, "module") => self.module = value.to_string(),
-            (_, "triple") => self.triple = value.to_string(),
-            (_, "chip") => self.chip = value.to_string(),
+            (_, "triple") => self.triple = Some(value.to_string()),
+            (_, "chip") => self.chip = Some(value.to_string()),
             (_, "O") => self.opt = value.parse().map_err(|_| format!("O 要整数，得到 {value}"))?,
             (_, "l") => self.link = value.split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
             (TargetKind::Nvvm | TargetKind::Rocdl, "features") => self.features = value.to_string(),
-            (TargetKind::Rocdl, "abi") => self.abi = value.to_string(),
+            (TargetKind::Rocdl, "abi") => self.abi = Some(value.to_string()),
             (TargetKind::Nvvm | TargetKind::Rocdl, "fast") => self.flag("fast", bool_of(value)?),
             (TargetKind::Nvvm, "ftz") => self.flag("ftz", bool_of(value)?),
             (TargetKind::Nvvm, "verify-target-arch") => self.verify = bool_of(value)?,
@@ -111,59 +93,42 @@ impl AttachTarget {
         }
     }
 
-    /// `flags = {..}` 的字典体（按名字排序）；没有时为 `None`
-    fn flags_text(&self) -> Option<String> {
-        let mut entries: Vec<String> = self.flags.iter().map(|f| quote_key(f)).collect();
-        let opts: Vec<String> = self.cmd_options.split_whitespace().map(|o| format!("\"{o}\"")).collect();
-        if !opts.is_empty() {
-            let key = if self.kind == TargetKind::Nvvm { "ptxas-cmd-options" } else { "cmd-options" };
-            entries.push(format!("{} = [{}]", quote_key(key), opts.join(", ")));
+    /// `flags = {..}` 的字典（按名字排序）；没有时为 `None`
+    fn flags(&self, ctx: &Context) -> Option<Attr> {
+        let mut entries: Vec<(&str, Attr)> = self.flags.iter().map(|&f| (f, ctx.attr(AttrData::Unit))).collect();
+        if let Some(opts) = strings(ctx, self.cmd_options.split_whitespace()) {
+            entries.push((if self.kind == TargetKind::Nvvm { "ptxas-cmd-options" } else { "cmd-options" }, opts));
         }
-        if entries.is_empty() {
-            return None;
-        }
-        entries.sort_by(|a, b| a.trim_matches('"').cmp(b.trim_matches('"')));
-        Some(format!("{{{}}}", entries.join(", ")))
+        entries.sort_by_key(|e| e.0);
+        (!entries.is_empty()).then(|| ctx.attr(AttrData::Dict(entries.into_iter().map(|(k, v)| (ctx.sym(k), v)).collect())))
     }
 
     /// 目标属性
+    #[allow(non_snake_case)]
     fn target(&self, ctx: &Context) -> Attr {
-        let (triple, chip) = self.kind.defaults();
-        let mut ps: Vec<String> = Vec::new();
-        if self.opt != 2 {
-            ps.push(format!("O = {}", self.opt));
+        let (O, flags, link) = (self.opt, self.flags(ctx), strings(ctx, self.link.iter().map(String::as_str)));
+        let or = |given: &Option<String>, default: String| given.clone().unwrap_or(default);
+        match self.kind {
+            TargetKind::Nvvm => {
+                let d = NVVMTarget::default();
+                NVVMTarget { O, triple: or(&self.triple, d.triple), chip: or(&self.chip, d.chip), features: self.features.clone(), flags, link, verifyTarget: self.verify }.attr(ctx)
+            }
+            TargetKind::Rocdl => {
+                let d = ROCDLTarget::default();
+                ROCDLTarget { O, triple: or(&self.triple, d.triple), chip: or(&self.chip, d.chip), features: self.features.clone(), abi: or(&self.abi, d.abi), flags, link }.attr(ctx)
+            }
+            TargetKind::Xevm => {
+                let d = XeVMTarget::default();
+                XeVMTarget { O, triple: or(&self.triple, d.triple), chip: or(&self.chip, d.chip), flags, linkFiles: link }.attr(ctx)
+            }
         }
-        if self.triple != triple {
-            ps.push(format!("triple = \"{}\"", self.triple));
-        }
-        if self.chip != chip {
-            ps.push(format!("chip = \"{}\"", self.chip));
-        }
-        if self.kind != TargetKind::Xevm && !self.features.is_empty() {
-            ps.push(format!("features = \"{}\"", self.features));
-        }
-        if self.kind == TargetKind::Rocdl && self.abi != "600" {
-            ps.push(format!("abi = \"{}\"", self.abi));
-        }
-        if let Some(f) = self.flags_text() {
-            ps.push(format!("flags = {f}"));
-        }
-        if !self.link.is_empty() {
-            let files: Vec<String> = self.link.iter().map(|l| format!("\"{l}\"")).collect();
-            let key = if self.kind == TargetKind::Xevm { "linkFiles" } else { "link" };
-            ps.push(format!("{key} = [{}]", files.join(", ")));
-        }
-        if self.kind == TargetKind::Nvvm && !self.verify {
-            ps.push(String::from("verifyTarget = false"));
-        }
-        let body = if ps.is_empty() { String::new() } else { format!("<{}>", ps.join(", ")) };
-        crate::consts::raw_attr(ctx, &format!("{}.target", self.kind.dialect()), &body)
     }
 }
 
-/// 字典键：不是 bare-id 时加引号
-fn quote_key(k: &str) -> String {
-    if k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'$') { k.to_string() } else { format!("\"{k}\"") }
+/// 字符串的数组；空的时没有
+fn strings<'s>(ctx: &Context, items: impl Iterator<Item = &'s str>) -> Option<Attr> {
+    let items: Vec<Attr> = items.map(|s| ctx.str_attr(s)).collect();
+    (!items.is_empty()).then(|| ctx.attr(AttrData::Array(items.into())))
 }
 
 /// 很小的正则（同 `llvm::Regex::match`：不锚定，找得到就算）：字面字符、`.`、`*`、`+`、`?`、`^`、`$`

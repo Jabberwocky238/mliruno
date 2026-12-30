@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, AttrData, AttrTrait, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{emitc, memref};
@@ -159,7 +159,7 @@ fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> 
 
 /// `#emitc.opaque<"">`：不初始化
 fn no_init(ctx: &Context) -> Attr {
-    crate::consts::raw_attr(ctx, "emitc.opaque", "<\"\">")
+    emitc::OpaqueAttr { value: String::new() }.attr(ctx)
 }
 
 /// 操作数换成转换后的类型

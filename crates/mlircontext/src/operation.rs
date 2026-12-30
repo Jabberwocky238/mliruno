@@ -50,7 +50,7 @@ pub struct Operation {
     /// 四类各有几组
     groups: [u16; 4],
     /// properties 的值（通用格式里的 `<{...}>`），按槽位次序、缺席为 `None`，不存名字：名字按 `kind` 从驻留表登记的
-    /// 槽位表取（[`Context::kind_slots`]）；有分段属性的 op 末尾还有它们（[`Slot::prop_names`]）
+    /// 槽位表取（[`Context::prop_names`]）；有分段属性的 op 末尾还有它们（[`Slot::prop_names`]）
     props: SmallVec<[Option<Attr>; 6]>,
     loc: Option<Sym>,
     /// 注册表给的稠密编号（`Dialects` 中该 op 的下标），打印 / 读写时直接按它取实现；`None` 为尚未登记
@@ -141,9 +141,9 @@ impl Operation {
         self.props.get(k).copied().flatten()
     }
 
-    /// 名为 `name` 的 property 的序号（按 `kind` 取驻留表登记的槽位表）
+    /// 名为 `name` 的 property 的序号（名字按 `kind` 从 `ctx` 取）
     pub fn prop_index(&self, ctx: &Context, name: &str) -> Option<usize> {
-        ctx.kind_slots(self.kind?)?.prop_names().iter().position(|&n| ctx.sym_str(n) == name)
+        ctx.prop_names(self.kind?)?.iter().position(|&n| ctx.sym_str(n) == name)
     }
 
     /// properties 里名为 `name` 的属性。热路径别按名字读，按槽位序号（[`Self::prop_at`]）读
@@ -153,8 +153,8 @@ impl Operation {
 
     /// properties 的各项（名字、值），按槽位次序，缺席的不给
     pub fn prop_list<'s>(&'s self, ctx: &'s Context) -> impl Iterator<Item = (&'s str, Attr)> + 's {
-        let names = self.kind.and_then(|k| ctx.kind_slots(k));
-        names.into_iter().flat_map(|k| k.prop_names()).zip(&self.props).filter_map(|(&n, v)| Some((ctx.sym_str(n), (*v)?)))
+        let names = self.kind.and_then(|k| ctx.prop_names(k));
+        names.into_iter().flatten().zip(&self.props).filter_map(|(&n, v)| Some((ctx.sym_str(n), (*v)?)))
     }
 
     /// 可丢弃属性的各项（名字、值），按写入次序
@@ -208,66 +208,41 @@ impl Operation {
     /// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。
     /// 分不出时为 `None`。
     pub fn split_groups(n: usize, arities: &[SlotArity], segments: Option<&AttrData>) -> Option<SmallVec<[(usize, usize); 8]>> {
-        let variable = arities.iter().filter(|a| **a != SlotArity::One).count();
+        let one = arities.iter().filter(|a| **a == SlotArity::One).count();
+        let variable = arities.len() - one;
         // 组数不多：放在栈上，不分配
-        let sizes: SmallVec<[usize; 8]> = if variable > 1 {
-            match segments {
-                Some(AttrData::DenseArray { values, .. }) => values.iter().map(|&v| usize::try_from(v).ok()).collect::<Option<SmallVec<[usize; 8]>>>()?,
-                Some(_) => return None,
-                None if arities.iter().all(|a| *a != SlotArity::Optional) => {
-                    let rest = n.checked_sub(arities.len() - variable)?;
-                    if rest % variable != 0 {
-                        return None;
-                    }
-                    arities.iter().map(|a| if *a == SlotArity::One { 1 } else { rest / variable }).collect()
+        let sizes: SmallVec<[usize; 8]> = match segments {
+            Some(AttrData::DenseArray { values, .. }) if variable > 1 => values.iter().map(|&v| usize::try_from(v).ok()).collect::<Option<_>>()?,
+            Some(_) if variable > 1 => return None,
+            _ => {
+                let (rest, optional) = (n.checked_sub(one)?, arities.contains(&SlotArity::Optional));
+                if variable > 1 && (optional || rest % variable != 0) || optional && rest > 1 {
+                    return None;
                 }
-                None => return None,
+                arities.iter().map(|a| if *a == SlotArity::One { 1 } else { rest / variable }).collect()
             }
-        } else {
-            let fixed = arities.iter().filter(|a| **a == SlotArity::One).count();
-            let rest = n.checked_sub(fixed)?;
-            arities
-                .iter()
-                .map(|a| match a {
-                    SlotArity::One => Some(1),
-                    SlotArity::Optional if rest <= 1 => Some(rest),
-                    SlotArity::Optional => None,
-                    SlotArity::Variadic => Some(rest),
-                })
-                .collect::<Option<SmallVec<[usize; 8]>>>()?
         };
-        if sizes.len() != arities.len() || sizes.iter().sum::<usize>() != n {
-            return None;
-        }
-        let mut at = 0;
-        Some(
-            sizes
-                .into_iter()
-                .map(|k| {
-                    let r = (at, at + k);
-                    at += k;
-                    r
-                })
-                .collect(),
-        )
+        (sizes.len() == arities.len() && sizes.iter().sum::<usize>() == n).then(|| Self::ranges(sizes))
+    }
+
+    /// 各组依次平铺时的区间
+    fn ranges(sizes: impl IntoIterator<Item = usize>) -> SmallVec<[(usize, usize); 8]> {
+        let mut end = 0;
+        let mut range = |k| {
+            end += k;
+            (end - k, end)
+        };
+        sizes.into_iter().map(&mut range).collect()
     }
 
     /// `part` 按槽位表 `slots`（[`Op::SLOTS`](crate::Op::SLOTS)）里这一部分各组的个数（同 [`split_groups`](Self::split_groups)）
     /// 分成区间：自带的分组个数对得上时用它（读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`
     /// （`operandSegmentSizes` 等）分。给 `#[mlir::op]` 生成的 `from_op` 用。
     pub fn groups(&self, ctx: &Context, part: Part, slots: &[Slot], segments: &str) -> Option<SmallVec<[(usize, usize); 8]>> {
-        let g = self.group_sizes(part);
-        if g.len() == slots.iter().filter(|s| s.part == Some(part)).count() {
-            let mut at = 0usize;
-            return Some(
-                g.iter()
-                    .map(|&k| {
-                        let r = (at, at + k as usize);
-                        at = r.1;
-                        r
-                    })
-                    .collect(),
-            );
+        let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
+        let sizes = self.group_sizes(part);
+        if sizes.len() == arities.len() {
+            return Some(Self::ranges(sizes.iter().map(|&k| k as usize)));
         }
         let n = match part {
             Part::Operands => self.operands().len(),
@@ -275,7 +250,6 @@ impl Operation {
             Part::Successors => self.successors().len(),
             Part::Regions => self.regions().len(),
         };
-        let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
         Self::split_groups(n, &arities, self.prop_or_attr(ctx, segments).map(|a| ctx.attr_data(a)))
     }
 
@@ -301,7 +275,7 @@ impl Operation {
 
     /// `part` 第 `g` 组在平铺列表中的位置。
     #[inline]
-    pub fn group_range(&self, part: Part, g: usize) -> core::ops::Range<usize> {
+    pub(crate) fn group_range(&self, part: Part, g: usize) -> core::ops::Range<usize> {
         let sizes = self.group_sizes(part);
         let start = sizes[..g].iter().sum::<u32>() as usize;
         start..start + sizes[g] as usize
@@ -310,11 +284,6 @@ impl Operation {
     #[inline]
     pub fn operand_group(&self, g: usize) -> &[ValueId] {
         &self.operands[self.group_range(Part::Operands, g)]
-    }
-
-    #[inline]
-    pub fn result_group(&self, g: usize) -> &[ValueId] {
-        &self.results[self.group_range(Part::Results, g)]
     }
 
     /// 第 `g` 组结果的类型（还没有结果 id 时也能取）
@@ -328,11 +297,6 @@ impl Operation {
         &self.successors()[self.group_range(Part::Successors, g)]
     }
 
-    #[inline]
-    pub fn region_group(&self, g: usize) -> &[RegionId] {
-        &self.regions()[self.group_range(Part::Regions, g)]
-    }
-
     // ---- 底层改动：只给 ControlFlowGraph 与 StaticSingleAssignment 用，它们负责同步 ----
 
     #[inline]
@@ -341,7 +305,7 @@ impl Operation {
     }
 
     #[inline]
-    pub fn results_mut(&mut self) -> &mut Ids<ValueId> {
+    pub(crate) fn results_mut(&mut self) -> &mut Ids<ValueId> {
         &mut self.results
     }
 
@@ -351,7 +315,7 @@ impl Operation {
     }
 
     #[inline]
-    pub fn successors_mut(&mut self) -> &mut Ids<BlockId> {
+    pub(crate) fn successors_mut(&mut self) -> &mut Ids<BlockId> {
         &mut self.extra.get_or_insert_with(Box::default).successors
     }
 
@@ -558,11 +522,6 @@ impl Operation {
         self
     }
 
-    #[inline]
-    pub fn with_loc(mut self, l: Sym) -> Self {
-        self.loc = Some(l);
-        self
-    }
 }
 
 /// 结构化的 op：一个 `#[derive(Default)]`、字段 `pub` 的结构体，与无类型的 [`Operation`] 互转。
@@ -619,7 +578,7 @@ mod tests {
     #[test]
     fn props_by_name() {
         const SLOTS: &[Slot] = &[Slot::prop("value"), Slot::prop("flags")];
-        let ctx = Context::default();
+        let mut ctx = Context::default();
         ctx.declare_slots(4, SLOTS, [false, false]);
         let mut op = Operation::new(ctx.sym("t.op"));
         op.props_mut().extend([Some(Attr::UNIT), None]);
@@ -701,5 +660,37 @@ mod tests {
         assert_eq!(split(3, &[Optional, Variadic], None), None);
         assert_eq!(split(4, &[Variadic, Variadic], None), Some(alloc::vec![(0, 2), (2, 4)]));
         assert_eq!(split(3, &[Variadic, Variadic], None), None);
+    }
+
+    /// 各种分法与分不出的情形
+    #[test]
+    fn split_by_arity() {
+        use SlotArity::{One, Optional, Variadic};
+        let ctx = Context::default();
+        let seg = |values: &[i64]| AttrData::DenseArray { elem: Ty::I32, values: values.into() };
+        let split = |n, arities: &[SlotArity], segments: Option<&AttrData>| Operation::split_groups(n, arities, segments).map(|x| x.to_vec());
+        assert_eq!(split(0, &[], None), Some(vec![]));
+        assert_eq!(split(2, &[One, One], None), Some(vec![(0, 1), (1, 2)]));
+        assert_eq!(split(4, &[One, Variadic, One], None), Some(vec![(0, 1), (1, 3), (3, 4)]));
+        assert_eq!((split(1, &[One, Optional], None), split(2, &[One, Optional], None)), (Some(vec![(0, 1), (1, 1)]), Some(vec![(0, 1), (1, 2)])));
+        // 都是任意个：平分剩下的
+        assert_eq!(split(5, &[One, Variadic, Variadic], None), Some(vec![(0, 1), (1, 3), (3, 5)]));
+        // 多于一个可变组才看分段属性
+        assert_eq!(split(3, &[Optional, Variadic], Some(&seg(&[0, 3]))), Some(vec![(0, 0), (0, 3)]));
+        assert_eq!(split(2, &[One, Variadic], Some(&seg(&[9, 9]))), Some(vec![(0, 1), (1, 2)]));
+        for (n, arities, segments) in [
+            (1, &[][..], None),
+            (1, &[One, One], None),
+            (3, &[One, Optional], None),
+            (0, &[One, Variadic], None),
+            (4, &[One, Variadic, Variadic], None),
+            (1, &[Optional, Variadic], None),
+            (3, &[Optional, Variadic], Some(seg(&[1, 1]))),
+            (3, &[Optional, Variadic], Some(seg(&[3]))),
+            (3, &[Optional, Variadic], Some(seg(&[-1, 4]))),
+            (3, &[Optional, Variadic], Some(ctx.attr_data(Attr::UNIT).clone())),
+        ] {
+            assert_eq!(split(n, arities, segments.as_ref()), None, "{n} {arities:?} {segments:?}");
+        }
     }
 }

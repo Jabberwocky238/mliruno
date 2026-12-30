@@ -8,7 +8,7 @@ use crate::{Cases, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValu
 use crate::traits::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr};
 use crate::Const;
 mod attrs;
-pub use attrs::{BufferOOBMode, BufferOobModeFlag, Gfx12AtomicCachePolicy, Gfx12CachePolicy, Gfx942CachePolicy, MFMANegModifier, MFMAPermB, MatrixFormat, PreGfx12CachePolicy, SchedGroupMask, TBufferOobModeFlag, WMMACModifier, WMMAMatrixScale, WMMAMatrixScaleFormat};
+pub use attrs::{BufferOOBMode, BufferOobModeFlag, Gfx12AtomicCachePolicy, Gfx12CachePolicy, Gfx942CachePolicy, MFMANegModifier, MFMAPermB, MatrixFormat, PreGfx12CachePolicy, ROCDLTarget, SchedGroupMask, TBufferOobModeFlag, WMMACModifier, WMMAMatrixScale, WMMAMatrixScaleFormat};
 
 #[mlir::dialect(
     "rocdl",
@@ -22,11 +22,12 @@ pub use attrs::{BufferOOBMode, BufferOobModeFlag, Gfx12AtomicCachePolicy, Gfx12C
         MFMAPermB,
         MatrixFormat,
         PreGfx12CachePolicy,
+        ROCDLTarget,
         SchedGroupMask,
         TBufferOobModeFlag,
         WMMACModifier,
         WMMAMatrixScale,
-        WMMAMatrixScaleFormat
+        WMMAMatrixScaleFormat,
     )
 )]
 pub struct RocdlDialect;

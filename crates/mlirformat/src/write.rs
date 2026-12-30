@@ -51,7 +51,8 @@ impl Printer<'_> {
             if i > 0 {
                 out.push_str(", ");
             }
-            out.push_str(n);
+            // 同 MLIR：不是 bare-id 的名字才加引号
+            if Cursor::is_bare_id(n) { out.push_str(n) } else { Printer::write_quoted(out, n) }
             if a != Attr::UNIT {
                 out.push_str(" = ");
                 Printer::write_attr(out, ctx, a);

@@ -2,7 +2,7 @@
 
 use crate::consts::CtxBuild;
 
-use mlircontext::{Attr, Op, OpId, Ty, Context};
+use mlircontext::{Attr, AttrTrait, Op, OpId, Ty, Context};
 use mlircontext::At;
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
@@ -82,7 +82,7 @@ fn lds_fence(rw: &mut Rewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: 
     let ctx = rw.ctx();
     let fence = llvm::FenceOp { ordering, syncscope: Some(ctx.str_attr("workgroup")), ..Default::default() };
     let mut st = fence.to_op(ctx);
-    let tag = crate::consts::raw_attr(ctx, "llvm.mmra_tag", "<\"amdgpu-synchronize-as\":\"local\">");
+    let tag = llvm::MMRATag { prefix: "amdgpu-synchronize-as".into(), suffix: "local".into() }.attr(ctx);
     st.push_attr(ctx.sym("llvm.mmra"), tag);
     rw.create_state(st, At::Before(before));
 }

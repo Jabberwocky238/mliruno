@@ -46,6 +46,8 @@ pub enum Elem {
     /// `shape($shape, $elem)` 这类：一条指令读写几个字段（[`FILLS`]），只用于类型、属性。读是 `Cursor` 上的同名函数，依次给出各字段；
     /// 写是 `Printer` 上的同名函数。第二项为真的写成 `ref($x)`：前面已经读到的字段，只供参考
     Fill(String, Vec<(String, bool)>),
+    /// `struct(..)`：各项写成 `名字 = 值`；`struct(params)` 是全部字段，这里为空
+    Struct(Vec<(String, Elem)>),
 }
 
 /// 填几个字段的指令；第二项是它开头的文字，可选组据此判断有没有
@@ -158,6 +160,12 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
                 // `index_list(..)^`：可选组的锚点是静态数组（`anchor` 取最后一个 `$`）
                 let tail = close(tail, ')')?;
                 (Elem::IndexList(d, st, paren), tail.trim_start().strip_prefix('^').unwrap_or(tail))
+            }
+            _ if let Some(tail) = rest.strip_prefix("struct(") => {
+                let end = close_paren(tail).ok_or("format: `struct(` without `)`")?;
+                let entries = if tail[..end].trim() == "params" { Vec::new() } else { pieces(&tail[..end]).into_iter().map(entry).collect::<Result<_, _>>()? };
+                let tail = &tail[end + 1..];
+                (Elem::Struct(entries), tail.strip_prefix('^').unwrap_or(tail))
             }
             _ if let Some((name, tail)) = FILLS.iter().find_map(|(n, _)| Some((*n, rest.strip_prefix(n)?.strip_prefix('(')?))) => {
                 let end = close_paren(tail).ok_or_else(|| format!("format: `{name}(` without `)`"))?;
@@ -335,12 +343,27 @@ fn anchor(group: &str) -> Option<String> {
             ')' => depth -= 1,
             '^' if depth == 0 => {
                 let pre = group[..i].trim_end_matches(')');
-                return pre.rfind('$').map(|s| pre[s + 1..].to_string());
+                // `struct(params)^`：锚点是全部字段
+                return pre.rfind('$').map(|s| pre[s + 1..].to_string()).or_else(|| pre.ends_with("struct(params").then(|| "params".into()));
             }
             _ => {}
         }
     }
     None
+}
+
+/// `struct(..)` 里的一项：`$x`、`名字 = 指令(..)`
+fn entry(piece: &str) -> Result<(String, Elem), String> {
+    let (key, value) = match piece.split_once('=') {
+        Some((k, v)) => (Some(k.trim()), v),
+        None => (None, piece),
+    };
+    let elems = parse(value)?;
+    match (&elems[..], key) {
+        ([Elem::Var(n)], None) => Ok((n.clone(), Elem::Var(n.clone()))),
+        ([f @ Elem::Fill(..)], Some(k)) => Ok((k.to_owned(), f.clone())),
+        _ => Err(format!("format: struct(..) 的一项写成 `$x` 或 `名字 = 指令(..)`，不是 `{}`", piece.trim())),
+    }
 }
 
 /// `elems` 中（含嵌套）出现的变量名
@@ -356,6 +379,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
             Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
             Elem::Operands(ns) | Elem::Regions(ns) => out.extend(ns.iter().cloned()),
             Elem::Fill(_, args) => out.extend(args.iter().filter(|a| !a.1).map(|a| a.0.clone())),
+            Elem::Struct(entries) => entries.iter().for_each(|e| collect(core::slice::from_ref(&e.1), out)),
             Elem::Async(a, b) | Elem::IndexList(a, b, _) => out.extend([a.clone(), b.clone()]),
             Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
@@ -746,6 +770,7 @@ impl Gen<'_> {
                 }
             }
             Elem::Fill(n, _) => return Err((self.err)(format!("`{n}(..)` 只用于类型、属性"))),
+            Elem::Struct(_) => return Err((self.err)("`struct(..)` 只用于类型、属性".into())),
             Elem::Async(tok, deps) => {
                 let set = self.parse_var(self.field(tok)?, None)?;
                 let d = &self.field(deps)?.ident;
@@ -1496,6 +1521,7 @@ impl Gen<'_> {
                 }
             }
             Elem::Fill(n, _) => return Err((self.err)(format!("`{n}(..)` 只用于类型、属性"))),
+            Elem::Struct(_) => return Err((self.err)("`struct(..)` 只用于类型、属性".into())),
             Elem::Async(tok, deps) => {
                 let lead = Self::lead(st);
                 let has = self.present(self.field(tok)?)?;
@@ -1642,6 +1668,12 @@ mod tests {
         assert_eq!(parse("sized_int($lo, ref($ty))").unwrap(), vec![fill("sized_int", &[("lo", false), ("ty", true)])]);
         // `ref` 的不算填了
         assert_eq!(names(&parse("sized_int($lo, ref($ty))").unwrap()), ["lo"]);
+        assert_eq!(parse("struct($a, b = shape($s, $e))").unwrap(), vec![Elem::Struct(vec![("a".into(), var("a")), ("b".into(), fill("shape", &[("s", false), ("e", false)]))])]);
+        assert_eq!(parse("(`<` struct(params)^ `>`)?").unwrap(), vec![Elem::Group { anchor: "params".into(), elems: vec![Elem::Lit("<".into()), Elem::Struct(vec![]), Elem::Lit(">".into())] }]);
+        // 反例：没有锚点的组、`struct` 里不是字段的项、不闭合
+        for bad in ["(`<` struct(params) `>`)?", "struct(a)", "struct(a = $b)", "struct($a"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
         // 反例：没列出的指令、缺括号、参数不是字段、op 里用
         for bad in ["shapes($s, $e)", "shape($s, $e", "shape(s, e)", "shape($s + $e)", "shape"] {
             assert!(parse(bad).is_err(), "{bad}");

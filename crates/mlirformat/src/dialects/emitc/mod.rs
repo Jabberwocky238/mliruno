@@ -13,6 +13,8 @@ use crate::ir::Args;
 use crate::{Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 use crate::Scalar;
 
+mod attrs;
+pub use attrs::OpaqueAttr;
 mod types;
 pub use types::{ArrayType, LValueType, OpaqueType, PointerType, PtrDiffTType, SignedSizeTType, SizeTType};
 
@@ -26,7 +28,8 @@ pub use types::{ArrayType, LValueType, OpaqueType, PointerType, PtrDiffTType, Si
         PtrDiffTType,
         SignedSizeTType,
         SizeTType
-    )
+    ),
+    attrs(OpaqueAttr)
 )]
 pub struct EmitcDialect;
 

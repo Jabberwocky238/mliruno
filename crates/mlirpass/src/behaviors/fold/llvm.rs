@@ -36,7 +36,7 @@ fn element_at(ctx: &Context, a: Attr, i: usize) -> Option<Attr> {
     }
     match ctx.attr_data(a) {
         AttrData::Array(xs) => xs.get(i).map(|x| x.clone()),
-        _ if is_marker(ctx, a, "llvm.zero") || is_marker(ctx, a, "llvm.undef") || is_marker(ctx, a, "llvm.poison") => Some(a.clone()),
+        _ if llvm::ZeroAttr::of(a, ctx).is_some() || llvm::UndefAttr::of(a, ctx).is_some() || llvm::PoisonAttr::of(a, ctx).is_some() => Some(a.clone()),
         _ => None,
     }
 }
@@ -309,7 +309,7 @@ impl<'a> Fold<'a> for llvm::ZeroOp {
 impl<'a> Materialize<'a> for llvm::ZeroOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
-        is_marker(ctx, value, "llvm.zero").then(|| Self { res: ty, ..Default::default() })
+        llvm::ZeroAttr::of(value, ctx).map(|_| Self { res: ty, ..Default::default() })
     }
 }
 
@@ -318,20 +318,11 @@ fn is_ptr(ctx: &Context, ty: Ty) -> bool {
     llvm::LlvmPtr::of(ty, ctx).is_some()
 }
 
-/// `#llvm.poison` / `#llvm.undef`（MLIR `LLVM::PoisonAttr` / `UndefAttr`，与 `#ub.poison` 不同）
-fn marker(ctx: &Context, name: &str) -> Attr {
-    crate::consts::raw_attr(ctx, name, "")
-}
-
-fn is_marker(ctx: &Context, a: Attr, name: &str) -> bool {
-    matches!(ctx.attr_data(a), AttrData::Extended { name: n, params, ty: None } if params.is_empty() && ctx.sym_str(*n) == name)
-}
-
 /// `llvm.mlir.poison` 的值是 `#llvm.poison`（`PoisonOp::fold`），因此算常量，canonicalize 合并、上提它
 impl<'a> Fold<'a> for llvm::PoisonOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
-        Some(alloc::vec![Folded::Attr(marker(ctx, "llvm.poison"))])
+        Some(alloc::vec![Folded::Attr(llvm::PoisonAttr.attr(ctx))])
     }
 }
 
@@ -339,21 +330,21 @@ impl<'a> Fold<'a> for llvm::PoisonOp {
 impl<'a> Fold<'a> for llvm::UndefOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let ctx = ssa.ctx();
-        Some(alloc::vec![Folded::Attr(marker(ctx, "llvm.undef"))])
+        Some(alloc::vec![Folded::Attr(llvm::UndefAttr.attr(ctx))])
     }
 }
 
 impl<'a> Materialize<'a> for llvm::PoisonOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
-        is_marker(ctx, value, "llvm.poison").then(|| Self { res: ty, ..Default::default() })
+        llvm::PoisonAttr::of(value, ctx).map(|_| Self { res: ty, ..Default::default() })
     }
 }
 
 impl<'a> Materialize<'a> for llvm::UndefOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
         let ctx = ssa.ctx();
-        is_marker(ctx, value, "llvm.undef").then(|| Self { res: ty, ..Default::default() })
+        llvm::UndefAttr::of(value, ctx).map(|_| Self { res: ty, ..Default::default() })
     }
 }
 

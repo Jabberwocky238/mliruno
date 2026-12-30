@@ -426,7 +426,7 @@ impl Dialects {
                 let asm = self.asm(kind).expect("助记符表只收有汇编读写的 op");
                 match (asm.parse)(ctx, ssa, &mut p) {
                     Ok(mut state) => {
-                        self.stamp_as(ssa.ctx(), &mut state, Some(kind));
+                        state.set_kind(Some(kind));
                         built = Some(ssa.create(state));
                         break;
                     }

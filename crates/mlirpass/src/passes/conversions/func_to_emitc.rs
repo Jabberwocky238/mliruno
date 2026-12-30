@@ -14,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
+use mlircontext::{Attr, AttrData, AttrTrait, TypeData, OpId, Ty, ValueId, Context, TypeTrait};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, emitc, func};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -230,7 +230,7 @@ fn is_array(ctx: &Context, t: Ty) -> bool {
 
 /// `#emitc.opaque<"s">`
 fn opaque_attr(ctx: &Context, s: &str) -> Attr {
-    crate::consts::raw_attr(ctx, "emitc.opaque", &format!("<\"{s}\">"))
+    emitc::OpaqueAttr { value: String::from(s) }.attr(ctx)
 }
 
 /// `!emitc.lvalue<t>`

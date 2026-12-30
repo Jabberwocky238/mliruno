@@ -7,7 +7,7 @@
 //! `format` 与 op 的同一套写法（MLIR 的 `assemblyFormat`），必填，没有参数的写 `""`。可用：
 //! - 字面量；`` `` `` 去掉这里的空格，`` ` ` `` 空一格；
 //! - `$x`；`qualified($x)` 是属性的完整写法 `#ns.name<..>`；
-//! - 可选组 `(.. $x^ ..)?`；
+//! - 可选组 `(.. $x^ ..)?`；锚点是 `struct(..)^` 时，有一项要写就写；
 //! - `oilist(a | b)`：几个子句，次序任意、各至多一次，按写的次序打印；
 //! - `shape($shape, $elem)` 等一条指令填几个字段的，全部列在 [`FILLS`]；
 //! - `struct(params)`：各字段写成 `名字 = 值`，次序任意，`Option` 与有缺省值的可以不写。逐项写成
@@ -26,7 +26,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::{Error, Fields, Ident, Item, ItemEnum, ItemStruct, LitStr, Token};
 
-use crate::op::format::{Elem, FILLS, close_paren, parse, pieces, space_before};
+use crate::op::format::{Elem, FILLS, names, parse, space_before};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -414,25 +414,10 @@ fn slot(root: &TokenStream, p: &Param) -> TokenStream {
 /// `format` 生成的读、写
 fn text(root: &TokenStream, f: &LitStr, ps: &[Param]) -> syn::Result<(TokenStream, TokenStream)> {
     let err = |m: String| Error::new(f.span(), m);
-    let src = f.value();
     let g = Gen { root, ps, err: &err };
     let (mut read, mut write) = (TokenStream::new(), TokenStream::new());
-    let mut last = Last::Word;
-    let mut rest = &src[..];
     let mut seen = Vec::new();
-    while let Some(at) = rest.find("struct(") {
-        let head = parse(&rest[..at]).map_err(&err)?;
-        g.elems(&head, &mut last, &mut seen, &mut read, &mut write)?;
-        let tail = &rest[at + "struct(".len()..];
-        let end = close_paren(tail).ok_or_else(|| err("`struct(` 没有 `)`".into()))?;
-        let entries = if tail[..end].trim() == "params" { ps.iter().map(|p| (p.name.clone(), Elem::Var(p.name.clone()))).collect() } else { entries(&tail[..end]).map_err(&err)? };
-        let (r, w) = g.named(&entries, &mut seen)?;
-        read.extend(r);
-        write.extend(w);
-        last = Last::Word;
-        rest = &tail[end + 1..];
-    }
-    g.elems(&parse(rest).map_err(&err)?, &mut last, &mut seen, &mut read, &mut write)?;
+    g.elems(&parse(&f.value()).map_err(&err)?, &mut Last::Word, &mut seen, &mut read, &mut write)?;
     if let Some(p) = ps.iter().find(|p| !seen.contains(&p.name)) {
         return Err(err(format!("format 里没有 `${}`", p.name)));
     }
@@ -460,23 +445,6 @@ fn missing(p: &Param, v: TokenStream) -> TokenStream {
     } else {
         quote!(match #v { ::core::option::Option::Some(v) => v, ::core::option::Option::None => return p.err(::std::concat!("missing parameter `", #name, "`")) })
     }
-}
-
-/// `struct(..)` 里逐项写的：`$x`、`名字 = 指令(..)`
-fn entries(src: &str) -> Result<Vec<(String, Elem)>, String> {
-    let one = |piece: &str| {
-        let (key, value) = match piece.split_once('=') {
-            Some((k, v)) => (Some(k.trim()), v),
-            None => (None, piece),
-        };
-        let elems = parse(value)?;
-        match (&elems[..], key) {
-            ([Elem::Var(n)], None) => Ok((n.clone(), Elem::Var(n.clone()))),
-            ([f @ Elem::Fill(..)], Some(k)) => Ok((k.to_owned(), f.clone())),
-            _ => Err(format!("struct(..) 的一项写成 `$x` 或 `名字 = 指令(..)`，不是 `{}`", piece.trim())),
-        }
-    };
-    pieces(src).into_iter().map(one).collect()
 }
 
 fn var(p: &Param) -> Ident {
@@ -614,6 +582,7 @@ impl Gen<'_> {
         // 锚点在指令里：填的字段有一个要写就写
         let by = elems.iter().find_map(|e| match e {
             Elem::Fill(_, args) if args.iter().any(|a| a.0 == *anchor) => Some(args.iter().filter(|a| !a.1).map(|a| a.0.clone()).collect()),
+            Elem::Struct(_) => Some(names(core::slice::from_ref(e))).map(|n| if n.is_empty() { self.ps.iter().map(|p| p.name.clone()).collect() } else { n }).filter(|n: &Vec<String>| anchor == "params" || n.contains(anchor)),
             _ => None,
         });
         let by: Vec<String> = by.unwrap_or_else(|| vec![anchor.clone()]);
@@ -668,6 +637,19 @@ impl Gen<'_> {
                     read.extend(r);
                     let (root, lead) = (self.root, *last != Last::Open);
                     write.extend(quote!(#root::Printer::write_param(out, &#show, #lead);));
+                    *last = Last::Word;
+                }
+                Elem::Struct(entries) => {
+                    let all: Vec<_>;
+                    let entries = if entries.is_empty() {
+                        all = self.ps.iter().map(|p| (p.name.clone(), Elem::Var(p.name.clone()))).collect();
+                        &all
+                    } else {
+                        entries
+                    };
+                    let (r, w) = self.named(entries, seen)?;
+                    read.extend(r);
+                    write.extend(w);
                     *last = Last::Word;
                 }
                 Elem::Group { anchor, elems } => {

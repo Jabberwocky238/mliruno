@@ -11,6 +11,7 @@
 //!   分配插入的 `mov` / `lea` 都不改标志。
 
 use alloc::vec;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
@@ -23,7 +24,7 @@ use unoalloc::{Bits, RegClass};
 
 use crate::behaviors::{MachineOp, Roles};
 use super::pre_regalloc::PreRegAllocStep;
-use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile, bodies, ops};
+use super::regalloc::{self, ClassRegs, Config, Cursor, Cx, Isa, RegFile, bodies, ops};
 use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};
 use crate::{Pass, PassCx, PassError};
 
@@ -67,6 +68,12 @@ impl Config for X86RegAlloc {
     fn is_fast(&self) -> bool {
         self.fast
     }
+
+    fn allocate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
+        regalloc::run(ssa, cx.dialects(), op, &self.isa(), self.fast, exec)?;
+        short_consts(ssa, op);
+        Ok(())
+    }
 }
 
 impl Pass for X86RegAlloc {
@@ -85,7 +92,6 @@ impl Pass for X86RegAlloc {
             .and_then(|()| PostRaForwardStep::run(cx, ssa, op, self, exec))
             .and_then(|()| DeadSlotElimStep::run(cx, ssa, op, self, exec))
             .map_err(|e| PassError::new(self.name(), e))?;
-        short_consts(ssa, op);
         finish(ssa, op);
         Ok(())
     }

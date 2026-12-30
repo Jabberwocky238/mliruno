@@ -153,11 +153,6 @@ impl TypeData {
         }
     }
 
-    /// 有形状（tensor / memref / vector）
-    #[inline]
-    pub fn is_shaped(&self) -> bool {
-        matches!(self, TypeData::Shaped { .. })
-    }
 }
 
 /// 预置的类型，次序即 [`Ty`] 常量的编号

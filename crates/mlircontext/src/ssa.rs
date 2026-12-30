@@ -1030,7 +1030,7 @@ mod tests {
     }
 
     fn setup() -> (ControlFlowGraph, (OpId, BlockId, OpId, OpId)) {
-        let ctx = Context::new();
+        let mut ctx = Context::new();
         ctx.declare_slots(KIND, Add::SLOTS, Add::SEGMENTS);
         let mut cfg = ControlFlowGraph::new(&ctx);
         let mut ssa = Ssa::new(&mut cfg);

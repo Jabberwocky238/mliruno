@@ -7,12 +7,11 @@ mod linearize;
 mod peephole;
 mod wg_to_sg;
 
-use mlirformat::Printer;
 use alloc::string::String;
 
-use mlircontext::{AttrData, OpId};
+use mlircontext::{AttrData, AttrTrait, OpId};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::dialects::gpu;
+use mlirformat::dialects::{gpu, xevm::XeVMTarget};
 
 pub use blocking::XeGPUBlocking;
 pub use linearize::XeGPUVectorLinearize;
@@ -25,16 +24,7 @@ pub(crate) fn chip(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<String>
     let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<gpu::GPUModuleOp>())?;
     let g = ssa.op(m).get::<gpu::GPUModuleOp>()?;
     let Some(AttrData::Array(targets)) = g.targets.map(|x| ctx.attr_data(x)) else { return None };
-    targets.iter().find_map(|t| match ctx.attr_data(*t) {
-        AttrData::Extended { name, .. } if ctx.sym_str(*name) == "xevm.target" => {
-            let body = Printer::attr_text(ctx, *t);
-            Some(match body.find("chip = \"") {
-                Some(i) => body[i + 8..].split('"').next().unwrap_or("").into(),
-                None => String::from("bmg"),
-            })
-        }
-        _ => None,
-    })
+    targets.iter().find_map(|&t| XeVMTarget::of(t, ctx)).map(|t| t.chip)
 }
 
 /// 芯片有 2D 块读写（`pvc` / `bmg` / `cri`）

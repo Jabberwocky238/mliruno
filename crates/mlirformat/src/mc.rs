@@ -209,7 +209,7 @@ impl Dialects {
             let mc = self.mc(kind).expect("判定表只收有机器码读写的 op");
             match (mc.parse)(ctx, ssa, p) {
                 Ok(mut state) => {
-                    self.stamp_as(ssa.ctx(), &mut state, Some(kind));
+                    state.set_kind(Some(kind));
                     let op = ssa.create(state);
                     ssa.op_mut(op).insert(At::End(p.flow.block()));
                     p.commit(ssa, op);

@@ -7,7 +7,7 @@ use mlircontext::{Attr, BlockId, Context, RegionId, StaticSingleAssignment, Sym,
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
-pub use attrs::{BarrierReduction, BlockScaleFormat, CTAGroupKind, CacheEvictionPriority, ClusterLaunchControlQueryType, DotAccumulateType, FPRoundingMode, GridDepActionKind, LdStMatrixEltType, LdStMatrixShape, LoadCacheModifierKind, MMAB1Op, MMABlockScaleKind, MMAFrag, MMAIntOverflow, MMAKind, MMALayout, MMAShape, MMATypes, MatchSyncKind, MemOrderKind, MemScopeKind, NVVMMemorySpace, PermuteMode, PrefetchCacheLevel, ProxyKind, ReductionKind, SaturationMode, ScaleVecSize, SetMaxRegisterAction, SharedSpace, ShflKind, TMALoadMode, TMAReduxKind, TMAStoreMode, Tcgen05CpMulticast, Tcgen05CpShape, Tcgen05CpSrcFormat, Tcgen05FenceKind, Tcgen05LdStShape, Tcgen05MMABlockScale, Tcgen05MMACollectorBBuffer, Tcgen05MMACollectorOp, Tcgen05MMAKind, Tcgen05WaitKind, TensormapElemtype, TensormapField, TensormapFillMode, TensormapInterleaveLayout, TensormapSwizzleAtomicity, TensormapSwizzleMode, VoteSyncKind, WGMMAScaleIn, WGMMAScaleOut, WGMMATypes};
+pub use attrs::{BarrierReduction, BlockScaleFormat, CTAGroupKind, CacheEvictionPriority, ClusterLaunchControlQueryType, DotAccumulateType, FPRoundingMode, GridDepActionKind, LdStMatrixEltType, LdStMatrixShape, LoadCacheModifierKind, MMAB1Op, MMABlockScaleKind, MMAFrag, MMAIntOverflow, MMAKind, MMALayout, MMAShape, MMATypes, MatchSyncKind, MemOrderKind, MemScopeKind, NVVMMemorySpace, NVVMTarget, PermuteMode, PrefetchCacheLevel, ProxyKind, ReductionKind, SaturationMode, ScaleVecSize, SetMaxRegisterAction, SharedSpace, ShflKind, TMALoadMode, TMAReduxKind, TMAStoreMode, Tcgen05CpMulticast, Tcgen05CpShape, Tcgen05CpSrcFormat, Tcgen05FenceKind, Tcgen05LdStShape, Tcgen05MMABlockScale, Tcgen05MMACollectorBBuffer, Tcgen05MMACollectorOp, Tcgen05MMAKind, Tcgen05WaitKind, TensormapElemtype, TensormapField, TensormapFillMode, TensormapInterleaveLayout, TensormapSwizzleAtomicity, TensormapSwizzleMode, VoteSyncKind, WGMMAScaleIn, WGMMAScaleOut, WGMMATypes};
 
 #[mlir::dialect(
     "nvvm",
@@ -35,6 +35,7 @@ pub use attrs::{BarrierReduction, BlockScaleFormat, CTAGroupKind, CacheEvictionP
         MemOrderKind,
         MemScopeKind,
         NVVMMemorySpace,
+        NVVMTarget,
         PermuteMode,
         PrefetchCacheLevel,
         ProxyKind,
@@ -66,7 +67,7 @@ pub use attrs::{BarrierReduction, BlockScaleFormat, CTAGroupKind, CacheEvictionP
         VoteSyncKind,
         WGMMAScaleIn,
         WGMMAScaleOut,
-        WGMMATypes
+        WGMMATypes,
     )
 )]
 pub struct NvvmDialect;

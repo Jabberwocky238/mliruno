@@ -281,6 +281,7 @@ fn op_to_operation_and_back() {
     let mut ctx = Context::new();
     // 只要属性的写法；op 的编号 0 下面自己登记
     <T as Dialect>::declare(&mut ctx);
+    ctx.declare_slots(0, Two::SLOTS, Two::SEGMENTS);
     let mut cfg = ControlFlowGraph::new(&ctx);
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let v: Vec<ValueId> = (0..3).map(|_| ssa.forward(Ty::I32)).collect();
@@ -294,7 +295,6 @@ fn op_to_operation_and_back() {
     assert_eq!(mode.map(|a| Printer::attr_text(&ctx, a)).as_deref(), Some("#t<mode fast>"));
     let whole = two;
     assert_eq!(Two::from_op(&op, &ctx), Some(whole.clone()));
-    ctx.declare_slots(0, Two::SLOTS, Two::SEGMENTS);
     op.set_kind(Some(0));
     op.set_group_sizes(Part::Operands, [3]);
     assert_eq!(Two::from_op(&op, &ctx), Some(whole));

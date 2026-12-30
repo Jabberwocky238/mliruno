@@ -35,13 +35,12 @@ impl<'a> IRParse<'a> for ApplyRegisteredPassOp {
             let mut entries = p.list("}", |p| {
                 p.ws();
                 let key = if p.peek() == Some(b'"') { p.string()? } else { String::from(p.ident()?) };
-                // 同通用格式的字典：能写成裸标识符的名字不带引号
-                let key = p.ctx().sym(&if is_bare(&key) { key } else { Printer::quoted(&key) });
+                let key = p.ctx().sym(&key);
                 p.expect("=")?;
                 let v = option_value(p, ssa, &mut dynamic)?;
                 Ok((key, v))
             })?;
-            entries.sort_by_key(|a| ctx.sym_str(a.0).trim_matches('"'));
+            entries.sort_by_key(|a| ctx.sym_str(a.0));
             f.attr("options", ctx.attr(AttrData::Dict(entries.into())));
         }
         if !p.eat_kw("to") {
@@ -64,7 +63,7 @@ impl IRPrint for ApplyRegisteredPassOp {
         if let Some(AttrData::Dict(d)) = self.options.map(|a| ctx.attr_data(a))
             && !d.is_empty()
         {
-            let parts: Vec<String> = d.iter().map(|&(n, a)| format!("{} = {}", key_text(ctx.sym_str(n)), show_option(p, ctx, a, &self.dynamic_options))).collect();
+            let parts: Vec<String> = d.iter().map(|&(n, a)| format!("{} = {}", Printer::quoted(ctx.sym_str(n)), show_option(p, ctx, a, &self.dynamic_options))).collect();
             out.push_str(&format!(" with options = {{{}}}", parts.join(", ")));
         }
         out.push_str(&format!(" to {}", p.value(self.target)));
@@ -106,11 +105,3 @@ fn show_option(p: &Printer<'_>, ctx: &Context, a: Attr, dynamic: &[ValueId]) -> 
     Printer::attr_text(ctx, a)
 }
 
-fn is_bare(k: &str) -> bool {
-    k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && k.chars().all(|c| c.is_ascii_alphanumeric() || "_$.".contains(c))
-}
-
-/// 选项名一律写成字符串（MLIR 打印 `StringAttr`）
-fn key_text(k: &str) -> String {
-    format!("\"{}\"", k.trim_matches('"'))
-}
