@@ -231,8 +231,9 @@ impl Machine {
 
     fn passes_for<P: PtrWidth, E: Executor + Sync + 'static>(&self) -> PassManager<E> {
         let pool = self.pool();
-        // 内联前先合并重复的运算（同 LLVM 内联前跑的 EarlyCSE）：被调者变小，估价按去重后的算
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(CommonSubexpressionElimination::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
+        // 内联前先合并重复的运算（同 LLVM 内联前跑的 EarlyCSE）：被调者变小，估价按去重后的算；再推出哪些指针参数不被捕获，
+        // 内联标别名范围时要用（只传给这种参数的不算捕获，之后的调用才能标成与它不重叠）
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(CommonSubexpressionElimination::new()).add(FunctionAttrs::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
             // 第一轮内联把 always_inline 的小函数（NEON 内建、迭代器适配器）展进来之后先清一遍：被调者的栈槽（NEON 值按 i128
             // 拷贝的槽、Option 临时量）拆掉提升，第二轮按清理后的大小判（xxh3 的 accumulate_512_neon 200 → ~110 行、hex 的 next）
             .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());

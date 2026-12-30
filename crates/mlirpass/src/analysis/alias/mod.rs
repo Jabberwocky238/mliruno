@@ -121,10 +121,10 @@ pub(crate) struct FuncAlias<P = P64> {
     body: IdSet<BlockId>,
 }
 
-/// 逃逸了的 `alloca` 的捕获点
-struct Captures {
-    alloca: ValueId,
-    /// 捕获它的 op（见 [`captures`]；在嵌套 region 里时取函数体块里的祖先）与所在的函数体块
+/// 指针（逃逸了的 `alloca`、内联进来的 `noalias` 参数）的捕获点
+pub(crate) struct Captures {
+    ptr: ValueId,
+    /// 捕获它的 op（见 [`Captures::of`]；在嵌套 region 里时取函数体块里的祖先）与所在的函数体块
     ops: Vec<(BlockId, OpId)>,
     /// 从捕获点所在块的后继出发走得到的块：到了这些块它都已经被捕获（包括经回边绕回捕获点所在块）
     after: IdSet<BlockId>,
@@ -174,7 +174,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         if !escaped.is_empty() {
             body = ssa.region(r).blocks().iter().copied().collect();
             for &a in &escaped {
-                if let Some(c) = captures(ssa, &body, a) {
+                if let Some(c) = Captures::of(ssa, &body, a) {
                     caps.push(c);
                 }
             }
@@ -187,9 +187,7 @@ impl<P: PtrWidth> FuncAlias<P> {
     /// 同 LLVM 的 EarliestEscapeInfo：没被捕获之前，不由它派生的指针都指不到它——要指到它，先得有把它的地址存走 / 转整数 /
     /// 经 select、块参数传出去的 op，那个 op 支配那个指针的定义，也就在 `at` 之前或走得到 `at` 的块里
     fn captured_at(&self, ssa: &StaticSingleAssignment<'_>, a: ValueId, at: OpId) -> bool {
-        let Some(c) = self.caps.iter().find(|c| c.alloca == a) else { return true };
-        let Some((b, at)) = body_pos(ssa, &self.body, at) else { return true };
-        c.after.contains(&b) || c.ops.iter().any(|&(cb, o)| cb == b && (o == at || ssa.op(o).is_before(at)))
+        self.caps.iter().find(|c| c.ptr == a).is_none_or(|c| c.before(ssa, &self.body, at))
     }
 
     /// 记了捕获点（有逃逸了的 `alloca`）：调用方据此决定要不要先算位置再问 [`Self::uncaptured_write`]
@@ -444,7 +442,6 @@ fn escapes(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
 /// `through_args`（LOADPTR 开着时）：作分支操作数传进块参数也不算逃逸，接着看那个块参数的用处（同 LLVM 判捕获时
 /// 穿过 phi）。kern::map：HashMap::entry 的 Vacant 路把 map 经块参数传给 insert（items / growth_left 的读写）
 fn only_passed(ssa: &StaticSingleAssignment<'_>, a: ValueId, through_args: bool) -> bool {
-    let ctx = ssa.ctx();
     let mut work = vec![a];
     let mut seen: IdSet<ValueId> = IdSet::default();
     while let Some(p) = work.pop() {
@@ -455,12 +452,8 @@ fn only_passed(ssa: &StaticSingleAssignment<'_>, a: ValueId, through_args: bool)
             if !matches!(u.kind, UseKind::Other) {
                 continue;
             }
-            if let Some(args) = llvm::CallOp::callee_operands_of(ssa, u.op) {
-                let at: Vec<usize> = args.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
-                if !at.is_empty() && at.iter().all(|&i| arg_has(ctx, llvm::CallOp::arg_attrs_of(ssa, u.op), i, "llvm.nocapture")) {
-                    continue;
-                }
-                return false;
+            if nocapture_args(ssa, u.op, u.ptr) {
+                continue;
             }
             // 分支把它送进后继的块参数：那些块参数接着看
             let succs = ssa.op(u.op).successors().to_vec();
@@ -500,28 +493,56 @@ fn body_pos(ssa: &StaticSingleAssignment<'_>, body: &IdSet<BlockId>, o: OpId) ->
     None
 }
 
-/// 逃逸了的 `alloca` `a` 的捕获点：[`escapes`] 认作逃逸的用处里真会把地址传出去的——`lifetime.start` / `end`、
-/// 返回值没人用的复制 / 填充不传地址（同 LLVM 把它们的指针参数当 nocapture），不算；有捕获点不在函数体块里时不记（当作
-/// 处处已捕获）。regex_lite epsilon_closure：循环头里的 `lifetime.start` 不能算捕获，真正的捕获只在拼 panic 参数的冷块
-fn captures(ssa: &StaticSingleAssignment<'_>, body: &IdSet<BlockId>, a: ValueId) -> Option<Captures> {
-    let mut ops = Vec::new();
-    for u in uses_of(ssa, a, &LlvmLayout::<P64>::new()) {
-        if matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. }) {
-            continue;
+impl Captures {
+    /// 指针 `p` 在函数体块 `body` 里的捕获点：[`escapes`] 认作逃逸的用处里真会把地址传出去的。不算的（同 LLVM 的
+    /// `DetermineUseCaptureKind`）：`lifetime.start` / `end`、返回值没人用的复制 / 填充、比较、只作 `llvm.nocapture` 实参的调用。
+    /// 有捕获点不在函数体块里、或多过 [`MAX_CAPTURES`] 处时不记（当作处处已捕获）。regex_lite epsilon_closure：循环头里的
+    /// `lifetime.start` 不能算捕获，真正的捕获只在拼 panic 参数的冷块
+    pub(crate) fn of(ssa: &StaticSingleAssignment<'_>, body: &IdSet<BlockId>, p: ValueId) -> Option<Self> {
+        let mut ops = Vec::new();
+        for u in uses_of(ssa, p, &LlvmLayout::<P64>::new()) {
+            if matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. })
+                || ssa.op(u.op).is::<llvm::ICmpOp>()
+                || nocapture_args(ssa, u.op, u.ptr)
+            {
+                continue;
+            }
+            if ops.len() == MAX_CAPTURES {
+                return None;
+            }
+            ops.push(body_pos(ssa, body, u.op)?);
         }
-        ops.push(body_pos(ssa, body, u.op)?);
-    }
-    let mut after: IdSet<BlockId> = IdSet::default();
-    let mut work: Vec<BlockId> = Vec::new();
-    for &(b, _) in &ops {
-        work.extend(block_succs(ssa, b));
-    }
-    while let Some(b) = work.pop() {
-        if after.insert(b) {
-            work.extend(block_succs(ssa, b));
+        let mut after: IdSet<BlockId> = IdSet::default();
+        let mut work: Vec<BlockId> = ops.iter().flat_map(|&(b, _)| block_succs(ssa, b)).collect();
+        while let Some(b) = work.pop() {
+            if after.insert(b) {
+                work.extend(block_succs(ssa, b));
+            }
         }
+        Some(Self { ptr: p, ops, after })
     }
-    Some(Captures { alloca: a, ops, after })
+
+    /// 哪里都没被捕获
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ops.is_empty()
+    }
+
+    /// 执行到 `at` 时（含 `at` 本身拿到地址的情形）可能已经被捕获
+    pub(crate) fn before(&self, ssa: &StaticSingleAssignment<'_>, body: &IdSet<BlockId>, at: OpId) -> bool {
+        let Some((b, at)) = body_pos(ssa, body, at) else { return true };
+        self.after.contains(&b) || self.ops.iter().any(|&(cb, o)| cb == b && (o == at || ssa.op(o).is_before(at)))
+    }
+}
+
+/// 一个指针至多记这么多处捕获点：每次查询要逐个看
+const MAX_CAPTURES: usize = 32;
+
+/// `o` 是直接用 `p` 作实参的调用，且调用点上对应的参数都标了 `llvm.nocapture`
+fn nocapture_args(ssa: &StaticSingleAssignment<'_>, o: OpId, p: ValueId) -> bool {
+    let Some(args) = llvm::CallOp::callee_operands_of(ssa, o) else { return false };
+    let attrs = llvm::CallOp::arg_attrs_of(ssa, o);
+    let mut at = args.iter().enumerate().filter(|&(_, &x)| x == p).peekable();
+    at.peek().is_some() && at.all(|(i, _)| arg_has(ssa.ctx(), attrs, i, "llvm.nocapture"))
 }
 
 /// 块 `b` 的后继

@@ -27,7 +27,7 @@ use mlirformat::dialects::dlti::DlSpec;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 use mlirformat::{Linkage, SymbolVisibility, Const, Printer, ApInt};
 
-use crate::analysis::{callable_body, callee_name, is_node, own_refs, refs_in, BlockSccs, CallGraph};
+use crate::analysis::{Captures, callable_body, callee_name, is_node, own_refs, refs_in, BlockSccs, CallGraph};
 use crate::passes::conversions::Build;
 use crate::layout::{size_align, MlirDefaultLayout};
 use crate::{Canonicalize, Pass, PassCx, PassError};
@@ -689,7 +689,7 @@ impl Inline {
             let head = ssa.op(call).parent_block();
             // 复制之前被调者的块要排好（同一分量里它自己也内联过别的）
             st.settle(ssa, target);
-            let Some(Inlined { ops: new_ops, blocks, placed }) = self.inline_call(cx, ssa, call, target, &mut st.distinct_next) else { continue };
+            let Some(Inlined { ops: new_ops, blocks, placed }) = self.inline_call(cx, ssa, (call, target, hot), &mut st.distinct_next) else { continue };
             if let Some(p) = placed {
                 st.layout.entry(source).or_default().push(p);
             }
@@ -856,7 +856,7 @@ impl Inline {
 
     /// 把 `call` 换成 `target` 的函数体（MLIR `inlineCall` / `inlineRegionImpl`）；切开的块由调用者按 [`Inlined::placed`]
     /// 排好。不合法时不动 IR、返回 `None`
-    fn inline_call<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId, target: OpId, distinct_next: &mut Option<i64>) -> Option<Inlined> {
+    fn inline_call<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, target, hot): (OpId, OpId, bool), distinct_next: &mut Option<i64>) -> Option<Inlined> {
         let ctx = cx.ctx();
         let is_llvm = ssa.op(target).is::<llvm::LLVMFuncOp>();
         let body = if is_llvm {
@@ -1019,7 +1019,7 @@ impl Inline {
         }
         // 上游 `handleAliasScopes`
         if is_llvm {
-            alias_scopes(cx, ssa, call, target, &blocks, &copies, distinct_next);
+            alias_scopes(cx, ssa, (call, hot), &blocks, &copies, distinct_next);
         }
         // 上游 `handleAccessGroups`：调用带 `access_groups` 时，追加到内联进来的块里直接的访存 op 上
         if let Some(AttrData::Array(extra)) = llvm::CallOp::access_groups_of(ssa, call).map(|x| ctx.attr_data(x)) {
@@ -1466,8 +1466,11 @@ fn remap_attr(ctx: &Context, a: Attr, map: &mut BTreeMap<i64, i64>, next: &mut i
     }
 }
 
-/// 上游 `handleAliasScopes`：深拷贝内联进来的别名域与范围；按 noalias 参数新建别名域；接上调用自己的范围
-fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId, target: OpId, blocks: &[BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
+/// 上游 `handleAliasScopes`：深拷贝内联进来的别名域与范围；按 noalias 参数新建别名域；接上调用自己的范围。
+/// 比上游多一条限制（同 LLVM `AddAliasScopeMetadata`）：不只访问实参所指内存的调用，参数在它之前已经被捕获时不标不重叠——
+/// 被调函数可以经捕获的地址改到它。
+/// `hot`：调用在调用者的环里——上一圈捕获的地址这一圈开头就拿得到，有捕获点就当处处已捕获
+fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, hot): (OpId, bool), blocks: &[BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
     let ctx = cx.ctx();
     let inlined: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
     // 没有要拷的别名域、没有 noalias 参数、调用自己也没带范围时什么都不用做
@@ -1535,10 +1538,12 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId
     if !noalias.is_empty() {
         let name = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.callee).map(|a| alloc::format!("{a}", a = Printer::attr_text(ctx, a))).unwrap_or_default();
         let name = name.trim_start_matches('@').trim_matches('"').to_string();
-        let _ = target;
         next += 1;
         let domain = llvm::AliasScopeDomain { id: distinct(ctx, next, "<>"), description: Some(name) };
         let mut scopes: Vec<(ValueId, Attr)> = Vec::new();
+        let body: IdSet<BlockId> = blocks.iter().copied().collect();
+        let captures: Vec<Option<Captures>> = noalias.iter().map(|&c| Captures::of(ssa, &body, c).filter(|c| !hot || c.is_empty())).collect();
+        let captured = |ssa: &StaticSingleAssignment<'_>, k: usize, at: OpId| captures[k].as_ref().is_none_or(|c| c.before(ssa, &body, at));
         // 声明放在内联进来的代码之前（上游插在调用前，那时调用还在内联进来的块之前）
         let first = blocks.first().and_then(|&b| ssa.block(b).first_op());
         let mut at = first.map_or(At::Before(call), At::Before);
@@ -1573,6 +1578,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId
                 continue;
             }
             let mut other_known = false;
+            let any_memory = ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| c.memory_effects.is_none_or(|m| m.other != llvm::ModRefInfo::none));
             let unknown = based.iter().any(|&obj| {
                 let Some(d) = ssa.value(obj).defining_op() else { return true };
                 if ssa.op(d).is::<llvm::ConstantOp>() || ssa.op(d).is::<llvm::ZeroOp>() {
@@ -1591,9 +1597,10 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId
             if unknown {
                 continue;
             }
+            // 与它不重叠的参数：地址不由它派生，且会访问别处内存的调用到这里还拿不到它
+            let apart: Vec<u32> = (0..scopes.len()).filter(|&k| !based.contains(&scopes[k].0) && !(any_memory && captured(ssa, k, o))).map(|k| k as u32).collect();
             if let Some(h) = fast {
-                let mut join = |old: Option<Attr>, keep: bool| -> Option<Attr> {
-                    let which: Vec<u32> = scopes.iter().enumerate().filter(|(_, (c, _))| based.contains(c) == keep).map(|(k, _)| k as u32).collect();
+                let mut join = |old: Option<Attr>, which: Vec<u32>| -> Option<Attr> {
                     if which.is_empty() {
                         return old;
                     }
@@ -1605,13 +1612,13 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId
                     joined.insert((old, which), r);
                     r
                 };
-                let na = join(h.noalias, false);
+                let na = join(h.noalias, apart);
                 // 读 / 写不是调用：只看 other_known
-                let sc = if other_known { h.scopes } else { join(h.scopes, true) };
+                let sc = if other_known { h.scopes } else { join(h.scopes, (0..scopes.len()).filter(|&k| based.contains(&scopes[k].0)).map(|k| k as u32).collect()) };
                 set_scope_handles(ssa, o, &h, sc, na);
                 continue;
             }
-            let no: Vec<Attr> = scopes.iter().filter(|(c, _)| !based.contains(c)).map(|(_, s)| s.clone()).collect();
+            let no: Vec<Attr> = apart.iter().map(|&k| scopes[k as usize].1).collect();
             let na = if no.is_empty() { na } else { concat_groups(ctx, &na, &no) };
             let sc = if other_known || ssa.op(o).is::<llvm::CallOp>() {
                 sc
@@ -2226,6 +2233,41 @@ func.func @caller() -> i32 {
         assert!(!func("hot").contains("llvm.call"), "{got}");
         assert!(!func("outer").contains("llvm.call"), "{got}");
         assert_eq!(func("flat").matches("llvm.call @big").count(), 2, "{got}");
+    }
+
+    /// 别的调用与 `noalias` 的 self 不重叠，除非 self 在那之前已经被捕获（只传给 nocapture 的参数不算）；在它之后才捕获的不影响；
+    /// 被内联的调用在环里时有捕获就不标
+    #[test]
+    fn noalias_scope_needs_no_earlier_capture() {
+        let run = |before: &str, after: &str, looped: bool| {
+            let site = if looped {
+                "    llvm.br ^bb1\n  ^bb1:\n    llvm.call @push(%v) : (!llvm.ptr) -> ()\n    llvm.cond_br %c, ^bb1, ^bb2\n  ^bb2:\n"
+            } else {
+                "    llvm.call @push(%v) : (!llvm.ptr) -> ()\n"
+            };
+            let src = alloc::format!(
+                "module {{\n  llvm.func @keep(!llvm.ptr)\n  llvm.func @look(!llvm.ptr {{llvm.nocapture}})\n  llvm.func @other()\n  llvm.func internal @push(%s: !llvm.ptr {{llvm.noalias}}) {{\n{before}    %b = llvm.load %s : !llvm.ptr -> !llvm.ptr\n    %k = llvm.mlir.constant(34 : i8) : i8\n    llvm.store %k, %b : i8, !llvm.ptr\n    llvm.call @other() : () -> ()\n{after}    llvm.return\n  }}\n  llvm.func @f(%v: !llvm.ptr, %c: i1) {{\n{site}    llvm.return\n  }}\n}}\n"
+            );
+            let mut ds = Dialects::new();
+            ds.add(dialect!(Builtin));
+            ds.add(dialect!(Llvm));
+            let mut ctx = Context::new();
+            ds.declare(&mut ctx);
+            let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
+            let mut ssa = StaticSingleAssignment::new(&mut cfg);
+            PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(55))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+            let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+            let marked = |what: &str| got.lines().rfind(|l| l.contains(what)).expect(what).contains("noalias_scopes");
+            marked("llvm.call @other")
+        };
+        let keep = "    llvm.call @keep(%s) : (!llvm.ptr) -> ()\n";
+        let look = "    llvm.call @look(%s) : (!llvm.ptr {llvm.nocapture}) -> ()\n";
+        assert!(run("", "", false));
+        assert!(run(look, "", false));
+        assert!(run("", keep, false));
+        assert!(!run(keep, "", false));
+        assert!(!run("", keep, true));
+        assert!(run("", "", true));
     }
 
     /// 单用的读接 zext 是一条扩展读，不另计；读的结果另有用处时照计

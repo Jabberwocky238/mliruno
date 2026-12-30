@@ -66,7 +66,7 @@ mod xegpu_layout;
 pub(crate) use affine_invariance::AffineInvariance;
 pub(crate) use affine_loops::{AffineLoops, Reduction};
 pub(crate) use affine_validity::AffineValidity;
-pub(crate) use alias::{AliasResult, Clobber, FuncAlias, MemLoc, PtrUse, UseKind, arg_has, clobbers, decompose, libc_args, ordered, plain_store_of, reaching, root_alloca, same_gep, underlying_objects, uses_of};
+pub(crate) use alias::{AliasResult, Captures, Clobber, FuncAlias, MemLoc, PtrUse, UseKind, arg_has, clobbers, decompose, libc_args, ordered, plain_store_of, reaching, root_alloca, same_gep, underlying_objects, uses_of};
 pub(crate) use block_freq::BlockFreq;
 pub(crate) use block_order::{post_order, rpo_order};
 pub(crate) use block_sccs::BlockSccs;
