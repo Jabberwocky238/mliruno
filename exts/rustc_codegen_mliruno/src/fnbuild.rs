@@ -12,7 +12,7 @@ use mliruno::pass::{ReduceKind, VecOp};
 use mliruno::context::{At, Attr, BlockId, Op, OpId, RegionId, Sym, Ty as IrTy, TypeData, ValueId};
 use mliruno::format::{ApFloat, ApInt, Const, Linkage, Scalar as ConstVal};
 use mliruno::format::dialects::llvm::{
-    TailCallKind,
+    Dereferenceable, TailCallKind,
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
     FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, BitReverseOp, ByteSwapOp, CountLeadingZerosOp,
     CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AtomicCmpXchgOp, AtomicRMWOp, FenceOp, CallIntrinsicOp, InlineAsmOp, ExtractElementOp, FAbsOp, InsertElementOp, MaxNumOp,
@@ -301,7 +301,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `load_scalar`
     fn load_scalar(&mut self, addr: ValueId, s: Scalar) -> C<ValueId> {
         let mt = self.mem_ty(s)?;
-        let v = self.val(&LoadOp { addr, res: mt, ..Default::default() });
+        // 引用、Box、NonNull 的读：读出来的指针非空（同 cg_llvm 给的 !nonnull）；能访问几个字节不知道，写 0
+        let nonnull = matches!(s.primitive(), Primitive::Pointer(_)) && !s.valid_range(&self.cx).contains(0);
+        let dereferenceable = nonnull.then_some(Dereferenceable { bytes: 0, mayBeNull: false });
+        let v = self.val(&LoadOp { addr, dereferenceable, res: mt, ..Default::default() });
         if matches!(s.primitive(), Primitive::Bool) {
             Ok(self.val(&TruncOp { arg: v, res: mliruno::context::Ty::I1, ..Default::default() }))
         } else {
@@ -809,6 +812,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 if let Rvalue::Aggregate(kind, ops) = rv {
                     return self.aggregate(addr, l, kind, ops);
                 }
+                if let Rvalue::Use(op, _) | Rvalue::Repeat(op, _) = rv
+                    && self.uninit(op)
+                {
+                    return Ok(());
+                }
                 if let Rvalue::Repeat(op, count) = rv {
                     return self.repeat(addr, l, op, self.mono(*count));
                 }
@@ -876,6 +884,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 _ => (vl.fields.offset(f.as_usize()).bytes(), vl.field(&self.cx, f.as_usize())),
             };
+            if self.uninit(op) {
+                continue;
+            }
             let v = self.operand(op)?;
             let a = self.gep_in(self.cur, addr, off);
             self.store(v, Some(a), fl)?;
@@ -1006,6 +1017,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 Ok(V::Imm(self.val(&ConstantOp { value: self.cx.bool_attr(on), res: IrTy::I1, ..Default::default() })))
             }
         }
+    }
+
+    /// 整个没初始化的常量（`[MaybeUninit; N]`、`MaybeUninit::uninit()`）：不用写进目的地（同 cg_ssa 的 codegen_rvalue）
+    fn uninit(&self, op: &Operand<'tcx>) -> bool {
+        let Operand::Constant(c) = op else { return false };
+        self.mono(c.const_).eval(self.cx.tcx, self.cx.typing_env(), c.span).is_ok_and(|v| v.all_bytes_uninit(self.cx.tcx))
     }
 
     /// 同 function.rs 的 `constant`

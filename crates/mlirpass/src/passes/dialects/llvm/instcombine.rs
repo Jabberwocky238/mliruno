@@ -340,6 +340,18 @@ fn byte_gep(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(ValueId, Va
     (crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<crate::layout::P64>::new(), *t) == Some(1)).then_some((g.base, *i))
 }
 
+/// `p` = `getelementptr base[n]`，只有一个下标：（基址，下标，元素字节数，带不带 `nuw`）
+fn scaled_gep(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(ValueId, ValueId, u64, bool)> {
+    let ctx = ssa.ctx();
+    let g = ssa.value(p).defining::<llvm::GEPOp>()?;
+    let ([n], AttrData::DenseArray { values, .. }, AttrData::Type(t)) = (g.dynamic_indices.as_slice(), ctx.attr_data(g.raw_constant_indices), ctx.attr_data(g.elem_type)) else { return None };
+    if values.len() != 1 {
+        return None;
+    }
+    let s = crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<crate::layout::P64>::new(), *t)?;
+    Some((g.base, *n, s, g.no_wrap_flags.and_then(|a| ctx.attr_data(a).as_i64()).is_some_and(|b| b & 4 != 0)))
+}
+
 /// `a | b` 是相邻两字节小端拼成的 16 位数（`zext(load p) | zext(load p+1) << 8`，两边次序任意），两次读与 or 在同一块、
 /// 第一次读到 or 之间没有可能写内存的 op：返回 p
 fn adjacent_bytes(ssa: &StaticSingleAssignment<'_>, or: OpId, a: ValueId, b: ValueId) -> Option<ValueId> {
@@ -427,6 +439,22 @@ impl<'a> Rule<'a> for Sub {
             let (bb, ob) = crate::analysis::decompose(rw.ssa(), y.arg);
             if ba == bb {
                 return to_const(rw, op, w, ApInt::low_bits(oa.wrapping_sub(ob) as u64, w));
+            }
+            // ptrtoint (p + n·s) - ptrtoint p → n·s（同 LLVM OptimizePointerDifference）：切片 `as_ptr_range` / 迭代器的 `end - start`、
+            // 尾段 `&buf[k..]` 的长度直接用下标算，不用先加再减
+            if oa == ob
+                && let Some((base, n, s, nuw)) = scaled_gep(rw.ssa(), ba)
+                && base == bb
+                && ctx.scalar_int_width(rw.ssa().value(n).ty()) == Some(w)
+            {
+                if s == 1 {
+                    return to_value(rw, op, n);
+                }
+                if s.is_power_of_two() {
+                    let k = rw.llvm_const_bits(ctx, w, u64::from(s.trailing_zeros()), At::Before(op));
+                    let overflow_flags = if nuw { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::none };
+                    return rw.replace_with(op, &llvm::ShlOp { lhs: n, rhs: k, overflow_flags, res: r.res, ..Default::default() });
+                }
             }
         }
         // (x + y) - x → y、(x + y) - y → x（切片 `s[i..i + N]` 的长度：省下后面逐字节的边界检查）
@@ -1246,7 +1274,7 @@ impl<'a> Rule<'a> for LShr {
 
     fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
-        // `(X << c1) >> c2`（逻辑右移，同 LLVM InstCombine），c1 <= c2，X 是不宽于 `位宽 - c1` 位的整数零扩展来的
+        // `(X << c1) >> c2`（逻辑右移，同 LLVM InstCombine），c1 <= c2，左移带 `nuw` 或 X 是不宽于 `位宽 - c1` 位的整数零扩展来的
         // （左移不丢位）：`X >> (c2 - c1)`，c1 = c2 时就是 X。fastrand `u8(..8)` 的旋转量 `((x as u32 as u64) << 3) >> 32`
         // → `x >> 29`（原来 ubfx; lsl; neg lsr 三条）
         if let Some(s) = rw.ssa().value(r.lhs).defining::<llvm::ShlOp>()
@@ -1254,8 +1282,8 @@ impl<'a> Rule<'a> for LShr {
             && c1 <= c2
             && let Some((w, _)) = Shaped::int_width_of(r.res, ctx)
             && u64::from(w) > c2
-            && let Some(z) = rw.ssa().value(s.lhs).defining::<llvm::ZExtOp>()
-            && Shaped::int_width_of(rw.ssa().value(z.arg).ty(), ctx).is_some_and(|(n, _)| u64::from(n) + c1 <= u64::from(w))
+            && (s.overflow_flags.contains(IntegerOverflowFlags::nuw)
+                || rw.ssa().value(s.lhs).defining::<llvm::ZExtOp>().is_some_and(|z| Shaped::int_width_of(rw.ssa().value(z.arg).ty(), ctx).is_some_and(|(n, _)| u64::from(n) + c1 <= u64::from(w))))
         {
             let x = s.lhs;
             if c1 == c2 {
@@ -1798,6 +1826,12 @@ impl<'a> Rule<'a> for ICmpCanonicalizeConst {
             if c == 0 && matches!(r.predicate, ICmpPredicate::Ule | ICmpPredicate::Ugt) {
                 let predicate = if r.predicate == ICmpPredicate::Ule { ICmpPredicate::Eq } else { ICmpPredicate::Ne };
                 return rw.update(op, &llvm::ICmpOp { predicate, ..r.clone() });
+            }
+            // x <u 1 → x == 0；x ≥u 1 → x != 0（`Vec::push` 的 `cap - len < 1` 随后成 `cap == len`，见 [`ICmpSubZero`]）
+            if c == 1 && w > 1 && matches!(r.predicate, ICmpPredicate::Ult | ICmpPredicate::Uge) {
+                let predicate = if r.predicate == ICmpPredicate::Ult { ICmpPredicate::Eq } else { ICmpPredicate::Ne };
+                let rhs = rw.llvm_const_bits(ctx, w, 0, At::Before(op));
+                return rw.update(op, &llvm::ICmpOp { rhs, predicate, ..r.clone() });
             }
             if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) {
                 // zext x == C（C 放得进 x 的宽度）→ x == C（i1 的 C = 0 由下面的规则做）
@@ -2550,8 +2584,8 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
                 }
                 return known_nonnull(rw, g.base, depth - 1, seen);
             }
-            // 带 dereferenceable 的读读出来的指针非空（引用 / Box 的读）
-            if ssa.op(o).get::<llvm::LoadOp>().is_some_and(|l| l.dereferenceable.is_some()) && !null_valid(ssa, o) {
+            // 带 dereferenceable（不是 or_null）的读读出来的指针非空（引用 / Box / NonNull 的读）
+            if x.get::<llvm::LoadOp>().and_then(|l| l.dereferenceable).is_some_and(|d| !d.mayBeNull) && !null_valid(ssa, o) {
                 return true;
             }
             if let Some(sel) = x.get::<llvm::SelectOp>() {
@@ -3394,6 +3428,42 @@ llvm.func @f(%len: i64) -> i64 {{
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.ptrtoint"), "判空换成到头的比较：{got}");
+    }
+
+    /// `Vec::push` 的 `cap - len < 1` → `cap == len`；常量不是 1 时不动
+    #[test]
+    fn sub_less_than_one() {
+        let f = |k: u32| format!("llvm.func @f(%c: i64, %l: i64) -> i1 {{\n  %k = llvm.mlir.constant({k} : i64) : i64\n  %d = llvm.sub %c, %l : i64\n  %r = llvm.icmp \"ult\" %d, %k : i64\n  llvm.return %r : i1\n}}\n");
+        let got = run(&f(1));
+        assert!(!got.contains("llvm.sub") && got.contains("llvm.icmp \"eq\""), "{got}");
+        let got = run(&f(2));
+        assert!(got.contains("llvm.sub") && got.contains("llvm.icmp \"ult\""), "{got}");
+    }
+
+    /// 切片的 `end - start`：`(p + n·32) - p` 就是 `n << 5`，再除以元素大小就是 `n`；gep 没有 `nuw` 时左移可能丢位，右移留着；
+    /// 两个指针基址不同时不动
+    #[test]
+    fn pointer_difference() {
+        let f = |flags: &str, q: &str| {
+            format!(
+                "llvm.func @f(%p: !llvm.ptr, %q: !llvm.ptr, %n: i64) -> i64 {{\n  %five = llvm.mlir.constant(5 : i64) : i64\n  %e = llvm.getelementptr {flags} %p[%n] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<32 x i8>\n  %a = llvm.ptrtoint %e : !llvm.ptr to i64\n  %b = llvm.ptrtoint {q} : !llvm.ptr to i64\n  %d = llvm.sub %a, %b : i64\n  %r = llvm.lshr %d, %five : i64\n  llvm.return %r : i64\n}}\n"
+            )
+        };
+        let got = run(&f("inbounds|nuw", "%p"));
+        assert!(got.contains("llvm.return %arg2"), "{got}");
+        let got = run(&f("inbounds", "%p"));
+        assert!(!got.contains("llvm.sub") && got.contains("llvm.lshr"), "{got}");
+        let got = run(&f("inbounds|nuw", "%q"));
+        assert!(got.contains("llvm.sub"), "{got}");
+    }
+
+    /// 读出来的指针带 `dereferenceable` 时非空，判空折成常量；`mayBeNull` 或不带时留着
+    #[test]
+    fn loaded_pointer_nonnull() {
+        let f = |d: &str| format!("llvm.func @f(%s: !llvm.ptr) -> i1 {{\n  %z = llvm.mlir.constant(0 : i64) : i64\n  %p = llvm.load %s {d} : !llvm.ptr -> !llvm.ptr\n  %i = llvm.ptrtoint %p : !llvm.ptr to i64\n  %r = llvm.icmp \"eq\" %i, %z : i64\n  llvm.return %r : i1\n}}\n");
+        assert!(!run(&f("dereferenceable<bytes = 0>")).contains("llvm.icmp"));
+        assert!(run(&f("dereferenceable<bytes = 8, mayBeNull = true>")).contains("llvm.icmp"));
+        assert!(run(&f("")).contains("llvm.icmp"));
     }
 
     /// chunks(16)：`n = min(len, 16)`（select ult）之后 `n > len` 的越界检查恒假、`n <= 16` 恒真

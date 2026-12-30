@@ -7,7 +7,8 @@
 //! L: br H(next)                         X(..): ...
 //! ```
 //!
-//! - 条件：一条回边 `L → H`，`L` 以只跳 `H` 的 `llvm.br` 结束（还没转过）；从循环外只有 `P` 进头，`P` 以只跳 `H` 的 `llvm.br` 结束；
+//! - 条件：一条回边 `L → H`，`L` 以只跳 `H` 的 `llvm.br` 结束（还没转过）；从循环外只有 `P` 进头，`P` 以只跳 `H` 的 `llvm.br` 结束
+//!   （两处以一边跳 `H` 的 `llvm.cond_br` 结束的，先把那条边拆出一个块）；
 //!   `H` 以 `llvm.cond_br` 结束，一个后继 `B` 在循环里、一个 `X` 在外，`B`、`X` 都只有 `H` 一个前驱；`H` 里的 op 不超过 `max-header`
 //!   个、没有 `alloca` 与 `noduplicate` / `convergent` 调用。
 //! - `H` 里定义、在 `H` 外用到的值改由 `B`（用处被 `B` 支配时）或 `X`（被 `X` 支配时）的块参数接；都不是就不转。
@@ -18,7 +19,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId, AttrData, Ty};
+use mlircontext::{BlockId, Context, IdSet, OpId, RegionId, Traits, ValueId, AttrData, Ty};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -92,8 +93,10 @@ impl<E: Executor + Sync> Pass<E> for LoopRotate {
                 cmp_via_next(cx, ssa, r);
                 continue;
             }
+            // 转过的循环（按现在的头）不再转：有两个出口的循环转一次后又是同样的形状
+            let mut rotated = IdSet::default();
             for _ in 0..256 {
-                if !self.rotate_one(cx, ssa, r) {
+                if !self.rotate_one(cx, ssa, r, &mut rotated) {
                     break;
                 }
             }
@@ -871,17 +874,17 @@ enum Via {
 }
 
 impl LoopRotate {
-    fn rotate_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
+    fn rotate_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, rotated: &mut IdSet<BlockId>) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
-            if self.try_rotate(cx, ssa, r, &cfg, &l) {
+            if !rotated.contains(&cfg.blocks[l.header]) && self.try_rotate(cx, ssa, r, &cfg, &l, rotated) {
                 return true;
             }
         }
         false
     }
 
-    fn try_rotate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    fn try_rotate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, rotated: &mut IdSet<BlockId>) -> bool {
         let ctx = cx.ctx();
         let [latch] = l.latches[..] else { return false };
         if latch == l.header {
@@ -889,22 +892,20 @@ impl LoopRotate {
         }
         let Some(entering) = l.entering(cfg) else { return false };
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-        // P、L 都以只跳 H 的 llvm.br 结束
+        // P、L 都以只跳 H 的 llvm.br 结束。以只有一边去 H 的 llvm.cond_br 结束（L：循环体末尾判断出口，serde_json 的 SWAR，
+        // 找到转义字符就出；P：剥出来的第一圈，末尾同样判断出口）的，其余条件都满足时先把这条边拆出一个只有 `br H(..)` 的块，
+        // 下一轮就是普通的了
         let only_br_to = |b: BlockId| ssa.block(b).last_op().and_then(|t| ssa.op(t).get::<llvm::BrOp>()).filter(|br| br.dest == hb);
-        // L 以只有一边回 H 的 llvm.cond_br 结束（循环体末尾判断出口，serde_json 的 SWAR：找到转义字符就出）：其余条件都满足时
-        // 先把这条回边拆出一个只有 `br H(..)` 的块，下一轮它就是普通的回边块
-        let split = ssa.block(lb).last_op().filter(|&t| {
-            ssa.op(t).get::<llvm::CondBrOp>().is_some_and(|c| (c.true_dest == hb) != (c.false_dest == hb))
-        });
-        let lbr = match (only_br_to(lb), split) {
-            (Some(b), _) => b,
-            (None, Some(_)) => {
-                let Some((_, _, ops)) = edge_operands(ssa, &self.branches, lb, hb) else { return false };
-                llvm::BrOp { dest: hb, dest_operands: ops, ..Default::default() }
+        // 去 H 的跳转；要拆边的另给原来的 cond_br
+        let into = |b: BlockId| -> Option<(llvm::BrOp, Option<OpId>)> {
+            if let Some(br) = only_br_to(b) {
+                return Some((br, None));
             }
-            _ => return false,
+            let t = ssa.block(b).last_op().filter(|&t| ssa.op(t).get::<llvm::CondBrOp>().is_some_and(|c| (c.true_dest == hb) != (c.false_dest == hb)))?;
+            let (_, _, ops) = edge_operands(ssa, &self.branches, b, hb)?;
+            Some((llvm::BrOp { dest: hb, dest_operands: ops, ..Default::default() }, Some(t)))
         };
-        let Some(pbr) = only_br_to(pb) else { return false };
+        let (Some((lbr, lsplit)), Some((pbr, psplit))) = (into(lb), into(pb)) else { return false };
         if cfg.preds[l.header].len() != 2 {
             return false;
         }
@@ -966,11 +967,10 @@ impl LoopRotate {
         if init.len() != args.len() || lbr.dest_operands.len() != args.len() {
             return false;
         }
-        if only_br_to(lb).is_none() {
-            let Some(t) = split else { return false };
+        if let Some((t, br)) = lsplit.map(|t| (t, &lbr)).or(psplit.map(|t| (t, &pbr))) {
             let nb = ssa.region_mut(r).add_block();
-            Build::new(ssa, cx.dialects()).op(&lbr, At::End(nb));
-            let i = ssa.op(t).successors().iter().position(|&s| s == hb).expect("一边回 H");
+            Build::new(ssa, cx.dialects()).op(br, At::End(nb));
+            let i = ssa.op(t).successors().iter().position(|&s| s == hb).expect("一边去 H");
             let h = self.branches.get(ctx.sym_str(ssa.op(t).data().name())).expect("llvm.cond_br is a branch");
             h.set_operands(ssa, t, i, Vec::new());
             ssa.op_mut(t).set_successor(i, nb);
@@ -1020,8 +1020,9 @@ impl LoopRotate {
                 h.set_operands(ssa, t, i, ops);
             }
         }
-        // 3. 原来的头没有前驱了
+        // 3. 原来的头没有前驱了，循环的头现在是 B
         ssa.erase_blocks(&[hb]);
+        rotated.insert(body);
         // 4. 布局：出口块紧跟回边块（同 LLVM 旋转后的布局）——选指令对回边的 cond_br 只出一条跳回循环的条件跳转、
         //    出口顺序落下；不然出口在别处时是条件跳转 + 无条件跳转两条，旋转白做
         let rest: Vec<BlockId> = ssa.region(r).blocks().iter().copied().filter(|&b| b != exit).collect();
@@ -1273,4 +1274,34 @@ llvm.func @f(%n: i64) -> i64 {
         let got = run(src);
         assert_eq!(got, want, "{got}");
     }
+
+    /// 入口块以条件分支结束（剥出来的第一圈，末尾判断出口）也能转：先拆出入口边。入口还有第二条边进头时不转
+    #[test]
+    fn rotate_cond_br_entry() {
+        let f = |other: &str| {
+            format!(
+                r#"llvm.func @g(i64) -> i1
+llvm.func @f(%n: i64, %c: i1) {{
+  %one = llvm.mlir.constant(1 : i64) : i64
+  %zero = llvm.mlir.constant(0 : i64) : i64
+  llvm.cond_br %c, ^bb1(%zero : i64), {other}
+^bb1(%i: i64):
+  %end = llvm.icmp "eq" %i, %n : i64
+  llvm.cond_br %end, ^bb3, ^bb2
+^bb2:
+  %x = llvm.call @g(%i) : (i64) -> i1
+  %i1 = llvm.add %i, %one : i64
+  llvm.br ^bb1(%i1 : i64)
+^bb3:
+  llvm.br ^bb4
+^bb4:
+  llvm.return
+}}
+"#
+            )
+        };
+        assert_eq!(run(&f("^bb4")).matches("llvm.icmp").count(), 2, "{}", run(&f("^bb4")));
+        assert_eq!(run(&f("^bb1(%one : i64)")).matches("llvm.icmp").count(), 1);
+    }
+
 }

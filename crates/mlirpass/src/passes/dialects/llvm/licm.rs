@@ -463,6 +463,9 @@ fn hoist<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &C
             // 先看操作数变不变：它便宜，读能不能提要与循环里的写逐个比
             if invariant && (hoistable(ssa, mem, o) || mem.load_hoistable(ssa, o, &writes, *always)) && !(is_cmp(ssa, o) && cmp_stays(ssa, mem, r, cfg, l, o)) {
                 ssa.op_mut(o).move_to(At::Before(term));
+                if ssa.op(o).is::<llvm::LoadOp>() && !(*always && !writes.unknown) {
+                    super::speculated_load(ssa, o);
+                }
                 moved = true;
             }
         }
@@ -647,6 +650,40 @@ llvm.func @f(%p: !llvm.ptr{attr}, %q: !llvm.ptr, %n: i64) -> i64 {{
         assert!(!in_loop(&got), "{got}");
         let got = run(&f(" {llvm.dereferenceable = 16 : i64}"));
         assert!(in_loop(&got), "{got}");
+    }
+
+    /// 带非空标记（`dereferenceable`）的读提出循环：原来只在条件分支里读的，提出去后不一定非空，去掉标记；
+    /// 每圈都读的照旧带着
+    #[test]
+    fn speculated_load_loses_nonnull() {
+        let f = |c: &str| {
+            alloc::format!(
+                r#"llvm.func @f(%s: !llvm.ptr {{llvm.noalias, llvm.dereferenceable = 8 : i64}}, %b: i1, %n: i64) -> !llvm.ptr {{
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %t = llvm.mlir.constant(true) : i1
+  %z = llvm.mlir.zero : !llvm.ptr
+  llvm.br ^bb1(%c0 : i64)
+^bb1(%i: i64):
+  llvm.cond_br {c}
+^bb2:
+  %p = llvm.load %s dereferenceable<bytes = 8> : !llvm.ptr -> !llvm.ptr
+  llvm.br ^bb3(%p : !llvm.ptr)
+^bb3(%r: !llvm.ptr):
+  %i1 = llvm.add %i, %c1 : i64
+  %k = llvm.icmp "ult" %i1, %n : i64
+  llvm.cond_br %k, ^bb1(%i1 : i64), ^bb4
+^bb4:
+  llvm.return %r : !llvm.ptr
+}}
+"#
+            )
+        };
+        let entry = |got: &str| got.split("\n^bb1").next().unwrap_or("").to_string();
+        let got = entry(&run(&f("%b, ^bb2, ^bb3(%z : !llvm.ptr)")));
+        assert!(got.contains("llvm.load") && !got.contains("dereferenceable<"), "{got}");
+        let got = entry(&run(&f("%b, ^bb2, ^bb2")));
+        assert!(got.contains("llvm.load") && got.contains("dereferenceable<"), "{got}");
     }
 
     /// 照 LLVM InstCombine 的下沉：转义扫描环里"剩余长度"`n - 1 - i` 与"下一个地址"`p + i + 1` 只在出环的块里用，

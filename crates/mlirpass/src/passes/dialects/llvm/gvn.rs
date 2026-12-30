@@ -569,12 +569,14 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                             let ga = Build::new(ssa, self.cx.dialects()).value(&g, At::Before(term));
                             let copy = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
                             ssa.op_mut(copy).insert(At::Before(term));
+                            super::speculated_load(ssa, copy);
                             ssa.op_mut(copy).set_operand(0, ga);
                             ssa.op(copy).results()[0]
                         }
                         None => {
                             let copy = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
                             ssa.op_mut(copy).insert(At::Before(term));
+                            super::speculated_load(ssa, copy);
                             if let Some(g) = gep_copy {
                                 let gc = ssa.op_mut(g).clone_op(&mut mlircontext::Mapping::new());
                                 ssa.op_mut(gc).insert(At::Before(copy));
@@ -923,6 +925,32 @@ mod tests {
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
+    }
+
+    /// 沿回边带读到的值、在入口补读一次：入口的补读原本不一定执行（零圈时不读），不带非空标记；判空留着
+    #[test]
+    fn reload_loses_nonnull() {
+        let got = run(
+            r#"llvm.func @f(%s: !llvm.ptr {llvm.noalias, llvm.dereferenceable = 8 : i64}, %n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %a: i64):
+  %k = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %k, ^bb2, ^bb3
+^bb2:
+  %p = llvm.load %s dereferenceable<bytes = 8> : !llvm.ptr -> !llvm.ptr
+  %v = llvm.ptrtoint %p : !llvm.ptr to i64
+  %a1 = llvm.add %a, %v : i64
+  %i1 = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%i1, %a1 : i64, i64)
+^bb3:
+  llvm.return %a : i64
+}
+"#,
+        );
+        let entry = got.split("\n^bb1").next().unwrap_or("");
+        assert!(entry.contains("llvm.load") && !got.contains("dereferenceable<"), "{got}");
     }
 
     /// 从入口走不到的块：谁也不支配它，条件的值不往里传；它自己的分支也不往下传。走得到的块照常传

@@ -15,6 +15,9 @@
 //!   一个循环体块回到头"，`iv` 每圈加循环不变的步长 `st`、`n` 循环不变，循环体（含头）至多 [`RUNTIME_MAX_OPS`] 个 op、没有调用：
 //!   前面加一个主循环——头判 `iv <u n` 且 `n - iv >u 3·st`（3·st 在入口算好，溢出时取全 1，主循环不进），成立时连做
 //!   [`RUNTIME_FACTOR`] 圈（中间不判出口：前面的条件保证这几圈都在界内、iv 也不回绕），否则进原循环做完余下的圈（原循环即余数循环）。
+//! - 剥第一圈（LLVM `computePeelCount` 里"头的 phi 过一圈就不变"的情形）：最里层循环的头参数从第二圈起是同一个常量、
+//!   循环里又拿它判断（`serialize_seq` 的"首个 / 其余"、`intersperse`）：复制一份循环体放在前面只做第一圈，循环里这个参数
+//!   换成常量，判断折掉。循环体至多 [`PEEL_MAX_OPS`] 个 op。
 //!   回边的 `loop_annotation` 带 `disable` / `runtimeDisable`（同 LLVM 给向量化余数循环的标记）时不展开。
 
 use crate::consts::CtxBuild;
@@ -118,6 +121,13 @@ impl<E: Executor + Sync> Pass<E> for LoopUnroll<E> {
                 if self.combine.run((exec, cx), ssa, op).is_err() {
                     break;
                 }
+            }
+            // 剥过的循环里那个参数已换成常量，不会再剥
+            for _ in 0..64 {
+                if !self.peel_one(ssa, r) {
+                    break;
+                }
+                unrolled = true;
             }
             // 完全展开不了的内层循环按运行时次数展开；做过的（按原循环的头，它成了余数循环）不再做
             let mut done = IdSet::default();
@@ -354,27 +364,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
             None => simulate(ssa, cfg, l, latch, &args, &init, &next, self.max_trip),
         };
         let Some(iters) = iters else { return false };
-        // 大小、能否复制
-        let mut size = 0usize;
-        for &b in &l.body {
-            for o in ssa.block(cfg.blocks[b]).ops() {
-                for x in ssa.op(o).preorder() {
-                    size += 1;
-                    if let Some(call) = ssa.op(x).get::<llvm::CallOp>() {
-                        if call.noduplicate || call.convergent {
-                            return false;
-                        }
-                    }
-                    // 展开出口在循环外的 invoke 不复制（SPEC 12.22，同 loop-unswitch 31b9e9f53）：各圈的 invoke 共用同一个
-                    // 落地块，aarch64 选指令的落地块直接取那一条 invoke 的 x0 / x1。plotters 的 draw_mesh（criterion）
-                    if let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
-                        && cfg.index(inv.unwind_dest).is_none_or(|i| !l.contains(i))
-                    {
-                        return false;
-                    }
-                }
-            }
-        }
+        let Some(size) = copy_size(ssa, cfg, l) else { return false };
         let total = usize::try_from(iters).map_or(usize::MAX, |n| n.saturating_mul(size));
         // 逐圈求值数出的圈数只在展开后不超过直接展开的门限时用（不试算、不按栈访问放宽）：放宽后 serde_json 的代码量涨了 10 倍
         if c.is_none() && total > self.threshold {
@@ -533,6 +523,69 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         true
     }
 
+    /// 在 region `r` 里剥一个循环的第一圈（见模块说明）；剥了返回真
+    fn peel_one(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
+        let Some(cfg) = Cfg::new(ssa, r) else { return false };
+        // 里层在前：循环体里有前面某个循环的头时不是最里层
+        let mut heads = IdSet::default();
+        loops(&cfg).iter().any(|l| {
+            let innermost = l.body.iter().all(|&b| !heads.contains(&cfg.blocks[b]));
+            heads.insert(cfg.blocks[l.header]);
+            innermost && self.try_peel(ssa, r, &cfg, l)
+        })
+    }
+
+    fn try_peel(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+        let [latch] = l.latches[..] else { return false };
+        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let args = ssa.block(hb).args().to_vec();
+        let Some((_, _, next)) = edge_operands(ssa, &self.branches, lb, hb).filter(|e| e.2.len() == args.len()) else { return false };
+        let in_loop = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+        let entries: Vec<Use> = ssa.block(hb).preds().iter().copied().filter(|u| !in_loop(ssa, u.op)).collect();
+        // 第 j 个参数：回边传常量，有入口传的不是它，循环里又拿它与常量比（或直接当分支条件）
+        let decides = |j: usize| {
+            let Some(k) = ssa.const_u64(next[j]) else { return false };
+            let differs = entries.iter().any(|u| self.branches.operands(ssa, u.op, u.index as usize).is_some_and(|ops| ops.get(j).is_some_and(|&v| ssa.const_u64(v) != Some(k))));
+            differs
+                && ssa.value(args[j]).uses().iter().any(|u| {
+                    let o = ssa.op(u.op);
+                    in_loop(ssa, u.op) && (o.get::<llvm::ICmpOp>().is_some_and(|c| ssa.const_u64(c.rhs).is_some()) || (u.index == 0 && (o.is::<llvm::CondBrOp>() || o.is::<llvm::SwitchOp>())))
+                })
+        };
+        if !(0..args.len()).any(decides) || copy_size(ssa, cfg, l).is_none_or(|n| n > PEEL_MAX_OPS) || !self.route_live_outs(ssa, r, cfg, l) {
+            return false;
+        }
+        let order: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|b| cfg.blocks[b]).collect();
+        let map = copy_blocks(ssa, r, &order);
+        // 第一圈那份的别名域标记去掉：两份是不同的圈，noalias 参数各是各的，留着同一个编号会互相当成不重叠
+        for &b in &order {
+            for o in ssa.block(map.block(b)).ops().collect::<Vec<_>>() {
+                super::drop_props(ssa, o, &["alias_scopes", "noalias_scopes"]);
+            }
+        }
+        // 入口进第一圈，它的回边进循环
+        let peeled = map.block(hb);
+        let back = ssa.block(map.block(lb)).last_op().expect("a latch ends in a branch");
+        for i in 0..ssa.op(back).successors().len() {
+            if ssa.op(back).successors()[i] == peeled {
+                ssa.op_mut(back).set_successor(i, hb);
+            }
+        }
+        for u in entries {
+            ssa.op_mut(u.op).set_successor(u.index as usize, peeled);
+        }
+        // 从第二圈起不变的参数换成那个常量
+        for (&a, &v) in args.iter().zip(&next) {
+            if let Some(d) = ssa.value(v).defining_op().filter(|&d| ssa.const_u64(v).is_some() && ssa.op(d).operands().is_empty()) {
+                let c = ssa.op_mut(d).clone_op(&mut Mapping::new());
+                ssa.op_mut(c).insert(mlircontext::At::Start(hb));
+                let c = ssa.op(c).results()[0];
+                ssa.value_mut(a).replace_all_uses(c);
+            }
+        }
+        true
+    }
+
     /// 复制循环体：共 `iters` 份（原来的算第 0 份）
     #[allow(clippy::too_many_arguments)]
     fn expand(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, hb: BlockId, lb: BlockId, iters: u64) {
@@ -540,23 +593,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         let mut heads: Vec<BlockId> = alloc::vec![hb];
         let mut latches: Vec<BlockId> = alloc::vec![lb];
         for _ in 1..iters {
-            let mut map = Mapping::new();
-            for &b in &order {
-                let nb = ssa.region_mut(r).add_block();
-                map.map_block(b, nb);
-                for v in ssa.block(b).args().to_vec() {
-                    let ty = ssa.value(v).ty();
-                    let nv = ssa.block_mut(nb).add_arg(ty, None);
-                    map.map_value(v, nv);
-                }
-            }
-            for &b in &order {
-                let nb = map.block(b);
-                for o in ssa.block(b).ops().collect::<Vec<_>>() {
-                    let c = ssa.op_mut(o).clone_op(&mut map);
-                    ssa.op_mut(c).insert(mlircontext::At::End(nb));
-                }
-            }
+            let map = copy_blocks(ssa, r, &order);
             heads.push(map.block(hb));
             latches.push(map.block(lb));
         }
@@ -603,6 +640,54 @@ const STACK_FACTOR: usize = 4;
 const RUNTIME_FACTOR: usize = 4;
 /// 按运行时次数展开的循环（头 + 循环体）至多这么多 op
 const RUNTIME_MAX_OPS: usize = 40;
+
+/// 剥第一圈的循环至多这么多 op（同 LLVM：剥一圈后两份合计不超过 UP.Threshold = 150）
+const PEEL_MAX_OPS: usize = 75;
+
+/// 循环里的 op 数；有不能复制的 op 时为 `None`
+fn copy_size(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option<usize> {
+    let mut size = 0usize;
+    for &b in &l.body {
+        for o in ssa.block(cfg.blocks[b]).ops() {
+            for x in ssa.op(o).preorder() {
+                size += 1;
+                if ssa.op(x).get::<llvm::CallOp>().is_some_and(|c| c.noduplicate || c.convergent) {
+                    return None;
+                }
+                // 展开出口在循环外的 invoke 不复制（SPEC 12.22，同 loop-unswitch 31b9e9f53）：各圈的 invoke 共用同一个
+                // 落地块，aarch64 选指令的落地块直接取那一条 invoke 的 x0 / x1。plotters 的 draw_mesh（criterion）
+                if let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
+                    && cfg.index(inv.unwind_dest).is_none_or(|i| !l.contains(i))
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(size)
+}
+
+/// 复制一份 `order` 里的块（按支配次序：用到的值先进映射）
+fn copy_blocks(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, order: &[BlockId]) -> Mapping {
+    let mut map = Mapping::new();
+    for &b in order {
+        let nb = ssa.region_mut(r).add_block();
+        map.map_block(b, nb);
+        for v in ssa.block(b).args().to_vec() {
+            let ty = ssa.value(v).ty();
+            let nv = ssa.block_mut(nb).add_arg(ty, None);
+            map.map_value(v, nv);
+        }
+    }
+    for &b in order {
+        let nb = map.block(b);
+        for o in ssa.block(b).ops().collect::<Vec<_>>() {
+            let c = ssa.op_mut(o).clone_op(&mut map);
+            ssa.op_mut(c).insert(mlircontext::At::End(nb));
+        }
+    }
+    map
+}
 
 /// 回边的 `loop_annotation` 不让按运行时次数展开（`disable` / `runtimeDisable`）
 fn runtime_disabled(a: &Option<llvm::LoopAnnotation>) -> bool {
@@ -1063,4 +1148,51 @@ llvm.func @f(%a: i64, %b: i64) -> i64 {
         assert!(!out.contains("^bb1("), "{out}");
         assert_eq!(out.matches("llvm.load").count(), 4, "{out}");
     }
+
+    /// `serialize_seq` 的样子：状态第一圈是 1（不写逗号），之后都是 2——剥出第一圈，循环里不再判断状态；剥出来的那份不带
+    /// 别名域标记（两圈的 noalias 参数各是各的）。状态第二圈起仍会变（传 `st + 1`）、或循环里不拿它判断时不剥
+    #[test]
+    fn peel_first_iteration() {
+        let f = |next: &str, cond: &str| {
+            format!(
+                r#"#dom = #llvm.alias_scope_domain<id = distinct[0]<>>
+#sc = #llvm.alias_scope<id = distinct[1]<>, domain = #dom>
+llvm.func @comma()
+llvm.func @item(!llvm.ptr) -> i1
+llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) {{
+  %one = llvm.mlir.constant(1 : i8) : i8
+  %two = llvm.mlir.constant(2 : i8) : i8
+  llvm.br ^bb1(%p, %one : !llvm.ptr, i8)
+^bb1(%q: !llvm.ptr, %st: i8):
+  %end = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %end, ^bb5, ^bb2
+^bb2:
+  %nx = llvm.getelementptr inbounds %q[32] : (!llvm.ptr) -> !llvm.ptr, i8
+  %st1 = llvm.add %st, %one : i8
+  %first = llvm.icmp "eq" {cond}, %one : i8
+  llvm.cond_br %first, ^bb4, ^bb3
+^bb3:
+  llvm.call @comma() : () -> ()
+  llvm.br ^bb4
+^bb4:
+  %v = llvm.load %q {{alias_scopes = [#sc]}} : !llvm.ptr -> i8
+  llvm.store %v, %e {{noalias_scopes = [#sc]}} : i8, !llvm.ptr
+  %ok = llvm.call @item(%q) : (!llvm.ptr) -> i1
+  llvm.cond_br %ok, ^bb1(%nx, {next} : !llvm.ptr, i8), ^bb5
+^bb5:
+  llvm.return
+}}
+"#
+            )
+        };
+        let calls = |got: &str| got.matches("llvm.call @item").count();
+        let got = run(&f("%two", "%st"));
+        assert_eq!(calls(&got), 2, "{got}");
+        assert_eq!(got.matches("llvm.call @comma").count(), 1, "第一圈不写逗号：{got}");
+        assert!(!got.contains(": i8\n    llvm.cond_br"), "循环里不再判断状态：{got}");
+        assert_eq!((got.matches("noalias_scopes = ").count(), got.matches("llvm.store").count()), (1, 2), "只有循环那份带标记：{got}");
+        assert_eq!(calls(&run(&f("%st1", "%st"))), 1);
+        assert_eq!(calls(&run(&f("%two", "%v0").replace("%nx = ", "%v0 = llvm.load %q : !llvm.ptr -> i8\n  %nx = "))), 1);
+    }
+
 }

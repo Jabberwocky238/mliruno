@@ -10,6 +10,7 @@
 //!   pass 按函数并行跑看不到模块层的声明）；
 //!   调用的结果（返回目的指针）换成目的指针。
 //!
+//! - 长度按条件二选一（两个都是小常量）的 `memcpy`：按条件分两路，各自定长复制，见 [`SelectCopy`]。
 //! - 窄写拼宽读：同块里紧挨着的几次整数写恰好盖满一次整数读，读换成写入值的拼接，见 [`StoreForward`]。
 //! - 读合并：`or` 树里 2 / 4 / 8 个相邻字节的 `zext(load i8) << 8j` 换成一次宽读（大端顺序再 `bswap`），见 [`LoadCombine`]。
 //!
@@ -22,7 +23,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::{ConstQuery, Shaped};
 use mlirformat::dialects::llvm;
-use mlircontext::StaticSingleAssignment;
+use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{PtrUse, UseKind};
 use crate::layout::{LlvmLayout, P64};
@@ -183,6 +184,42 @@ impl<'a> Rule<'a> for SelfMove {
         if r.dst != r.src || ctx.attr_data(r.is_volatile).as_bool() != Some(false) {
             return false;
         }
+        rw.erase(op);
+        true
+    }
+}
+
+/// [`SelectCopy`] 两边的长度至多这么多字节（定长复制就地展开成一两对读写）
+const SELECT_COPY_MAX: u64 = 16;
+
+/// `memcpy(d, select(c, A, B), select(c, 4, 5))` → `if c { memcpy(d, A, 4) } else { memcpy(d, B, 5) }`：变长复制要调库函数，
+/// 分两路后各是一两条定长读写。写"二选一的字面量"都是这样：`Display for bool`、serde_json 的 `write_bool`——
+/// 原来的两路在 `write_bool` 自己里面就并成了 select，内联后也分不回来
+struct SelectCopy;
+
+impl<'a> Rule<'a> for SelectCopy {
+    type Root = llvm::MemcpyOp;
+
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let (ctx, ssa) = (rw.ctx(), rw.ssa());
+        let Some(len) = ssa.value(r.len).defining::<llvm::SelectOp>() else { return false };
+        let (Some(a), Some(b)) = (ssa.const_u64(len.true_value), ssa.const_u64(len.false_value)) else { return false };
+        let Some(from) = ssa.op(op).parent_block().filter(|&b| ssa.block(b).parent_op().is_some_and(|f| ssa.op(f).is::<llvm::LLVMFuncOp>())) else { return false };
+        // 条件是向量时长度也是向量，进不来；相同的长度由 select 自己的规则折
+        if a == b || a.max(b) > SELECT_COPY_MAX || ctx.attr_data(r.is_volatile).as_bool() != Some(false) {
+            return false;
+        }
+        let src = ssa.value(r.src).defining::<llvm::SelectOp>().filter(|s| s.condition == len.condition);
+        // 三次都从 op 处切：前两次切出的块随后空出来，正好在 from 与余下部分之间
+        let (yes, no, rest) = (rw.split_block(op), rw.split_block(op), rw.split_block(op));
+        let (sa, sb) = src.map_or((r.src, r.src), |s| (s.true_value, s.false_value));
+        for (blk, n, src, len) in [(yes, a, sa, len.true_value), (no, b, sb, len.false_value)] {
+            if n != 0 {
+                rw.create_at(&llvm::MemcpyOp { src, len, ..r.clone() }, At::End(blk));
+            }
+            rw.create_at(&llvm::BrOp { dest: rest, ..Default::default() }, At::End(blk));
+        }
+        rw.create_at(&llvm::CondBrOp { condition: len.condition, true_dest: yes, false_dest: no, ..Default::default() }, At::End(from));
         rw.erase(op);
         true
     }
@@ -1122,7 +1159,7 @@ impl<'a> Rule<'a> for StoreMerge {
 }
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(SelfCopy).add(SelfMove);
+    t.add(SelfCopy).add(SelfMove).add(SelectCopy);
     t.add(MemSwap);
     t.add(LoadFromCopy);
     t.add(HeapWriteOnly);
@@ -1147,6 +1184,32 @@ mod tests {
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
+    }
+
+    /// 写 `if b { "true" } else { "false" }`：长度 4 / 5 二选一的复制按条件分两路定长复制（4 字节那路成一次读写）；
+    /// 有一边太长、或长度不是常量时不分
+    #[test]
+    fn select_length_copy() {
+        let f = |a: &str| {
+            format!(
+                r#"llvm.func @f(%d: !llvm.ptr, %t: !llvm.ptr, %e: !llvm.ptr, %b: i1, %n: i64) {{
+  %a = llvm.mlir.constant({a} : i64) : i64
+  %five = llvm.mlir.constant(5 : i64) : i64
+  %s = llvm.select %b, %t, %e : i1, !llvm.ptr
+  %l = llvm.select %b, %a, %five : i1, i64
+  "llvm.intr.memcpy"(%d, %s, %l) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  llvm.return
+}}
+"#
+            )
+        };
+        let got = run(&f("4"));
+        assert!(!got.contains("llvm.select") && got.contains("llvm.cond_br"), "{got}");
+        assert!(got.contains("llvm.load %arg1") && got.contains("(%arg0, %arg2, "), "两路各用各的源：{got}");
+        let got = run(&f("40"));
+        assert!(got.contains("llvm.select") && !got.contains("llvm.cond_br"), "{got}");
+        let got = run(&f("4").replace("%b, %a, %five", "%b, %n, %five"));
+        assert!(!got.contains("llvm.cond_br"), "{got}");
     }
 
     /// 两万个 `or` 连成一串：在小栈的线程上也走得完（读合并要收整棵 `or` 树的叶子）
