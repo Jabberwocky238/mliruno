@@ -940,7 +940,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn jump(&mut self, (dest, dest_args): Dest, fall: bool, at: At) {
         let rw = &mut *self.rw;
         if fall {
-            rw.create_at(&aarch64::Fallthrough { dest, dest_args }, at);
+            rw.create_at(&aarch64::Fallthrough { dest, dest_args, ..Default::default() }, at);
         } else {
             rw.create_at(&aarch64::B { dest, dest_args, ..Default::default() }, at);
         }

@@ -1,4 +1,4 @@
-//! 立即数跳转一族的共用实现：`fallthrough`（伪 op）、`b`、`b.cond`、`cbz` / `cbnz`、`tbz` / `tbnz`。不是 op。
+//! 立即数跳转的 fixup 与编码；`b.cond`、`tbz` / `tbnz` 的汇编与机器码读写（IR 文字由各 op 的宏生成）。不是 op。
 //!
 //! ```text
 //! b       000101 imm26
@@ -9,20 +9,16 @@
 //!
 //! - 目标块一律经 fixup（SPEC 6.9）：字段先填 0，[`Aarch64Fixups`] 在布局后回填 `(目标 - 本指令) >> 2`。
 //! - 条件跳转有两个 successor：跳转目标、落空目标（必须是布局上的下一块，经 `McOut::falls_to` 检查）；汇编只写跳转目标。
-//! - `fallthrough`：块尾没有跳转时落到下一块，0 字节、汇编里不出现，只承载边与块参数。
-//! - successor operand：最后两个（`b` / `fallthrough` 为一个）operand 分组依次是各 successor 的块参数。
-//! - IR 文字：` %rt [bit = 3] ^bb1(%a), ^bb2 : !aarch64.x<0>, !aarch64.x<1> -> ()`（类型依次对应全部 operand）
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
 
-use mlircontext::{AttrData, BlockId, Context, Operation, Part, StaticSingleAssignment, ValueId};
+use mlircontext::{BlockId, StaticSingleAssignment, ValueId};
 
 use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, name, phys, read_nzcv};
 use super::reg::{Gpr, Nzcv, R31};
-use crate::{AsmCursor, AsmPrinter, Cursor, Fixup, FixupKind, Fixups, McCursor, McOut, ParseError, Printer, PrintError, Reg, Target};
+use super::symbol::PcRel;
+use crate::{AsmCursor, AsmPrinter, Fixup, FixupKind, Fixups, McCursor, McOut, ParseError, PrintError, Reg, Target};
 
 /// `b` / `bl`：imm26，位 0
 pub(super) const BRANCH26: FixupKind = FixupKind(1);
@@ -116,6 +112,18 @@ pub(super) fn decode_offset(field: u32, bits: u32) -> i64 {
     i64::from(((field << shift) as i32) >> shift) << 2
 }
 
+/// `bl` / 尾调用 `b`：符号填 0 并登记 fixup，已知偏移直接编进 imm26
+pub(super) fn put_rel26(out: &mut McOut, bits: u32, kind: FixupKind, target: &PcRel) -> Result<(), PrintError> {
+    match target {
+        PcRel::Symbol(s) => {
+            out.u32_le(bits);
+            out.fixup(0, kind, Target::Symbol(s.name.clone()), s.addend);
+        }
+        PcRel::Offset(o) => out.u32_le(bits | encode_offset(*o, 26).map_err(PrintError::new)?),
+    }
+    Ok(())
+}
+
 impl Fixups for Aarch64Fixups {
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> {
         if f.kind == JT_ENTRY16 {
@@ -147,7 +155,6 @@ impl Fixups for Aarch64Fixups {
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    Fallthrough,
     BCond,
     /// `tbnz` 为 `true`
     Tbz(bool),
@@ -162,20 +169,16 @@ pub(super) struct Form {
 /// 各成员共有的字段（不用的为默认值）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Fields {
-    /// `cbz` / `tbz` 测试的寄存器
+    /// `tbz` 测试的寄存器
     pub(super) rt: ValueId,
     /// `b.cond` 读的条件标志
     pub(super) flags: ValueId,
-    /// `cbz` 的位宽
-    pub(super) wide: bool,
     pub(super) cond: u8,
     /// `tbz` 测试的位（0..64）
     pub(super) bit: u8,
     pub(super) dest: BlockId,
-    pub(super) dest_args: Vec<ValueId>,
-    /// 落空目标（`b` / `fallthrough` 没有）
+    /// 落空目标
     pub(super) fall: BlockId,
-    pub(super) fall_args: Vec<ValueId>,
 }
 
 /// `b.cond` 的助记符（含 `b.cs` / `b.cc` 别名）
@@ -187,7 +190,6 @@ impl Form {
     /// （掩码，固定位）
     const fn mask_bits(&self) -> (u32, u32) {
         match self.kind {
-            Kind::Fallthrough => (0, 0),
             Kind::BCond => (0xFF00_0010, 0x5400_0000),
             Kind::Tbz(nz) => (0x7F00_0000, 0x3600_0000 | (nz as u32) << 24),
         }
@@ -198,176 +200,15 @@ impl Form {
         (m as u64, b as u64)
     }
 
-    /// 有落空目标
-    const fn conditional(&self) -> bool {
-        matches!(self.kind, Kind::BCond | Kind::Tbz(_))
-    }
-
-    /// 跳转之外的 operand（`rt` 或 `flags`）
-    const fn has_source(&self) -> bool {
-        self.conditional()
-    }
-
-    fn attr(&self, f: &Fields) -> Option<(&'static str, i128)> {
-        match self.kind {
-            Kind::BCond => Some(("cond", f.cond.into())),
-            Kind::Tbz(_) => Some(("bit", f.bit.into())),
-            _ => None,
-        }
-    }
-
-    fn set_attr(&self, f: &mut Fields, v: i128) -> Result<(), &'static str> {
-        match self.kind {
-            Kind::BCond => f.cond = u8::try_from(v).ok().filter(|c| *c < 16).ok_or("条件无效")?,
-            Kind::Tbz(_) => f.bit = u8::try_from(v).ok().filter(|b| *b < 64).ok_or("测试位应在 0..64")?,
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn source(&self, f: &Fields) -> ValueId {
-        if self.kind == Kind::BCond { f.flags } else { f.rt }
-    }
-
-    fn set_source(&self, f: &mut Fields, v: ValueId) {
-        if self.kind == Kind::BCond {
-            f.flags = v;
-        } else {
-            f.rt = v;
-        }
-    }
-
-    pub(super) fn state(&self, f: &Fields, ctx: &Context) -> Operation {
-        let mut s = Operation::new(ctx.sym(self.op));
-        if let Some((k, v)) = self.attr(f) {
-            s.push_attr(ctx.sym(k), ctx.attr(AttrData::int(v, None)));
-        }
-        if self.has_source() {
-            s = s.with_operand(self.source(f));
-        }
-        s = s.with_operands(f.dest_args.iter().copied()).with_successor(f.dest);
-        if self.conditional() {
-            s = s.with_operands(f.fall_args.iter().copied()).with_successor(f.fall);
-        }
-        s
-    }
-
-    pub(super) fn from_op(&self, op: &Operation, ctx: &Context) -> Option<Fields> {
-        if ctx.sym_str(op.name()) != self.op || !op.result_types().is_empty() {
-            return None;
-        }
-        let n = if self.conditional() { 2 } else { 1 };
-        let src = usize::from(self.has_source());
-        if op.group_sizes(Part::Operands).len() != src + n || op.successors().len() != n {
-            return None;
-        }
-        let mut f = Fields::default();
-        if self.has_source() {
-            let &[v] = op.operand_group(0) else { return None };
-            self.set_source(&mut f, v);
-        }
-        f.dest = op.successors()[0];
-        f.dest_args = op.operand_group(src).to_vec();
-        if self.conditional() {
-            f.fall = op.successors()[1];
-            f.fall_args = op.operand_group(src + 1).to_vec();
-        }
-        if let Some((k, _)) = self.attr(&f) {
-            self.set_attr(&mut f, op.int_attr(ctx, k)?.into()).ok()?;
-        }
-        Some(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let mut f = Fields::default();
-        let mut values = Vec::new();
-        if self.has_source() {
-            let v = p.value(ssa)?;
-            self.set_source(&mut f, v);
-            values.push(v);
-        }
-        if let Some((k, _)) = self.attr(&f) {
-            p.expect("[")?;
-            if !p.eat_kw(k) {
-                return p.err(format!("应为属性 `{k}`"));
-            }
-            p.expect("=")?;
-            let v = p.number::<i128>()?;
-            if let Err(e) = self.set_attr(&mut f, v) {
-                return p.err(e);
-            }
-            p.expect("]")?;
-        }
-        let n = if self.conditional() { 2 } else { 1 };
-        for i in 0..n {
-            if i > 0 {
-                p.expect(",")?;
-            }
-            let (b, args) = p.successor_args(ssa)?;
-            values.extend_from_slice(&args);
-            if i == 0 {
-                (f.dest, f.dest_args) = (b, args);
-            } else {
-                (f.fall, f.fall_args) = (b, args);
-            }
-        }
-        p.expect(":")?;
-        for (i, &v) in values.iter().enumerate() {
-            if i > 0 {
-                p.expect(",")?;
-            }
-            let t = p.ty()?;
-            p.typed(ssa, v, t);
-        }
-        p.expect("->")?;
-        p.expect("(")?;
-        p.expect(")")?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let mut out = String::new();
-        let mut values = Vec::new();
-        if self.has_source() {
-            let v = self.source(f);
-            out.push_str(&format!(" {}", p.value(v)));
-            values.push(v);
-        }
-        if let Some((k, v)) = self.attr(f) {
-            out.push_str(&format!(" [{k} = {v}]"));
-        }
-        let mut succ = vec![(f.dest, &f.dest_args)];
-        if self.conditional() {
-            succ.push((f.fall, &f.fall_args));
-        }
-        for (i, (b, args)) in succ.into_iter().enumerate() {
-            out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&p.successor_args(b, args));
-            values.extend_from_slice(args);
-        }
-        out.push_str(" :");
-        for (i, v) in values.iter().enumerate() {
-            out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&Printer::type_text(ssa.ctx(), ssa.value(*v).ty()));
-        }
-        out.push_str(" -> ()");
-        out
-    }
-
-    /// 测试的寄存器（`cbz` 按 `sf`，`tbz` 按测试位定位宽）
+    /// 测试的寄存器（按测试位定位宽）
     fn tested(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>) -> Result<Gpr, PrintError> {
-        let wide = match self.kind {
-            Kind::Tbz(_) => f.bit >= 32,
-            _ => f.wide,
-        };
-        gpr_read(ssa, f.rt, wide, self.op)
+        gpr_read(ssa, f.rt, f.bit >= 32, self.op)
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         let mut f = Fields::default();
         match self.kind {
-            Kind::Fallthrough => return p.err("fallthrough 不出现在汇编里"),
             Kind::BCond => {
                 let Some(c) = m.strip_prefix("b.") else { return p.err("不是 b.cond") };
                 let mut sub = AsmCursor::new(c, f.dest);
@@ -389,9 +230,7 @@ impl Form {
             _ => return p.err(format!("不是 {}", self.op)),
         }
         f.dest = p.label(ssa)?;
-        if self.conditional() {
-            f.fall = p.next_block(ssa);
-        }
+        f.fall = p.next_block(ssa);
         p.end_line()?;
         Ok(f)
     }
@@ -399,7 +238,6 @@ impl Form {
     pub(super) fn asm_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         let to = || pr.label(f.dest);
         Ok(match self.kind {
-            Kind::Fallthrough => String::new(),
             Kind::BCond => {
                 Nzcv::from_type(ssa.ctx(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 format!("b.{} {}", cond_name(f.cond), to()?)
@@ -410,9 +248,6 @@ impl Form {
 
     pub(super) fn mc_parse<'a>(&self, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let (mask, bits) = self.mask_bits();
-        if self.kind == Kind::Fallthrough {
-            return p.err("fallthrough 没有编码");
-        }
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if word & mask != bits {
             return p.err(format!("不是 {} 的编码", self.op));
@@ -432,22 +267,15 @@ impl Form {
                 f.rt = p.read_reg(ssa, rt.unit(R31::Zr), ty);
                 decode_offset(word >> 5 & 0x3FFF, 14)
             }
-            Kind::Fallthrough => unreachable!(),
         };
         f.dest = p.target(ssa, off)?;
-        if self.conditional() {
-            f.fall = p.target(ssa, 4)?;
-        }
+        f.fall = p.target(ssa, 4)?;
         Ok(f)
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (_, bits) = self.mask_bits();
         let (word, kind) = match self.kind {
-            Kind::Fallthrough => {
-                out.falls_to(f.dest);
-                return Ok(());
-            }
             Kind::BCond => {
                 Nzcv::from_type(ssa.ctx(), ssa.value(f.flags).ty()).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 (bits | u32::from(f.cond), COND_BR19)
@@ -459,9 +287,7 @@ impl Form {
         };
         out.u32_le(word);
         out.fixup(0, kind, Target::Block(f.dest), 0);
-        if self.conditional() {
-            out.falls_to(f.fall);
-        }
+        out.falls_to(f.fall);
         Ok(())
     }
 }

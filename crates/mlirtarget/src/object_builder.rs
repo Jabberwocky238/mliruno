@@ -246,7 +246,7 @@ fn lsda(ssa: &StaticSingleAssignment<'_>, starts: &[(OpId, usize)], len: u64) ->
         let landing = if let Some(u) = unwind_block(&o) {
             any = true;
             let marker = |b: BlockId| {
-                ssa.block(b).ops().find_map(|x| landing_pad(&ssa.op(x)))
+                ssa.block(b).ops().find_map(|x| landing_pad(ssa, x))
             };
             // 展开边拆出的中间块（分配器在里面把 x0 / x1 搬进落地块的块参数）没有标记：沿它唯一的后继找到落地块的标记
             let mut b = u;
@@ -293,14 +293,16 @@ fn unwind_block(o: &OpRef<&StaticSingleAssignment<'_>>) -> Option<BlockId> {
 }
 
 /// 各目标的落地标记：（personality，是否捕获一切）
-fn landing_pad(o: &OpRef<&StaticSingleAssignment<'_>>) -> Option<(String, bool)> {
+fn landing_pad(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(String, bool)> {
+    let o = ssa.op(o);
     #[cfg(feature = "dialect-aarch64")]
     if let Some(p) = o.get::<aarch64::LandingPad>() {
-        return Some((p.personality, p.catch_all));
+        return Some((p.personality.name, p.catch_all));
     }
     #[cfg(feature = "dialect-x86")]
     if let Some(p) = o.get::<x86::LandingPad>() {
-        return Some((p.personality, p.catch_all));
+        let AttrData::SymbolRef(s) = ssa.ctx().attr_data(p.personality) else { return None };
+        return Some((String::from(ssa.ctx().sym_str(*s.last()?)), p.catch_all));
     }
     #[cfg(feature = "dialect-riscv")]
     if let Some(p) = o.get::<riscv::LandingPad>() {

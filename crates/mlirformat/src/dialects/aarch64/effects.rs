@@ -5,11 +5,6 @@ use alloc::vec::Vec;
 
 use crate::{Access, AccessResource};
 
-/// 调用、陷入内核：可能读写任意内存，也有外部可见的副作用
-pub(super) fn call() -> Vec<Access> {
-    vec![Access::read_any(AccessResource::Memory), Access::write_any(AccessResource::Memory), Access::write_any(AccessResource::Volatile)]
-}
-
 /// 读不特定位置的内存（`ldr` (literal) 读字面量池）
 pub(super) fn read_any() -> Vec<Access> {
     vec![Access::read_any(AccessResource::Memory)]

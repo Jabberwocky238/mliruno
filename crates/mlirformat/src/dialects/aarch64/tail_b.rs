@@ -14,67 +14,28 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, StaticSingleAssignment, Traits, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::branch::{BRANCH26, encode_offset};
-use super::implicit::Implicit;
+use super::branch::{BRANCH26, put_rel26};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError, Target};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// 尾调用 `b <symbol>`
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.tail_b",
+    format = "$callee (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` `(` `)`",
+    traits(IsTerminator, ReadsAny, WritesAny, VolatileWrite)
+)]
+#[derive(PartialEq)]
 pub struct TailB {
+    /// 被调函数
+    #[attr]
     pub callee: PcRel,
     /// 隐式读（调用参数所在的物理寄存器、x30）
     pub implicit_uses: Vec<ValueId>,
 }
 
-const OP: &str = "aarch64.tail_b";
 const BITS: u32 = 0x1400_0000;
-
-impl Op for TailB {
-    const NAME: &str = "tail_b";
-    const DIALECT: &str = "aarch64";
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn to_op(&self, ctx: &Context) -> Operation {
-        let mut s = Operation::new(ctx.sym(OP));
-        s.set_attrs(self.callee.attrs(ctx));
-        Implicit::state(s, &self.implicit_uses, &[], ctx)
-    }
-
-    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
-        if ctx.sym_str(op.name()) != OP || !op.successors().is_empty() {
-            return None;
-        }
-        let Implicit { uses, defs } = Implicit::from_op(op, ctx, 0, 0)?;
-        if !defs.is_empty() {
-            return None;
-        }
-        let callee = PcRel::from_attrs(op, ctx).ok()?;
-        Some(Self { callee, implicit_uses: uses })
-    }
-}
-
-impl<'a> IRParse<'a> for TailB {
-    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let callee = PcRel::ir_parse(p)?;
-        let uses = Implicit::ir_parse_uses(ssa, p)?;
-        let (_, defs) = Implicit::ir_parse_types(ssa, p, &uses, 0)?;
-        if !defs.is_empty() {
-            return p.err("tail_b 没有结果");
-        }
-        Ok(Self { callee, implicit_uses: uses })
-    }
-}
-
-impl IRPrint for TailB {
-    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
-        let types = Implicit::ir_print_types(ssa, &[], &self.implicit_uses, &[], &[]);
-        format!(" {}{uses}{types}", self.callee.ir())
-    }
-}
 
 impl<'a> AsmParse<'a> for TailB {
     /// 不从汇编读（`b <label>` 归 `aarch64.b`）
@@ -102,20 +63,14 @@ impl<'a> MCParse<'a> for TailB {
 
 impl MCPrint for TailB {
     fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        match &self.callee {
-            PcRel::Symbol(s) => {
-                out.u32_le(BITS);
-                out.fixup(0, BRANCH26, Target::Symbol(s.name.clone()), s.addend);
-            }
-            PcRel::Offset(o) => out.u32_le(BITS | encode_offset(*o, 26).map_err(|e| PrintError::new(format!("{OP}: {e}")))?),
-        }
-        Ok(())
+        put_rel26(out, BITS, BRANCH26, &self.callee)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Target;
     use mlircontext::ControlFlowGraph;
 
     /// 目标是符号：`b` 的编码、字段为 0，登记 Branch26（ELF 为 JUMP26）
@@ -131,16 +86,5 @@ mod tests {
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());
         assert_eq!(out.fixups()[0].target, Target::Symbol("foo".into()));
         assert_eq!(out.fixups()[0].kind, BRANCH26);
-    }
-}
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for TailB {}
-/// 调用：访存不明（同 `bl`）
-impl crate::MemAccess for TailB {
-    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
-
-    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
-        Some(super::effects::call())
     }
 }

@@ -190,8 +190,8 @@ pub(super) fn emit_call_regs<A: ABI + 'static>(ctx: &Context, e: &mut Emit<'_, '
     let implicit_defs = ret_regs::<A>(rets)?;
     let implicit_uses = call_args(ctx, e, xs, classes, conv);
     let call = match callee {
-        Ok(name) => e.op(&aarch64::Bl { callee: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs }),
-        Err(rn) => e.op(&aarch64::Blr { rn, implicit_uses, implicit_defs }),
+        Ok(name) => e.op(&aarch64::Bl { callee: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs, ..Default::default() }),
+        Err(rn) => e.op(&aarch64::Blr { rn, implicit_uses, implicit_defs, ..Default::default() }),
     };
     Some(call_results(ctx, e, call, rets))
 }
@@ -299,12 +299,12 @@ fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_,
     implicit_uses.extend(call_args(ctx, &mut e, &xs, &classes, &conv));
     match (name, target) {
         (Some(name), _) => {
-            e.op(&aarch64::TailB { callee: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses });
+            e.op(&aarch64::TailB { callee: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, ..Default::default() });
         }
         (None, Some(f)) => {
             // 尾声不恢复 x16：拆完栈帧地址还在
             let rn = e.mv_to(ctx, f, Gpr::x(16));
-            e.op(&aarch64::TailBr { rn, implicit_uses });
+            e.op(&aarch64::TailBr { rn, implicit_uses, ..Default::default() });
         }
         (None, None) => return false,
     }
@@ -488,10 +488,10 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
         };
         let implicit_uses = call_args(ctx, &mut e, &xs, &classes, &shape.conv);
         let callee = match &shape.target {
-            Ok(name) => PcRel::Symbol(Symbol { name: name.as_str().into(), addend: 0 }),
-            Err(_) => PcRel::default(),
+            Ok(name) => Symbol { name: name.as_str().into(), addend: 0 },
+            Err(_) => Symbol::default(),
         };
-        let call = e.op(&aarch64::Invoke { callee, rn, implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
+        let call = e.op(&aarch64::Invoke { callee, rn, implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args, ..Default::default() });
         let (ptr, sel) = (e.rw.ssa().op(call).results()[ptr_at], e.rw.ssa().op(call).results()[sel_at]);
         let mut e = Emit::new(e.rw, first);
         let vals = call_results(ctx, &mut e, call, &rets);
@@ -523,7 +523,7 @@ fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, p
 /// 落地块 `lp`（`llvm.landingpad`）的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
 fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<aarch64::LandingPad> {
     let (personality, catch_all) = crate::behaviors::landing_info(rw.ssa(), lp)?;
-    Some(aarch64::LandingPad { personality, catch_all })
+    Some(aarch64::LandingPad { personality: Symbol { name: personality, addend: 0 }, catch_all, ..Default::default() })
 }
 
 /// llvm.resume：`bl _Unwind_Resume(异常指针)`，不返回（`brk #1` 结束本块）。异常指针是落地块的第 0 个字段

@@ -394,9 +394,9 @@ impl<'a> Rule<'a> for Invoke {
             return false;
         };
         let (implicit_uses, rsp) = call_args(ctx, &mut e, rn.is_some(), &xs, &classes, shape.fixed);
-        let callee = shape.target.clone().unwrap_or_default();
+        let callee = shape.target.as_ref().ok().map(|name| ctx.attr(AttrData::SymbolRef([ctx.sym(name)].into())));
         let implicit_defs: Vec<Ty> = implicit_defs;
-        let call = e.op(&x86::Invoke { callee, rn, rsp: rn.and(rsp), implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
+        let call = e.op(&x86::Invoke { callee, rn, rsp: rn.and(rsp), implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args, ..Default::default() });
         let (ptr, sel) = (e.rw.ssa().op(call).results()[ptr_at], e.rw.ssa().op(call).results()[sel_at]);
         let mut e = Emit::new(e.rw, first);
         let vals = call_results(&mut e, call, &rets);
@@ -427,7 +427,8 @@ fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &x86::LandingPad, ptr: 
 /// 落地块 `lp` 的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
 fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<x86::LandingPad> {
     let (personality, catch_all) = crate::behaviors::landing_info(rw.ssa(), lp)?;
-    Some(x86::LandingPad { personality, catch_all })
+    let ctx = rw.ctx();
+    Some(x86::LandingPad { personality: ctx.attr(AttrData::SymbolRef([ctx.sym(&personality)].into())), catch_all, ..Default::default() })
 }
 
 /// llvm.resume：`call _Unwind_Resume(异常指针)`，不返回（`ud2` 结束本块）。异常指针是落地块的第 0 个字段

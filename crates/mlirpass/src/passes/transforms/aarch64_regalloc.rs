@@ -1488,13 +1488,13 @@ impl Isa for Aarch64 {
             let rn = if n >= 16 { blr.rn } else { self.mv(cx, c, blr.rn, 16) };
             let mut implicit_uses = blr.implicit_uses;
             implicit_uses.extend(ra);
-            cx.put(c, &aarch64::TailBr { rn, implicit_uses });
+            cx.put(c, &aarch64::TailBr { rn, implicit_uses, ..Default::default() });
             return true;
         }
         let Some(bl) = cx.ssa.op(call).get::<aarch64::Bl>() else { return false };
         let mut implicit_uses = bl.implicit_uses.clone();
         implicit_uses.extend(ra);
-        cx.put(c, &aarch64::TailB { callee: bl.callee, implicit_uses });
+        cx.put(c, &aarch64::TailB { callee: bl.callee, implicit_uses, ..Default::default() });
         true
     }
 
@@ -1709,7 +1709,7 @@ impl Isa for Aarch64 {
 
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
         if fall {
-            cx.put(c, &aarch64::Fallthrough { dest, dest_args: Vec::new() });
+            cx.put(c, &aarch64::Fallthrough { dest, ..Default::default() });
         } else {
             cx.put(c, &aarch64::B { dest, dest_args: Vec::new(), ..Default::default() });
         }

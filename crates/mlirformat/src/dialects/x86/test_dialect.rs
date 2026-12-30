@@ -1,6 +1,6 @@
 //! x86 方言整体（mod.rs）的单元测试。参考编码来自 llvm-mc -triple=x86_64（Intel 语法）。
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use mlircontext::{At, Context, ControlFlowGraph, Fork, Op, RegionId, StaticSingleAssignment};
@@ -508,4 +508,41 @@ fn long_tail_32() {
     f.register_op::<FuncOp>();
     d.add(f);
     check_long_tail(&d, src, &expect);
+}
+
+/// 可能展开的调用与落地标记的 IR 文字：读回再打印不变；改坏一处就读不进
+#[test]
+fn invoke_ir_text() {
+    let ir = r#"module {
+  func.func @f(%arg0: !x86.r64<7>, %arg1: !x86.r64<0>, %arg2: !x86.r64<4>) {
+    %0:2 = x86.invoke @g implicit(%arg0 : !x86.r64<7>) to ^bb1(%arg0 : !x86.r64<7>) unwind ^bb2 : -> !x86.r64<0>, !x86.r64<2>
+  ^bb1(%1: !x86.r64<7>):
+    %2:2 = x86.invoke %arg1, %arg2 to ^bb3 unwind ^bb2 : !x86.r64<0>, !x86.r64<4> -> !x86.r64<0>, !x86.r64<2>
+  ^bb2:
+    x86.landing_pad @rust_eh_personality catch
+    "x86.ud2"() : () -> ()
+  ^bb3:
+    x86.landing_pad @rust_eh_personality
+    "x86.ud2"() : () -> ()
+  }
+}
+"#;
+    let mut ds = dialects();
+    ds.add(crate::dialect!(Builtin));
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
+    // 读入、校验、再打印（去掉打印器给块写的前驱注释）
+    let read = |src: &str| {
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).map_err(|e| e.to_string())?;
+        let ssa = StaticSingleAssignment::new(&mut cfg);
+        let root = ssa.block(ssa.cfg().top()).first_op().unwrap();
+        ds.verify((&crate::test_exec(), &ctx), &ssa, root).map_err(|e| e.1.to_string())?;
+        let text = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+        Ok::<_, String>(text.lines().map(|l| l.split("  //").next().unwrap_or(l)).fold(String::new(), |s, l| s + l + "\n"))
+    };
+    assert_eq!(read(ir).unwrap(), ir);
+    for (from, to) in [("invoke %arg1, %arg2", "invoke %arg1"), ("invoke @g implicit", "invoke implicit"), ("landing_pad @rust_eh_personality catch", "landing_pad catch")] {
+        assert!(ir.contains(from));
+        assert!(read(&ir.replacen(from, to, 1)).is_err(), "{to}");
+    }
 }

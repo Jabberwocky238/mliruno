@@ -251,6 +251,11 @@ impl<'a> MachineOp<'a> for x86::Invoke {
     fn fall() -> Option<usize> {
         Some(0)
     }
+
+    /// 间接调用的 `rsp` 操作数同 `call_r64`：压返回地址的隐式读，不占出参区
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
+        (self.rsp == Some(sp)).then_some(-8)
+    }
 }
 
 impl<'a> MachineOp<'a> for x86::Call {

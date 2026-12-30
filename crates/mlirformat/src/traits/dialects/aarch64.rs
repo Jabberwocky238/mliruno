@@ -1,12 +1,13 @@
 //! aarch64 方言的静态约束，写在 op 的 `traits(..)` 里（SPEC 6.4）：各字段放得进编码。编码前查的也是这里的 `ok`。
 
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use mlircontext::Context;
 
-use crate::dialects::aarch64::{Gpr, Lo12};
-use crate::{Constraint, VerifyMsg};
+use crate::dialects::aarch64::{DataReg, Gpr, Lo12};
+use crate::{Constraint, Reg, VerifyMsg};
 
 /// `rd` 的位宽
 const fn bits(rd: Gpr) -> u32 {
@@ -44,6 +45,24 @@ impl Imm12Range {
 impl Constraint<(&u16,)> for Imm12Range {
     fn check(_: &Context, (imm12,): (&u16,)) -> Result<(), VerifyMsg> {
         Self::ok(*imm12).map_err(|e| String::from(e).into())
+    }
+}
+
+/// 隐式写的结果都是物理寄存器（有编号）
+pub(crate) struct PhysRegs;
+
+impl Constraint<(&Vec<DataReg>,)> for PhysRegs {
+    fn check(_: &Context, (regs,): (&Vec<DataReg>,)) -> Result<(), VerifyMsg> {
+        if regs.iter().all(|r| r.num().is_some()) { Ok(()) } else { Err(String::from("隐式写的结果须为物理寄存器").into()) }
+    }
+}
+
+/// `tbz` / `tbnz` 测试的位在 0..64
+pub(crate) struct TestBitRange;
+
+impl Constraint<(&u8,)> for TestBitRange {
+    fn check(_: &Context, (bit,): (&u8,)) -> Result<(), VerifyMsg> {
+        if *bit < 64 { Ok(()) } else { Err(String::from("测试位应在 0..64").into()) }
     }
 }
 

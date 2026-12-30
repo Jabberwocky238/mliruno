@@ -5,13 +5,18 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Op, Operation, StaticSingleAssignment, Traits, ValueId};
+use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
 use super::branch::{Fields, Form, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, TestBitRange};
 
 /// TBNZ
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.tbnz",
+    format = "$rt `[` `bit` `=` $bit `]` `,` $dest (`(` $dest_args^ `:` type($dest_args) `)`)? `,` $fall (`(` $fall_args^ `:` type($fall_args) `)`)? attr-dict `:` type($rt)",
+    traits(IsTerminator, NoMemoryEffect, TestBitRange(bit))
+)]
+#[derive(PartialEq)]
 pub struct Tbnz {
     /// 测试的寄存器
     pub rt: ValueId,
@@ -31,40 +36,13 @@ const FORM: Form = Form { op: "aarch64.tbnz", kind: Kind::Tbz(true) };
 
 impl From<Fields> for Tbnz {
     fn from(f: Fields) -> Self {
-        Self { rt: f.rt, bit: f.bit, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args }
+        Self { rt: f.rt, bit: f.bit, dest: f.dest, fall: f.fall, ..Self::default() }
     }
 }
 
 impl Tbnz {
     fn fields(&self) -> Fields {
-        Fields { rt: self.rt, bit: self.bit, dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone(), ..Fields::default() }
-    }
-}
-
-impl Op for Tbnz {
-    const NAME: &str = "tbnz";
-    const DIALECT: &str = "aarch64";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR, Traits::NO_MEMORY_EFFECT];
-
-    fn to_op(&self, ctx: &Context) -> Operation {
-        FORM.state(&self.fields(), ctx)
-    }
-
-    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
-        FORM.from_op(op, ctx).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Tbnz {
-    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Tbnz {
-    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { rt: self.rt, bit: self.bit, dest: self.dest, fall: self.fall, ..Fields::default() }
     }
 }
 
@@ -95,7 +73,3 @@ impl MCPrint for Tbnz {
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Tbnz {}
-impl crate::MemAccess for Tbnz {}

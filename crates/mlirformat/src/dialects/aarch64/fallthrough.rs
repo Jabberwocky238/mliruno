@@ -1,17 +1,19 @@
-//! `aarch64.fallthrough`：落到布局上的下一块（伪 op，0 字节，汇编里不出现）。
-//!
-//! 编码与共用实现见 `branch.rs`。
+//! `aarch64.fallthrough`：落到布局上的下一块（伪 op，0 字节，汇编里不出现），只承载边与块参数。
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Op, Operation, StaticSingleAssignment, Traits, ValueId};
+use mlircontext::{BlockId, Context, StaticSingleAssignment, ValueId};
 
-use super::branch::{Fields, Form, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError};
 
 /// 落空
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.fallthrough",
+    format = "$dest (`(` $dest_args^ `)`)? attr-dict `:` (type($dest_args)^)? `->` `(` `)`",
+    traits(IsTerminator, NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct Fallthrough {
     /// 跳转目标
     pub dest: BlockId,
@@ -19,75 +21,33 @@ pub struct Fallthrough {
     pub dest_args: Vec<ValueId>,
 }
 
-const FORM: Form = Form { op: "aarch64.fallthrough", kind: Kind::Fallthrough };
-
-impl From<Fields> for Fallthrough {
-    fn from(f: Fields) -> Self {
-        Self { dest: f.dest, dest_args: f.dest_args }
-    }
-}
-
-impl Fallthrough {
-    fn fields(&self) -> Fields {
-        Fields { dest: self.dest, dest_args: self.dest_args.clone(), ..Fields::default() }
-    }
-}
-
-impl Op for Fallthrough {
-    const NAME: &str = "fallthrough";
-    const DIALECT: &str = "aarch64";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR, Traits::NO_MEMORY_EFFECT];
-
-    fn to_op(&self, ctx: &Context) -> Operation {
-        FORM.state(&self.fields(), ctx)
-    }
-
-    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
-        FORM.from_op(op, ctx).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Fallthrough {
-    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Fallthrough {
-    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
 impl<'a> AsmParse<'a> for Fallthrough {
     const MNEMONICS: &'static [&'static str] = &[];
 
-    fn asm_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+    fn asm_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        p.err("aarch64.fallthrough 不出现在汇编里")
     }
 }
 
 impl AsmPrint for Fallthrough {
-    fn asm_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, p)
+    /// 汇编里不出现
+    fn asm_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        Ok(String::new())
     }
 }
 
 impl<'a> MCParse<'a> for Fallthrough {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
+    fn mc_parse(_ctx: &Context, _ssa: &mut StaticSingleAssignment<'_>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        p.err("aarch64.fallthrough 没有编码")
     }
 }
 
 impl MCPrint for Fallthrough {
-    fn mc_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+    /// 0 字节
+    fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.falls_to(self.dest);
+        Ok(())
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Fallthrough {}
-impl crate::MemAccess for Fallthrough {}

@@ -7,7 +7,7 @@
 //! - 目标是符号时字段先填 0，登记 fixup（`Branch26`，目标为符号），由 mlirtarget 成为重定位（SPEC 6.9）；
 //!   反汇编得到的是相对偏移（不知道符号），直接编进字段。
 //! - 写 x30（结果类型 `!aarch64.x<30>`）。不是终结 op。
-//! - 可带隐式读写（调用参数 / 返回值所在的物理寄存器），见 `implicit.rs`。
+//! - 可带隐式读写（调用参数 / 返回值所在的物理寄存器）：隐式写的类型须为物理寄存器；汇编、机器码不打印，读回得到空。
 //! - IR 文字：` @foo : -> !aarch64.x<30>` / ` +8 : -> !aarch64.x<30>`；目标见 `symbol.rs`；
 //!   带隐式读写：` @foo implicit(%a) : !aarch64.x<0> -> !aarch64.x<30>, !aarch64.x<0>`
 
@@ -15,75 +15,36 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, StaticSingleAssignment, ValueId};
+use mlircontext::{Context, StaticSingleAssignment, ValueId};
 
-use super::branch::{CALL26, decode_offset, encode_offset};
-use super::implicit::Implicit;
-use super::reg::{DataReg, Gpr};
+use super::branch::{CALL26, decode_offset, encode_offset, put_rel26};
+use super::reg::{DataReg, Lr};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, McCursor, McOut, MCParse, MCPrint, ParseError, Printer, PrintError, Reg, Target};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, PhysRegs};
 
 /// BL
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.bl",
+    format = "$callee (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($lr) (`,` type($implicit_defs)^)?",
+    traits(ReadsAny, WritesAny, VolatileWrite, PhysRegs(implicit_defs))
+)]
+#[derive(PartialEq)]
 pub struct Bl {
+    /// 被调函数
+    #[attr]
     pub callee: PcRel,
     /// 隐式读（调用参数所在的物理寄存器）
     pub implicit_uses: Vec<ValueId>,
+    /// 返回地址：固定写 x30
+    #[dtype]
+    pub lr: Lr,
     /// 隐式写（返回值所在的物理寄存器）
+    #[dtype]
     pub implicit_defs: Vec<DataReg>,
 }
 
-const OP: &str = "aarch64.bl";
 const BITS: u32 = 0x9400_0000;
 const MASK: u32 = 0xFC00_0000;
-/// 返回地址寄存器
-const LR: Gpr = Gpr::x(30);
-
-impl Op for Bl {
-    const NAME: &str = "bl";
-    const DIALECT: &str = "aarch64";
-
-    fn to_op(&self, ctx: &Context) -> Operation {
-        let s = {
-            let mut s = Operation::new(ctx.sym(OP));
-            s.set_attrs(self.callee.attrs(ctx));
-            s.with_result(LR.ty(ctx))
-        };
-        Implicit::state(s, &self.implicit_uses, &self.implicit_defs, ctx)
-    }
-
-    fn from_op(op: &Operation, ctx: &Context) -> Option<Self> {
-        if ctx.sym_str(op.name()) != OP || !op.successors().is_empty() {
-            return None;
-        }
-        let Implicit { uses, defs } = Implicit::from_op(op, ctx, 0, 1)?;
-        if op.result_types().first().map(|&t| Gpr::from_type(ctx, t)) != Some(Ok(LR)) || op.result_type_group(0).len() != 1 {
-            return None;
-        }
-        let callee = PcRel::from_attrs(op, ctx).ok()?;
-        Some(Self { callee, implicit_uses: uses, implicit_defs: defs })
-    }
-}
-
-impl<'a> IRParse<'a> for Bl {
-    fn ir_parse(_ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let callee = PcRel::ir_parse(p)?;
-        let uses = Implicit::ir_parse_uses(ssa, p)?;
-        let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &uses, 1)?;
-        if Gpr::from_type(ssa.ctx(), fixed[0]) != Ok(LR) {
-            return p.err("第一个结果必须是 !aarch64.x<30>");
-        }
-        Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })
-    }
-}
-
-impl IRPrint for Bl {
-    fn ir_print(&self, _ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
-        let types = Implicit::ir_print_types(ssa, &[], &self.implicit_uses, &[LR], &self.implicit_defs);
-        format!(" {}{uses}{types}", self.callee.ir())
-    }
-}
 
 impl<'a> AsmParse<'a> for Bl {
     const MNEMONICS: &'static [&'static str] = &["bl"];
@@ -124,14 +85,7 @@ impl<'a> MCParse<'a> for Bl {
 
 impl MCPrint for Bl {
     fn mc_print(&self, _ctx: &Context, _ssa: &StaticSingleAssignment<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        match &self.callee {
-            PcRel::Symbol(s) => {
-                out.u32_le(BITS);
-                out.fixup(0, CALL26, Target::Symbol(s.name.clone()), s.addend);
-            }
-            PcRel::Offset(o) => out.u32_le(BITS | encode_offset(*o, 26).map_err(|e| PrintError::new(format!("{OP}: {e}")))?),
-        }
-        Ok(())
+        put_rel26(out, BITS, CALL26, &self.callee)
     }
 }
 
@@ -139,6 +93,7 @@ impl MCPrint for Bl {
 mod tests {
     use crate::dialects::aarch64::test_util::{check_asm_mc, rejects_asm};
     use super::*;
+    use crate::Target;
     use mlircontext::ControlFlowGraph;
 
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
@@ -165,15 +120,5 @@ mod tests {
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());
         assert_eq!(out.fixups()[0].target, Target::Symbol("foo".into()));
         assert_eq!(out.fixups()[0].kind, CALL26);
-    }
-}
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Bl {}
-impl crate::MemAccess for Bl {
-    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
-
-    fn mem_access(&self, _: &StaticSingleAssignment<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
-        Some(super::effects::call())
     }
 }

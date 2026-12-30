@@ -39,13 +39,13 @@ const FORM: Form = Form { op: "aarch64.b_cond", kind: Kind::BCond };
 
 impl From<Fields> for BCond {
     fn from(f: Fields) -> Self {
-        Self { flags: f.flags, cond: Cond(f.cond), dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args, ..Self::default() }
+        Self { flags: f.flags, cond: Cond(f.cond), dest: f.dest, fall: f.fall, ..Self::default() }
     }
 }
 
 impl BCond {
     fn fields(&self) -> Fields {
-        Fields { flags: self.flags, cond: self.cond.0, dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone(), ..Fields::default() }
+        Fields { flags: self.flags, cond: self.cond.0, dest: self.dest, fall: self.fall, ..Fields::default() }
     }
 }
 

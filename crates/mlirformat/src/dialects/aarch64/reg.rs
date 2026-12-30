@@ -875,6 +875,48 @@ impl Cases for DataKind {
     }
 }
 
+/// 固定是 x30 的寄存器结果（`bl` / `blr` 总写它）：类型只能是 `!aarch64.x<30>`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Lr;
+
+impl Lr {
+    const REG: GprX = GprX { num: Some(30) };
+}
+
+impl Reg for Lr {
+    fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
+        if Gpr::from_type(ctx, t)? == Gpr::x(30) { Ok(Self) } else { Err(()) }
+    }
+
+    fn ty(self, ctx: &Context) -> Ty {
+        Self::REG.ty(ctx)
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Self::REG.asm_name()
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        (<GprX as Reg>::from_asm(s)? == Self::REG).then_some(Self)
+    }
+
+    fn num(&self) -> Option<u32> {
+        Self::REG.num()
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n == 30).then_some(self)
+    }
+
+    fn unit(&self) -> u32 {
+        Self::REG.unit()
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Self::REG.def_unit()
+    }
+}
+
 impl Reg for DataReg {
     fn from_type(ctx: &Context, t: Ty) -> Result<Self, ()> {
         Gpr::from_type(ctx, t).map(Self::Gpr).or_else(|()| Fpr::from_type(ctx, t).map(Self::Fpr))

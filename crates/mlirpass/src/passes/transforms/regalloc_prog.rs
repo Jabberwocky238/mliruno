@@ -634,7 +634,7 @@ mod tests {
     fn invoke_is_a_call_and_a_branch() {
         let body = "%1 = aarch64.add_imm %arg0, 1 : !aarch64.x<0> -> !aarch64.x
     %2 = aarch64.add_imm %arg0, 2 : !aarch64.x<0> -> !aarch64.x
-    %c = aarch64.invoke @g implicit(%arg0) to ^bb1(%2) unwind ^bb2 : !aarch64.x<0>, !aarch64.x -> !aarch64.x<30>
+    %c = aarch64.invoke @g implicit(%arg0 : !aarch64.x<0>) to ^bb1(%2 : !aarch64.x) unwind ^bb2 : -> !aarch64.x<30>
   ^bb1(%p: !aarch64.x):
     %w = aarch64.add_shift %1, %p [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
     RET

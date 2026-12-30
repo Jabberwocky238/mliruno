@@ -8,9 +8,8 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Context, Operation, Slot, Sym};
+use mlircontext::{Attr, AttrData, Context, Slot};
 
 use crate::{AsmCursor, Cursor, ParseError, PropValue};
 
@@ -52,26 +51,6 @@ impl Symbol {
     /// `@foo`
     fn symbol_ref(ctx: &Context, name: &str) -> Attr {
         ctx.attr(AttrData::SymbolRef(Box::from([ctx.sym(name)])))
-    }
-
-    pub(super) fn attrs(&self, ctx: &Context) -> Vec<(Sym, Attr)> {
-        let mut a = alloc::vec![(ctx.sym("symbol"), Self::symbol_ref(ctx, &self.name))];
-        if self.addend != 0 {
-            a.push((ctx.sym("addend"), int(ctx, self.addend)));
-        }
-        a
-    }
-
-    /// 从属性取回；没有 `symbol` 属性时为 `None`
-    pub(super) fn from_attrs(op: &Operation, ctx: &Context) -> Result<Option<Self>, ()> {
-        match op.attr(ctx, "symbol").map(|a| ctx.attr_data(a)) {
-            Some(AttrData::SymbolRef(s)) if s.len() == 1 => {
-                let addend = if op.attr(ctx, "addend").is_some() { op.int_attr(ctx, "addend").ok_or(())? } else { 0 };
-                Ok(Some(Self { name: ctx.sym_str(s[0]).to_string(), addend }))
-            }
-            Some(_) => Err(()),
-            None => Ok(None),
-        }
     }
 
     /// 读汇编 `foo`、`foo+16`、`foo-8`
@@ -120,20 +99,6 @@ fn addend(p: &mut AsmCursor<'_>) -> Result<i64, ParseError> {
 }
 
 impl PcRel {
-    pub(super) fn attrs(&self, ctx: &Context) -> Vec<(Sym, Attr)> {
-        match self {
-            Self::Symbol(s) => s.attrs(ctx),
-            Self::Offset(o) => alloc::vec![(ctx.sym("offset"), int(ctx, *o))],
-        }
-    }
-
-    pub(super) fn from_attrs(op: &Operation, ctx: &Context) -> Result<Self, ()> {
-        match Symbol::from_attrs(op, ctx)? {
-            Some(s) => Ok(Self::Symbol(s)),
-            None => Ok(Self::Offset(op.int_attr(ctx, "offset").ok_or(())?)),
-        }
-    }
-
     /// 汇编：`foo+16` 或 `#8`
     pub(super) fn asm(&self) -> String {
         match self {

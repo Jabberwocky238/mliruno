@@ -1,6 +1,6 @@
 //! aarch64 方言整体（mod.rs） 的单元测试。
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use mlircontext::{At, Context, ControlFlowGraph, Fork, Op, RegionId, StaticSingleAssignment, TypeData};
@@ -584,7 +584,97 @@ fn implicit_operands() {
 
     // 隐式写须为物理寄存器
     let bad = ir.replace("!aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>", "!aarch64.x<30>, !aarch64.x, !aarch64.d<0>");
-    assert!(ds.parse((&crate::test_exec(), &ctx), &bad).is_err());
+    let mut cfg = ds.parse((&crate::test_exec(), &ctx), &bad).unwrap();
+    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let root = ssa.block(ssa.cfg().top()).first_op().unwrap();
+    assert!(ds.verify((&crate::test_exec(), &ctx), &ssa, root).is_err());
+}
+
+/// 调用、尾调用、落地标记、按位测试跳转、落空的 IR 文字：读回再打印不变；改坏一处就读不进
+#[test]
+fn call_and_branch_ir_text() {
+    let ir = r#"module {
+  func.func @f(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<16>) {
+    %0 = aarch64.bl @g+16 : -> !aarch64.x<30>
+    %1:3 = aarch64.bl @g implicit(%arg0) : !aarch64.x<0> -> !aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>
+    %2:2 = aarch64.blr %arg1 implicit(%1#1) : !aarch64.x<16>, !aarch64.x<0> -> !aarch64.x<30>, !aarch64.x<0>
+    aarch64.tbz %2#1[bit = 3], ^bb1(%2#1 : !aarch64.x<0>), ^bb2 : !aarch64.x<0>
+  ^bb1(%3: !aarch64.x<0>):
+    aarch64.tail_b @g implicit(%3) : !aarch64.x<0> -> ()
+  ^bb2:
+    aarch64.tbnz %arg0[bit = 63], ^bb3, ^bb4 : !aarch64.x<0>
+  ^bb3:
+    aarch64.tail_br %arg1 implicit(%arg0) : !aarch64.x<16>, !aarch64.x<0> -> ()
+  ^bb4:
+    aarch64.fallthrough ^bb5(%arg0) : !aarch64.x<0> -> ()
+  ^bb5(%4: !aarch64.x<0>):
+    %5:3 = aarch64.invoke @g implicit(%4 : !aarch64.x<0>) to ^bb6(%4 : !aarch64.x<0>) unwind ^bb7 : -> !aarch64.x<30>, !aarch64.x<0>, !aarch64.x<1>
+  ^bb6(%6: !aarch64.x<0>):
+    %7:3 = aarch64.invoke %arg1 to ^bb8 unwind ^bb7 : !aarch64.x<16> -> !aarch64.x<30>, !aarch64.x<0>, !aarch64.x<1>
+  ^bb7:
+    aarch64.landing_pad @rust_eh_personality catch
+    aarch64.fallthrough ^bb8 : -> ()
+  ^bb8:
+    aarch64.landing_pad @rust_eh_personality
+    aarch64.tail_b @g : -> ()
+  }
+}
+"#;
+    let mut ds = dialects();
+    ds.add(crate::dialect!(Builtin));
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
+    // 读入、校验、再打印（去掉打印器给块写的前驱注释）
+    let read = |src: &str| {
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).map_err(|e| e.to_string())?;
+        let ssa = StaticSingleAssignment::new(&mut cfg);
+        let root = ssa.block(ssa.cfg().top()).first_op().unwrap();
+        ds.verify((&crate::test_exec(), &ctx), &ssa, root).map_err(|e| e.1.to_string())?;
+        let text = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+        Ok::<_, String>(text.lines().map(|l| l.split("  //").next().unwrap_or(l)).fold(String::new(), |s, l| s + l + "\n"))
+    };
+    assert_eq!(read(ir).unwrap(), ir);
+    for (from, to) in [
+        // 隐式写须为物理寄存器
+        ("!aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>", "!aarch64.x<30>, !aarch64.x, !aarch64.d<0>"),
+        ("!aarch64.x<30>, !aarch64.x<0>, !aarch64.x<1>", "!aarch64.x<30>, !aarch64.x, !aarch64.x<1>"),
+        // 第一个结果须为 x30
+        ("@g+16 : -> !aarch64.x<30>", "@g+16 : -> !aarch64.x<29>"),
+        ("[bit = 63]", "[bit = 64]"),
+        ("landing_pad @rust_eh_personality catch", "landing_pad catch"),
+    ] {
+        assert!(ir.contains(from));
+        assert!(read(&ir.replacen(from, to, 1)).is_err(), "{to}");
+    }
+}
+
+/// 调用一族读写任意内存、另有不能删的副作用；落地标记只有后者；跳转不碰内存
+#[test]
+fn call_and_branch_mem_access() {
+    use crate::{Access, AccessResource};
+    let ds = dialects();
+    let mut ctx = Context::new();
+    ds.declare(&mut ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
+    let x = ssa.forward(Gpr::x(16).ty(&ctx));
+    let b = ssa.create_block();
+    let volatile = Access::write_any(AccessResource::Volatile);
+    let call = alloc::vec![Access::read_any(AccessResource::Memory), Access::write_any(AccessResource::Memory), volatile.clone()];
+    let callee = PcRel::Offset(8);
+    for (op, want) in [
+        (Bl { callee: callee.clone(), ..Bl::default() }.to_op(&ctx), call.clone()),
+        (Blr { rn: x, ..Blr::default() }.to_op(&ctx), call.clone()),
+        (Invoke { rn: Some(x), dest: b, unwind: b, ..Invoke::default() }.to_op(&ctx), call.clone()),
+        (TailB { callee, ..TailB::default() }.to_op(&ctx), call.clone()),
+        (TailBr { rn: x, ..TailBr::default() }.to_op(&ctx), call),
+        (LandingPad { personality: Symbol { name: "p".into(), addend: 0 }, ..LandingPad::default() }.to_op(&ctx), alloc::vec![volatile]),
+        (Tbz { rt: x, dest: b, fall: b, ..Tbz::default() }.to_op(&ctx), Vec::new()),
+        (Fallthrough { dest: b, ..Fallthrough::default() }.to_op(&ctx), Vec::new()),
+    ] {
+        let o = ds.create_state(&mut ssa, op, At::End(b));
+        assert_eq!(ds.mem_access(&ctx, &ssa, o), Some(want), "{}", ssa.op(o).name());
+    }
 }
 
 /// 算术、逻辑、位段、宽立即数、取反字节、拼接的 IR 文字：打印成约定的写法，读回后打印、编码都不变；
