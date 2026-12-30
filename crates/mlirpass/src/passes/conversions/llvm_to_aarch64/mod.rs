@@ -48,7 +48,7 @@ use self::emit::{Class, R31, XV};
 use super::call_shape::{param_classes, retype_block_args};
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::{Build, Split};
-use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, Rewriter, RuleTable};
 
 /// llvm → aarch64 选指令（公共遍历见 [`InstructionSelect`]）
 pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<Aapcs64>>;
@@ -115,7 +115,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
         "convert-llvm-to-aarch64"
     }
 
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError> {
         let ctx = cx.ctx();
         let region = ssa.op(f).regions()[0];
         super::overflow_idiom::recognize(ssa, cx.dialects(), region, false);
@@ -126,7 +126,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
         let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
         entry_args::<A>(pass, &mut b, entry, attrs)?;
         retype_block_args(pass, ctx, &mut b, rest, emit::virt)?;
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         mem::frame_objects(&mut rw, f);
         Ok(true)
     }

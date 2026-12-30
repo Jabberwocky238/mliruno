@@ -19,20 +19,22 @@ use mlirformat::{AffineExpr, AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::linalg::{NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, linalg, scf, shard, tensor};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::Typed;
 
-use super::{trivially_shardable, Handler, IteratorType, Partition, PartitionTable, Partitioner, Sharding};
+use super::{trivially_shardable, Behaviors, Handler, IteratorType, Partition, Partitioner, Sharding};
 use crate::behaviors::Combiner;
-use crate::passes::{upstream_named, NamedOps};
+use crate::behaviors::generalize::{upstream_named, NamedOps};
 
-pub(super) fn register(t: &mut PartitionTable) {
-    t.add::<linalg::Generic>();
-    upstream_named(t);
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<linalg::Generic>().partition();
+    upstream_named(&mut NamedPartitions(b));
 }
 
-impl NamedOps for PartitionTable {
+/// 给各命名 op 登记 [`Named`]
+struct NamedPartitions<'b>(&'b mut Behaviors);
+
+impl NamedOps for NamedPartitions<'_> {
     fn named<T: Op + NamedStructured + 'static>(&mut self) {
-        self.table.push(Typed::<T>::name(), Box::new(Named::<T>(PhantomData)));
+        self.0.op::<T>().set(|r| r.partition = Some(Box::new(Named::<T>(PhantomData))));
     }
 }
 

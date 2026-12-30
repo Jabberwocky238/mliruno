@@ -18,7 +18,6 @@ use mlirformat::dialects::{amdgpu, linalg, memref, tensor, tosa};
 
 use super::affine_apply::{ComposedApply, Ofr};
 use super::memref_view::Reassociation;
-use super::GeneralizeTable;
 use crate::behaviors::{concat_maps, inverse_permutation};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -94,7 +93,9 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
 
     /// 结果 `v` 的第 `d` 维
     pub(crate) fn dim(&mut self, ctx: &Context, v: ValueId, d: usize) -> Option<Ofr> {
-        let ssa = self.ap.rw().ssa();
+        let rw = self.ap.rw();
+        let named = rw.behaviors().generalize();
+        let ssa = rw.ssa();
         let k = *Shaped::dims_of(ssa.value(v).ty(), ctx)?.get(d)?;
         if k != DYNAMIC {
             return Some(Ofr::C(k));
@@ -176,7 +177,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         }
         // 命名结构化 op：按各操作数的 indexing map，同 generic
         if o.dialect() == "linalg"
-            && let Some((inputs, outputs, maps)) = GeneralizeTable::upstream().operand_maps(ssa, op)
+            && let Some((inputs, outputs, maps)) = named.operand_maps(ssa, op)
         {
             return self.structured(ctx, &maps, &inputs, &outputs, res, d);
         }

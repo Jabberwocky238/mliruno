@@ -976,7 +976,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).add(Mem2Reg::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(pass).add(Mem2Reg::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -1234,7 +1234,7 @@ llvm.func @f(%a: i64, %b: i64, %q: !llvm.ptr) {
             let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
-            presplit(PassCx::new(&ctx, &ds), &mut ssa, f, 64);
+            presplit(PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds)), &mut ssa, f, 64);
             let out = ds.print((&crate::test_exec(), &ctx), &ssa, false);
             (out.matches("llvm.intr.memcpy").count(), out.matches("llvm.intr.memmove").count(), out.matches("i128").count() > 0)
         };

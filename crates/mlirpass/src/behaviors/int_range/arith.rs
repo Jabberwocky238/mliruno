@@ -9,37 +9,37 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 
 use super::infer::CmpPred;
-use super::{all, by_args, by_cast, narrow_cmp, ConstantIntRanges, Handler, InferIntRange, Table};
+use super::{all, by_args, by_cast, narrow_cmp, Behaviors, ConstantIntRanges, InferIntRange};
 
-pub(super) fn register(t: &mut Table<dyn Handler>) {
-    by_args(t, |o: &arith::AddI, a| ConstantIntRanges::add(a, o.overflow_flags));
-    by_args(t, |o: &arith::SubI, a| ConstantIntRanges::sub(a, o.overflow_flags));
-    by_args(t, |o: &arith::MulI, a| ConstantIntRanges::mul(a, o.overflow_flags));
-    by_args(t, |_: &arith::DivUI, a| ConstantIntRanges::div_u(a));
-    by_args(t, |_: &arith::DivSI, a| ConstantIntRanges::div_s(a));
-    by_args(t, |_: &arith::CeilDivUI, a| ConstantIntRanges::ceil_div_u(a));
-    by_args(t, |_: &arith::CeilDivSI, a| ConstantIntRanges::ceil_div_s(a));
-    by_args(t, |_: &arith::FloorDivSI, a| ConstantIntRanges::floor_div_s(a));
-    by_args(t, |_: &arith::RemUI, a| ConstantIntRanges::rem_u(a));
-    by_args(t, |_: &arith::RemSI, a| ConstantIntRanges::rem_s(a));
-    by_args(t, |_: &arith::AndI, a| ConstantIntRanges::and(a));
-    by_args(t, |_: &arith::OrI, a| ConstantIntRanges::or(a));
-    by_args(t, |_: &arith::XOrI, a| ConstantIntRanges::xor(a));
-    by_args(t, |_: &arith::MaxSI, a| ConstantIntRanges::max_s(a));
-    by_args(t, |_: &arith::MaxUI, a| ConstantIntRanges::max_u(a));
-    by_args(t, |_: &arith::MinSI, a| ConstantIntRanges::min_s(a));
-    by_args(t, |_: &arith::MinUI, a| ConstantIntRanges::min_u(a));
-    by_args(t, |o: &arith::ShLI, a| ConstantIntRanges::shl(a, o.overflow_flags));
-    by_args(t, |_: &arith::ShRUI, a| ConstantIntRanges::shr_u(a));
-    by_args(t, |_: &arith::ShRSI, a| ConstantIntRanges::shr_s(a));
-    by_cast::<arith::ExtUI>(t, ConstantIntRanges::ext_ui);
-    by_cast::<arith::ExtSI>(t, ConstantIntRanges::ext_si);
-    by_cast::<arith::TruncI>(t, ConstantIntRanges::trunc);
-    by_cast::<arith::IndexCast>(t, |r, w| r.resize(w, true));
-    by_cast::<arith::IndexCastUI>(t, |r, w| r.resize(w, false));
-    t.add::<arith::CmpI>();
-    t.add::<arith::Select>();
-    t.add::<arith::Constant>();
+pub(super) fn register(b: &mut Behaviors) {
+    by_args(b, |o: &arith::AddI, a| ConstantIntRanges::add(a, o.overflow_flags));
+    by_args(b, |o: &arith::SubI, a| ConstantIntRanges::sub(a, o.overflow_flags));
+    by_args(b, |o: &arith::MulI, a| ConstantIntRanges::mul(a, o.overflow_flags));
+    by_args(b, |_: &arith::DivUI, a| ConstantIntRanges::div_u(a));
+    by_args(b, |_: &arith::DivSI, a| ConstantIntRanges::div_s(a));
+    by_args(b, |_: &arith::CeilDivUI, a| ConstantIntRanges::ceil_div_u(a));
+    by_args(b, |_: &arith::CeilDivSI, a| ConstantIntRanges::ceil_div_s(a));
+    by_args(b, |_: &arith::FloorDivSI, a| ConstantIntRanges::floor_div_s(a));
+    by_args(b, |_: &arith::RemUI, a| ConstantIntRanges::rem_u(a));
+    by_args(b, |_: &arith::RemSI, a| ConstantIntRanges::rem_s(a));
+    by_args(b, |_: &arith::AndI, a| ConstantIntRanges::and(a));
+    by_args(b, |_: &arith::OrI, a| ConstantIntRanges::or(a));
+    by_args(b, |_: &arith::XOrI, a| ConstantIntRanges::xor(a));
+    by_args(b, |_: &arith::MaxSI, a| ConstantIntRanges::max_s(a));
+    by_args(b, |_: &arith::MaxUI, a| ConstantIntRanges::max_u(a));
+    by_args(b, |_: &arith::MinSI, a| ConstantIntRanges::min_s(a));
+    by_args(b, |_: &arith::MinUI, a| ConstantIntRanges::min_u(a));
+    by_args(b, |o: &arith::ShLI, a| ConstantIntRanges::shl(a, o.overflow_flags));
+    by_args(b, |_: &arith::ShRUI, a| ConstantIntRanges::shr_u(a));
+    by_args(b, |_: &arith::ShRSI, a| ConstantIntRanges::shr_s(a));
+    by_cast::<arith::ExtUI>(b, ConstantIntRanges::ext_ui);
+    by_cast::<arith::ExtSI>(b, ConstantIntRanges::ext_si);
+    by_cast::<arith::TruncI>(b, ConstantIntRanges::trunc);
+    by_cast::<arith::IndexCast>(b, |r, w| r.resize(w, true));
+    by_cast::<arith::IndexCastUI>(b, |r, w| r.resize(w, false));
+    b.op::<arith::CmpI>().int_range();
+    b.op::<arith::Select>().int_range();
+    b.op::<arith::Constant>().int_range();
 }
 
 impl From<CmpIPredicate> for CmpPred {

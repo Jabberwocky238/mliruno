@@ -1037,7 +1037,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

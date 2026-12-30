@@ -34,14 +34,13 @@ use crate::passes::conversions::Build;
 
 use crate::analysis::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
+use crate::{Branches, InstCombine, Pass, PassCx, PassError};
 
 /// 完全展开常量次数的循环
 pub struct LoopUnroll<E> {
     max_trip: u64,
     threshold: usize,
     trial_threshold: usize,
-    branches: BranchTable,
     combine: InstCombine,
     /// 完全展开不了的内层循环按运行时次数展开（[`LoopUnroll::full_only`] 关掉）
     runtime: bool,
@@ -51,7 +50,7 @@ pub struct LoopUnroll<E> {
 
 impl<E> Default for LoopUnroll<E> {
     fn default() -> Self {
-        Self { max_trip: 32, threshold: 300, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true, then: Vec::new() }
+        Self { max_trip: 32, threshold: 300, trial_threshold: 600, combine: InstCombine::new(), runtime: true, then: Vec::new() }
     }
 }
 
@@ -124,7 +123,7 @@ impl<E: Executor + Sync> Pass<E> for LoopUnroll<E> {
             }
             // 剥过的循环里那个参数已换成常量，不会再剥
             for _ in 0..64 {
-                if !self.peel_one(ssa, r) {
+                if !self.peel_one(cx, ssa, r) {
                     break;
                 }
                 unrolled = true;
@@ -351,8 +350,8 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         let [latch] = l.latches[..] else { return false };
         let Some(entering) = l.entering(cfg) else { return false };
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-        let Some((_, _, init)) = edge_operands(ssa, &self.branches, pb, hb) else { return false };
-        let Some((_, _, next)) = edge_operands(ssa, &self.branches, lb, hb) else { return false };
+        let Some((_, _, init)) = edge_operands(ssa, cx.behaviors().branch(), pb, hb) else { return false };
+        let Some((_, _, next)) = edge_operands(ssa, cx.behaviors().branch(), lb, hb) else { return false };
         let args = ssa.block(hb).args().to_vec();
         if init.len() != args.len() || next.len() != args.len() {
             return false;
@@ -382,7 +381,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
             rejected.insert(hb);
             return false;
         }
-        if !self.route_live_outs(ssa, r, cfg, l) {
+        if !self.route_live_outs(cx.behaviors().branch(), ssa, r, cfg, l) {
             return false;
         }
         self.expand(cx, ssa, r, cfg, l, hb, lb, iters);
@@ -399,7 +398,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         let r2 = ssa.op(copy).regions()[ri];
         // 副本的块与原来的一一对应、次序相同：循环的块号照用
         let ok = match Cfg::new(ssa, r2) {
-            Some(cfg2) if cfg2.blocks.len() == cfg.blocks.len() && self.route_live_outs(ssa, r2, &cfg2, l) => {
+            Some(cfg2) if cfg2.blocks.len() == cfg.blocks.len() && self.route_live_outs(cx.behaviors().branch(), ssa, r2, &cfg2, l) => {
                 let (hb, lb) = (cfg2.blocks[l.header], cfg2.blocks[latch]);
                 self.expand(cx, ssa, r2, &cfg2, l, hb, lb, iters);
                 self.combine.run((exec, cx), ssa, copy).is_ok()
@@ -449,8 +448,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
     }
 
     /// 循环外直接用到的循环里的值改由出口块的块参数传出；做不到返回假（IR 没动）
-    fn route_live_outs(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
-        let ctx = &ssa.ctx().clone();
+    fn route_live_outs(&self, branches: Branches<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
         let exits = l.exits(cfg);
         // （值，所在块，出口，循环外的用处）
         let mut plan: Vec<(ValueId, usize, usize, Vec<Use>)> = Vec::new();
@@ -496,7 +494,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         for (_, _, x, _) in &plan {
             for &p in &cfg.preds[*x] {
                 let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
-                if self.branches.get(ctx.sym_str(ssa.op(term).data().name())).is_none() {
+                if !branches.is_branch(ssa, term) {
                     return false;
                 }
             }
@@ -508,12 +506,11 @@ impl<E: Executor + Sync> LoopUnroll<E> {
             for &p in &cfg.preds[x] {
                 let term = ssa.block(cfg.blocks[p]).last_op().expect("checked");
                 let slots: Vec<usize> = ssa.op(term).successors().iter().enumerate().filter(|&(_, &s)| s == xb).map(|(i, _)| i).collect();
-                let h = self.branches.get(ctx.sym_str(ssa.op(term).data().name())).expect("checked");
                 let pass = if l.contains(p) { v } else { a };
                 for i in slots {
-                    let mut ops = h.operands(ssa, term, i).unwrap_or_default();
+                    let mut ops = branches.operands(ssa, term, i).unwrap_or_default();
                     ops.push(pass);
-                    h.set_operands(ssa, term, i, ops);
+                    branches.set_operands(ssa, term, i, ops);
                 }
             }
             for u in outside {
@@ -524,35 +521,35 @@ impl<E: Executor + Sync> LoopUnroll<E> {
     }
 
     /// 在 region `r` 里剥一个循环的第一圈（见模块说明）；剥了返回真
-    fn peel_one(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
+    fn peel_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         // 里层在前：循环体里有前面某个循环的头时不是最里层
         let mut heads = IdSet::default();
         loops(&cfg).iter().any(|l| {
             let innermost = l.body.iter().all(|&b| !heads.contains(&cfg.blocks[b]));
             heads.insert(cfg.blocks[l.header]);
-            innermost && self.try_peel(ssa, r, &cfg, l)
+            innermost && self.try_peel(cx, ssa, r, &cfg, l)
         })
     }
 
-    fn try_peel(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    fn try_peel(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
         let [latch] = l.latches[..] else { return false };
         let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
         let args = ssa.block(hb).args().to_vec();
-        let Some((_, _, next)) = edge_operands(ssa, &self.branches, lb, hb).filter(|e| e.2.len() == args.len()) else { return false };
+        let Some((_, _, next)) = edge_operands(ssa, cx.behaviors().branch(), lb, hb).filter(|e| e.2.len() == args.len()) else { return false };
         let in_loop = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
         let entries: Vec<Use> = ssa.block(hb).preds().iter().copied().filter(|u| !in_loop(ssa, u.op)).collect();
         // 第 j 个参数：回边传常量，有入口传的不是它，循环里又拿它与常量比（或直接当分支条件）
         let decides = |j: usize| {
             let Some(k) = ssa.const_u64(next[j]) else { return false };
-            let differs = entries.iter().any(|u| self.branches.operands(ssa, u.op, u.index as usize).is_some_and(|ops| ops.get(j).is_some_and(|&v| ssa.const_u64(v) != Some(k))));
+            let differs = entries.iter().any(|u| cx.behaviors().branch().operands(ssa, u.op, u.index as usize).is_some_and(|ops| ops.get(j).is_some_and(|&v| ssa.const_u64(v) != Some(k))));
             differs
                 && ssa.value(args[j]).uses().iter().any(|u| {
                     let o = ssa.op(u.op);
                     in_loop(ssa, u.op) && (o.get::<llvm::ICmpOp>().is_some_and(|c| ssa.const_u64(c.rhs).is_some()) || (u.index == 0 && (o.is::<llvm::CondBrOp>() || o.is::<llvm::SwitchOp>())))
                 })
         };
-        if !(0..args.len()).any(decides) || copy_size(ssa, cfg, l).is_none_or(|n| n > PEEL_MAX_OPS) || !self.route_live_outs(ssa, r, cfg, l) {
+        if !(0..args.len()).any(decides) || copy_size(ssa, cfg, l).is_none_or(|n| n > PEEL_MAX_OPS) || !self.route_live_outs(cx.behaviors().branch(), ssa, r, cfg, l) {
             return false;
         }
         let order: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|b| cfg.blocks[b]).collect();
@@ -622,7 +619,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
             for (k, &h) in heads.iter().enumerate() {
                 let from = if k == 0 { entering } else { latches.get(k - 1).copied() };
                 let Some(from) = from else { continue };
-                let Some((_, _, ins)) = edge_operands(ssa, &self.branches, from, h) else { continue };
+                let Some((_, _, ins)) = edge_operands(ssa, cx.behaviors().branch(), from, h) else { continue };
                 for (a, v) in ssa.block(h).args().to_vec().into_iter().zip(ins) {
                     if a != v {
                         ssa.value_mut(a).replace_all_uses(v);
@@ -887,7 +884,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopUnroll::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(LoopUnroll::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

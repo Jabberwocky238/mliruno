@@ -3,7 +3,7 @@
 //! 按 trait 生效，不按 op 名分派：
 //! - trait 位 `AlwaysSpeculatableImplTrait`：可推测；`RecursivelySpeculatableImplTrait`：各 region 顶层的 op 都可推测时可推测；
 //! - trait 位 `LinalgOp`（linalg 结构化 op 一族）：纯张量语义时递归可推测（上游 `getGenericSpeculatabilityImpl`）；
-//! - 其余 op 按具体结构体实现 [`Speculate`]，登记进 [`SpeculateTable`]（外部方言往用到它的 pass 的表里登记）；
+//! - 其余 op 按具体结构体实现 [`Speculate`]，用 [`OpRow::speculate`] 登记；
 //!   没登记的不可推测。
 
 mod upstream;
@@ -16,7 +16,8 @@ use mlirformat::{Const, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Dialects;
 
-use super::{Behaviors, Entry, FoldTable, Table, Typed};
+use super::{Behaviors, Folds, OpRow, Typed};
+pub(super) use upstream::register;
 use crate::behaviors::MemEffects;
 
 /// 能否推测执行（上游 `Speculation::Speculatability`）
@@ -46,7 +47,7 @@ impl Speculatability {
 pub struct SpecCx<'c, 's> {
     ctx: &'c Context,
     ssa: &'c StaticSingleAssignment<'s>,
-    fold: &'c FoldTable,
+    fold: Folds<'c>,
 }
 
 impl<'c, 's> SpecCx<'c, 's> {
@@ -86,7 +87,7 @@ pub trait SpeculateHandler: Send + Sync {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability;
 }
 
-/// op `T` 能否推测由函数 `f` 给的一项（见 [`SpeculateTable::on`]）
+/// op `T` 能否推测由函数 `f` 给的一项（见 [`OpRow::speculate_with`]）
 struct ByFn<T, F> {
     f: F,
     _o: PhantomData<fn() -> T>,
@@ -104,40 +105,42 @@ impl<T: for<'a> Speculate<'a>> SpeculateHandler for Typed<T> {
     }
 }
 
-impl<T: for<'a> Speculate<'a> + 'static> Entry<T> for dyn SpeculateHandler {
-    fn entry() -> Box<Self> {
-        Box::new(Typed::<T>::new())
+/// "可推测执行"一列的视图
+#[derive(Clone, Copy)]
+pub struct Speculates<'b>(&'b Behaviors);
+
+impl Speculates<'_> {
+    /// `op` 登记的判断给出的结论；没登记的不可推测
+    pub fn speculatability(self, cx: &SpecCx<'_, '_>, op: OpId) -> Speculatability {
+        self.0.row(cx.ssa, op).and_then(|r| r.speculate.as_deref()).map_or(Speculatability::Not, |h| h.speculatability(cx, op))
     }
 }
 
-/// "可推测执行"的注册表：由用到它的 pass 保存（在 [`Behaviors`] 里），外部方言往里登记
-#[derive(Default)]
-pub struct SpeculateTable {
-    table: Table<dyn SpeculateHandler>,
+impl Behaviors {
+    /// "可推测执行"一列（条件可推测的 op 各自的判断）
+    #[inline]
+    pub fn speculate(&self) -> Speculates<'_> {
+        Speculates(self)
+    }
+
+    /// 能否推测执行、是否纯（上游 `isSpeculatable` / `isPure`）
+    pub(crate) fn speculation(&self) -> Speculation<'_> {
+        Speculation { behaviors: self }
+    }
 }
 
-impl SpeculateTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
+impl<T: Op + 'static> OpRow<'_, T> {
+    /// 登记能否推测执行
+    pub fn speculate(self) -> Self
+    where
+        T: for<'a> Speculate<'a>,
+    {
+        self.set(|r| r.speculate = Some(Box::new(Typed::<T>::new())))
     }
 
-    /// 登记 op `T`（同名的旧登记被替换）
-    pub fn add<T: for<'a> Speculate<'a> + 'static>(&mut self) -> &mut Self {
-        self.table.add::<T>();
-        self
-    }
-
-    /// 登记 op `T`，能否推测由 `f` 给：一行就写完的用它，不各写一份 [`Speculate`]
-    fn on<T: Op + 'static>(&mut self, f: impl Fn(&T, &SpecCx<'_, '_>, OpId) -> Speculatability + Send + Sync + 'static) {
-        self.table.push(Typed::<T>::name(), Box::new(ByFn { f, _o: PhantomData }));
-    }
-
-    /// 登记了上游方言全部实现的表
-    pub fn upstream() -> Self {
-        let mut t = Self::default();
-        upstream::register(&mut t);
-        t
+    /// 登记能否推测执行，由 `f` 给：一行就写完的用它，不各写一份 [`Speculate`]
+    pub fn speculate_with(self, f: impl Fn(&T, &SpecCx<'_, '_>, OpId) -> Speculatability + Send + Sync + 'static) -> Self {
+        self.set(|r| r.speculate = Some(Box::new(ByFn { f, _o: PhantomData })))
     }
 }
 
@@ -146,11 +149,7 @@ pub(crate) struct Speculation<'b> {
     behaviors: &'b Behaviors,
 }
 
-impl<'b> Speculation<'b> {
-    pub(crate) fn new(behaviors: &'b Behaviors) -> Self {
-        Self { behaviors }
-    }
-
+impl Speculation<'_> {
     /// 上游 `isPure`：可推测执行且没有内存副作用
     pub(crate) fn pure(&self, ctx: &Context, dialects: &Dialects, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         self.speculatable(ctx, ssa, o) && dialects.is_free(ctx, ssa, o)
@@ -169,7 +168,7 @@ impl<'b> Speculation<'b> {
         let s = if ctx.has_trait(op, Traits::LINALG_OP) {
             Speculatability::recursive_when(cx.tensor_semantics(ctx, o))
         } else {
-            self.behaviors.speculate().table.handler(ssa, o).map_or(Speculatability::Not, |h| h.speculatability(&cx, o))
+            self.behaviors.speculate().speculatability(&cx, o)
         };
         match s {
             Speculatability::Not => false,

@@ -18,23 +18,17 @@ use mlircontext::{At, StaticSingleAssignment};
 use super::affine_loop_unroll::promote_if_single_iteration;
 use crate::passes::affine_apply::MapComposer;
 use crate::passes::conversions::Build;
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// `affine-loop-normalize`
+#[derive(Default)]
 pub struct AffineLoopNormalize {
-    behaviors: Behaviors,
     promote_single_iter: bool,
-}
-
-impl Default for AffineLoopNormalize {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl AffineLoopNormalize {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream(), promote_single_iter: false }
+        Self { promote_single_iter: false }
     }
 
     /// 选项 `promote-single-iter`
@@ -53,7 +47,7 @@ impl AffineLoopNormalize {
             return;
         }
         let [lb_expr] = &lb.results[..] else { return };
-        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
+        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, cx.behaviors());
         // 新上界：(上界 - 下界) 上取整除以步长
         let padded = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
         let (mut diff, mut ub_operands) = composer.difference(ctx, (&ub, &f.upper_bound_operands), (&padded, &f.lower_bound_operands));
@@ -97,7 +91,7 @@ impl AffineLoopNormalize {
         }
         let nl = (lb.dims + lb.syms) as usize;
         let (lb_ops, ub_ops) = p.map_operands.split_at(nl);
-        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
+        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, cx.behaviors());
         let (ranges, range_ops) = composer.difference(ctx, (&ub, ub_ops), (&lb, lb_ops));
         let Some(&body) = ssa.region(p.region).blocks().first() else { return };
         let ivs = ssa.block(body).args().to_vec();
@@ -148,7 +142,7 @@ impl<E: Executor + Sync> Pass<E> for AffineLoopNormalize {
                 continue;
             }
             let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { continue };
-            if self.promote_single_iter && promote_if_single_iteration(cx, &self.behaviors, ssa, lp) {
+            if self.promote_single_iter && promote_if_single_iteration(cx, ssa, lp) {
                 continue;
             }
             self.normalize(cx, ssa, lp, f);

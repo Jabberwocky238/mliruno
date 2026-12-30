@@ -7,7 +7,7 @@
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{Context, OpId};
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Aarch64PostRa, PassCx, PassManager};
+use mlirpass::{Aarch64PostRa, Behaviors, PassCx, PassManager};
 
 fn dialects() -> Dialects {
     let mut ds = Dialects::new();
@@ -22,12 +22,13 @@ fn run_asm(asm: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), "module {\n  func.func private @f()\n}\n").unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let region = func_region(&ssa);
     ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
-    PassManager::new().add(Aarch64PostRa::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    PassManager::new().add(Aarch64PostRa::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
     ds.print_asm(&ctx, &ssa, region).unwrap()
 }
 
@@ -36,10 +37,11 @@ fn run_ir(ir: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Aarch64PostRa::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    PassManager::new().add(Aarch64PostRa::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
     let region = func_region(&ssa);
     ds.print_asm(&ctx, &ssa, region).unwrap()
 }

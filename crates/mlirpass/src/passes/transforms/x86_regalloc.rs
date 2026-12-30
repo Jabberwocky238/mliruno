@@ -1,5 +1,5 @@
 //! `X86RegAlloc`：x86 方言（x86-64，SysV）的寄存器分配与栈帧，跑在 [`LlvmToX86`](crate::LlvmToX86) 之后。
-//! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 x86 的寄存器表、op 角色与发射：
+//! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 x86 的寄存器表与发射（op 角色在 `behaviors/machine/x86.rs`）：
 //!
 //! - 通用寄存器（编号 rax 0、rcx 1、rdx 2、rbx 3、rsp 4、rbp 5、rsi 6、rdi 7、r8–r15）：调用者保存的 rax rcx rdx rsi rdi r8–r11 先用，
 //!   被调用者保存的 rbx r12–r15（不作帧指针时还有 rbp）；rsp 不参与分配。
@@ -22,7 +22,6 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::Reg;
 use unoalloc::{Bits, RegClass};
 
-use crate::behaviors::{MachineOp, Roles};
 use super::pre_regalloc::PreRegAllocStep;
 use super::regalloc::{self, ClassRegs, Config, Cursor, Cx, Isa, RegFile, bodies, ops};
 use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};
@@ -62,7 +61,7 @@ impl Config for X86RegAlloc {
     type Isa = X86;
 
     fn isa(&self) -> X86 {
-        X86 { unwind: self.unwind, ..X86::new() }
+        X86 { unwind: self.unwind }
     }
 
     fn is_fast(&self) -> bool {
@@ -70,7 +69,7 @@ impl Config for X86RegAlloc {
     }
 
     fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
-        regalloc::run(exec, ssa, cx.dialects(), op, &self.isa(), self.fast)?;
+        regalloc::run((exec, cx), ssa, op, &self.isa(), self.fast)?;
         short_consts(ssa, op);
         Ok(())
     }
@@ -186,251 +185,11 @@ fn disp(off: i64) -> Addr {
     Addr { disp: Disp::Imm(off), ..Addr::default() }
 }
 
-/// 内存操作数是 `[sp + 常量]`（没有变址）时的常量
-fn sp_disp(base: Option<ValueId>, index: Option<ValueId>, addr: &Addr, sp: ValueId) -> Option<i64> {
-    match (&addr.disp, base, index) {
-        (Disp::Imm(d), Some(b), None) if b == sp && !addr.rip => Some(*d),
-        _ => None,
-    }
-}
-
-/// x86 的发射与 op 角色表
+/// x86 的发射
 pub(super) struct X86 {
-    roles: Roles,
     /// 出调用帧信息（[`X86RegAlloc::unwind_tables`]）
     unwind: bool,
 }
-
-/// x86 机器 op 的事实表（分配前调度认拷贝用）
-pub(super) fn roles() -> Roles {
-    X86::new().roles
-}
-
-impl X86 {
-    fn new() -> Self {
-        let mut roles = Roles::default();
-        roles.add::<x86::MovRr>().add::<x86::MovapsRr>().add::<x86::LeaRm>().add::<x86::MovRi>();
-        roles.add::<x86::Call>().add::<x86::CallR64>().add::<x86::Ret>().add::<x86::JccRel32>().add::<x86::Fallthrough>().add::<x86::Invoke>();
-        roles.add::<x86::MovRm>().add::<x86::MovMr>().add::<x86::MovMi>().add::<x86::MovsdRm>().add::<x86::MovsdMr>().add::<x86::MovssRm>().add::<x86::MovssMr>();
-        roles.add::<x86::MovupsRm>().add::<x86::MovupsMr>().add::<x86::MovdquRm>().add::<x86::MovdquMr>();
-        roles.add::<x86::MovsxRm>().add::<x86::MovsxdRm>().add::<x86::MovzxRm>();
-        add_two_address(&mut roles);
-        Self { roles, unwind: false }
-    }
-}
-
-/// `mov r64, r64` 是拷贝（8 / 16 位的合并旧值，不算）
-impl<'a> MachineOp<'a> for x86::MovRr {
-    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.old.is_none() && op.rd.size == Size::Q).then_some(op.src));
-}
-
-/// `movaps` 是拷贝
-/// 装立即数（`mov r, imm` / `movabs`）：可在用处重做（同 aarch64 的 movz / movn）。写 8 / 16 位、要并入旧值的不算。
-/// 原来 x86 没有可重做的常量：bitcount 里 `mov rsi, 0` 溢出到栈再逐个读出，movabs 掩码跨调用占被调用者保存寄存器
-impl<'a> MachineOp<'a> for x86::MovRi {
-    const REMAT: Option<fn(&Self) -> bool> = Some(|op| op.old.is_none());
-}
-
-impl<'a> MachineOp<'a> for x86::MovapsRr {
-    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.src1));
-}
-
-/// `lea rd, [sp + k]`
-impl<'a> MachineOp<'a> for x86::LeaRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-/// 调用并终结本块：正常返回落空到第 0 个后继
-impl<'a> MachineOp<'a> for x86::Invoke {
-    fn is_call() -> bool {
-        true
-    }
-
-    fn fall() -> Option<usize> {
-        Some(0)
-    }
-
-    /// 间接调用的 `rsp` 操作数同 `call_r64`：压返回地址的隐式读，不占出参区
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        (self.rsp == Some(sp)).then_some(-8)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::Call {
-    fn is_call() -> bool {
-        true
-    }
-}
-
-/// 间接调用：`rsp` 操作数是"压返回地址"的隐式读，不占出参区（偏移 -8：出参区大小按 `偏移 + 8` 算）
-impl<'a> MachineOp<'a> for x86::CallR64 {
-    fn is_call() -> bool {
-        true
-    }
-
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        (self.rsp == sp).then_some(-8)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::Ret {
-    fn is_ret() -> bool {
-        true
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::JccRel32 {
-    fn fall() -> Option<usize> {
-        Some(1)
-    }
-
-    /// 条件码最低位取反即逻辑非
-    fn inverted(&self) -> Option<Self> {
-        let mut j = self.clone();
-        j.cond ^= 1;
-        core::mem::swap(&mut j.dest, &mut j.fall);
-        core::mem::swap(&mut j.dest_args, &mut j.fall_args);
-        Some(j)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::Fallthrough {
-    fn fall() -> Option<usize> {
-        Some(0)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovMr {
-    const STORED_VALUE: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.src));
-
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovMi {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovsdRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovsdMr {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovssRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovssMr {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovupsRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovupsMr {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovdquRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovdquMr {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovsxRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovsxdRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovzxRm {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-/// 两地址指令：结果与第 0 个 operand 同一个寄存器。同时生成 `add_two_address` 把它们登记进 [`Roles`]（清单只写一处）
-macro_rules! two_address {
-    ($($t:ident),* $(,)?) => {
-        $(
-            impl<'a> MachineOp<'a> for x86::$t {
-                fn tied() -> Option<usize> {
-                    Some(0)
-                }
-            }
-        )*
-
-        fn add_two_address(roles: &mut Roles) {
-            $(roles.add::<x86::$t>();)*
-        }
-    };
-}
-
-two_address!(
-    AddRr, AddRi, SubRr, SubRi, AndRr, AndRi, OrRr, OrRi,
-    XorRr, XorRi, AdcRr, SbbRr, ImulRr, NegR, NotR, ShlRi,
-    ShrRi, SarRi, ShlRf, ShrRf, SarRf, SetoR, SetnoR, SetbR,
-    SetaeR, SeteR, SetneR, SetbeR, SetaR, SetsR, SetnsR, SetpR,
-    SetnpR, SetlR, SetgeR, SetleR, SetgR, CmovoRr, CmovnoRr, CmovbRr,
-    CmovaeRr, CmoveRr, CmovneRr, CmovbeRr, CmovaRr, CmovsRr, CmovnsRr, CmovpRr,
-    CmovnpRr, CmovlRr, CmovgeRr, CmovleRr, CmovgRr, AddsdRr, SubsdRr, MulsdRr,
-    DivsdRr, AddssRr, SubssRr, MulssRr, DivssRr, XorpsRr, AndpsRr, AndnpsRr,
-    OrpsRr, AndpdRr, MaxsdRr, MinsdRr, MaxssRr, MinssRr, Cvtsi2sdRr, Cvtsi2ssRr,
-    Cvtss2sdRr, Cvtsd2ssRr, SqrtsdRr, SqrtssRr, BsrRr, BsfRr, BswapR, XaddMr,
-    XchgMr, RolRi, RorRi, RolRf, RorRf,
-    // 128 位向量（`llvm_to_x86/vec.rs`）
-    PaddbRr, PaddwRr, PadddRr, PaddqRr, PsubbRr, PsubwRr, PsubdRr, PsubqRr,
-    PandRr, PandnRr, PorRr, PxorRr, PmullwRr, PmuludqRr, PunpckldqRr, PunpcklqdqRr,
-    PunpcklbwRr, PsllwRi, PslldRi, PsllqRi, PsrlwRi, PsrldRi, PsrlqRi, PsrawRi,
-    PsradRi, PcmpeqbRr, PcmpeqwRr, PcmpeqdRr, PcmpgtbRr, PcmpgtwRr, PcmpgtdRr, CmppsRri,
-    CmppdRri, AddpsRr, AddpdRr, SubpsRr, SubpdRr, MulpsRr, MulpdRr, DivpsRr,
-    DivpdRr, PinsrwRgi,
-    // 目标特性内建（`llvm_to_x86/intr.rs` 的 X86Intrinsic）
-    PshufbRr, PmulhuwRr, PmaddubswRr, PclmulqdqRri, Sha256msg1Rr, Sha256msg2Rr, Sha256rnds2Rrf,
-    // 短向量 shufflevector / 截断（c9209f653）
-    PunpcklwdRr, PackssdwRr, PacksswbRr, PackuswbRr,
-    // insertelement 64 位道的第 0 道（078349320）
-    MovsdRr,
-);
 
 /// 通用寄存器的编码号 → DWARF 寄存器号（SysV x86-64：rax 0、rdx 1、rcx 2、rbx 3、rsi 4、rdi 5、rbp 6、rsp 7、r8–r15 同号）
 const DWARF_GPR: [u16; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -572,10 +331,6 @@ impl Isa for X86 {
             fp: RBP,
             lr: None,
         }
-    }
-
-    fn roles(&self) -> &Roles {
-        &self.roles
     }
 
     fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {

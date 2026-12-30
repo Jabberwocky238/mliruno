@@ -18,7 +18,6 @@ use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::Canonicalize;
 use crate::passes::{ComposedApply, Ofr};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -62,9 +61,9 @@ pub struct LinalgBlockPackMatmul {
 impl LinalgBlockPackMatmul {
     pub fn new(o: BlockPackOptions) -> Self {
         let mut t = RuleTable::new();
-        t.add(PackMatmul(Packer { o: o.clone(), table: GeneralizeTable::upstream() }));
-        t.add(PackBatchMatmul(Packer { o: o.clone(), table: GeneralizeTable::upstream() }));
-        t.add(PackGeneric(Packer { o, table: GeneralizeTable::upstream() }));
+        t.add(PackMatmul(Packer { o: o.clone() }));
+        t.add(PackBatchMatmul(Packer { o: o.clone() }));
+        t.add(PackGeneric(Packer { o }));
         let driver = Canonicalize::with_rules(t);
         Self { driver }
     }
@@ -100,8 +99,8 @@ impl<'a> Rule<'a> for PackBatchMatmul {
     fn rewrite(&self, _: &linalg::BatchMatmul, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 只管缺省 map（上游：extended semantics 的不支持）
         let default = ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d0, d1, d2)"];
-        let Some(p) = self.0.table.parts(rw.ssa(), op) else { return false };
-        let maps = maps_of(rw.ssa(), &p);
+        let Some(p) = rw.behaviors().generalize().parts(rw.ssa(), op) else { return false };
+        let maps = p.maps_of(rw.ssa());
         if maps.iter().zip(default).any(|(m, d)| AffineMap::parse(d).as_ref() != Some(m)) {
             return false;
         }
@@ -174,7 +173,6 @@ struct Matmul {
 
 struct Packer {
     o: BlockPackOptions,
-    table: GeneralizeTable,
 }
 
 /// 收缩维（上游 `inferContractionDims`）：（batch, m, n, k），各自升序
@@ -258,11 +256,11 @@ struct PackSpec {
 
 impl Packer {
     fn named(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let Some(p) = self.table.parts(rw.ssa(), op) else { return false };
+        let Some(p) = rw.behaviors().generalize().parts(rw.ssa(), op) else { return false };
         if p.inputs.len() != 2 || p.outputs.len() != 1 {
             return false;
         }
-        let maps = maps_of(rw.ssa(), &p);
+        let maps = p.maps_of(rw.ssa());
         let dims = maps.first().map_or(0, |m| m.dims);
         let iters = (0..dims).map(|d| maps[2].uses_dim(d)).collect();
         let m = Matmul { inputs: p.inputs.clone(), init: p.outputs[0], maps, iters, region: p.region, result: p.result_tensors.clone() };

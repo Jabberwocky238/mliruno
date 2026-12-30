@@ -9,7 +9,7 @@ use mliruno::context::{Context, StaticSingleAssignment};
 use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::dialects::{aarch64::Aarch64, builtin::BuiltinDialect, func::{FuncDialect, FuncOp}, llvm::LlvmDialect, riscv::{Riscv, Rv64}, x86::X86};
 use mliruno::format::{Dialect, Dialects};
-use mliruno::pass::{Aarch64RegAlloc, DeadSlotElim, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, PostRaForward, PreRegAlloc, RegAllocOnly, RiscvRegAlloc, X86RegAlloc};
+use mliruno::pass::{Aarch64RegAlloc, Behaviors, DeadSlotElim, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, PostRaForward, PreRegAlloc, RegAllocOnly, RiscvRegAlloc, X86RegAlloc};
 
 /// 只用调用线程的执行器
 fn one_thread() -> MultiThreadExecutor {
@@ -117,12 +117,13 @@ fn dialects(target: impl Dialect + 'static) -> (Dialects, Context) {
 /// 每种跑法编出的 `f` 的汇编（有虚拟寄存器就打印不出来）
 fn asm(target: impl Dialect + 'static, passes: fn(&str) -> PassManager<functable::MultiThreadExecutor>) -> Vec<String> {
     let (ds, ctx) = dialects(target);
+    let behaviors = Behaviors::upstream(&ds);
     MODES
         .iter()
         .map(|mode| {
             let mut cfg = ds.parse((&one_thread(), &ctx), IR).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            passes(mode).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{mode}: {e}"));
+            passes(mode).run((&one_thread(), PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap_or_else(|e| panic!("{mode}: {e}"));
             let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>() && !ssa.region(ssa.op(o).regions()[0]).blocks().is_empty()).unwrap();
             ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap_or_else(|e| panic!("{mode}: {e}"))
         })
@@ -187,10 +188,11 @@ mod run {
     #[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
     fn same_result_in_every_mode() {
         let (ds, ctx) = dialects(<Isa>::default());
+        let behaviors = Behaviors::upstream(&ds);
         for mode in MODES {
             let mut cfg = ds.parse((&one_thread(), &ctx), IR).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            passes(mode).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{mode}: {e}"));
+            passes(mode).run((&one_thread(), PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap_or_else(|e| panic!("{mode}: {e}"));
             let module = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
             let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];
             let b = ObjectBuilder::new();

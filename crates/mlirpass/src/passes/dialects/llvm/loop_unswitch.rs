@@ -22,7 +22,7 @@ use crate::passes::conversions::Build;
 
 use crate::analysis::{loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Branches, Pass, PassCx, PassError};
 
 /// 非平凡情形：循环（含头）的 op 数上限
 const MAX_OPS: usize = 160;
@@ -107,7 +107,7 @@ struct LiveOut {
 }
 
 /// 复制前给循环外的用处排好去处（见 [`LiveOut`]）；有用处不被这样的出口支配时为 `None`
-fn plan_live_outs(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, branches: &BranchTable) -> Option<Vec<LiveOut>> {
+fn plan_live_outs(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, branches: Branches<'_>) -> Option<Vec<LiveOut>> {
     // 专用出口：循环外、有前驱在循环里、前驱都在循环里且都是分支
     let mut exits: Vec<usize> = Vec::new();
     for &bi in &l.body {
@@ -288,7 +288,7 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
         return false;
     }
     let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-    let branches = BranchTable::upstream();
+    let branches = cx.behaviors().branch();
     for &bi in &l.body {
         let tb = cfg.blocks[bi];
         let Some(t) = ssa.block(tb).last_op() else { continue };
@@ -381,8 +381,8 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
     let branches = invariant_branches(cx, ssa, cfg, l);
     let Some((t, _, hoist)) = branches.iter().find(|(_, cb, _)| in_loop(cb.true_dest) && in_loop(cb.false_dest)).cloned() else { return false };
     // 大小、能否复制；循环外用到的循环值都要能经专用出口的块参数接
-    let branches = BranchTable::upstream();
-    let Some(plan) = plan_live_outs(ssa, cfg, l, &branches) else { return false };
+    let branches = cx.behaviors().branch();
+    let Some(plan) = plan_live_outs(ssa, cfg, l, branches) else { return false };
     let mut size = 0usize;
     for &bi in &l.body {
         let b = cfg.blocks[bi];
@@ -489,7 +489,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

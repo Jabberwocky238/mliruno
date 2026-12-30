@@ -15,18 +15,11 @@ use mlircontext::{At, StaticSingleAssignment};
 use crate::analysis::BufferAliases;
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// 释放挪到最后一次使用之后
-pub struct OptimizeAllocationLiveness {
-    behaviors: Behaviors,
-}
-
-impl Default for OptimizeAllocationLiveness {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct OptimizeAllocationLiveness;
 
 impl<E: Executor + Sync> Pass<E> for OptimizeAllocationLiveness {
     fn name(&self) -> &str {
@@ -74,7 +67,7 @@ impl OptimizeAllocationLiveness {
             if ssa.op(free).parent_block() != Some(block) {
                 continue;
             }
-            let aliases = BufferAliases::new(ssa, &self.behaviors, cx.ctx()).aliases(res);
+            let aliases = BufferAliases::new(ssa, cx.behaviors(), cx.ctx()).aliases(res);
             let mut last: Option<OpId> = None;
             for v in aliases {
                 for u in ssa.value(v).uses() {

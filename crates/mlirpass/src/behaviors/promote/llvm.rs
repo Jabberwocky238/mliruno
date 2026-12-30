@@ -14,12 +14,12 @@ use core::marker::PhantomData;
 
 use crate::consts::ConstQuery;
 use mlircontext::{Attr, AttrData, FloatKind, Op, OpId, Ty, TypeData, ValueId, Context, AttrTrait, TypeTrait};
-use mlirformat::{ApInt, Const, Shaped};
+use mlirformat::{ApInt, Const, Dialects, Shaped};
 use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::{Access, AccessHandler, Allocation, PromoteTable, SlotAccess, Typed};
+use super::{Access, AccessHandler, Allocation, Behaviors, OpRow, SlotAccess};
 
 /// 值 `v` 是常量 1（`llvm.mlir.constant(1 : iN)`）
 fn is_one(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
@@ -43,11 +43,9 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
         Some((ssa.op(op).results()[0], *elem))
     }
 
-    fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId> {
+    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId> {
         // 同上游 `LLVM::AllocaOp::getDefaultValue`：没写过就读到 `llvm.mlir.undef`
-        let state = mlircontext::Op::to_op(&llvm::UndefOp { res: elem, ..Default::default() }, ssa.ctx());
-        let op = ssa.create(state);
-        ssa.op_mut(op).insert(at);
+        let op = dialects.create_op(ssa, &llvm::UndefOp { res: elem, ..Default::default() }, at);
         Some(ssa.op(op).results()[0])
     }
 }
@@ -69,10 +67,10 @@ impl<'a> SlotAccess<'a> for llvm::LoadOp {
         (!self.volatile_ && self.addr == slot && ok).then(|| Access::Load(ssa.op(op).results()[0]))
     }
 
-    fn loaded(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
+    fn loaded(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
         let ctx = &ssa.ctx().clone();
         let res = self.res;
-        Conv { ssa, before: op }.extract(ctx, reaching, res)
+        Conv { ssa, dialects, before: op }.extract(ctx, reaching, res)
     }
 }
 
@@ -84,9 +82,9 @@ impl<'a> SlotAccess<'a> for llvm::StoreOp {
         (!self.volatile_ && self.addr == slot && self.value != slot && ok).then_some(Access::Store(self.value))
     }
 
-    fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+    fn stored(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
         let ctx = &ssa.ctx().clone();
-        Some(Conv { ssa, before: op }.insert(ctx, self.value, reaching))
+        Some(Conv { ssa, dialects, before: op }.insert(ctx, self.value, reaching))
     }
 }
 
@@ -206,6 +204,7 @@ fn big_endian(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
 /// 在 `before` 前插转换 op
 struct Conv<'s, 'a> {
     ssa: &'s mut StaticSingleAssignment<'a>,
+    dialects: &'s Dialects,
     before: OpId,
 }
 
@@ -218,9 +217,7 @@ impl Conv<'_, '_> {
 
 impl<'a> Conv<'_, 'a> {
     fn put<T: Op>(&mut self, t: &T) -> ValueId {
-        let state = t.to_op(self.ssa.ctx());
-        let o = self.ssa.create(state);
-        self.ssa.op_mut(o).insert(At::Before(self.before));
+        let o = self.dialects.create_op(self.ssa, t, At::Before(self.before));
         self.ssa.op(o).results()[0]
     }
 
@@ -381,9 +378,7 @@ impl Conv<'_, '_> {
 
     /// 把槽里当前的值存到 `dst`（`memcpy` 出槽）
     fn store_to(&mut self, value: ValueId, dst: ValueId) {
-        let st = llvm::StoreOp { value, addr: dst, ..Default::default() }.to_op(self.ssa.ctx());
-        let o = self.ssa.create(st);
-        self.ssa.op_mut(o).insert(At::Before(self.before));
+        self.dialects.create_op(self.ssa, &llvm::StoreOp { value, addr: dst, ..Default::default() }, At::Before(self.before));
     }
 }
 
@@ -440,17 +435,17 @@ impl<T: Op, F: Fn(&T, &StaticSingleAssignment<'_>) -> Parts + Send + Sync> Acces
         }
     }
 
-    fn loaded(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
+    fn loaded(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
         if let Some(Parts { dst, src: Source::Copy(_), .. }) = self.parts(ssa, op) {
-            Conv { ssa, before: op }.store_to(reaching, dst);
+            Conv { ssa, dialects, before: op }.store_to(reaching, dst);
         }
         reaching
     }
 
-    fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+    fn stored(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
         let src = self.parts(ssa, op)?.src;
         let ty = ssa.value(reaching).ty();
-        let mut conv = Conv { ssa, before: op };
+        let mut conv = Conv { ssa, dialects, before: op };
         Some(match src {
             Source::Byte(val) => conv.splat_byte(val, ty),
             Source::Copy(src) => conv.load_from(src, ty),
@@ -458,30 +453,35 @@ impl<T: Op, F: Fn(&T, &StaticSingleAssignment<'_>) -> Parts + Send + Sync> Acces
     }
 }
 
-impl PromoteTable {
-    /// llvm 方言的访存 op
-    pub(super) fn llvm(&mut self) {
-        self.add_access::<llvm::LoadOp>().add_access::<llvm::StoreOp>().add_access::<llvm::InvariantStartOp>().add_access::<llvm::GEPOp>();
-        // 只用到地址的 op：用到槽（或它的别名）就是可删的用法
-        self.discard(|o: &llvm::LifetimeStartOp| o.ptr);
-        self.discard(|o: &llvm::LifetimeEndOp| o.ptr);
-        self.discard(|o: &llvm::InvariantEndOp| o.ptr);
-        // 槽提升后变量的位置信息随之丢掉（上游会换成 `dbg.value`，这里直接删）
-        self.discard(|o: &llvm::DbgDeclareOp| o.addr);
-        self.forward(|o: &llvm::BitcastOp| o.arg);
-        self.forward(|o: &llvm::AddrSpaceCastOp| o.arg);
-        self.forward(|o: &llvm::LaunderInvariantGroupOp| o.ptr);
-        self.forward(|o: &llvm::StripInvariantGroupOp| o.ptr);
-        let value = |ssa: &StaticSingleAssignment<'_>, v: ValueId| ssa.const_int(v).map(ApInt::signed);
-        let fixed = |ssa: &StaticSingleAssignment<'_>, a: Attr| ssa.ctx().attr_data(a).as_i64().map(i128::from);
-        self.intrinsic(move |o: &llvm::MemsetOp, ssa| Parts { dst: o.dst, src: Source::Byte(o.val), volatile: o.is_volatile, len: value(ssa, o.len) });
-        self.intrinsic(move |o: &llvm::MemsetInlineOp, ssa| Parts { dst: o.dst, src: Source::Byte(o.val), volatile: o.is_volatile, len: fixed(ssa, o.len) });
-        self.intrinsic(move |o: &llvm::MemcpyOp, ssa| Parts { dst: o.dst, src: Source::Copy(o.src), volatile: o.is_volatile, len: value(ssa, o.len) });
-        self.intrinsic(move |o: &llvm::MemcpyInlineOp, ssa| Parts { dst: o.dst, src: Source::Copy(o.src), volatile: o.is_volatile, len: fixed(ssa, o.len) });
-        self.intrinsic(move |o: &llvm::MemmoveOp, ssa| Parts { dst: o.dst, src: Source::Copy(o.src), volatile: o.is_volatile, len: value(ssa, o.len) });
+impl<T: Op + 'static> OpRow<'_, T> {
+    /// 登记整块写内存的内建函数，各部件由 `parts` 取
+    fn slot_intrinsic(self, parts: impl Fn(&T, &StaticSingleAssignment<'_>) -> Parts + Send + Sync + 'static) -> Self {
+        self.set(|r| r.slot_access = Some(Box::new(Intrinsic { parts, _o: PhantomData::<fn() -> T> })))
     }
+}
 
-    fn intrinsic<T: Op + 'static>(&mut self, parts: impl Fn(&T, &StaticSingleAssignment<'_>) -> Parts + Send + Sync + 'static) {
-        self.accesses.push(Typed::<T>::name(), Box::new(Intrinsic { parts, _o: PhantomData }));
-    }
+/// llvm 方言的分配 op 与访存 op
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<llvm::AllocaOp>().allocation();
+    b.op::<llvm::LoadOp>().slot_access();
+    b.op::<llvm::StoreOp>().slot_access();
+    b.op::<llvm::InvariantStartOp>().slot_access();
+    b.op::<llvm::GEPOp>().slot_access();
+    // 只用到地址的 op：用到槽（或它的别名）就是可删的用法
+    b.op::<llvm::LifetimeStartOp>().slot_discard(|o| o.ptr);
+    b.op::<llvm::LifetimeEndOp>().slot_discard(|o| o.ptr);
+    b.op::<llvm::InvariantEndOp>().slot_discard(|o| o.ptr);
+    // 槽提升后变量的位置信息随之丢掉（上游会换成 `dbg.value`，这里直接删）
+    b.op::<llvm::DbgDeclareOp>().slot_discard(|o| o.addr);
+    b.op::<llvm::BitcastOp>().slot_forward(|o| o.arg);
+    b.op::<llvm::AddrSpaceCastOp>().slot_forward(|o| o.arg);
+    b.op::<llvm::LaunderInvariantGroupOp>().slot_forward(|o| o.ptr);
+    b.op::<llvm::StripInvariantGroupOp>().slot_forward(|o| o.ptr);
+    let value = |ssa: &StaticSingleAssignment<'_>, v: ValueId| ssa.const_int(v).map(ApInt::signed);
+    let fixed = |ssa: &StaticSingleAssignment<'_>, a: Attr| ssa.ctx().attr_data(a).as_i64().map(i128::from);
+    b.op::<llvm::MemsetOp>().slot_intrinsic(move |o, ssa| Parts { dst: o.dst, src: Source::Byte(o.val), volatile: o.is_volatile, len: value(ssa, o.len) });
+    b.op::<llvm::MemsetInlineOp>().slot_intrinsic(move |o, ssa| Parts { dst: o.dst, src: Source::Byte(o.val), volatile: o.is_volatile, len: fixed(ssa, o.len) });
+    b.op::<llvm::MemcpyOp>().slot_intrinsic(move |o, ssa| Parts { dst: o.dst, src: Source::Copy(o.src), volatile: o.is_volatile, len: value(ssa, o.len) });
+    b.op::<llvm::MemcpyInlineOp>().slot_intrinsic(move |o, ssa| Parts { dst: o.dst, src: Source::Copy(o.src), volatile: o.is_volatile, len: fixed(ssa, o.len) });
+    b.op::<llvm::MemmoveOp>().slot_intrinsic(move |o, ssa| Parts { dst: o.dst, src: Source::Copy(o.src), volatile: o.is_volatile, len: value(ssa, o.len) });
 }

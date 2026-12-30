@@ -28,7 +28,7 @@ pub(crate) struct AffineLoops<'r, 's, 'a> {
     pub(crate) cx: PassCx<'r>,
     pub(crate) ssa: &'s StaticSingleAssignment<'a>,
     /// 认组合运算用的行为表
-    pub(crate) combine: &'s crate::behaviors::CombineTable,
+    pub(crate) combine: crate::behaviors::Combines<'s>,
 }
 
 impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {

@@ -108,8 +108,7 @@ pub(super) fn lower_named(cx: crate::PassCx<'_>, ssa: &mut StaticSingleAssignmen
         return;
     }
     let ops: Vec<OpId> = ssa.op(module).preorder().filter(|&o| ssa.op(o).is::<gpu::InitializeNamedBarrierOp>()).collect();
-    let behaviors = crate::Behaviors::upstream();
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &behaviors);
+    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
     for op in ops {
         let Some(r) = rw.ssa().op(op).get::<gpu::InitializeNamedBarrierOp>() else { continue };
         init_named(&mut rw, &r, op);

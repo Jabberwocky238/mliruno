@@ -473,7 +473,7 @@ mod tests {
     use mlirformat::{dialect, Dialects};
 
     use super::*;
-    use crate::{PassCx, PassManager};
+    use crate::{Behaviors, PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra，再打印回汇编
     fn run(asm: &str) -> String {
@@ -489,7 +489,7 @@ mod tests {
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).regions()[0];
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
-        PassManager::new().add(Aarch64PostRa::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Aarch64PostRa::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
 

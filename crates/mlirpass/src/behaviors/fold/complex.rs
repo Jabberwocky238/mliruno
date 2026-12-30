@@ -7,25 +7,28 @@ use mlirformat::dialects::complex;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{FoldTable, Fold, Folded, Materialize, has_flags, value};
+use crate::Behaviors;
+use super::{Fold, Folded, Materialize, has_flags, value};
 
-impl FoldTable {
-    /// complex 方言的折叠
-    pub(super) fn complex(&mut self) {
-        self.add::<complex::BitcastOp>().add::<complex::CreateOp>().add::<complex::AddOp>().add::<complex::SubOp>().add::<complex::MulOp>();
-        self.add::<complex::DivOp>();
-        self.on(|o: &complex::ConstantOp, _, _| Some(vec![Folded::Attr(o.value)]));
-        self.on(|o: &complex::ReOp, ssa, c| component(ssa, c, o.complex, 0));
-        self.on(|o: &complex::ImOp, ssa, c| component(ssa, c, o.complex, 1));
-        // neg(neg(a)) → a
-        self.on(|o: &complex::NegOp, ssa, _| value(ssa.value(o.complex).defining::<complex::NegOp>()?.complex));
-        // log(exp(a)) → a
-        self.on(|o: &complex::LogOp, ssa, _| value(ssa.value(o.complex).defining::<complex::ExpOp>()?.complex));
-        // exp(log(a)) → a
-        self.on(|o: &complex::ExpOp, ssa, _| value(ssa.value(o.complex).defining::<complex::LogOp>()?.complex));
-        // conj(conj(a)) → a
-        self.on(|o: &complex::ConjOp, ssa, _| value(ssa.value(o.complex).defining::<complex::ConjOp>()?.complex));
-    }
+/// complex 方言的折叠
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<complex::BitcastOp>().fold();
+    b.op::<complex::CreateOp>().fold();
+    b.op::<complex::AddOp>().fold();
+    b.op::<complex::SubOp>().fold();
+    b.op::<complex::MulOp>().fold();
+    b.op::<complex::DivOp>().fold();
+    b.op::<complex::ConstantOp>().fold_with(|o, _, _| Some(vec![Folded::Attr(o.value)]));
+    b.op::<complex::ReOp>().fold_with(|o, ssa, c| component(ssa, c, o.complex, 0));
+    b.op::<complex::ImOp>().fold_with(|o, ssa, c| component(ssa, c, o.complex, 1));
+    // neg(neg(a)) → a
+    b.op::<complex::NegOp>().fold_with(|o, ssa, _| value(ssa.value(o.complex).defining::<complex::NegOp>()?.complex));
+    // log(exp(a)) → a
+    b.op::<complex::LogOp>().fold_with(|o, ssa, _| value(ssa.value(o.complex).defining::<complex::ExpOp>()?.complex));
+    // exp(log(a)) → a
+    b.op::<complex::ExpOp>().fold_with(|o, ssa, _| value(ssa.value(o.complex).defining::<complex::LogOp>()?.complex));
+    // conj(conj(a)) → a
+    b.op::<complex::ConjOp>().fold_with(|o, ssa, _| value(ssa.value(o.complex).defining::<complex::ConjOp>()?.complex));
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性

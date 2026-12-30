@@ -16,25 +16,18 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 const LINE_BYTES: i64 = 128;
 const VECTOR_BITS: i64 = 128;
 
 /// nvgpu-optimize-shared-memory
-pub struct NvgpuOptimizeSharedMemory {
-    behaviors: Behaviors,
-}
-
-impl Default for NvgpuOptimizeSharedMemory {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct NvgpuOptimizeSharedMemory;
 
 impl NvgpuOptimizeSharedMemory {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 
@@ -198,7 +191,7 @@ impl<E: Executor + Sync> Pass<E> for NvgpuOptimizeSharedMemory {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ctx, a.memref)).map(|_| ssa.op(o).results()[0])).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for m in allocs {
             if !optimize(cx, &mut rw, op, m) {
                 break;

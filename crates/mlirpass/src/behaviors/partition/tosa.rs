@@ -3,22 +3,42 @@
 
 use mlirformat::dialects::tosa;
 
-use super::{PartitionTable, Shared};
+use super::{Behaviors, Shared};
 
-pub(super) fn register(t: &mut PartitionTable) {
-    t.shared::<tosa::ClampOp>(Shared::Trivial).shared::<tosa::SigmoidOp>(Shared::Trivial).shared::<tosa::TanhOp>(Shared::Trivial);
-    t.shared::<tosa::AddOp>(Shared::Trivial).shared::<tosa::ArithmeticRightShiftOp>(Shared::Trivial);
-    t.shared::<tosa::BitwiseAndOp>(Shared::Trivial).shared::<tosa::BitwiseOrOp>(Shared::Trivial).shared::<tosa::BitwiseXorOp>(Shared::Trivial);
-    t.shared::<tosa::IntdivOp>(Shared::Trivial).shared::<tosa::LogicalAndOp>(Shared::Trivial);
-    t.shared::<tosa::LogicalLeftShiftOp>(Shared::Trivial).shared::<tosa::LogicalRightShiftOp>(Shared::Trivial);
-    t.shared::<tosa::LogicalOrOp>(Shared::Trivial).shared::<tosa::LogicalXorOp>(Shared::Trivial);
-    t.shared::<tosa::MaximumOp>(Shared::Trivial).shared::<tosa::MinimumOp>(Shared::Trivial).shared::<tosa::MulOp>(Shared::Trivial);
-    t.shared::<tosa::PowOp>(Shared::Trivial).shared::<tosa::SubOp>(Shared::Trivial).shared::<tosa::AbsOp>(Shared::Trivial);
-    t.shared::<tosa::BitwiseNotOp>(Shared::Trivial).shared::<tosa::CeilOp>(Shared::Trivial).shared::<tosa::ClzOp>(Shared::Trivial);
-    t.shared::<tosa::ExpOp>(Shared::Trivial).shared::<tosa::FloorOp>(Shared::Trivial).shared::<tosa::LogOp>(Shared::Trivial);
-    t.shared::<tosa::LogicalNotOp>(Shared::Trivial).shared::<tosa::ReciprocalOp>(Shared::Trivial).shared::<tosa::RsqrtOp>(Shared::Trivial);
-    t.shared::<tosa::SelectOp>(Shared::Trivial).shared::<tosa::EqualOp>(Shared::Trivial);
-    t.shared::<tosa::GreaterOp>(Shared::Trivial).shared::<tosa::GreaterEqualOp>(Shared::Trivial);
-    t.shared::<tosa::NegateOp>(Shared::Trivial);
-    t.shared::<tosa::MatmulOp>(Shared::Replicated);
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<tosa::ClampOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::SigmoidOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::TanhOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::AddOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::ArithmeticRightShiftOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::BitwiseAndOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::BitwiseOrOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::BitwiseXorOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::IntdivOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::LogicalAndOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::LogicalLeftShiftOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::LogicalRightShiftOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::LogicalOrOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::LogicalXorOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::MaximumOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::MinimumOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::MulOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::PowOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::SubOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::AbsOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::BitwiseNotOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::CeilOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::ClzOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::ExpOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::FloorOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::LogOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::LogicalNotOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::ReciprocalOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::RsqrtOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::SelectOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::EqualOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::GreaterOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::GreaterEqualOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::NegateOp>().partition_shared(Shared::Trivial);
+    b.op::<tosa::MatmulOp>().partition_shared(Shared::Replicated);
 }

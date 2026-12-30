@@ -1,22 +1,58 @@
 //! 整数范围分析（上游 `IntegerRangeAnalysis`）[`IntRanges`]：稀疏前向数据流求解，给出各值的范围。各 op 怎么推由行为
-//! "整数范围"（[`IntRangeTable`]）给，控制流怎么传值由行为"分支"、"区域分支"给，这里只负责求到不动点。
+//! "整数范围"（[`InferRanges`]）给，控制流怎么传值由行为"分支"、"区域分支"给，这里只负责求到不动点。
 //!
 //! 块按控制流从根的入口块走到才算活（可以再用外部给的活块集合收窄，比如 sccp 的可达性）；区域分支（`scf.for` / `scf.if` 等）
 //! 在入口、出口间传值，`scf.for` 的归纳变量按上下界与步长推；没登记推导的 op 结果取整个类型的范围。一个值的范围变了
-//! 128 次以后直接取整个类型的范围（同上游的加宽）。
+//! 128 次以后直接取整个类型的范围（同上游的加宽）。边上收紧、方言类型的位宽由调用方给（[`IntRangeOptions`]）。
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, IdSet, OpId, ValueId, Attr};
+use mlircontext::{Attr, Context, IdMap, IdSet, OpId, Ty, TypeData, TypeTrait, ValueId};
 use mlirformat::ApInt;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::scf;
 
-use crate::behaviors::{sge, slt, sgt, ugt, ult, Behaviors, BranchCx, ConstantIntRanges, IntRangeTable, Point, Successor};
+use crate::behaviors::{sge, slt, sgt, ugt, ult, Behaviors, BranchCx, ConstantIntRanges, InferRanges, Point, Successor};
 
 /// 一个值的范围最多变这么多次，再变就取整个类型的范围
 const WIDENING_BUDGET: u32 = 128;
+
+/// 求范围的选项：缺省同上游（边上不收紧、只推导内建的整数类型）
+#[derive(Clone, Default)]
+pub struct IntRangeOptions {
+    /// 见 [`Self::narrow_edges`]
+    edges: bool,
+    /// （是不是这个方言类型, 位宽）
+    widths: Vec<(fn(&TypeData, &Context) -> bool, u32)>,
+}
+
+impl IntRangeOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 打开条件跳转边上的收紧：走 `cond_br` 的某条边时，按条件的比较收紧传过去的值（类似 LLVM 的 LVI），
+    /// 加宽只在块参数与带 region 的 op 的结果上做、先加宽到收紧的界。摊平成 CFG 的循环（没有 `scf.for`）靠它收住归纳变量
+    pub fn narrow_edges(mut self) -> Self {
+        self.edges = true;
+        self
+    }
+
+    /// 方言类型 `T`（如指针）在目标上按 `width` 位整数推导范围；同一类型给多次以最后一次为准
+    pub fn type_width<T: TypeTrait>(mut self, width: u32) -> Self {
+        self.widths.push((|t, ctx| T::from_type(t, ctx).is_some(), width));
+        self
+    }
+
+    /// 推导用的位宽：内建的（[`ConstantIntRanges::storage_width`]），或目标给的；不推导为 0
+    fn width(&self, ctx: &Context, ty: Ty) -> u32 {
+        match ctx.ty_data(ty) {
+            t @ TypeData::Extended { .. } => self.widths.iter().rev().find(|(is, _)| is(t, ctx)).map_or(0, |&(_, w)| w),
+            _ => ConstantIntRanges::storage_width(ctx, ty),
+        }
+    }
+}
 
 /// 各值的范围（上游 `IntegerRangeAnalysis` 的结果）
 #[derive(Default)]
@@ -25,15 +61,14 @@ pub struct IntRanges {
 }
 
 impl IntRanges {
-    /// 求 `root` 之下各值的范围（块按控制流走到即算活；给中端的 constraint-elim、indvars 用）
-    #[allow(dead_code)]
-    pub(crate) fn analyze(ssa: &StaticSingleAssignment<'_>, root: OpId) -> Self {
-        Self::solve(&Behaviors::upstream(), &IntRangeTable::upstream(), ssa, root, None)
+    /// 按缺省选项求 `root` 之下各值的范围（块按控制流走到即算活）
+    pub(crate) fn analyze(b: &Behaviors, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Self {
+        Self::solve(b, &IntRangeOptions::default(), ssa, root, None)
     }
 
-    /// 同 [`analyze`](Self::analyze)，块只在 `live` 里（可达性另算好时）才算活
-    pub fn solve(b: &Behaviors, t: &IntRangeTable, ssa: &StaticSingleAssignment<'_>, root: OpId, live: Option<&IdSet<mlircontext::BlockId>>) -> Self {
-        let mut s = Solver { b, t, ssa, filter: live, lat: IdMap::default(), live: IdSet::default(), work: VecDeque::new(), queued: IdSet::default() };
+    /// 按 `options` 求 `root` 之下各值的范围；给了 `live`（可达性另算好时）块只在它里面才算活
+    pub fn solve(b: &Behaviors, options: &IntRangeOptions, ssa: &StaticSingleAssignment<'_>, root: OpId, live: Option<&IdSet<mlircontext::BlockId>>) -> Self {
+        let mut s = Solver { b, infer: b.int_range(), options, ssa, filter: live, lat: IdMap::default(), live: IdSet::default(), work: VecDeque::new(), queued: IdSet::default() };
         s.run(root);
         Self { map: s.lat.into_iter().map(|(v, l)| (v, l.r)).collect() }
     }
@@ -83,7 +118,8 @@ struct Lat {
 
 struct Solver<'s, 'a> {
     b: &'s Behaviors,
-    t: &'s IntRangeTable,
+    infer: InferRanges<'s>,
+    options: &'s IntRangeOptions,
     ssa: &'s StaticSingleAssignment<'a>,
     filter: Option<&'s IdSet<mlircontext::BlockId>>,
     lat: IdMap<ValueId, Lat>,
@@ -135,7 +171,7 @@ impl Solver<'_, '_> {
     fn join(&mut self, v: ValueId, r: ConstantIntRanges) {
         let ctx = self.ssa.ctx();
         let ssa = self.ssa;
-        let w = self.t.width(ctx, ssa.value(v).ty());
+        let w = self.options.width(ctx, ssa.value(v).ty());
         if w == 0 || r.width() != w {
             return;
         }
@@ -151,7 +187,7 @@ impl Solver<'_, '_> {
                 } else {
                     l.changes += 1;
                     // 收紧开着时只在环的汇合处加宽（块参数、带 region 的 op 的结果）：每个环都经过它们，op 结果跟着输入变，照样收敛
-                    let joint = !self.t.narrows_edges()
+                    let joint = !self.options.edges
                         || match ssa.value(v).def() {
                             mlircontext::Def::Result(d, _) => !ssa.op(d).regions().is_empty(),
                             _ => true,
@@ -182,7 +218,7 @@ impl Solver<'_, '_> {
     /// 取整个类型的范围（上游的 entry state）
     fn max(&mut self, v: ValueId) {
         let ctx = self.ssa.ctx();
-        let w = self.t.width(ctx, self.ssa.value(v).ty());
+        let w = self.options.width(ctx, self.ssa.value(v).ty());
         if w > 0 {
             self.join(v, ConstantIntRanges::max_range(w));
         }
@@ -223,7 +259,7 @@ impl Solver<'_, '_> {
             return;
         }
         let args: Vec<Option<ConstantIntRanges>> = ssa.op(o).operands().iter().map(|&v| self.get(v)).collect();
-        match self.t.infer(ssa, o, &args) {
+        match self.infer.infer(ssa, o, &args) {
             Some(outs) => {
                 for (r, x) in results.into_iter().zip(outs) {
                     if let Some(x) = x {
@@ -246,7 +282,7 @@ impl Solver<'_, '_> {
             let args = ssa.block(dest).args().to_vec();
             match registered.then(|| self.b.branch().operands(ssa, o, i)).flatten() {
                 Some(vs) => {
-                    let narrowed = if i < 2 && self.t.narrows_edges() { self.edge(o, i == 0) } else { Vec::new() };
+                    let narrowed = if i < 2 && self.options.edges { self.edge(o, i == 0) } else { Vec::new() };
                     for (k, &a) in args.iter().enumerate() {
                         match vs.get(k) {
                             Some(&v) => match narrowed.iter().find(|(x, _)| *x == v) {
@@ -270,7 +306,7 @@ impl Solver<'_, '_> {
         let mlircontext::Def::Result(cmp, _) = ssa.value(c).def() else { return Vec::new() };
         let operands = ssa.op(cmp).operands().to_vec();
         let args: Vec<Option<ConstantIntRanges>> = operands.iter().map(|&v| self.get(v)).collect();
-        let Some(cs) = self.t.narrow(ssa, cmp, &args, truth) else { return Vec::new() };
+        let Some(cs) = self.infer.narrow(ssa, cmp, &args, truth) else { return Vec::new() };
         operands.into_iter().zip(cs).filter_map(|(v, c)| Some((v, c?))).collect()
     }
 
@@ -435,11 +471,34 @@ mod tests {
         let body = ssa.op(func).regions()[0];
         let header = ssa.region(body).blocks()[1];
         let i = ssa.block(header).args()[0];
-        let mut t = IntRangeTable::upstream();
-        let full = *IntRanges::solve(&Behaviors::upstream(), &t, &ssa, root, None).get(i).unwrap();
+        let b = Behaviors::upstream(&ds);
+        let full = *IntRanges::solve(&b, &IntRangeOptions::new(), &ssa, root, None).get(i).unwrap();
         assert_eq!(full, ConstantIntRanges::max_range(32));
-        t.narrow_edges();
-        let r = *IntRanges::solve(&Behaviors::upstream(), &t, &ssa, root, None).get(i).unwrap();
+        let r = *IntRanges::solve(&b, &IntRangeOptions::new().narrow_edges(), &ssa, root, None).get(i).unwrap();
         assert_eq!((r.smin, r.smax), (ApInt::new(32, 0), ApInt::new(32, 999)));
+    }
+
+    /// 方言类型只在给了位宽时才推导：`!llvm.ptr` 按 32 位给（后给的顶替先给的）；没给、给的是别的类型时没有范围
+    #[test]
+    fn dialect_type_width_is_given_by_caller() {
+        use mlircontext::Context;
+        use mlirformat::{dialect, Dialects};
+        use mlirformat::dialects::llvm::{LlvmArray, LlvmPtr};
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Func));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare(&mut ctx);
+        let src = "func.func @f(%p: !llvm.ptr) {\n  return\n}\n";
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
+        let ssa = StaticSingleAssignment::new(&mut cfg);
+        let func = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
+        let p = ssa.block(ssa.region(ssa.op(func).regions()[0]).blocks()[0]).args()[0];
+        let b = Behaviors::upstream(&ds);
+        let range = |o: IntRangeOptions| IntRanges::solve(&b, &o, &ssa, func, None).get(p).copied();
+        assert_eq!(range(IntRangeOptions::new().type_width::<LlvmPtr>(64).type_width::<LlvmPtr>(32)), Some(ConstantIntRanges::max_range(32)));
+        assert_eq!(range(IntRangeOptions::new()), None);
+        assert_eq!(range(IntRangeOptions::new().type_width::<LlvmArray>(32)), None);
     }
 }

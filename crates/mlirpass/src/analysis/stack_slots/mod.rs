@@ -63,7 +63,7 @@ pub(crate) struct SpAddrs<'x> {
 
 impl<'x> SpAddrs<'x> {
     /// sp 按值认（[`Accesses::bases`]）：aarch64 的 x<31> 也是零寄存器；`outgoing`：[`outgoing_args`]
-    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, roles: &Roles, accesses: &'x Accesses, outgoing: Option<(i64, i64)>) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, roles: Roles<'_>, accesses: &'x Accesses, outgoing: Option<(i64, i64)>) -> Self {
         let sps = &accesses.bases[..];
         let save = outgoing.map(|(_, s)| s).filter(|_| sps.len() == 1);
         let mut a = Self { accesses, known: IdMap::default(), escaped: BTreeSet::new(), vague: BTreeSet::new(), leaks: false, save };

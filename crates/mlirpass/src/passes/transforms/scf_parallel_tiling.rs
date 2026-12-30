@@ -20,19 +20,13 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// 分块最内层的 `scf.parallel`
+#[derive(Default)]
 pub struct ScfParallelLoopTiling {
-    behaviors: Behaviors,
     tile_sizes: Vec<i64>,
     no_min_max_bounds: bool,
-}
-
-impl Default for ScfParallelLoopTiling {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream(), tile_sizes: Vec::new(), no_min_max_bounds: false }
-    }
 }
 
 impl ScfParallelLoopTiling {
@@ -84,7 +78,7 @@ impl<E: Executor + Sync> Pass<E> for ScfParallelLoopTiling {
         }
         let mut loops = Vec::new();
         innermost(ssa, root, &mut loops);
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for p in loops {
             let Some(x) = rw.ssa().op(p).get::<scf::ParallelOp>() else { continue };
             if x.init_vals.is_empty() {

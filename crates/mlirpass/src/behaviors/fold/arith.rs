@@ -20,32 +20,60 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate, RoundingMode, IntegerOverflowFlags};
 
 
-use super::{FoldTable, Fold,  Folded, Materialize, poison, value, is_poison};
+use crate::Behaviors;
+use super::{Fold, Folded, Materialize, poison, value, is_poison};
 use crate::behaviors::CmpPred;
 
-impl FoldTable {
-    /// arith 方言的折叠
-    pub(super) fn arith(&mut self) {
-        self.add::<arith::AddI>().add::<arith::SubI>().add::<arith::MulI>().add::<arith::DivSI>().add::<arith::DivUI>();
-        self.add::<arith::CeilDivSI>().add::<arith::CeilDivUI>().add::<arith::FloorDivSI>().add::<arith::RemSI>().add::<arith::RemUI>();
-        self.add::<arith::AndI>().add::<arith::OrI>().add::<arith::XOrI>();
-        self.add::<arith::CmpI>().add::<arith::Select>().add::<arith::ExtSI>();
-        self.add::<arith::ExtUI>().add::<arith::TruncI>().add::<arith::IndexCast>().add::<arith::IndexCastUI>().add::<arith::AddF>();
-        self.add::<arith::SubF>().add::<arith::MulF>().add::<arith::DivF>().add::<arith::RemF>().add::<arith::NegF>();
-        self.add::<arith::MaximumF>().add::<arith::MinimumF>().add::<arith::CmpF>().add::<arith::SIToFP>().add::<arith::UIToFP>();
-        self.add::<arith::FPToSI>().add::<arith::FPToUI>().add::<arith::ExtF>().add::<arith::TruncF>().add::<arith::ConvertF>();
-        self.add::<arith::FlushDenormals>().add::<arith::Bitcast>();
-        self.on(|o: &arith::Constant, _, _| Some(vec![Folded::Attr(o.value)]));
-        self.on(|o: &arith::ShLI, ssa, c| shift(ssa.ctx(), o.lhs, o.result, c, ApInt::shl));
-        self.on(|o: &arith::ShRUI, ssa, c| shift(ssa.ctx(), o.lhs, o.result, c, ApInt::lshr));
-        self.on(|o: &arith::ShRSI, ssa, c| shift(ssa.ctx(), o.lhs, o.result, c, ApInt::ashr));
-        self.on(|o: &arith::MaxSI, ssa, c| MinMax { absorb: is_smax, ident: ApInt::is_signed_min, a_wins: |a, b| a.scmp(b) != Ordering::Less }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
-        self.on(|o: &arith::MinSI, ssa, c| MinMax { absorb: ApInt::is_signed_min, ident: is_smax, a_wins: |a, b| a.scmp(b) != Ordering::Greater }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
-        self.on(|o: &arith::MaxUI, ssa, c| MinMax { absorb: ApInt::is_all_ones, ident: ApInt::is_zero, a_wins: |a, b| a.ucmp(b) != Ordering::Less }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
-        self.on(|o: &arith::MinUI, ssa, c| MinMax { absorb: ApInt::is_zero, ident: ApInt::is_all_ones, a_wins: |a, b| a.ucmp(b) != Ordering::Greater }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
-        self.on(|o: &arith::MaxNumF, ssa, c| float_minmax(ssa.ctx(), o.lhs, o.rhs, o.result, c, ApFloat::is_nan, maxnum));
-        self.on(|o: &arith::MinNumF, ssa, c| float_minmax(ssa.ctx(), o.lhs, o.rhs, o.result, c, ApFloat::is_nan, minnum));
-    }
+/// arith 方言的折叠
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<arith::AddI>().fold();
+    b.op::<arith::SubI>().fold();
+    b.op::<arith::MulI>().fold();
+    b.op::<arith::DivSI>().fold();
+    b.op::<arith::DivUI>().fold();
+    b.op::<arith::CeilDivSI>().fold();
+    b.op::<arith::CeilDivUI>().fold();
+    b.op::<arith::FloorDivSI>().fold();
+    b.op::<arith::RemSI>().fold();
+    b.op::<arith::RemUI>().fold();
+    b.op::<arith::AndI>().fold();
+    b.op::<arith::OrI>().fold();
+    b.op::<arith::XOrI>().fold();
+    b.op::<arith::CmpI>().fold();
+    b.op::<arith::Select>().fold();
+    b.op::<arith::ExtSI>().fold();
+    b.op::<arith::ExtUI>().fold();
+    b.op::<arith::TruncI>().fold();
+    b.op::<arith::IndexCast>().fold();
+    b.op::<arith::IndexCastUI>().fold();
+    b.op::<arith::AddF>().fold();
+    b.op::<arith::SubF>().fold();
+    b.op::<arith::MulF>().fold();
+    b.op::<arith::DivF>().fold();
+    b.op::<arith::RemF>().fold();
+    b.op::<arith::NegF>().fold();
+    b.op::<arith::MaximumF>().fold();
+    b.op::<arith::MinimumF>().fold();
+    b.op::<arith::CmpF>().fold();
+    b.op::<arith::SIToFP>().fold();
+    b.op::<arith::UIToFP>().fold();
+    b.op::<arith::FPToSI>().fold();
+    b.op::<arith::FPToUI>().fold();
+    b.op::<arith::ExtF>().fold();
+    b.op::<arith::TruncF>().fold();
+    b.op::<arith::ConvertF>().fold();
+    b.op::<arith::FlushDenormals>().fold();
+    b.op::<arith::Bitcast>().fold();
+    b.op::<arith::Constant>().fold_with(|o, _, _| Some(vec![Folded::Attr(o.value)]));
+    b.op::<arith::ShLI>().fold_with(|o, ssa, c| shift(ssa.ctx(), o.lhs, o.result, c, ApInt::shl));
+    b.op::<arith::ShRUI>().fold_with(|o, ssa, c| shift(ssa.ctx(), o.lhs, o.result, c, ApInt::lshr));
+    b.op::<arith::ShRSI>().fold_with(|o, ssa, c| shift(ssa.ctx(), o.lhs, o.result, c, ApInt::ashr));
+    b.op::<arith::MaxSI>().fold_with(|o, ssa, c| MinMax { absorb: is_smax, ident: ApInt::is_signed_min, a_wins: |a, b| a.scmp(b) != Ordering::Less }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
+    b.op::<arith::MinSI>().fold_with(|o, ssa, c| MinMax { absorb: ApInt::is_signed_min, ident: is_smax, a_wins: |a, b| a.scmp(b) != Ordering::Greater }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
+    b.op::<arith::MaxUI>().fold_with(|o, ssa, c| MinMax { absorb: ApInt::is_all_ones, ident: ApInt::is_zero, a_wins: |a, b| a.ucmp(b) != Ordering::Less }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
+    b.op::<arith::MinUI>().fold_with(|o, ssa, c| MinMax { absorb: ApInt::is_zero, ident: ApInt::is_all_ones, a_wins: |a, b| a.ucmp(b) != Ordering::Greater }.fold(ssa.ctx(), o.lhs, o.rhs, o.result, c));
+    b.op::<arith::MaxNumF>().fold_with(|o, ssa, c| float_minmax(ssa.ctx(), o.lhs, o.rhs, o.result, c, ApFloat::is_nan, maxnum));
+    b.op::<arith::MinNumF>().fold_with(|o, ssa, c| float_minmax(ssa.ctx(), o.lhs, o.rhs, o.result, c, ApFloat::is_nan, minnum));
 }
 
 impl<'a> Materialize<'a> for arith::Constant {

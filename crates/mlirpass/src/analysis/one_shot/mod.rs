@@ -16,13 +16,12 @@ use alloc::vec::Vec;
 
 use mlircontext::OpId;
 
-use crate::{Behaviors, BufferizeError, BufferizeOptions, BufferizeTable, PassError};
+use crate::{Behaviors, BufferizeError, BufferizeOptions, PassError};
 
-/// 分析用到的选项与行为表（由 pass 持有）
+/// 分析用到的选项（由 pass 持有）与行为表（整条流水线共用）
 #[derive(Clone, Copy)]
 pub(crate) struct OneShotConfig<'p> {
     pub(crate) options: &'p BufferizeOptions,
-    pub(crate) table: &'p BufferizeTable,
     pub(crate) behaviors: &'p Behaviors,
 }
 

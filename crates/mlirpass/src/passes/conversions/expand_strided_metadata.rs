@@ -34,7 +34,6 @@ use crate::{Behaviors, Canonicalize, Pass, PassCx, PassError, RuleTable};
 
 /// 展开 memref 的跨步元数据
 pub struct ExpandStridedMetadata {
-    behaviors: Behaviors,
     /// 收尾：同上游贪心驱动，折叠全部 op（`extract_strided_metadata` 的静态结果换成常量），常量去重并提到块首
     tidy: Canonicalize,
 }
@@ -43,18 +42,13 @@ impl Default for ExpandStridedMetadata {
     fn default() -> Self {
         let mut t = RuleTable::new();
         t.add(ExtractStridedMetadataConstants);
-        Self { behaviors: Behaviors::upstream(), tidy: Canonicalize::with_rules(t) }
+        Self { tidy: Canonicalize::with_rules(t) }
     }
 }
 
 impl ExpandStridedMetadata {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// 各行为表（删死 op 时查副作用）：外部扩展在这里登记自己的 op
-    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
-        &mut self.behaviors
     }
 }
 
@@ -92,7 +86,7 @@ impl ExpandStridedMetadata {
             if !b.ssa.op(o).exists() || skip.contains(&o) {
                 continue;
             }
-            let mut e = Ex { b: &mut b, ctx: cx.ctx(), dialects: cx.dialects(), behaviors: &self.behaviors, at: At::Before(o), made: Vec::new() };
+            let mut e = Ex { b: &mut b, ctx: cx.ctx(), dialects: cx.dialects(), behaviors: cx.behaviors(), at: At::Before(o), made: Vec::new() };
             let replaced = e.rewrite(ctx, o);
             let made = core::mem::take(&mut e.made);
             if let Some(vals) = replaced {

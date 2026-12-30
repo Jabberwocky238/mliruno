@@ -25,7 +25,15 @@ use mlircontext::{Op, OpId, Ty, TypeData, Context};
 use mlirformat::ApInt;
 use mlircontext::StaticSingleAssignment;
 
-use super::{Entry, Table, Typed};
+use super::{Behaviors, OpRow, Typed};
+
+pub(super) fn register(b: &mut Behaviors) {
+    arith::register(b);
+    index::register(b);
+    nvvm::register(b);
+    llvm::register(b);
+    shaped::register(b);
+}
 
 /// `index` 的存储位宽
 const INDEX_MAX_WIDTH: u32 = 64;
@@ -235,7 +243,7 @@ fn all(args: &[Option<ConstantIntRanges>]) -> Option<Vec<ConstantIntRanges>> {
 }
 
 /// 表里的一项
-pub(crate) trait Handler: Send + Sync {
+pub(super) trait Handler: Send + Sync {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>>;
     fn narrow(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>>;
 }
@@ -274,20 +282,20 @@ where
 
 /// 登记单结果 op `T` 的推法 `f`
 fn by_fn<T: Op + 'static>(
-    t: &mut Table<dyn Handler>,
+    b: &mut Behaviors,
     f: impl Fn(&T, &StaticSingleAssignment<'_>, OpId, &[Option<ConstantIntRanges>]) -> Option<ConstantIntRanges> + Send + Sync + 'static,
 ) {
-    t.push(Typed::<T>::name(), Box::new(ByFn { f, _o: PhantomData }));
+    b.op::<T>().set(|r| r.int_range = Some(Box::new(ByFn { f, _o: PhantomData })));
 }
 
 /// 登记 op `T`：操作数的范围都知道时由 `f` 推出结果的（上游 `defaultInferResultRanges` 一类）
-fn by_args<T: Op + 'static>(t: &mut Table<dyn Handler>, f: impl Fn(&T, &[ConstantIntRanges]) -> ConstantIntRanges + Send + Sync + 'static) {
-    by_fn(t, move |o, _, _, args| Some(f(o, &all(args)?)));
+fn by_args<T: Op + 'static>(b: &mut Behaviors, f: impl Fn(&T, &[ConstantIntRanges]) -> ConstantIntRanges + Send + Sync + 'static) {
+    by_fn(b, move |o, _, _, args| Some(f(o, &all(args)?)));
 }
 
 /// 登记位宽转换 op `T`：`f` 把唯一的操作数的范围转到结果的位宽
-fn by_cast<T: Op + 'static>(t: &mut Table<dyn Handler>, f: impl Fn(&ConstantIntRanges, u32) -> ConstantIntRanges + Send + Sync + 'static) {
-    by_fn(t, move |_: &T, ssa, op, args| args[0].map(|r| f(&r, result_width(ssa, op))));
+fn by_cast<T: Op + 'static>(b: &mut Behaviors, f: impl Fn(&ConstantIntRanges, u32) -> ConstantIntRanges + Send + Sync + 'static) {
+    by_fn(b, move |_: &T, ssa, op, args| args[0].map(|r| f(&r, result_width(ssa, op))));
 }
 
 /// `op` 的结果的存储位宽（[`ConstantIntRanges::storage_width`]）
@@ -295,78 +303,33 @@ fn result_width(ssa: &StaticSingleAssignment<'_>, op: OpId) -> u32 {
     ConstantIntRanges::storage_width(ssa.ctx(), ssa.value(ssa.op(op).results()[0]).ty())
 }
 
-impl<T: for<'a> InferIntRange<'a> + 'static> Entry<T> for dyn Handler {
-    fn entry() -> Box<Self> {
-        Box::new(Typed::<T>::new())
+impl<T: for<'a> InferIntRange<'a> + 'static> OpRow<'_, T> {
+    /// 登记整数范围的推导
+    pub fn int_range(self) -> Self {
+        self.set(|r| r.int_range = Some(Box::new(Typed::<T>::new())))
     }
 }
 
-/// "整数范围"的注册表
-#[derive(Default)]
-pub struct IntRangeTable {
-    table: Table<dyn Handler>,
-    /// 方言登记的、按整数推导的类型（类型名 → 位宽），如 `calvx.ptr` 按 32 位
-    widths: Vec<(&'static str, u32)>,
-    /// 条件跳转的边上按比较收紧（[`Self::narrow_edges`]）；上游没有这一步，缺省关，上游 pass 的结果同 mlir-opt
-    edges: bool,
+/// "整数范围"这一列的查询
+#[derive(Clone, Copy)]
+pub struct InferRanges<'b>(&'b Behaviors);
+
+impl Behaviors {
+    /// 行为"整数范围"
+    pub fn int_range(&self) -> InferRanges<'_> {
+        InferRanges(self)
+    }
 }
 
-impl IntRangeTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
+impl InferRanges<'_> {
+    /// 由操作数的范围推出 `op` 各结果的范围（[`InferIntRange::infer`]）；没登记为 `None`
+    pub(crate) fn infer(self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
+        self.0.row(ssa, op)?.int_range.as_deref()?.infer(ssa, op, args)
     }
 
-    /// 登记了上游方言实现的表
-    pub fn upstream() -> Self {
-        let mut t = Self::default();
-        arith::register(&mut t.table);
-        index::register(&mut t.table);
-        nvvm::register(&mut t.table);
-        llvm::register(&mut t.table);
-        shaped::register(&mut t.table);
-        t
-    }
-
-    /// 登记 op `T` 的推导（同名的旧登记被替换）
-    pub fn add<T: for<'a> InferIntRange<'a> + 'static>(&mut self) -> &mut Self {
-        self.table.add::<T>();
-        self
-    }
-
-    /// 打开条件跳转边上的收紧：走 `cond_br` 的某条边时，按条件的比较收紧传过去的值（类似 LLVM 的 LVI），
-    /// 加宽只在块参数与带 region 的 op 的结果上做、先加宽到收紧的界。摊平成 CFG 的循环（不再有 `scf.for`）靠它收住归纳变量
-    pub fn narrow_edges(&mut self) -> &mut Self {
-        self.edges = true;
-        self
-    }
-
-    /// 方言类型 `name`（如 `calvx.ptr`）按 `width` 位整数推导范围（指针按地址算）
-    pub fn add_width(&mut self, name: &'static str, width: u32) -> &mut Self {
-        self.widths.retain(|(n, _)| *n != name);
-        self.widths.push((name, width));
-        self
-    }
-
-    /// 推导用的位宽：内建的（[`ConstantIntRanges::storage_width`]），或方言登记的；不推导为 0
-    pub fn width(&self, ctx: &Context, ty: Ty) -> u32 {
-        match ctx.ty_data(ty) {
-            TypeData::Extended { name, .. } => self.widths.iter().find(|(n, _)| *n == ctx.sym_str(*name)).map_or(0, |&(_, w)| w),
-            _ => ConstantIntRanges::storage_width(ctx, ty),
-        }
-    }
-
-    /// 边上按比较收紧开着
-    pub(crate) fn narrows_edges(&self) -> bool {
-        self.edges
-    }
-
-    pub(crate) fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
-        self.table.handler(ssa, op)?.infer(ssa, op, args)
-    }
-
-    pub(crate) fn narrow(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
-        self.table.handler(ssa, op)?.narrow(ssa, op, args, truth)
+    /// 比较 `op` 的结果为 `truth` 时各操作数的约束（[`InferIntRange::narrow`]）；没登记为 `None`
+    pub(crate) fn narrow(self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
+        self.0.row(ssa, op)?.int_range.as_deref()?.narrow(ssa, op, args, truth)
     }
 }
 

@@ -6,7 +6,7 @@ use mlirformat::dialects::{builtin, func, llvm, riscv};
 use mlirformat::Dialects;
 
 use super::LlvmToRiscv;
-use crate::{Pass, PassCx};
+use crate::{Behaviors, Pass, PassCx};
 
 fn setup() -> (Context, Dialects) {
     let mut d = Dialects::new();
@@ -24,7 +24,8 @@ fn lower(src: &str) -> String {
     let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
-    LlvmToRiscv::new().run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa, top).unwrap();
+    let b = Behaviors::upstream(&ds);
+    LlvmToRiscv::new().run((&crate::test_exec(), PassCx::new(&ctx, &ds, &b)), &mut ssa, top).unwrap();
     ds.print((&crate::test_exec(), &ctx), &ssa, false)
 }
 

@@ -2,7 +2,7 @@
 
 use mlircontext::{Context, StaticSingleAssignment};
 use mlirformat::{Dialects, dialect};
-use mlirpass::{PassCx, PassManager, ScalarReplacementOfAggregates};
+use mlirpass::{Behaviors, PassCx, PassManager, ScalarReplacementOfAggregates};
 
 /// 槽先按两个 i64 写、再整块读成 i128，隔着 `between` 写到 `%out`：跑完整块读还在不在
 fn wide_load_stays(between: &str) -> bool {
@@ -14,10 +14,11 @@ fn wide_load_stays(between: &str) -> bool {
     ds.add(dialect!(Llvm));
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(ScalarReplacementOfAggregates::<mlirpass::P64>::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    PassManager::new().add(ScalarReplacementOfAggregates::<mlirpass::P64>::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
     ds.print((&exec, &ctx), &ssa, false).contains("-> i128")
 }
 

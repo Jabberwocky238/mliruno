@@ -39,7 +39,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::positions;
 use super::{Build, LlvmTypes, Split};
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// memref → llvm
 #[derive(Debug, Default, Clone, Copy)]
@@ -102,9 +102,8 @@ impl<E: Executor + Sync> Pass<E> for MemRefToLlvm {
         let this = Self { types: self.types.data_layout(ssa, op), ..*self };
         // 各任务可能在拆出去的函数上跑，看不到模块：模块里已有的 `func.func` 名先在这里取好
         let taken = user_funcs(ssa, op);
-        let behaviors = Behaviors::upstream();
         let needed = Split::run_with((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
-            let mut need = this.work(cx, &behaviors, ssa, root, skip, &taken);
+            let mut need = this.work(cx, ssa, root, skip, &taken);
             for k in kids {
                 need.extend(k);
             }
@@ -590,7 +589,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
 impl MemRefToLlvm {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的 memref op，交回用到的运行时函数
-    fn work(&self, cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], taken: &[String]) -> Needed {
+    fn work(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], taken: &[String]) -> Needed {
         let ctx = cx.ctx();
         let mut need = Needed::new();
         let before = super::casts_before(ssa, root, skip);
@@ -598,7 +597,7 @@ impl MemRefToLlvm {
         // （`arith.constant`）这个 pass 转不了，那样的折叠不做，原地折叠（如交换律把常量挪到右边）照做
         for o in Split::ops_within(ssa, root, skip) {
             if ssa.op(o).exists() && !super::llvm_legal(ssa.op(o).name()) && !ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() {
-                super::fold_first(cx, behaviors, ssa, o, &|_: &str| false);
+                super::fold_first(cx, ssa, o, &|_: &str| false);
             }
         }
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("memref.")).collect();

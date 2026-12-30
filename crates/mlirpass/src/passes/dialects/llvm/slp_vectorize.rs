@@ -25,7 +25,7 @@ use crate::passes::conversions::Build;
 use super::loop_vectorize::vector_ty;
 use super::vec_build::{int_const, splat};
 use crate::analysis::decompose;
-use crate::behaviors::{ISelTarget, VecOp, WidenTable};
+use crate::behaviors::{ISelTarget, VecOp};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -35,7 +35,6 @@ const MAX_DEPTH: u32 = 12;
 /// 基本块内 SLP 向量化；目标见 [`SlpVectorize::aarch64`] / [`SlpVectorize::x86`]
 pub struct SlpVectorize {
     target: Target,
-    widen: WidenTable,
 }
 
 #[derive(Clone, Copy)]
@@ -50,18 +49,13 @@ impl SlpVectorize {
     /// AArch64（NEON，128 位）
     #[cfg(feature = "dialect-aarch64")]
     pub fn aarch64() -> Self {
-        Self { target: Target::Aarch64, widen: WidenTable::upstream() }
+        Self { target: Target::Aarch64 }
     }
 
     /// x86-64（SSE2，128 位）
     #[cfg(feature = "dialect-x86")]
     pub fn x86() -> Self {
-        Self { target: Target::X86, widen: WidenTable::upstream() }
-    }
-
-    /// 可按道做的 op 表：外部方言在这里登记自己的逐元素 op
-    pub fn widen_mut(&mut self) -> &mut WidenTable {
-        &mut self.widen
+        Self { target: Target::X86 }
     }
 }
 
@@ -85,9 +79,9 @@ impl<E: Executor + Sync> Pass<E> for SlpVectorize {
         }
         match self.target {
             #[cfg(feature = "dialect-aarch64")]
-            Target::Aarch64 => vectorize_func::<crate::passes::conversions::Aarch64>(cx, ssa, op, &self.widen),
+            Target::Aarch64 => vectorize_func::<crate::passes::conversions::Aarch64>(cx, ssa, op),
             #[cfg(feature = "dialect-x86")]
-            Target::X86 => vectorize_func::<crate::passes::conversions::X86>(cx, ssa, op, &self.widen),
+            Target::X86 => vectorize_func::<crate::passes::conversions::X86>(cx, ssa, op),
         }
         Ok(())
     }
@@ -165,7 +159,6 @@ enum Node {
 
 struct Tree<'w, T> {
     cx: PassCx<'w>,
-    widen: &'w WidenTable,
     /// 道数（种子写的个数；树里各节点都一样）
     vf: u64,
     nodes: Vec<Node>,
@@ -245,8 +238,8 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
             let kid = self.build(ssa, block, &col, depth + 1);
             return Node::Cast { lanes: defs, kid };
         }
-        let Some(q) = self.widen.lanes(ssa, defs[0]) else { return Node::Gather(vs.to_vec()) };
-        if !T::vector_op(q.op, q.lane, q.float) || defs.iter().any(|&o| self.widen.lanes(ssa, o) != Some(q)) {
+        let Some(q) = self.cx.behaviors().widen().lanes(ssa, defs[0]) else { return Node::Gather(vs.to_vec()) };
+        if !T::vector_op(q.op, q.lane, q.float) || defs.iter().any(|&o| self.cx.behaviors().widen().lanes(ssa, o) != Some(q)) {
             return Node::Gather(vs.to_vec());
         }
         // 结果与操作数同宽、同类（变宽的、比较的不做）
@@ -332,7 +325,7 @@ impl<'w, T: ISelTarget> Tree<'w, T> {
                 let xs: Vec<ValueId> = kids.iter().map(|&k| self.emit(b, k, at, done)).collect();
                 let ty = b.ssa.value(b.ssa.op(lanes[0]).results()[0]).ty();
                 let vt = vector_ty(ctx, ty, lanes.len() as u64);
-                self.widen.widen(b.ssa, lanes[0], &xs, vt, at).expect("建树时查过表")
+                self.cx.behaviors().widen().widen(self.cx.dialects(), b.ssa, lanes[0], &xs, vt, at).expect("建树时查过表")
             }
         };
         done[i] = Some(v);
@@ -385,7 +378,7 @@ fn stores_movable(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ops: &[OpId]
 }
 
 /// 函数里各块找种子组试向量化
-fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, widen: &WidenTable) {
+fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -394,7 +387,7 @@ fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignmen
     for blk in blocks {
         // 一块里可能有好几组，每组做完重新找
         for _ in 0..64 {
-            if !vectorize_one::<T>(cx, ssa, blk, widen) {
+            if !vectorize_one::<T>(cx, ssa, blk) {
                 break;
             }
         }
@@ -402,7 +395,7 @@ fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignmen
 }
 
 /// 块 `blk` 里找一组种子写并向量化；做了返回真
-fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId) -> bool {
     let ctx = cx.ctx();
     let ops: Vec<OpId> = ssa.block(blk).ops().collect();
     // （基址，偏移，道宽，浮点，写）
@@ -439,7 +432,7 @@ fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment
             continue;
         }
         let vals: Vec<ValueId> = seeds.iter().map(|&o| ssa.op(o).get::<llvm::StoreOp>().expect("写").value).collect();
-        let mut tree = Tree::<T> { cx, widen, vf, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
+        let mut tree = Tree::<T> { cx, vf, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
         let root = tree.build(ssa, blk, &vals, 0);
         // 根就是逐道拼的不值得
         if matches!(tree.nodes[root], Node::Gather(_)) {
@@ -476,14 +469,14 @@ fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment
         }
         return true;
     }
-    vectorize_phis::<T>(cx, ssa, blk, widen) || vectorize_branch_args::<T>(cx, ssa, blk, widen)
+    vectorize_phis::<T>(cx, ssa, blk) || vectorize_branch_args::<T>(cx, ssa, blk)
 }
 
 /// 第三种种子（同 LLVM SLP 从 phi 出发、连 phi 一起向量化）：块尾 `llvm.br` 回循环头 `h`，传给 `h` 的连续 VF 个参数
 /// （`h` 的第 i..i+VF 个块参数，同类）各组一起建树，树叶可以是这些块参数组本身（[`Node::Phi`]）。做的话 `h` 每组添一个
 /// 向量块参数：回边传树根的向量，别的前驱逐道拼好初值传进来；原来的标量块参数在树外的用处换成逐道取，之后没人用，
 /// 由区域化简删掉。adler2 的 U32X4：a[i] += byte[i]、b[i] += a[i] 两组 4 路 → 每圈一次 <4 x i8> 读 + zext + 两个向量加
-fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId) -> bool {
     let ctx = cx.ctx();
     let Some(term) = ssa.block(blk).last_op() else { return false };
     let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
@@ -534,7 +527,6 @@ fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignmen
     }
     let mut tree = Tree::<T> {
         cx,
-        widen,
         vf: vf as u64,
         nodes: Vec::new(),
         members: Vec::new(),
@@ -654,7 +646,7 @@ fn edge_values(ssa: &StaticSingleAssignment<'_>, p: OpId, h: mlircontext::BlockI
 
 /// 第二种种子：块尾 `llvm.br` 传给后继的连续 VF 个同类标量实参（循环携带的值，如 matmul4 展开后每圈的 m[i][0..4]——
 /// 种子写没有，m 已在寄存器里；同 LLVM SLP 从 phi 出发）。树照常建，向量值建在跳转前，实参换成逐道 extractelement。
-fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, blk: mlircontext::BlockId) -> bool {
     let Some(term) = ssa.block(blk).last_op() else { return false };
     let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
     let args = br.dest_operands.clone();
@@ -679,7 +671,7 @@ fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAs
             i += 1;
             continue;
         }
-        let mut tree = Tree::<T> { cx, widen, vf: vf as u64, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
+        let mut tree = Tree::<T> { cx, vf: vf as u64, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
         let root = tree.build(ssa, blk, vals, 0);
         if !matches!(tree.nodes[root], Node::Op { .. }) {
             i += 1;
@@ -725,7 +717,7 @@ fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAs
 /// 块 `dest` 的第 `i`..`i + vf` 个块参数换成一个向量块参数：`latch` 这条边传 `v`，别的前驱在跳转前逐道拼；块里原来的用处改用
 /// 块首的逐道 extractelement（随后 instcombine 把"取一道再铺满"合成按道铺满）。有前驱的跳转改不了实参返回假（IR 没动）
 fn vectorize_phi(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, latch: OpId, dest: mlircontext::BlockId, i: usize, vf: usize, v: ValueId) -> bool {
-    let branches = crate::BranchTable::upstream();
+    let branches = cx.behaviors().branch();
     // 各前驱的（跳转, 第几个后继）
     let mut edges: Vec<(OpId, usize)> = Vec::new();
     for u in ssa.block(dest).preds().to_vec() {
@@ -811,7 +803,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SlpVectorize::aarch64()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(SlpVectorize::aarch64()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -938,7 +930,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), ADLER).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SlpVectorize::aarch64()).add(crate::InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(SlpVectorize::aarch64()).add(crate::InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let header = got.lines().find(|l| l.starts_with("^bb1(")).expect("循环头");
         assert!(header.contains("vector<4xi32>") && !header.contains(": i32"), "标量 i32 块参数删光：{got}");

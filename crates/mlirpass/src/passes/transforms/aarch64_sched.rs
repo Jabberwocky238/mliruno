@@ -53,10 +53,6 @@ impl Target for Aarch64Sched {
     fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
         super::aarch64_regalloc::reg_of(ctx, t)
     }
-
-    fn copy_roles(&self) -> crate::behaviors::Roles {
-        super::aarch64_regalloc::roles()
-    }
 }
 
 /// 移位寄存器形式：移位量为 0 即普通寄存器形式（`WriteI`），否则 `WriteISReg`

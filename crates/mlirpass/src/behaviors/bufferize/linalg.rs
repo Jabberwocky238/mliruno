@@ -3,7 +3,7 @@
 //! 没有结果的同名 op，函数体原样挪过去。
 //!
 //! `linalg.generic` 直接实现 [`Bufferize`]；命名 op（matmul、fill、逐元素 ..）经 [`Structured`] 表项，
-//! 用 `#[mlir::linalg_named]` 给出的 [`NamedStructured`] 部件，在 [`BufferizeTable::structured`] 登记。
+//! 用 `#[mlir::linalg_named]` 给出的 [`NamedStructured`] 部件，经 [`OpRow::structured`] 登记。
 
 use mlircontext::Part;
 use mlircontext::AttrTrait;
@@ -16,7 +16,8 @@ use mlirformat::{AffineMap, Shaped};
 use mlircontext::At;
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 
-use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, BufferizeTable, Handler, Slice, TensorCopies};
+use crate::behaviors::OpRow;
+use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, Handler, Slice, TensorCopies};
 
 /// 目的式 op 的部件
 struct DstOp {
@@ -279,20 +280,19 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
     }
 }
 
-impl BufferizeTable {
-    /// 登记命名结构化 op `T`
-    pub fn structured<T: Op + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.named::<T>(false)
+impl<T: Op + NamedStructured + 'static> OpRow<'_, T> {
+    /// 登记命名结构化 op 的缓冲化
+    pub fn structured(self) -> Self {
+        self.structured_as(false)
     }
 
     /// 登记 `linalg.copy` 一类：命名结构化 op，同时是整个目的的子集插入
-    pub fn structured_copy<T: Op + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.named::<T>(true)
+    pub fn structured_copy(self) -> Self {
+        self.structured_as(true)
     }
 
-    fn named<T: Op + NamedStructured + 'static>(&mut self, copy: bool) -> &mut Self {
-        self.table.push(alloc::format!("{}.{}", <T as Op>::DIALECT, <T as Op>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy }));
-        self
+    fn structured_as(self, copy: bool) -> Self {
+        self.set(|r| r.bufferize = Some(Box::new(Structured::<T> { ty: core::marker::PhantomData, copy })))
     }
 }
 

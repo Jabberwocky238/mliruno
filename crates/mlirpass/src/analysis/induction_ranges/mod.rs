@@ -12,7 +12,7 @@ use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::ConstQuery;
 
 use super::{block_in, edge_operands, loops, Cfg};
-use crate::BranchTable;
+use crate::Branches;
 use crate::behaviors::unsigned_predicate;
 
 /// 无符号闭区间
@@ -89,7 +89,7 @@ pub(crate) struct InductionRanges<'s, 'a> {
     ssa: &'s StaticSingleAssignment<'a>,
     cfg: &'s Cfg,
     region: RegionId,
-    branches: &'s BranchTable,
+    branches: Branches<'s>,
     /// 块序号 → 进它时成立的条件（`icmp` 的结果，真 / 假）：只有一个前驱、由 `cond_br` 的一边进来
     edge: Vec<Option<(ValueId, bool)>>,
     /// 循环头 → （从外面进来的块，回边起点）
@@ -106,7 +106,7 @@ pub(crate) struct InductionRanges<'s, 'a> {
 }
 
 impl<'s, 'a> InductionRanges<'s, 'a> {
-    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, cfg: &'s Cfg, region: RegionId, branches: &'s BranchTable) -> Self {
+    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, cfg: &'s Cfg, region: RegionId, branches: Branches<'s>) -> Self {
         let edge = (0..cfg.blocks.len())
             .map(|d| {
                 let [p] = cfg.preds[d].as_slice() else { return None };

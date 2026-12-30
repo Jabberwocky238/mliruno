@@ -13,7 +13,7 @@ use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
 use functable::MultiThreadExecutor;
-use mliruno::pass::{Aarch64RegAlloc, LlvmToAarch64, PassCx, PassManager};
+use mliruno::pass::{Aarch64RegAlloc, Behaviors, LlvmToAarch64, PassCx, PassManager};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 
 /// 只用调用线程的执行器
@@ -93,10 +93,11 @@ fn darwin_calls() {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = one_thread();
     let mut cfg = ds.parse((&exec, &ctx), IR).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::darwin()).add(Aarch64RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    PassManager::new().add(LlvmToAarch64::darwin()).add(Aarch64RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
     let top = ssa.cfg().top();
     let module = ssa.block(top).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];

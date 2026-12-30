@@ -29,7 +29,7 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
     }
 
     fn a<'s>(&'s self, state: Option<&'s OneShotState>) -> BufferAnalysis<'s, 'a> {
-        let a = BufferAnalysis::new(self.ssa, self.pass.options, self.pass.table, self.pass.behaviors);
+        let a = BufferAnalysis::new(self.ssa, self.pass.options, self.pass.behaviors);
         match state {
             Some(s) => a.with_state(s),
             None => a,

@@ -4,7 +4,7 @@
 use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{LlvmToAarch64, LlvmToX86, Pass, PassCx, PassManager};
+use mlirpass::{Behaviors, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassManager};
 
 /// `trunc` 时先把 `i64` 截成 `i32`；选完指令后跳转和它前面判零的那些行
 fn select(pass: impl Pass<functable::MultiThreadExecutor> + 'static, trunc: bool) -> String {
@@ -31,10 +31,11 @@ fn select(pass: impl Pass<functable::MultiThreadExecutor> + 'static, trunc: bool
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(pass).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    PassManager::new().add(pass).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
     let out = ds.print((&exec, &ctx), &ssa, false);
     out.lines().filter(|l| ["aarch64.cb", "x86.test", "x86.cmp"].iter().any(|op| l.contains(op))).map(str::trim).collect::<Vec<_>>().join("\n")
 }

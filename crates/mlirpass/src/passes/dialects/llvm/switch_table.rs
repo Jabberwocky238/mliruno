@@ -31,7 +31,7 @@ use mlircontext::{At, StaticSingleAssignment};
 use crate::passes::conversions::{case_values, Build};
 use super::vec_build::int_const;
 
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Branches, Pass, PassCx, PassError};
 
 /// case 值跨度的上限
 const MAX_RANGE: i64 = 256;
@@ -104,7 +104,7 @@ fn cell(ssa: &StaticSingleAssignment<'_>, v: ValueId, tls: &[String]) -> Option<
 }
 
 /// 去向 `t`（switch 的第 `k` 个后继）：最终的合流块与传给它的值
-fn resolve(ssa: &StaticSingleAssignment<'_>, branches: &BranchTable, sw: OpId, k: usize, t: BlockId) -> Option<(BlockId, Vec<ValueId>)> {
+fn resolve(ssa: &StaticSingleAssignment<'_>, branches: Branches<'_>, sw: OpId, k: usize, t: BlockId) -> Option<(BlockId, Vec<ValueId>)> {
     let blk = ssa.block(t);
     let only = blk.first_op().filter(|&o| Some(o) == blk.last_op());
     if let Some(br) = only.and_then(|o| ssa.op(o).get::<llvm::BrOp>())
@@ -128,7 +128,7 @@ fn resolve(ssa: &StaticSingleAssignment<'_>, branches: &BranchTable, sw: OpId, k
 /// ```
 ///
 /// gimli 的 `DwAt::static_string`（281 路，值分布在 0x01..0x8c、0x2001..、0x2101..、0x3fe1.. 等 11 段里）原来整个留成比较树
-fn split_runs<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, branches: &BranchTable, sw: OpId, s: &llvm::SwitchOp, vals: &[i64], tls: &[String]) -> Vec<OpId> {
+fn split_runs<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, branches: Branches<'_>, sw: OpId, s: &llvm::SwitchOp, vals: &[i64], tls: &[String]) -> Vec<OpId> {
     let ctx = cx.ctx();
     let xty = ssa.value(s.value).ty();
     let (Some(segments), Some(from)) = (Const::ints_of(ctx, s.case_operand_segments), ssa.op(sw).parent_block()) else { return Vec::new() };
@@ -268,7 +268,7 @@ impl<E: Executor + Sync> Pass<E> for SwitchToTable {
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }
-        let branches = BranchTable::upstream();
+        let branches = cx.behaviors().branch();
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
         let (mut taken, mut tls): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         // 本模块里定义的局部（private / internal）全局量：地址之差链接时就能算定，指向它们的指针表可以存相对偏移
@@ -316,7 +316,7 @@ impl<E: Executor + Sync> Pass<E> for SwitchToTable {
                     range = umax(ssa, s.value, 6).expect("上面算过") as i64 + 1;
                 }
                 if range > MAX_RANGE || range > 2 * vals.len() as i64 + i64::from(covered) * 2 {
-                    let made = split_runs(ssa, cx, &branches, sw, &s, &vals, &tls);
+                    let made = split_runs(ssa, cx, branches, sw, &s, &vals, &tls);
                     checked.extend(&made);
                     switches.extend(made);
                     continue;
@@ -334,7 +334,7 @@ impl<E: Executor + Sync> Pass<E> for SwitchToTable {
                         rows.push(Vec::new());
                         continue;
                     }
-                    match resolve(ssa, &branches, sw, k, t) {
+                    match resolve(ssa, branches, sw, k, t) {
                         Some((m, ops)) if merge.is_none_or(|x| x == m) && ops.iter().all(|&v| cell(ssa, v, &tls).is_some()) => {
                             merge = Some(m);
                             rows.push(ops);
@@ -564,7 +564,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SwitchToTable::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(SwitchToTable::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

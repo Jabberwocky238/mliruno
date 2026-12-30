@@ -11,37 +11,37 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::infer::CmpPred;
-use super::{all, by_cast, by_fn, narrow_cmp, result_width, ConstantIntRanges, Handler, InferIntRange, Table};
+use super::{all, by_cast, by_fn, narrow_cmp, result_width, Behaviors, ConstantIntRanges, InferIntRange};
 
-pub(super) fn register(t: &mut Table<dyn Handler>) {
-    int_args(t, |o: &llvm::AddOp, a| ConstantIntRanges::add(a, arith_overflow(o.overflow_flags)));
-    int_args(t, |o: &llvm::SubOp, a| ConstantIntRanges::sub(a, arith_overflow(o.overflow_flags)));
-    int_args(t, |o: &llvm::MulOp, a| ConstantIntRanges::mul(a, arith_overflow(o.overflow_flags)));
-    int_args(t, |o: &llvm::ShlOp, a| ConstantIntRanges::shl(a, arith_overflow(o.overflow_flags)));
-    int_args(t, |_: &llvm::UDivOp, a| ConstantIntRanges::div_u(a));
-    int_args(t, |_: &llvm::SDivOp, a| ConstantIntRanges::div_s(a));
-    int_args(t, |_: &llvm::URemOp, a| ConstantIntRanges::rem_u(a));
-    int_args(t, |_: &llvm::SRemOp, a| ConstantIntRanges::rem_s(a));
-    int_args(t, |_: &llvm::AndOp, a| ConstantIntRanges::and(a));
-    int_args(t, |_: &llvm::OrOp, a| ConstantIntRanges::or(a));
-    int_args(t, |_: &llvm::XOrOp, a| ConstantIntRanges::xor(a));
-    int_args(t, |_: &llvm::LShrOp, a| ConstantIntRanges::shr_u(a));
-    int_args(t, |_: &llvm::AShrOp, a| ConstantIntRanges::shr_s(a));
-    int_args(t, |_: &llvm::SMaxOp, a| ConstantIntRanges::max_s(a));
-    int_args(t, |_: &llvm::SMinOp, a| ConstantIntRanges::min_s(a));
-    int_args(t, |_: &llvm::UMaxOp, a| ConstantIntRanges::max_u(a));
-    int_args(t, |_: &llvm::UMinOp, a| ConstantIntRanges::min_u(a));
-    by_cast::<llvm::ZExtOp>(t, ConstantIntRanges::ext_ui);
-    by_cast::<llvm::SExtOp>(t, ConstantIntRanges::ext_si);
-    by_cast::<llvm::TruncOp>(t, ConstantIntRanges::trunc);
-    t.add::<llvm::ICmpOp>();
-    t.add::<llvm::SelectOp>();
-    t.add::<llvm::ConstantOp>();
+pub(super) fn register(b: &mut Behaviors) {
+    int_args(b, |o: &llvm::AddOp, a| ConstantIntRanges::add(a, arith_overflow(o.overflow_flags)));
+    int_args(b, |o: &llvm::SubOp, a| ConstantIntRanges::sub(a, arith_overflow(o.overflow_flags)));
+    int_args(b, |o: &llvm::MulOp, a| ConstantIntRanges::mul(a, arith_overflow(o.overflow_flags)));
+    int_args(b, |o: &llvm::ShlOp, a| ConstantIntRanges::shl(a, arith_overflow(o.overflow_flags)));
+    int_args(b, |_: &llvm::UDivOp, a| ConstantIntRanges::div_u(a));
+    int_args(b, |_: &llvm::SDivOp, a| ConstantIntRanges::div_s(a));
+    int_args(b, |_: &llvm::URemOp, a| ConstantIntRanges::rem_u(a));
+    int_args(b, |_: &llvm::SRemOp, a| ConstantIntRanges::rem_s(a));
+    int_args(b, |_: &llvm::AndOp, a| ConstantIntRanges::and(a));
+    int_args(b, |_: &llvm::OrOp, a| ConstantIntRanges::or(a));
+    int_args(b, |_: &llvm::XOrOp, a| ConstantIntRanges::xor(a));
+    int_args(b, |_: &llvm::LShrOp, a| ConstantIntRanges::shr_u(a));
+    int_args(b, |_: &llvm::AShrOp, a| ConstantIntRanges::shr_s(a));
+    int_args(b, |_: &llvm::SMaxOp, a| ConstantIntRanges::max_s(a));
+    int_args(b, |_: &llvm::SMinOp, a| ConstantIntRanges::min_s(a));
+    int_args(b, |_: &llvm::UMaxOp, a| ConstantIntRanges::max_u(a));
+    int_args(b, |_: &llvm::UMinOp, a| ConstantIntRanges::min_u(a));
+    by_cast::<llvm::ZExtOp>(b, ConstantIntRanges::ext_ui);
+    by_cast::<llvm::SExtOp>(b, ConstantIntRanges::ext_si);
+    by_cast::<llvm::TruncOp>(b, ConstantIntRanges::trunc);
+    b.op::<llvm::ICmpOp>().int_range();
+    b.op::<llvm::SelectOp>().int_range();
+    b.op::<llvm::ConstantOp>().int_range();
 }
 
 /// 同 [`super::by_args`]；结果不是整数时不给
-fn int_args<T: Op + 'static>(t: &mut Table<dyn Handler>, f: impl Fn(&T, &[ConstantIntRanges]) -> ConstantIntRanges + Send + Sync + 'static) {
-    by_fn(t, move |o, ssa, op, args| if result_width(ssa, op) == 0 { None } else { Some(f(o, &all(args)?)) });
+fn int_args<T: Op + 'static>(b: &mut Behaviors, f: impl Fn(&T, &[ConstantIntRanges]) -> ConstantIntRanges + Send + Sync + 'static) {
+    by_fn(b, move |o, ssa, op, args| if result_width(ssa, op) == 0 { None } else { Some(f(o, &all(args)?)) });
 }
 
 impl From<ICmpPredicate> for CmpPred {

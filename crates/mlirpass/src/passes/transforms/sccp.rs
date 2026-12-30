@@ -18,29 +18,14 @@ use crate::behaviors::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// 稀疏条件常量传播
-pub struct Sccp {
-    behaviors: Behaviors,
-}
-
-impl Default for Sccp {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct Sccp;
 
 impl Sccp {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 
-    /// 行为表：外部方言在这里登记折叠、跳转、region 分支，sccp 才看得懂它们的 op
-    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
-        &mut self.behaviors
-    }
-
-    pub(super) fn behaviors(&self) -> &Behaviors {
-        &self.behaviors
-    }
 }
 
 impl<E: Executor + Sync> Pass<E> for Sccp {
@@ -56,11 +41,11 @@ impl<E: Executor + Sync> Pass<E> for Sccp {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let lat = {
-            let mut s = ConstProp::new(ctx, &self.behaviors, ssa);
+            let mut s = ConstProp::new(ctx, cx.behaviors(), ssa);
             s.run(ctx, op);
             s.lat
         };
-        Rewrite { ctx, dialects: cx.dialects(), b: &self.behaviors, root: op, lat, made: IdMap::default() }.run(ssa, op);
+        Rewrite { ctx, dialects: cx.dialects(), b: cx.behaviors(), root: op, lat, made: IdMap::default() }.run(ssa, op);
         Ok(())
     }
 }
@@ -166,7 +151,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Sccp::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Sccp::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

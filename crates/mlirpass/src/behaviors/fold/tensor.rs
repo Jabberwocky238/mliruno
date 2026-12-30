@@ -8,23 +8,31 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith,  tensor};
 
 use super::arith::konst;
-use super::{FoldTable, Fold,  Folded};
+use crate::Behaviors;
+use super::{Fold, Folded};
 
-impl FoldTable {
-    /// tensor 方言的折叠
-    pub(super) fn tensor(&mut self) {
-        self.add::<tensor::DimOp>().add::<tensor::CollapseShapeOp>().add::<tensor::ConcatOp>().add::<tensor::ExpandShapeOp>().add::<tensor::ExtractOp>();
-        self.add::<tensor::ExtractSliceOp>().add::<tensor::InsertSliceOp>().add::<tensor::FromElementsOp>().add::<tensor::InsertOp>().add::<tensor::RankOp>();
-        self.add::<tensor::ReshapeOp>().add::<tensor::SplatOp>();
-        // 源与结果类型相同的 cast 折成源（MLIR 里 `CastOpInterface` 的通用折叠 `foldCastInterfaceOp`）
-        self.on(|o: &tensor::CastOp, ssa, _| (ssa.value(o.source).ty() == o.dest).then(|| alloc::vec![Folded::Value(o.source)]));
-        // 源与结果类型相同的 bitcast 折成源（`CastOpInterface` 的通用折叠）
-        self.on(|o: &tensor::BitcastOp, ssa, _| (ssa.value(o.source).ty() == o.dest).then(|| alloc::vec![Folded::Value(o.source)]));
-        // 从 splat 常量里 gather：结果类型的 splat
-        self.on(|o: &tensor::GatherOp, ssa, c| Some(alloc::vec![reshape_splat(ssa.ctx(), c, o.result)?]));
-        // 静态形状、类型不变、没有 `nofold`：就是源
-        self.on(|o: &tensor::PadOp, ssa, _| (ssa.ctx().element_count(o.result).is_some() && ssa.value(o.source).ty() == o.result && !o.nofold).then(|| alloc::vec![Folded::Value(o.source)]));
-    }
+/// tensor 方言的折叠
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<tensor::DimOp>().fold();
+    b.op::<tensor::CollapseShapeOp>().fold();
+    b.op::<tensor::ConcatOp>().fold();
+    b.op::<tensor::ExpandShapeOp>().fold();
+    b.op::<tensor::ExtractOp>().fold();
+    b.op::<tensor::ExtractSliceOp>().fold();
+    b.op::<tensor::InsertSliceOp>().fold();
+    b.op::<tensor::FromElementsOp>().fold();
+    b.op::<tensor::InsertOp>().fold();
+    b.op::<tensor::RankOp>().fold();
+    b.op::<tensor::ReshapeOp>().fold();
+    b.op::<tensor::SplatOp>().fold();
+    // 源与结果类型相同的 cast 折成源（MLIR 里 `CastOpInterface` 的通用折叠 `foldCastInterfaceOp`）
+    b.op::<tensor::CastOp>().fold_with(|o, ssa, _| (ssa.value(o.source).ty() == o.dest).then(|| alloc::vec![Folded::Value(o.source)]));
+    // 源与结果类型相同的 bitcast 折成源（`CastOpInterface` 的通用折叠）
+    b.op::<tensor::BitcastOp>().fold_with(|o, ssa, _| (ssa.value(o.source).ty() == o.dest).then(|| alloc::vec![Folded::Value(o.source)]));
+    // 从 splat 常量里 gather：结果类型的 splat
+    b.op::<tensor::GatherOp>().fold_with(|o, ssa, c| Some(alloc::vec![reshape_splat(ssa.ctx(), c, o.result)?]));
+    // 静态形状、类型不变、没有 `nofold`：就是源
+    b.op::<tensor::PadOp>().fold_with(|o, ssa, _| (ssa.ctx().element_count(o.result).is_some() && ssa.value(o.source).ty() == o.result && !o.nofold).then(|| alloc::vec![Folded::Value(o.source)]));
 }
 
 impl<'a> Fold<'a> for tensor::DimOp {

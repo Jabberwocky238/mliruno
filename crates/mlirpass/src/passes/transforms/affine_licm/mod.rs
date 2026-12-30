@@ -14,27 +14,20 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::AffineInvariance;
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
-pub struct AffineLoopInvariantCodeMotion {
-    behaviors: Behaviors,
-}
-
-impl Default for AffineLoopInvariantCodeMotion {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct AffineLoopInvariantCodeMotion;
 
 impl AffineLoopInvariantCodeMotion {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self
     }
 
     /// 上游 `runOnAffineForOp`：要外提的 op（按原顺序）
-    fn hoistable(&self, cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, lp: OpId, f: affine::ForOp) -> Vec<OpId> {
+    fn hoistable(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, lp: OpId, f: affine::ForOp) -> Vec<OpId> {
         let ctx = cx.ctx();
-        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
+        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, cx.behaviors());
         let guaranteed = AffineForLoop::new(composer, f.clone()).static_trip_count(ctx).is_some_and(|n| n > 0);
         let mut inv = AffineInvariance::new(cx.ctx(), cx.dialects(), ssa, lp, f.region);
         let Some(&body) = ssa.region(f.region).blocks().first() else { return Vec::new() };
@@ -46,7 +39,7 @@ impl AffineLoopInvariantCodeMotion {
             if ssa.op(o).is::<affine::YieldOp>() {
                 continue;
             }
-            if !guaranteed && !self.behaviors.speculation().pure(cx.ctx(), cx.dialects(), ssa, o) {
+            if !guaranteed && !cx.behaviors().speculation().pure(cx.ctx(), cx.dialects(), ssa, o) {
                 continue;
             }
             if inv.op_invariant(o) {
@@ -66,7 +59,7 @@ impl<E: Executor + Sync> Pass<E> for AffineLoopInvariantCodeMotion {
         // 后序：内层循环先处理
         for lp in ssa.op(root).postorder() {
             let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { continue };
-            for o in self.hoistable(cx, ssa, lp, f) {
+            for o in Self::hoistable(cx, ssa, lp, f) {
                 ssa.op_mut(o).move_to(At::Before(lp));
             }
         }

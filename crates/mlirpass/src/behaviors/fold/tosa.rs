@@ -17,39 +17,55 @@ use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::tosa;
 
-use super::{Fold, FoldTable, Folded, Materialize, value};
+use crate::Behaviors;
+use super::{Fold, Folded, Materialize, value};
 
-impl FoldTable {
-    /// tosa 方言的折叠与常量物化
-    pub(super) fn tosa(&mut self) -> &mut Self {
-        self.add::<tosa::ArgmaxOp>().add::<tosa::TransposeOp>().add::<tosa::AddOp>().add::<tosa::SubOp>().add::<tosa::MulOp>();
-        self.add::<tosa::IntdivOp>().add::<tosa::EqualOp>().add::<tosa::CastOp>().add::<tosa::ReshapeOp>().add::<tosa::PadOp>();
-        self.add::<tosa::ResizeOp>().add::<tosa::ReverseOp>().add::<tosa::SliceOp>().add::<tosa::SelectOp>().add::<tosa::TileOp>();
-        self.add::<tosa::NegateOp>().add::<tosa::AbsOp>().add::<tosa::ReciprocalOp>().add::<tosa::DimOp>().add::<tosa::ConcatShapeOp>();
-        self.add::<tosa::SliceShapeOp>().add::<tosa::Exp2ShapeOp>().add::<tosa::Log2CeilShapeOp>();
-        self.on(|o: &tosa::ConstOp, _, _| Some(vec![Folded::Attr(o.values)]));
-        self.on(|o: &tosa::ConstShapeOp, _, _| Some(vec![Folded::Attr(o.values)]));
-        self.on(|o: &tosa::GreaterOp, ssa, c| binary::<CmpF<false, false>>(ssa.ctx(), &elems(ssa.ctx(), c, 0)?, &elems(ssa.ctx(), c, 1)?, o.output, false));
-        self.on(|o: &tosa::GreaterEqualOp, ssa, c| binary::<CmpF<true, false>>(ssa.ctx(), &elems(ssa.ctx(), c, 0)?, &elems(ssa.ctx(), c, 1)?, o.output, false));
-        self.on(|o: &tosa::ReduceAllOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
-        self.on(|o: &tosa::ReduceAnyOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
-        self.on(|o: &tosa::ReduceMaxOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
-        self.on(|o: &tosa::ReduceMinOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
-        self.on(|o: &tosa::ReduceProductOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
-        self.on(|o: &tosa::ReduceSumOp, ssa, _| reduce(ssa, o.input, o.axis, o.output));
-        self.on(|o: &tosa::AddShapeOp, ssa, _| shape_binary::<AddF>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::SubShapeOp, ssa, _| shape_binary::<SubF>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::MulShapeOp, ssa, _| shape_binary::<MulF>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::DivCeilShapeOp, ssa, _| shape_binary::<ShapeDivF<true>>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::DivFloorShapeOp, ssa, _| shape_binary::<ShapeDivF<false>>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::ModShapeOp, ssa, _| shape_binary::<ModF>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::MaxShapeOp, ssa, _| shape_binary::<MaxF>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::MinShapeOp, ssa, _| shape_binary::<MinF>(ssa, o.input1, o.input2));
-        self.on(|o: &tosa::Log2FloorShapeOp, ssa, _| shape_unary(ssa, o.input, |v| (v.signed() > 0).then(|| ApInt::new(v.width, i128::from(v.log2())))));
-        self.materialize_with::<tosa::ConstShapeOp>("tosa");
-        self.materialize_with::<tosa::ConstOp>("tosa");
-        self
-    }
+/// tosa 方言的折叠与常量物化
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<tosa::ArgmaxOp>().fold();
+    b.op::<tosa::TransposeOp>().fold();
+    b.op::<tosa::AddOp>().fold();
+    b.op::<tosa::SubOp>().fold();
+    b.op::<tosa::MulOp>().fold();
+    b.op::<tosa::IntdivOp>().fold();
+    b.op::<tosa::EqualOp>().fold();
+    b.op::<tosa::CastOp>().fold();
+    b.op::<tosa::ReshapeOp>().fold();
+    b.op::<tosa::PadOp>().fold();
+    b.op::<tosa::ResizeOp>().fold();
+    b.op::<tosa::ReverseOp>().fold();
+    b.op::<tosa::SliceOp>().fold();
+    b.op::<tosa::SelectOp>().fold();
+    b.op::<tosa::TileOp>().fold();
+    b.op::<tosa::NegateOp>().fold();
+    b.op::<tosa::AbsOp>().fold();
+    b.op::<tosa::ReciprocalOp>().fold();
+    b.op::<tosa::DimOp>().fold();
+    b.op::<tosa::ConcatShapeOp>().fold();
+    b.op::<tosa::SliceShapeOp>().fold();
+    b.op::<tosa::Exp2ShapeOp>().fold();
+    b.op::<tosa::Log2CeilShapeOp>().fold();
+    b.op::<tosa::ConstOp>().fold_with(|o, _, _| Some(vec![Folded::Attr(o.values)]));
+    b.op::<tosa::ConstShapeOp>().fold_with(|o, _, _| Some(vec![Folded::Attr(o.values)]));
+    b.op::<tosa::GreaterOp>().fold_with(|o, ssa, c| binary::<CmpF<false, false>>(ssa.ctx(), &elems(ssa.ctx(), c, 0)?, &elems(ssa.ctx(), c, 1)?, o.output, false));
+    b.op::<tosa::GreaterEqualOp>().fold_with(|o, ssa, c| binary::<CmpF<true, false>>(ssa.ctx(), &elems(ssa.ctx(), c, 0)?, &elems(ssa.ctx(), c, 1)?, o.output, false));
+    b.op::<tosa::ReduceAllOp>().fold_with(|o, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+    b.op::<tosa::ReduceAnyOp>().fold_with(|o, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+    b.op::<tosa::ReduceMaxOp>().fold_with(|o, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+    b.op::<tosa::ReduceMinOp>().fold_with(|o, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+    b.op::<tosa::ReduceProductOp>().fold_with(|o, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+    b.op::<tosa::ReduceSumOp>().fold_with(|o, ssa, _| reduce(ssa, o.input, o.axis, o.output));
+    b.op::<tosa::AddShapeOp>().fold_with(|o, ssa, _| shape_binary::<AddF>(ssa, o.input1, o.input2));
+    b.op::<tosa::SubShapeOp>().fold_with(|o, ssa, _| shape_binary::<SubF>(ssa, o.input1, o.input2));
+    b.op::<tosa::MulShapeOp>().fold_with(|o, ssa, _| shape_binary::<MulF>(ssa, o.input1, o.input2));
+    b.op::<tosa::DivCeilShapeOp>().fold_with(|o, ssa, _| shape_binary::<ShapeDivF<true>>(ssa, o.input1, o.input2));
+    b.op::<tosa::DivFloorShapeOp>().fold_with(|o, ssa, _| shape_binary::<ShapeDivF<false>>(ssa, o.input1, o.input2));
+    b.op::<tosa::ModShapeOp>().fold_with(|o, ssa, _| shape_binary::<ModF>(ssa, o.input1, o.input2));
+    b.op::<tosa::MaxShapeOp>().fold_with(|o, ssa, _| shape_binary::<MaxF>(ssa, o.input1, o.input2));
+    b.op::<tosa::MinShapeOp>().fold_with(|o, ssa, _| shape_binary::<MinF>(ssa, o.input1, o.input2));
+    b.op::<tosa::Log2FloorShapeOp>().fold_with(|o, ssa, _| shape_unary(ssa, o.input, |v| (v.signed() > 0).then(|| ApInt::new(v.width, i128::from(v.log2())))));
+    b.materialize_with::<tosa::ConstShapeOp>("tosa");
+    b.materialize_with::<tosa::ConstOp>("tosa");
 }
 
 // ---------------------------------------------------------------- 辅助

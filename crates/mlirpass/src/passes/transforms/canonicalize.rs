@@ -5,14 +5,14 @@
 //!    隔离 op（`IsIsolatedFromAbove`，或 pass 所在的 op）入口块开头（前一个已是本轮登记的常量则不挪）。
 //!    所有留下的 op 依先序进入工作表。
 //! 2. 工作表是去重的栈：死的 op 删掉（查注册表的副作用 [`MemEffects`]）；非常量的 op 折叠（查 pass 保存的
-//!    [`FoldTable`]），折出来的常量物化在被折叠的 op 原位置，下一轮的预扫描再把它挪上去；折不动就按优先级试
+//!    [`Folds`](crate::Folds)），折出来的常量物化在被折叠的 op 原位置，下一轮的预扫描再把它挪上去；折不动就按优先级试
 //!    以它为根的改写规则（查 pass 保存的 [`RuleTable`]）。
 //! 3. 所有改动都经 [`Rewriter`] 做并记账，之后按记录的先后入表：新建的 op；被改的 op（含被替换的值的使用者）；
 //!    删掉的 op 的操作数中剩余使用不超过两个的，其定义 op。
 //!
 //! 工作表开始前先删不可达块（不可达的代码里可以有 `%a = arith.addi %a, %a` 这类 IR，规则对它不安全）；工作表
 //! 清空后做区域化简（见 [`RegionSimplify`]，默认同 mlir-opt 的 `Normal`）。改写前驱操作数用 pass 保存的
-//! [`BranchTable`]。开了 `cse_between_iterations` 时，每轮最后再做一遍公共子表达式消除，它有改动也算本轮有改动
+//! [`Branches`](crate::Branches)。开了 `cse_between_iterations` 时，每轮最后再做一遍公共子表达式消除，它有改动也算本轮有改动
 //! （同 mlir-opt 的 `cse-between-iterations`）。
 
 
@@ -40,7 +40,6 @@ const REWRITE_FLOOR: usize = 1 << 20;
 
 /// 规范化
 pub struct Canonicalize {
-    behaviors: Behaviors,
     rules: RuleTable,
     simplify: RegionSimplify,
     top_down: bool,
@@ -55,7 +54,6 @@ pub struct Canonicalize {
 impl Default for Canonicalize {
     fn default() -> Self {
         Self {
-            behaviors: Behaviors::upstream(),
             rules: RuleTable::upstream(),
             simplify: RegionSimplify::default(),
             top_down: true,
@@ -68,7 +66,7 @@ impl Default for Canonicalize {
 }
 
 impl Canonicalize {
-    /// 登记了上游方言副作用、折叠与改写规则的规范化
+    /// 登记了上游方言改写规则的规范化
     pub fn new() -> Self {
         Self::default()
     }
@@ -76,11 +74,6 @@ impl Canonicalize {
     /// 只用 `rules` 里的改写规则，其余同 [`Canonicalize::new`]
     pub(crate) fn with_rules(rules: RuleTable) -> Self {
         Self { rules, ..Self::default() }
-    }
-
-    /// 各行为表（副作用、折叠、分支、region 分支）：外部扩展在这里登记自己的 op
-    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
-        &mut self.behaviors
     }
 
     /// 改写规则表：外部扩展在这里登记自己的规则
@@ -139,6 +132,7 @@ impl<E: Executor + Sync> Pass<E> for Canonicalize {
             pass: self,
             ctx: cx.ctx(),
             dialects: cx.dialects(),
+            behaviors: cx.behaviors(),
             root: op,
             work: Worklist::default(),
             known: Known::default(),
@@ -234,6 +228,7 @@ struct Driver<'p> {
     pass: &'p Canonicalize,
     ctx: &'p Context,
     dialects: &'p Dialects,
+    behaviors: &'p Behaviors,
     root: OpId,
     work: Worklist,
     known: Known,
@@ -317,7 +312,7 @@ impl Driver<'_> {
             }
             // 常量不折叠（否则会无休止地折叠、物化），但照样试改写规则
             if self.pass.fold && !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
-                match self.pass.behaviors.fold().fold(self.ctx, ssa, o) {
+                match self.behaviors.fold().fold(self.ctx, ssa, o) {
                     FoldOutcome::None => {}
                     FoldOutcome::InPlace => {
                         self.work.push(o);
@@ -336,7 +331,7 @@ impl Driver<'_> {
             let pass = self.pass;
             // 规则导出（默认关）：改写前记下根的表达式
             let snap = if pass.export.is_some() { crate::behaviors::rule_export_before(ssa, o) } else { None };
-            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors).with_dom_memo(&self.dom);
+            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, self.behaviors).with_dom_memo(&self.dom);
             if snap.is_some() {
                 rw = rw.with_trace();
             }
@@ -352,7 +347,7 @@ impl Driver<'_> {
         let s = Simplifier {
             ctx: self.ctx,
             dialects: self.dialects,
-            behaviors: &self.pass.behaviors,
+            behaviors: self.behaviors,
             skip: &self.skip,
         };
         let merge = self.pass.simplify == RegionSimplify::Aggressive;
@@ -378,7 +373,7 @@ impl Driver<'_> {
         };
         // 先借用常量值与已登记的比；重复的直接合并，只有新常量才复制一份登记（之后要改 IR，不能再借）
         let (key, found) = {
-            let Some(a) = self.pass.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
+            let Some(a) = self.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
                 return true;
             };
             let ty = ssa.value(ssa.op(o).results()[0]).ty();
@@ -475,7 +470,7 @@ impl Driver<'_> {
             self.inert.resize(k + 1, 0);
         }
         if self.inert[k] == 0 {
-            let (b, name) = (&self.pass.behaviors, data.name());
+            let (b, name) = (self.behaviors, data.name());
             let traits = [
                 Traits::CONSTANT_LIKE,
                 Traits::IS_IDEMPOTENT,
@@ -484,7 +479,7 @@ impl Driver<'_> {
                 Traits::HAS_RECURSIVE_MEMORY_EFFECTS,
             ];
             let idle = !traits.iter().any(|t| self.ctx.has_trait(data, t))
-                && !b.fold().covers(ctx.sym_str(name))
+                && !b.fold().covers(ssa, o)
                 && !self.pass.rules.covers(ctx.sym_str(name))
                 && self.dialects.mem_access(self.ctx, ssa, o).is_none();
             self.inert[k] = if idle { 1 } else { 2 };
@@ -514,8 +509,7 @@ impl Driver<'_> {
             self.work.remove(o);
             return;
         }
-        let pass = self.pass;
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, self.behaviors);
         rw.erase(o);
         let log = rw.into_log();
         self.apply(ssa, log);
@@ -542,8 +536,7 @@ impl Driver<'_> {
             self.erase(ssa, o);
             return true;
         }
-        let pass = self.pass;
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, self.behaviors);
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
         for (i, r) in rs.into_iter().enumerate() {
@@ -553,7 +546,7 @@ impl Driver<'_> {
                     // 只有要物化常量时才取方言名
                     let dialect = rw.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
                     let ty = rw.ssa().op(o).data().result_types()[i];
-                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, a, ty).map(|st| rw.create_state(st, mlircontext::At::Before(o)));
+                    let materialized = self.behaviors.fold().materialize(rw.ssa(), &dialect, a, ty).map(|st| rw.create_state(st, mlircontext::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
                     let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {
@@ -618,7 +611,7 @@ mod tests {
         let (ctx, ds) = setup();
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::on("func.func").add(Canonicalize::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::on("func.func").add(Canonicalize::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

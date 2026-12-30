@@ -19,22 +19,15 @@ use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::transforms::LowerDeallocations;
-use crate::{Behaviors, BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
 
 /// bufferization → memref
-pub struct BufferizationToMemRef {
-    behaviors: Behaviors,
-}
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BufferizationToMemRef;
 
 impl BufferizationToMemRef {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
-
-impl Default for BufferizationToMemRef {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
@@ -50,7 +43,7 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
             return Err(fail(String::from("root operation must be a builtin.module or a function")).at(op));
         }
         let clones: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<bufferization::CloneOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for c in clones {
             let Some(x) = rw.ssa().op(c).get::<bufferization::CloneOp>() else { continue };
             let output = x.output;

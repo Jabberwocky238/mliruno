@@ -19,13 +19,12 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use crate::passes::Canonicalize;
 use crate::passes::conversions::{BroadcastLowering, TransposeUnitDimToShapeCast, UnrollGather};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// 摊平向量
 pub struct XeGPUVectorLinearize {
     lower: Canonicalize,
     unroll: Canonicalize,
-    behaviors: Behaviors,
 }
 
 impl Default for XeGPUVectorLinearize {
@@ -43,7 +42,7 @@ impl XeGPUVectorLinearize {
         let mut rules = RuleTable::new();
         rules.add(UnrollLoad).add(UnrollStore);
         let unroll = Canonicalize::with_rules(rules).top_down(false);
-        Self { lower, unroll, behaviors: Behaviors::upstream() }
+        Self { lower, unroll }
     }
 }
 
@@ -59,11 +58,11 @@ impl<E: Executor + Sync> Pass<E> for XeGPUVectorLinearize {
         let mut casts = Casts::default();
         for o in ops {
             if ssa.op(o).exists() {
-                linearize(cx, ssa, &self.behaviors, &mut casts, o);
+                linearize(cx, ssa, &mut casts, o);
             }
         }
         // 同转换驱动：只留下用得上的 `shape_cast`
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         while let Some(i) = casts.made.iter().rposition(|&c| rw.ssa().op(c).exists() && !rw.ssa().value(rw.ssa().op(c).results()[0]).has_uses()) {
             let c = casts.made.remove(i);
             rw.erase(c);
@@ -168,7 +167,7 @@ fn shuffle(rw: &mut Rewriter<'_, '_>, v1: ValueId, v2: ValueId, mask: &[i64], ty
 }
 
 /// 摊平一个 op（不支持的形式原样保留）
-fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, behaviors: &Behaviors, casts: &mut Casts, o: OpId) {
+fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, casts: &mut Casts, o: OpId) {
     let ctx = cx.ctx();
     let data = ssa.op(o).data();
     let name = ssa.op(o).name();
@@ -181,7 +180,7 @@ fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, behaviors: &B
     if !touches {
         return;
     }
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
     if typed(&mut rw, casts, o) || !vectorizable {
         return;
     }
@@ -203,7 +202,7 @@ fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, behaviors: &B
             changed.push((r, ty));
         }
     }
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
     for (r, result) in changed.into_iter().rev() {
         let c = rw.create_at(&vector::ShapeCastOp { source: r, result, ..Default::default() }, At::After(o));
         casts.made.push(c);

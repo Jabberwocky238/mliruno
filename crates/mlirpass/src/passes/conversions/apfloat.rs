@@ -22,39 +22,25 @@ use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{arith, func, math, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// arith → apfloat 调用
-pub struct ArithToApFloat {
-    behaviors: Behaviors,
-}
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ArithToApFloat;
 
 impl ArithToApFloat {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
-
-impl Default for ArithToApFloat {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
 /// math → apfloat 调用
-pub struct MathToApFloat {
-    behaviors: Behaviors,
-}
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MathToApFloat;
 
 impl MathToApFloat {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
-
-impl Default for MathToApFloat {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
@@ -64,7 +50,7 @@ impl<E: Executor + Sync> Pass<E> for ArithToApFloat {
     }
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        run(&self.behaviors, cx, ssa, op, false, Pass::<E>::name(self))
+        run(cx, ssa, op, false, Pass::<E>::name(self))
     }
 }
 
@@ -74,7 +60,7 @@ impl<E: Executor + Sync> Pass<E> for MathToApFloat {
     }
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        run(&self.behaviors, cx, ssa, op, true, Pass::<E>::name(self))
+        run(cx, ssa, op, true, Pass::<E>::name(self))
     }
 }
 
@@ -370,10 +356,10 @@ fn signature(ctx: &Context, kind: &Kind, n: usize) -> (String, Vec<Ty>, Ty) {
 }
 
 /// `math`：改 math 方言的 op，否则改 arith 的
-fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, math: bool, pass: &str) -> Result<(), PassError> {
+fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, math: bool, pass: &str) -> Result<(), PassError> {
     let ctx = cx.ctx();
     let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), b);
+    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
     for o in ops {
         let ssa = rw.ssa();
         if !ssa.op(o).exists() {

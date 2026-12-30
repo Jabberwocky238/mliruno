@@ -23,21 +23,18 @@ use mlirformat::dialects::{cf, linalg, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Dialects;
 
-use super::linalg_generalize::GeneralizeTable;
 use crate::behaviors::Folded;
 use crate::passes::{ComposedApply, Ofr};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Behaviors, Generalizes, Pass, PassCx, PassError, Rewriter};
 
 /// 插入运行时检查
 pub struct GenerateRuntimeVerification {
-    behaviors: Behaviors,
-    table: GeneralizeTable,
     verbose: u32,
 }
 
 impl GenerateRuntimeVerification {
     pub fn new(verbose: u32) -> Self {
-        Self { behaviors: Behaviors::upstream(), table: GeneralizeTable::upstream(), verbose }
+        Self { verbose }
     }
 }
 
@@ -57,10 +54,10 @@ impl<E: Executor + Sync> Pass<E> for GenerateRuntimeVerification {
             return Err(PassError::new(Pass::<E>::name(self), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for o in ops {
-            let mut g = Gen { rw: &mut rw, behaviors: &self.behaviors, dialects: cx.dialects(), verbose: self.verbose, op: o, at: At::Before(o) };
-            g.verify(&self.table);
+            let mut g = Gen { rw: &mut rw, behaviors: cx.behaviors(), dialects: cx.dialects(), verbose: self.verbose, op: o, at: At::Before(o) };
+            g.verify();
         }
         Ok(())
     }
@@ -154,7 +151,7 @@ impl Gen<'_, '_, '_> {
         self.rw.new_value(&memref::DimOp { source: memref, index: c, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
-    fn verify(&mut self, table: &GeneralizeTable) {
+    fn verify(&mut self) {
         let ssa = self.rw.ssa();
         let o = ssa.op(self.op);
         if let Some(x) = o.get::<memref::ExpandShapeOp>() {
@@ -175,7 +172,7 @@ impl Gen<'_, '_, '_> {
             self.assume_alignment(&x);
         } else if let Some(x) = o.get::<memref::CastOp>() {
             self.cast(&x);
-        } else if let Some((inputs, outputs, maps)) = structured(table, ssa, self.op) {
+        } else if let Some((inputs, outputs, maps)) = structured(self.behaviors.generalize(), ssa, self.op) {
             self.structured(&inputs, &outputs, &maps);
         }
     }
@@ -453,11 +450,11 @@ impl Gen<'_, '_, '_> {
 }
 
 /// linalg 结构化 op 的（输入, 输出, map）
-fn structured(table: &GeneralizeTable, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
+fn structured(named: Generalizes<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
     let ctx = ssa.ctx();
     if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
         let maps = linalg::NamedParts::maps_of(ctx, g.indexing_maps)?;
         return Some((g.inputs, g.outputs, maps));
     }
-    table.operand_maps(ssa, op)
+    named.operand_maps(ssa, op)
 }

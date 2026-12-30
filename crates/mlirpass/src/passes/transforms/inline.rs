@@ -1822,7 +1822,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -2133,7 +2133,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..];
         assert!(f.contains("llvm.call @slow"), "{got}");
@@ -2174,7 +2174,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(30))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(30))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..got.find("llvm.func @g").expect("g")];
         assert!(f.contains("llvm.call @name"), "{got}");
@@ -2205,7 +2205,7 @@ func.func @caller() -> i32 {
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         // 估价 30 − 7 = 23，一个块的上限放宽一半：环外 12 → 18 装不下，环里 24 → 36 装得下
-        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(12))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(12))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let func = |name: &str| {
             let at = got.find(&alloc::format!("llvm.func @{name}(")).expect(name);
@@ -2236,7 +2236,7 @@ func.func @caller() -> i32 {
             ds.declare(&mut ctx);
             let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(55))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+            PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(55))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
             let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
             let marked = |what: &str| got.lines().rfind(|l| l.contains(what)).expect(what).contains("noalias_scopes");
             marked("llvm.call @other")
@@ -2266,7 +2266,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(20))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(20))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let calls = |name: &str| got[got.find(&alloc::format!("@{name}(")).expect(name)..].split("\n  }").next().unwrap_or_default().matches("llvm.call @g").count();
         assert_eq!((calls("fixed"), calls("open")), (0, 2), "{got}");
@@ -2375,7 +2375,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..];
         assert_eq!(f.matches("llvm.call @big").count(), 1, "冷路径上的那次留着、热路径上的内联：{got}");

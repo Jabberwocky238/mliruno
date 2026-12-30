@@ -2,7 +2,7 @@
 //! 只看 aarch64 方言（机器层）。
 //!
 //! 各 op 的已知位 / 所需位 / 是不是扩展都是行为 [`Bits`](crate::behaviors::Bits)，实现在各 op 上
-//! （`behaviors/bits/aarch64.rs`）；决定都在 `BitsTable::eliminate_funcs`（与 `x86-ext-elim` 共用）：
+//! （`behaviors/bits/aarch64.rs`）；决定都在 `MachineBits::eliminate_funcs`（与 `x86-ext-elim` 共用）：
 //! - 已知位：源值高位已经是 0 时零扩展是空操作；源值已经是从不多于这些位符号扩展来的时符号扩展是空操作；
 //! - 所需位：扩展结果的所有使用者只看低 w 位时，扩展也是多余的；
 //! - 扩展套扩展：外层扩展 w 位、内层扩展不少于 w 位时，外层直接读内层的源，内层没人用了就删。
@@ -13,26 +13,17 @@ use mlirformat::Reg;
 use functable::Executor;
 use mlirformat::dialects::aarch64::Gpr;
 use mlircontext::StaticSingleAssignment;
-use mlircontext::{OpId, ValueId};
+use mlircontext::{Context, OpId, Ty, ValueId};
 
-use crate::behaviors::BitsTable;
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// aarch64 的多余扩展消除
-pub struct Aarch64ExtElim {
-    table: BitsTable,
-    branches: BranchTable,
-}
+#[derive(Clone, Copy, Default)]
+pub struct Aarch64ExtElim;
 
 impl Aarch64ExtElim {
     pub fn new() -> Self {
-        Self { table: BitsTable::aarch64(), branches: BranchTable::machine() }
-    }
-}
-
-impl Default for Aarch64ExtElim {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
@@ -45,10 +36,15 @@ impl<E: Executor + Sync> Pass<E> for Aarch64ExtElim {
         true
     }
 
-    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.table.eliminate_funcs(ssa, op, &self.branches, replaceable);
+    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        cx.behaviors().bits().eliminate_funcs(ssa, op, written_width, false, replaceable);
         Ok(())
     }
+}
+
+/// 写 `w` 寄存器清高 32 位
+fn written_width(ctx: &Context, ty: Ty) -> Option<u8> {
+    Gpr::from_type(ctx, ty).is_ok_and(|g| !g.wide).then_some(32)
 }
 
 /// 扩展的结果能直接换成源值：都是虚拟寄存器，类型相同，或结果是 `x`、源是 `w`（SPEC 12.20.1：`x` 形式的 op 直接读

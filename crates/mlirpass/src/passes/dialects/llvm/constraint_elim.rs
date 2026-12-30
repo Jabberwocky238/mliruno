@@ -50,7 +50,7 @@ impl<E: Executor + Sync> Pass<E> for ConstraintElimination {
             let children = isolated_children(ctx, ssa, op);
             return run_each((exec, cx), self, ssa, children);
         }
-        let rng = IntRanges::analyze(ssa, op);
+        let rng = IntRanges::analyze(cx.behaviors(), ssa, op);
         for r in ssa.op(op).regions().to_vec() {
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
             let decided = decide_by_constraints(ssa, &cfg, &rng);
@@ -121,7 +121,7 @@ llvm.func @f(%len: i64) {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

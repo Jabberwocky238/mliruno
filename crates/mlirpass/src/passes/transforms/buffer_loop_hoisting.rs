@@ -17,35 +17,21 @@ use mlirformat::dialects::memref;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{BlockDominance, BufferAliases};
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// 把分配提出循环
-pub struct BufferLoopHoisting {
-    behaviors: Behaviors,
-}
-
-impl Default for BufferLoopHoisting {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct BufferLoopHoisting;
 
 impl BufferLoopHoisting {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 
 /// 把分配往外提到支配块（不越过循环）
-pub struct BufferHoisting {
-    behaviors: Behaviors,
-}
-
-impl Default for BufferHoisting {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct BufferHoisting;
 
 impl<E: Executor + Sync> Pass<E> for BufferHoisting {
     fn name(&self) -> &str {
@@ -53,7 +39,7 @@ impl<E: Executor + Sync> Pass<E> for BufferHoisting {
     }
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        hoist(cx, ssa, op, &self.behaviors, Mode::Dominate);
+        hoist(cx, ssa, op, Mode::Dominate);
         Ok(())
     }
 }
@@ -68,7 +54,7 @@ enum Mode {
 }
 
 /// 对 `op` 里的各个函数，按 `mode` 挪分配
-fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, behaviors: &Behaviors, mode: Mode) {
+fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, mode: Mode) {
     let allocs: Vec<OpId> = {
         // 同上游按 func.func 跑：给的是外层 op 时处理其中的各个函数
         let all: Vec<OpId> = ssa.op(op).preorder().filter(|&o| core::iter::once(o).chain(ssa.op(o).ancestors()).any(|p| ssa.op(p).is::<mlirformat::dialects::func::FuncOp>())).collect();
@@ -80,7 +66,7 @@ fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, behavio
         v
     };
     for a in allocs {
-        let target = placement(&BufferAliases::new(ssa, behaviors, cx.ctx()), a, mode);
+        let target = placement(&BufferAliases::new(ssa, cx.behaviors(), cx.ctx()), a, mode);
         if let Some(before) = target {
             ssa.op_mut(a).move_to(At::Before(before));
         }
@@ -94,7 +80,7 @@ impl<E: Executor + Sync> Pass<E> for BufferLoopHoisting {
 
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        hoist(cx, ssa, op, &self.behaviors, Mode::Loop);
+        hoist(cx, ssa, op, Mode::Loop);
         Ok(())
     }
 }

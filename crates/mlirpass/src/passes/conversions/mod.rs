@@ -100,7 +100,7 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlircontext::{At, Def, StaticSingleAssignment};
 use mlirformat::Dialects;
 
-use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, Rewriter, RuleTable};
 
 pub use apfloat::{ArithToApFloat, MathToApFloat};
 pub use bufferization_to_memref::BufferizationToMemRef;
@@ -830,10 +830,9 @@ pub(super) fn llvm_fastmath(a: Option<arith::FastMathFlags>) -> Option<llvm::Fas
     (!out.is_empty()).then_some(out)
 }
 
-/// 转换 pass 的公共部分：规则表、行为表、源方言
+/// 转换 pass 的公共部分：规则表、源方言
 pub(super) struct Lowering {
     rules: RuleTable,
-    behaviors: Behaviors,
     sources: &'static [&'static str],
     /// 源方言是非法的（MLIR 里 `addIllegalDialect`）：转完还剩就报错；否则转不了的原样留着（部分转换）
     illegal: bool,
@@ -844,7 +843,7 @@ pub(super) struct Lowering {
 impl Lowering {
     /// 源方言非法：转完还剩源方言的 op 就报错
     pub(super) fn new(rules: RuleTable, sources: &'static [&'static str]) -> Self {
-        Self { rules, behaviors: Behaviors::upstream(), sources, illegal: true, target: "llvm" }
+        Self { rules, sources, illegal: true, target: "llvm" }
     }
 
     /// 目标方言换成 `ns`（如 `emitc`）：它的 op 与 `builtin.unrealized_conversion_cast` 合法
@@ -875,7 +874,7 @@ impl Lowering {
             // 先折叠全部源 op（见 [`fold_first`]），再逐个套规则（新物化的常量也在内）
             for o in Split::ops_within(ssa, root, skip) {
                 if ssa.op(o).exists() && !self.legal(ssa.op(o).name()) {
-                    fold_first(cx, &self.behaviors, ssa, o, &|name: &str| self.is_source(name));
+                    fold_first(cx, ssa, o, &|name: &str| self.is_source(name));
                 }
             }
             // 工作栈：规则新建的源方言 op（如 n 维向量逐行展开出的一维 op）紧接着转换（同 MLIR 驱动递归合法化新 op）
@@ -884,7 +883,7 @@ impl Lowering {
                 if !ssa.op(o).exists() {
                     continue;
                 }
-                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors).keep_old_casts(&before);
+                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors()).keep_old_casts(&before);
                 self.rules.apply(o, &mut rw);
                 let made: Vec<OpId> = rw.into_log().into_iter().filter_map(|c| if let crate::Change::Inserted(n) = c { Some(n) } else { None }).collect();
                 work.extend(made.into_iter().rev().filter(|&n| n != o && ssa.op(n).exists() && self.rules.covers(ssa.op(n).name())));
@@ -927,7 +926,7 @@ pub(super) fn llvm_legal(name: &str) -> bool {
 ///
 /// MLIR 的转换驱动替换 op 时并不立刻删除，后面的 op 折叠时还能看到原来的定义（如 `memref.cast`）；这里的转换是立刻
 /// 替换的，所以调用方要先对全部源 op 扫一遍 [`fold_first`]，再开始转换。返回 `true` 表示 op 已被折掉。常量 op 本身不折。
-pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>, o: OpId, convertible: &dyn Fn(&str) -> bool) -> bool {
+pub(super) fn fold_first(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, convertible: &dyn Fn(&str) -> bool) -> bool {
     use crate::behaviors::{FoldOutcome, Folded};
     // 原地改写最多连着做几次（防止两条改写来回改）
     const MAX_IN_PLACE: usize = 16;
@@ -935,7 +934,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut Static
         if cx.ctx().has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
             return false;
         }
-        let rs = match behaviors.fold().fold(cx.ctx(), ssa, o) {
+        let rs = match cx.behaviors().fold().fold(cx.ctx(), ssa, o) {
             FoldOutcome::None => return false,
             FoldOutcome::InPlace => continue,
             FoldOutcome::Replace(rs) => rs,
@@ -948,7 +947,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut Static
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
                     let ty = ssa.op(o).data().result_types()[i];
-                    let state = behaviors.fold().materialize(ssa, &dialect, a, ty).filter(|st| convertible(cx.ctx().sym_str(st.name())));
+                    let state = cx.behaviors().fold().materialize(ssa, &dialect, a, ty).filter(|st| convertible(cx.ctx().sym_str(st.name())));
                     let Some(st) = state else {
                         for c in made {
                             ssa.op_mut(c).erase();

@@ -14,22 +14,15 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::BlockDominance;
 use crate::behaviors::MemEffects;
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// `control-flow-sink`
-pub struct ControlFlowSink {
-    behaviors: Behaviors,
-}
-
-impl Default for ControlFlowSink {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct ControlFlowSink;
 
 impl ControlFlowSink {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self
     }
 
     /// 上游 `Sinker::sinkRegion`
@@ -65,7 +58,7 @@ impl<E: Executor + Sync> Pass<E> for ControlFlowSink {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         // 上游 walk 是后序
         for op in ssa.op(root).postorder() {
-            if !self.behaviors.region().regions_at_most_once(ssa, op) {
+            if !cx.behaviors().region().regions_at_most_once(ssa, op) {
                 continue;
             }
             for r in ssa.op(op).regions().to_vec() {

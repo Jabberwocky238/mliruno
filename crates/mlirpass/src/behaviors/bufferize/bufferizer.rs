@@ -11,20 +11,19 @@ use mlirformat::dialects::{bufferization, memref, tensor};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::buffer_cast::BufferCast;
-use super::{BufferAnalysis, BufferizeOptions, BufferizeTable, OneShotState};
+use super::{BufferAnalysis, BufferizeOptions, OneShotState};
 use crate::Rewriter;
 
 /// 缓冲化改写
 pub struct Bufferizer<'r, 's, 'a> {
     rw: Rewriter<'s, 'a>,
     options: &'r BufferizeOptions,
-    table: &'r BufferizeTable,
     state: Option<&'r OneShotState>,
 }
 
 impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
-    pub fn new(rw: Rewriter<'s, 'a>, options: &'r BufferizeOptions, table: &'r BufferizeTable) -> Self {
-        Self { rw, options, table, state: None }
+    pub fn new(rw: Rewriter<'s, 'a>, options: &'r BufferizeOptions) -> Self {
+        Self { rw, options, state: None }
     }
 
     /// 按原地分析的结果回答查询
@@ -51,7 +50,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 当前 IR 上的查询
     pub fn analysis(&self) -> BufferAnalysis<'_, 'a> {
-        let a = BufferAnalysis::new(self.rw.ssa(), self.options, self.table, self.rw.behaviors());
+        let a = BufferAnalysis::new(self.rw.ssa(), self.options, self.rw.behaviors());
         match self.state {
             Some(s) => a.with_state(s),
             None => a,

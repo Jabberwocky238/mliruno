@@ -11,7 +11,8 @@ use crate::{Pass, PassCx, PassError};
 ///
 /// ```ignore
 /// let pm = PassManager::new().nest("func.func", PassManager::new().add(Canonicalize).add(CommonSubexpressionElimination));
-/// pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
+/// let behaviors = Behaviors::upstream(&dialects);
+/// pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects, &behaviors)), &mut ssa)?;
 /// ```
 pub struct PassManager<E> {
     anchor: Option<String>,
@@ -74,6 +75,9 @@ impl<E: Executor + Sync> PassManager<E> {
 
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
     pub fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>) -> Result<(), PassError> {
+        if !cx.behaviors().matches(cx.dialects()) {
+            return Err(PassError::new("pass-manager", String::from("行为表不是按这一份 Dialects 建的")));
+        }
         let top = ssa.cfg().top();
         if self.anchor.is_none() && self.needs_symbol_table() && ssa.block(top).ops().any(|o| !cx.ctx().has_trait(ssa.op(o).data(), Traits::SYMBOL_TABLE)) {
             return self.run_in_implicit_module((exec, cx), ssa);
@@ -325,6 +329,7 @@ mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func};
     use mlirformat::{Dialect, Dialects};
+    use crate::Behaviors;
     use core::num::NonZeroUsize;
 
     use super::*;
@@ -398,11 +403,12 @@ func.func @h() -> i32 {
     fn nested_parallel_matches_serial() {
         let ctx = Context::new();
         let ds = dialects();
+        let b = Behaviors::new(&ds);
         let pm = PassManager::on("func.func").add(DeadConstants);
         for exec in &[MultiThreadExecutor::from(NonZeroUsize::MIN), MultiThreadExecutor::default()] {
             let mut cfg = ds.parse((&crate::test_exec(), &ctx), SRC).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            pm.run((exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+            pm.run((exec, PassCx::new(&ctx, &ds, &b)), &mut ssa).unwrap();
             assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), WANT, "threads = {}", exec.threads());
         }
     }
@@ -425,13 +431,14 @@ func.func @h() -> i32 {
         }
         let ctx = Context::new();
         let ds = dialects();
+        let b = Behaviors::new(&ds);
         for threads in [1, 4] {
             let exec = MultiThreadExecutor::from(NonZeroUsize::new(threads).unwrap());
             let mut cfg = ds.parse((&exec, &ctx), SRC).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let ran = AtomicUsize::new(0);
             let ops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
-            let run = core::panic::AssertUnwindSafe(|| run_each((&exec, PassCx::new(&ctx, &ds)), &Trap(&ran), &mut ssa, ops));
+            let run = core::panic::AssertUnwindSafe(|| run_each((&exec, PassCx::new(&ctx, &ds, &b)), &Trap(&ran), &mut ssa, ops));
             let panic = std::panic::catch_unwind(run).unwrap_err();
             assert_eq!(panic.downcast_ref::<&str>(), Some(&"在 @f 上出错"), "threads = {threads}");
             assert_eq!(ran.into_inner(), 2, "threads = {threads}");
@@ -447,16 +454,37 @@ func.func @h() -> i32 {
     fn anchor_mismatch_is_an_error() {
         let ctx = Context::new();
         let ds = dialects();
+        let b = Behaviors::new(&ds);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), SRC).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new()
             .add(DeadConstants)
-            .run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa)
+            .run((&crate::test_exec(), PassCx::new(&ctx, &ds, &b)), &mut ssa)
             .expect("顶层 op 都是 func.func，应当能跑");
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let ret = ssa.block(ssa.region(ssa.op(f).regions()[0]).blocks()[0]).last_op().unwrap();
         let pm = PassManager::new().add(DeadConstants);
-        let err = Pass::run(&pm, (&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa, ret).unwrap_err();
+        let err = Pass::run(&pm, (&crate::test_exec(), PassCx::new(&ctx, &ds, &b)), &mut ssa, ret).unwrap_err();
         assert_eq!(err.pass(), "dead-constants");
+    }
+
+    /// 行为表只能配建它用的那一份 `Dialects`：配对了照常跑，配错了报错、不动 IR
+    #[test]
+    fn behaviors_of_other_dialects_are_rejected() {
+        let ctx = Context::new();
+        let ds = dialects();
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), SRC).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        let pm = PassManager::on("func.func").add(DeadConstants);
+        let mut other = Dialects::new();
+        let mut a = arith::ArithDialect::default();
+        a.register_op::<arith::AddI>();
+        other.add(a);
+        let wrong = Behaviors::new(&other);
+        assert!(pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds, &wrong)), &mut ssa).is_err());
+        assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), SRC);
+        let right = Behaviors::new(&ds);
+        pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds, &right)), &mut ssa).unwrap();
+        assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), WANT);
     }
 }

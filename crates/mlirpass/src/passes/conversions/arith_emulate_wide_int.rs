@@ -19,11 +19,10 @@ use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{builtin, func, memref, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// 模拟宽整数
 pub struct ArithEmulateWideInt {
-    behaviors: Behaviors,
     widest: u32,
     /// memref 版（`-memref-emulate-wide-int`）：再转 memref 的元素类型与 `memref.alloc` / `load` / `store`，不转函数签名
     memref: bool,
@@ -32,12 +31,12 @@ pub struct ArithEmulateWideInt {
 impl ArithEmulateWideInt {
     /// `widest`：目标支持的最宽整数位数（2 的幂，至少 2）
     pub fn new(widest: u32) -> Self {
-        Self { behaviors: Behaviors::upstream(), widest, memref: false }
+        Self { widest, memref: false }
     }
 
     /// memref 版（MLIR 的 `-memref-emulate-wide-int`，`MemRef/Transforms/EmulateWideInt.cpp`）
     pub fn memref(widest: u32) -> Self {
-        Self { behaviors: Behaviors::upstream(), widest, memref: true }
+        Self { widest, memref: true }
     }
 }
 
@@ -57,7 +56,7 @@ impl<E: Executor + Sync> Pass<E> for ArithEmulateWideInt {
             return Err(PassError::new(Pass::<E>::name(self), "widest-int-supported must be a power of two, at least 2"));
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         let mut e = Emu { rw: &mut rw, w: self.widest, memref: self.memref, at: At::Before(op), map: BTreeMap::new(), orig: BTreeMap::new() };
         let mut done: Vec<OpId> = Vec::new();
         for o in ops {

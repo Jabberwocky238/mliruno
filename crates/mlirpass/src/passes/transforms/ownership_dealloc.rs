@@ -33,25 +33,19 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::{BufferDeallocationSimplification, Canonicalize, CommonSubexpressionElimination, ExpandRealloc, LowerDeallocations};
 use crate::behaviors::MemEffects;
-use crate::{Behaviors, BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
 use mlirformat::{AccessKind, AccessResource};
 
 /// 按所有权插入释放
+#[derive(Default)]
 pub struct OwnershipBasedBufferDeallocation {
-    behaviors: Behaviors,
     private_dynamic: bool,
 }
 
 impl OwnershipBasedBufferDeallocation {
     /// `private_dynamic`：私有函数的 memref 结果带回所有权（`private-function-dynamic-ownership`）
     pub fn new(private_dynamic: bool) -> Self {
-        Self { behaviors: Behaviors::upstream(), private_dynamic }
-    }
-}
-
-impl Default for OwnershipBasedBufferDeallocation {
-    fn default() -> Self {
-        Self::new(false)
+        Self { private_dynamic }
     }
 }
 
@@ -62,7 +56,7 @@ impl<E: Executor + Sync> Pass<E> for OwnershipBasedBufferDeallocation {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for f in funcs {
             let body = rw.ssa().op(f).regions()[0];
             if rw.ssa().region(body).blocks().is_empty() {

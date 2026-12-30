@@ -117,7 +117,7 @@ b.op::<X>().fold_with(|x, ssa, consts| ..);   // 对应现在各表的 `on(闭�
 **注意：**
 
 - 编号来自某一个 `Dialects`，所以 `Behaviors` 要按它来建，也只能配它用；用错时要报错，不能悄悄查到别的 op。
-- 没有编号的 op 一律答“不知道”。以前按名字查得到、现在没编号的情况要逐个看：`Dialects::stamp_kinds` 可以补编号。
+- 没有编号的 op 一律答“不知道”。`mem2reg`、`sroa`、向量化新建的 op 因此都要补上编号，产物会有一次变化（常量次序、寄存器），用户 2026-12-30 同意，以补编号之后的产物为新基线。以前按名字查得到、现在没编号的情况要逐个看：`Dialects::stamp_kinds` 可以补编号。
 - 登记的 op 不在这个 `Dialects` 里时，跳过该行即可（IR 里不会有它的编号）。
 - 非测试代码里没有发现删减或定制过的表，都是完整的 `upstream()`，所以共用后产物应当不变。`docc` 的定制在它自己仓库里。
 - 列是固定的字段，静态类型，不要用 `Any` 向下转型，也不要按字符串分派。
@@ -220,7 +220,7 @@ let loops = rw.analyses().loops(region);   // 内部也用上面那份 cfg
 
 ## 5. 验证
 
-产物必须逐字节不变。每一步都做：
+产物必须逐字节不变（第 2 步补编号那一次除外，见 3.1）。每一步都做：
 
 - **测试**：`cargo test -p mlirpass -p mliruno -p mlirtarget -p mlirformat --all-features --lib --bins --tests`。`8e51a6769` 是 2899 过、0 败。不跑 mlirformat 文档测试。
 - **单特性 check**：`dialect-aarch64`、`dialect-x86`、`dialect-riscv`、全关，各跑 `mlirformat`、`mlirpass`、`mlirtarget`。

@@ -26,7 +26,7 @@ use mlirformat::dialects::linalg;
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::Canonicalize;
-use super::linalg_generalize::{GeneralizeTable, generalize};
+use super::linalg_generalize::generalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
 
 /// 改写的方向（`-linalg-morph-ops` 的各个选项）
@@ -47,14 +47,13 @@ pub struct LinalgMorph {
     /// `populateDecomposeProjectedPermutationPatterns`）
     decompose: bool,
     name: &'static str,
-    table: GeneralizeTable,
     driver: Canonicalize,
 }
 
 impl LinalgMorph {
     pub fn new(dirs: MorphDirections) -> Self {
         let driver = Canonicalize::with_rules(RuleTable::new());
-        Self { dirs, decompose: false, name: "linalg-morph-ops", table: GeneralizeTable::upstream(), driver }
+        Self { dirs, decompose: false, name: "linalg-morph-ops", driver }
     }
 
     /// `-linalg-specialize-generic-ops`：generic → 命名 op
@@ -77,12 +76,10 @@ impl<E: Executor + Sync> Pass<E> for LinalgMorph {
             }
             let name = String::from(ssa.op(op).name());
             if d.named_to_category && named_kind(&name).is_some() {
-                named_to_category(cx, ssa, &self.table, op);
+                named_to_category(cx, ssa, op);
             } else if d.category_to_named && name == "linalg.elementwise" && category_to_named(cx, ssa, op) {
             } else if (d.named_to_generic || d.category_to_generic) && name != "linalg.generic" {
-                if let Some(parts) = self.table.parts(ssa, op) {
-                    generalize(cx, ssa, op, parts);
-                }
+                generalize(cx, ssa, op);
             } else if (d.generic_to_named || d.generic_to_category) && name == "linalg.generic" {
                 let op = if self.decompose { decompose_projected_permutation(cx, ssa, op).unwrap_or(op) } else { op };
                 specialize(cx, ssa, op, d.generic_to_category);
@@ -194,10 +191,10 @@ fn elementwise_kind(name: &str) -> linalg::ElementwiseKind {
     mlirformat::Cases::from_word(name).expect("表里的名字都是 `ElementwiseKind` 的取值")
 }
 
-fn named_to_category(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, table: &GeneralizeTable, op: OpId) {
+fn named_to_category(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
     let ctx = cx.ctx();
     let Some(kind) = named_kind(ssa.op(op).name()) else { return };
-    let Some(p) = table.parts(ssa, op) else { return };
+    let Some(p) = cx.behaviors().generalize().parts(ssa, op) else { return };
     let maps = p.maps.unwrap_or_else(|| {
         let n = p.outputs.first().map_or(0, |&o| Shaped::of(ssa.value(o).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32));
         p.inputs.iter().chain(&p.outputs).map(|&v| if Shaped::of(ssa.value(v).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()

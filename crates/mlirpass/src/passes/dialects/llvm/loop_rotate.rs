@@ -29,19 +29,18 @@ use crate::analysis::{block_in, edge_operands, loops, offset_from, ptr_offset, C
 use crate::layout::is_llvm_ptr;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::passes::conversions::Build;
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// 循环转成先判断一次、回边上判断
 pub struct LoopRotate {
     max_header: usize,
-    branches: BranchTable,
     /// 只做 [`exit_uses_via_next`]、不转循环（放在 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
     exit_only: bool,
 }
 
 impl Default for LoopRotate {
     fn default() -> Self {
-        Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false }
+        Self { max_header: 16, exit_only: false }
     }
 }
 
@@ -778,7 +777,7 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: Regio
             if let mlircontext::Def::Arg(b, i) = ssa.value(sv).def()
                 && b == cur
             {
-                let Some((_, _, ops)) = edge_operands(ssa, &BranchTable::upstream(), gb, cur) else { break };
+                let Some((_, _, ops)) = edge_operands(ssa, cx.behaviors().branch(), gb, cur) else { break };
                 let Some(&v) = ops.get(i as usize) else { break };
                 sv = v;
             }
@@ -871,7 +870,6 @@ impl LoopRotate {
     }
 
     fn try_rotate(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, rotated: &mut IdSet<BlockId>) -> bool {
-        let ctx = cx.ctx();
         let [latch] = l.latches[..] else { return false };
         if latch == l.header {
             return false;
@@ -888,7 +886,7 @@ impl LoopRotate {
                 return Some((br, None));
             }
             let t = ssa.block(b).last_op().filter(|&t| ssa.op(t).get::<llvm::CondBrOp>().is_some_and(|c| (c.true_dest == hb) != (c.false_dest == hb)))?;
-            let (_, _, ops) = edge_operands(ssa, &self.branches, b, hb)?;
+            let (_, _, ops) = edge_operands(ssa, cx.behaviors().branch(), b, hb)?;
             Some((llvm::BrOp { dest: hb, dest_operands: ops, ..Default::default() }, Some(t)))
         };
         let (Some((lbr, lsplit)), Some((pbr, psplit))) = (into(lb), into(pb)) else { return false };
@@ -957,8 +955,7 @@ impl LoopRotate {
             let nb = ssa.region_mut(r).add_block();
             Build::new(ssa, cx.dialects()).op(br, At::End(nb));
             let i = ssa.op(t).successors().iter().position(|&s| s == hb).expect("一边去 H");
-            let h = self.branches.get(ctx.sym_str(ssa.op(t).data().name())).expect("llvm.cond_br is a branch");
-            h.set_operands(ssa, t, i, Vec::new());
+            cx.behaviors().branch().set_operands(ssa, t, i, Vec::new());
             ssa.op_mut(t).set_successor(i, nb);
             return true;
         }
@@ -978,7 +975,7 @@ impl LoopRotate {
             }
         }
         // 2. 在 P、L 各复制一份 H（参数换成各自传来的值；回边上的值可能刚换成了 B 的参数，重新取）
-        let next = edge_operands(ssa, &self.branches, lb, hb).map_or_else(|| lbr.dest_operands.clone(), |(_, _, v)| v);
+        let next = edge_operands(ssa, cx.behaviors().branch(), lb, hb).map_or_else(|| lbr.dest_operands.clone(), |(_, _, v)| v);
         for (blk, vals) in [(pb, init), (lb, next)] {
             let old = ssa.block(blk).last_op().expect("ends in llvm.br");
             let mut map = Mapping::new();
@@ -993,7 +990,7 @@ impl LoopRotate {
             ssa.op_mut(t).insert(At::Before(old));
             ssa.op_mut(old).erase();
             // 追加传给 B / X 的新参数
-            let h = self.branches.get(ctx.sym_str(ssa.op(t).data().name())).expect("llvm.cond_br is a branch");
+            let branches = cx.behaviors().branch();
             let succs = ssa.op(t).successors().to_vec();
             for (i, s) in succs.into_iter().enumerate() {
                 let w = if s == body { Via::Body } else { Via::Exit };
@@ -1001,9 +998,9 @@ impl LoopRotate {
                 if more.is_empty() {
                     continue;
                 }
-                let mut ops = h.operands(ssa, t, i).unwrap_or_default();
+                let mut ops = branches.operands(ssa, t, i).unwrap_or_default();
                 ops.extend(more);
-                h.set_operands(ssa, t, i, ops);
+                branches.set_operands(ssa, t, i, ops);
             }
         }
         // 3. 原来的头没有前驱了，循环的头现在是 B
@@ -1035,7 +1032,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(LoopRotate::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -1067,7 +1064,7 @@ llvm.func @f(%r0: i64) -> i64 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(got.contains("llvm.lshr %arg0") && got.contains("llvm.and %arg0") && got.contains(r#"llvm.icmp "ne""#), "{got}");
     }
@@ -1101,7 +1098,7 @@ llvm.func @f(%r0: i64) -> i64 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         // 头参数：向下数的 c 与两个指针（长度计数没了）
         let hdr = got.lines().find(|l| l.trim_start().starts_with("^bb1(")).unwrap_or("");
@@ -1118,7 +1115,7 @@ llvm.func @f(%r0: i64) -> i64 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -1145,7 +1142,7 @@ llvm.func @f(%p0: !llvm.ptr) {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(got.contains("[-8]"), "出口用 q - 8：{got}");
         assert!(!got.contains("inbounds|nuw %3[-8]") && !got.lines().any(|l| l.contains("[-8]") && l.contains("nuw")), "负偏移不带 nuw：{got}");

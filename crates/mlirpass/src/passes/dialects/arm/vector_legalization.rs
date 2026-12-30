@@ -24,12 +24,11 @@ use mlirformat::{AffineExpr, AffineMap, Shaped, Const};
 use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::behaviors::{Behaviors, ViewTypes};
+use crate::behaviors::ViewTypes;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// arm-sme-vector-legalization
 pub struct ArmSmeVectorLegalization {
-    behaviors: Behaviors,
     /// 预处理（上游先跑一遍贪心）
     pre: Canonicalize,
 }
@@ -39,7 +38,7 @@ impl Default for ArmSmeVectorLegalization {
         let mut rules = RuleTable::new();
         rules.add(FoldExtractFromSmeMask).add(LiftIllegalTranspose).add(TransposeStoreViaZa).add(ColumnReadToLoop);
         let pre = Canonicalize::with_rules(rules);
-        Self { behaviors: Behaviors::upstream(), pre }
+        Self { pre }
     }
 }
 
@@ -59,7 +58,7 @@ impl<E: Executor + Sync> Pass<E> for ArmSmeVectorLegalization {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if convertible(ssa, f) {
-                legalize(cx, &self.behaviors, ssa, f);
+                legalize(cx, ssa, f);
             }
         }
         Ok(())
@@ -195,7 +194,7 @@ fn convertible(ssa: &StaticSingleAssignment<'_>, f: OpId) -> bool {
 }
 
 /// 改写一个函数
-fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
+fn legalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
     let ctx = cx.ctx();
     let Some(fo) = ssa.op(f).get::<func::FuncOp>() else { return };
     let Some(&entry) = ssa.region(fo.body).blocks().first() else { return };
@@ -212,7 +211,7 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignm
     // 2. 逐个改写
     let ops: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
     let mut dead = Vec::new();
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
     for o in ops {
         if !rw.ssa().op(o).exists() {
             continue;
@@ -242,7 +241,7 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignm
         }
     }
     fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() });
-    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
     rw.update(f, &fo);
 }
 

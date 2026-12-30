@@ -1,11 +1,12 @@
 //! 行为"可按道做"（Widen）：经 llvm-slp-vectorize 检验——四道同样的 op 登记了才合成一个向量 op。
 //! 每个用例一个检验点。
 
-use mlircontext::{Op, OpId, Ty, ValueId};
+use mlircontext::{OpId, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirpass::{Lanes, SlpVectorize, VecOp, Widen};
+use mlirformat::Dialects;
+use mlirpass::{Behaviors, Lanes, SlpVectorize, VecOp, Widen};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::FAdd;
 
 /// test.fadd：f32 时按 32 位浮点道做
@@ -14,10 +15,8 @@ impl<'a> Widen<'a> for FAdd {
         (self.result == Ty::F32).then_some(Lanes { op: VecOp::FAdd, lane: 32, float: true })
     }
 
-    fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let v = FAdd { lhs: xs[0], rhs: xs[1], result: res, ..Default::default() }.to_op(ssa.ctx());
-        let op = ssa.create(v);
-        ssa.op_mut(op).insert(at);
+    fn widen(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
+        let op = dialects.create_op(ssa, &FAdd { lhs: xs[0], rhs: xs[1], result: res, ..Default::default() }, at);
         ssa.op(op).results()[0]
     }
 }
@@ -38,11 +37,12 @@ fn lanes(ty: &str) -> String {
 }
 
 fn slp(ty: &str, register: bool) -> String {
-    let mut pass = SlpVectorize::aarch64();
-    if register {
-        pass.widen_mut().add::<FAdd>();
-    }
-    run(pass, &lanes(ty))
+    let setup = |b: &mut Behaviors| {
+        if register {
+            b.op::<FAdd>().widen();
+        }
+    };
+    run_with(SlpVectorize::aarch64(), setup, &lanes(ty))
 }
 
 #[test]

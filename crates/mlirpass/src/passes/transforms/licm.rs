@@ -17,28 +17,20 @@ use functable::Executor;
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError, RegionBranches};
 
 /// 循环不变量外提
-pub struct LoopInvariantCodeMotion {
-    behaviors: Behaviors,
-}
-
-impl Default for LoopInvariantCodeMotion {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct LoopInvariantCodeMotion;
 
 impl LoopInvariantCodeMotion {
     /// 循环 op 的循环 region：上游实现 `LoopLikeOpInterface` 的 op 按 [`upstream_loop_regions`](Self::upstream_loop_regions)；
     /// 其余登记了 region 分支行为的 op，能绕回自身的 region 都算（外部方言的循环由此认出）
-    fn loop_regions(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<RegionId> {
+    fn loop_regions(table: RegionBranches<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<RegionId> {
         let named = Self::upstream_loop_regions(ssa, op);
         if !named.is_empty() {
             return named;
         }
-        let table = self.behaviors.region();
         if !table.is_branch_op(ssa, op) {
             return Vec::new();
         }
@@ -58,12 +50,7 @@ impl LoopInvariantCodeMotion {
     }
 
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 行为表：外部方言在这里登记 region 分支（认循环）、折叠等
-    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
-        &mut self.behaviors
+        Self
     }
 }
 
@@ -73,12 +60,12 @@ impl<E: Executor + Sync> Pass<E> for LoopInvariantCodeMotion {
     }
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+        let table = cx.behaviors().region();
         // 后序：内层先于外层
-        let loops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| !self.loop_regions(ssa, o).is_empty()).collect();
+        let loops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| !Self::loop_regions(table, ssa, o).is_empty()).collect();
         for l in loops {
             if ssa.op(l).exists() {
-                self.hoist(ctx, cx.dialects(), ssa, l);
+                Self::hoist(cx, ssa, l);
             }
         }
         Ok(())
@@ -113,8 +100,9 @@ fn region_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<RegionId> {
 
 impl LoopInvariantCodeMotion {
     /// 上游 `moveLoopInvariantCode(LoopLikeOpInterface)`
-    fn hoist(&self, ctx: &Context, dialects: &mlirformat::Dialects, ssa: &mut StaticSingleAssignment<'_>, l: OpId) {
-        for r in self.loop_regions(ssa, l) {
+    fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, l: OpId) {
+        let (ctx, b) = (cx.ctx(), cx.behaviors());
+        for r in Self::loop_regions(b.region(), ssa, l) {
             let mut work: VecDeque<OpId> = VecDeque::new();
             for &b in ssa.region(r).blocks() {
                 work.extend(ssa.block(b).ops());
@@ -123,7 +111,7 @@ impl LoopInvariantCodeMotion {
                 if !ssa.op(o).exists() || region_of(ssa, o) != Some(r) {
                     continue;
                 }
-                if !self.behaviors.speculation().pure(ctx, dialects, ssa, o) || !can_be_hoisted(ctx, ssa, o, l) {
+                if !b.speculation().pure(ctx, cx.dialects(), ssa, o) || !can_be_hoisted(ctx, ssa, o, l) {
                     continue;
                 }
                 ssa.op_mut(o).move_to(At::Before(l));

@@ -8,7 +8,7 @@ use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 use crate::analysis::RegionDom;
-use crate::BranchTable;
+use crate::Branches;
 
 /// 分配前的后变址（同 LLVM 在寄存器分配之前合成）：`ldr* rt, [a]` / `str* v, [a]` 之后同一块里的 `a' = add a, #k`
 /// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
@@ -133,7 +133,7 @@ pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
 /// 每条入边都传同一个值、且那个值定义在入口块（支配全函数）的块参数：使用改读那个值（帧对象的地址经块参数传进循环时，
 /// 循环里的读写才认得出基址是 `sub v, sp_in, #off`，见 [`frame_base_fold`]；kern::map 的 HashMap 槽）。参数本身留着、没人用
 #[inline(never)]
-pub(super) fn uniform_entry_args(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, branches: &BranchTable) {
+pub(super) fn uniform_entry_args(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, branches: Branches<'_>) {
     let blocks = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
     let mut in_entry: Vec<ValueId> = ssa.block(entry).args().to_vec();

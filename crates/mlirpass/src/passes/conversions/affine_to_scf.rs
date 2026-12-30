@@ -45,14 +45,13 @@ impl<E: Executor + Sync> Pass<E> for AffineToScf {
 
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let name = Pass::<E>::name(self);
-        let behaviors = crate::behaviors::Behaviors::upstream();
         Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
             // 同 MLIR 的部分转换：合法方言（arith / memref / scf / vector）以外、也不是 affine 的 op 先试折叠（见
             // `fold_first`），例如 `llvm.extractvalue` 沿 `insertvalue` 链取到的值；affine op 照上游只展开不折
             for o in Split::ops_within(ssa, root, skip) {
                 let name = ssa.op(o).name();
                 if ssa.op(o).exists() && !Self::legal(name) && !name.starts_with("affine.") {
-                    super::fold_first(cx, &behaviors, ssa, o, &|n: &str| !n.starts_with("affine."));
+                    super::fold_first(cx, ssa, o, &|n: &str| !n.starts_with("affine."));
                 }
             }
             Self::work(name, cx, ssa, root, skip)

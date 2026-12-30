@@ -22,7 +22,7 @@ use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::context::StaticSingleAssignment;
 use mliruno::format::{Dialects, SymbolOp, Table};
 use functable::Executor;
-use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{Behaviors, P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 与环里的调用点放宽一倍、`#[inline(always)]` 不受限，见内联 pass）。
@@ -327,8 +327,8 @@ impl Machine {
     /// 时只写含这个子串（如函数名）的模块；`MLIRUNO_DUMP_PASSES=<序号,..>` 时只写这几步（大模块逐步全打很慢）。`MLIRUNO_SKIP_PASS=<a,b,..>` 跳过这些 pass（二分查错用）：一项是 pass 名
     /// （`llvm-sroa`，跳过它的每一次）或带序号的 `<序号>-<pass 名>`（`19-llvm-sroa`，序号同 dump 的文件名，只跳这一次）。
     /// 都没设时整条管线一起跑（按函数的 pass 成组并行）
-    fn run_passes(&self, (exec, ctx): (&(impl Executor + Sync + 'static), &Context), dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, path: &Path, optimize: bool) -> Result<(), mliruno::pass::PassError> {
-        let cx = PassCx::new(ctx, dialects);
+    fn run_passes(&self, (exec, ctx): (&(impl Executor + Sync + 'static), &Context), (dialects, behaviors): (&Dialects, &Behaviors), ssa: &mut StaticSingleAssignment<'_>, path: &Path, optimize: bool) -> Result<(), mliruno::pass::PassError> {
+        let cx = PassCx::new(ctx, dialects, behaviors);
         let dir = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from);
         let skip: Vec<String> = std::env::var("MLIRUNO_SKIP_PASS").map(|s| s.split(',').map(|x| String::from(x.trim())).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
         if dir.is_none() && skip.is_empty() {
@@ -369,14 +369,14 @@ impl Machine {
     /// `own_sections`：每个函数、每个全局量各自成节（rustc 的 `function_sections`），链接时 `--gc-sections` 才删得掉没用到的；
     /// `pic`：位置无关（`-Crelocation-model` 不是 static），带地址的只读数据放 `.data.rel.ro`；
     /// `optimize`：`-Copt-level` 不是 0（是 0 时走短流水线，见 [`Self::passes_debug`]）
-    /// `dialects`：[`Self::dialects`]，整个后端共用一份
-    pub(crate) fn object(&self, exec: &(impl Executor + Sync + 'static), dialects: &Dialects, m: ModuleIr, path: &Path, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
+    /// `dialects`：[`Self::dialects`]；`behaviors`：按它建的行为表。都是整个后端共用一份
+    pub(crate) fn object(&self, exec: &(impl Executor + Sync + 'static), (dialects, behaviors): (&Dialects, &Behaviors), m: ModuleIr, path: &Path, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let ModuleIr { mut cfg, module, .. } = m;
         let ctx = cfg.ctx().clone();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         // 建模块时 op 没记注册编号（宿主 `create` 的）：按本目标的方言表补上编号，pass 才查得到 trait
         dialects.stamp_kinds(&mut ssa, module);
-        self.run_passes((exec, &ctx), dialects, &mut ssa, path, optimize).map_err(|e| {
+        self.run_passes((exec, &ctx), (dialects, behaviors), &mut ssa, path, optimize).map_err(|e| {
             // 出错那一刻的 IR（各 pass 已做到的地方）写到目标文件旁的 `.failed.mlir`，查错时静态读
             let failed = path.with_extension("failed.mlir");
             let dumped = match std::fs::write(&failed, dialects.print((exec, &ctx), &ssa, false)) {

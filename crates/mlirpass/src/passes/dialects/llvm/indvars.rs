@@ -31,24 +31,18 @@ use super::vec_build::{byte_gep, int_const};
 
 use crate::analysis::{edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// 归纳变量范围折比较
+#[derive(Default)]
 pub struct IndVarSimplify {
-    branches: BranchTable,
     /// 只合并归纳变量（[`IndVarSimplify::merge_only`]）
     merge_only: bool,
 }
 
-impl Default for IndVarSimplify {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl IndVarSimplify {
     pub fn new() -> Self {
-        Self { branches: BranchTable::upstream(), merge_only: false }
+        Self::default()
     }
 
     /// 只合并同步步进的归纳变量（不做 LFTR、不按范围折比较）：放在 loop-rotate 之后——旋转给头里算出、体里用到的值
@@ -91,7 +85,7 @@ impl<E: Executor + Sync> Pass<E> for IndVarSimplify {
                 }
             }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let decided = InductionRanges::new(ssa, &cfg, r, &self.branches).decide(ctx);
+            let decided = InductionRanges::new(ssa, &cfg, r, cx.behaviors().branch()).decide(ctx);
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
                 let ty = ssa.value(res).ty();
@@ -115,8 +109,8 @@ impl IndVarSimplify {
             let [latch] = l.latches[..] else { continue };
             let Some(entering) = l.entering(&cfg) else { continue };
             let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-            let Some((_, _, init)) = edge_operands(ssa, &self.branches, pb, hb) else { continue };
-            let Some((_, _, next)) = edge_operands(ssa, &self.branches, lb, hb) else { continue };
+            let Some((_, _, init)) = edge_operands(ssa, cx.behaviors().branch(), pb, hb) else { continue };
+            let Some((_, _, next)) = edge_operands(ssa, cx.behaviors().branch(), lb, hb) else { continue };
             let args = ssa.block(hb).args().to_vec();
             if init.len() != args.len() || next.len() != args.len() {
                 continue;
@@ -188,7 +182,7 @@ impl IndVarSimplify {
                             let mlircontext::Def::Arg(blk, n) = ssa.value(v).def() else { break };
                             let [pu] = ssa.block(blk).preds() else { break };
                             let Some(pb) = ssa.op(pu.op).parent_block() else { break };
-                            let Some((_, _, ins)) = edge_operands(ssa, &self.branches, pb, blk) else { break };
+                            let Some((_, _, ins)) = edge_operands(ssa, cx.behaviors().branch(), pb, blk) else { break };
                             let Some(&w) = ins.get(n as usize) else { break };
                             v = w;
                         }
@@ -287,8 +281,8 @@ impl IndVarSimplify {
             let [latch] = l.latches[..] else { continue };
             let Some(entering) = l.entering(&cfg) else { continue };
             let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-            let Some((_, _, init)) = edge_operands(ssa, &self.branches, pb, hb) else { continue };
-            let Some((_, _, next)) = edge_operands(ssa, &self.branches, lb, hb) else { continue };
+            let Some((_, _, init)) = edge_operands(ssa, cx.behaviors().branch(), pb, hb) else { continue };
+            let Some((_, _, next)) = edge_operands(ssa, cx.behaviors().branch(), lb, hb) else { continue };
             let args = ssa.block(hb).args().to_vec();
             if init.len() != args.len() || next.len() != args.len() {
                 continue;
@@ -349,7 +343,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

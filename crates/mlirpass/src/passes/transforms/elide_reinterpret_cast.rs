@@ -19,22 +19,15 @@ use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::Ofr;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// 去掉 reinterpret_cast
-pub struct ElideReinterpretCast {
-    behaviors: Behaviors,
-}
+#[derive(Default)]
+pub struct ElideReinterpretCast;
 
 impl ElideReinterpretCast {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
-
-impl Default for ElideReinterpretCast {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
@@ -45,7 +38,7 @@ impl<E: Executor + Sync> Pass<E> for ElideReinterpretCast {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::CopyOp>() || ssa.op(o).is::<memref::LoadOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for o in ops {
             if !rw.ssa().op(o).exists() {
                 continue;

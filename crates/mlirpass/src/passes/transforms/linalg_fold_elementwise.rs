@@ -12,13 +12,11 @@ use mlircontext::{Op as _, OpId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlircontext::StaticSingleAssignment;
 
-use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::linalg_morph::{move_body, place, replace};
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
 
 pub struct LinalgFoldIntoElementwise {
-    table: GeneralizeTable,
     driver: Canonicalize,
 }
 
@@ -31,7 +29,7 @@ impl Default for LinalgFoldIntoElementwise {
 impl LinalgFoldIntoElementwise {
     pub fn new() -> Self {
         let driver = Canonicalize::with_rules(RuleTable::new());
-        Self { table: GeneralizeTable::upstream(), driver }
+        Self { driver }
     }
 }
 
@@ -45,7 +43,7 @@ impl<E: Executor + Sync> Pass<E> for LinalgFoldIntoElementwise {
         for op in work {
             // 折完的新 op 可能还能再折（生产者的输入又是 transpose / broadcast 的结果）
             let mut cur = op;
-            while let Some(new) = self.fold(cx, ssa, cur) {
+            while let Some(new) = Self::fold(cx, ssa, cur) {
                 cur = new;
             }
         }
@@ -55,11 +53,11 @@ impl<E: Executor + Sync> Pass<E> for LinalgFoldIntoElementwise {
 
 impl LinalgFoldIntoElementwise {
     /// 折了返回新 op
-    fn fold(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Option<OpId> {
+    fn fold(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Option<OpId> {
         let ctx = cx.ctx();
         let e = ssa.op(op).get::<linalg::Elementwise>()?;
-        let parts = self.table.parts(ssa, op)?;
-        let maps = maps_of(ssa, &parts);
+        let parts = cx.behaviors().generalize().parts(ssa, op)?;
+        let maps = parts.maps_of(ssa);
         let (mut inputs, mut new_maps, mut changed) = (Vec::new(), Vec::new(), false);
         for (i, &v) in e.inputs.iter().enumerate() {
             let producer = ssa.value(v).defining_op().filter(|_| maps[i].is_projected_permutation());

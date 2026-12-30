@@ -21,18 +21,17 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::BufferAliases;
 use crate::passes::LlvmTypes;
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// 小的堆分配改成栈分配
 pub struct PromoteBuffersToStack {
     max_bytes: u64,
     max_rank: usize,
-    behaviors: Behaviors,
 }
 
 impl Default for PromoteBuffersToStack {
     fn default() -> Self {
-        Self { max_bytes: 1024, max_rank: 1, behaviors: Behaviors::upstream() }
+        Self { max_bytes: 1024, max_rank: 1 }
     }
 }
 
@@ -95,7 +94,7 @@ impl<E: Executor + Sync> Pass<E> for PromoteBuffersToStack {
             if !self.small(ssa, a, &alloc) {
                 continue;
             }
-            let h = BufferAliases::new(ssa, &self.behaviors, cx.ctx());
+            let h = BufferAliases::new(ssa, cx.behaviors(), cx.ctx());
             let v = ssa.op(a).results()[0];
             if ssa.value(v).uses().iter().any(|u| ssa.op(u.op).is::<memref::DeallocOp>()) || !self.has_scope(ssa, cx.ctx(), &h, a, v) {
                 continue;

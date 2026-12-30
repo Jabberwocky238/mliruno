@@ -19,22 +19,15 @@ use mlirformat::dialects::{builtin, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// xegpu 工作组到子组分发
-pub struct XeGPUWgToSgDistribute {
-    behaviors: Behaviors,
-}
-
-impl Default for XeGPUWgToSgDistribute {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct XeGPUWgToSgDistribute;
 
 impl XeGPUWgToSgDistribute {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self
     }
 }
 
@@ -312,7 +305,7 @@ impl<E: Executor + Sync> Pass<E> for XeGPUWgToSgDistribute {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let info = LayoutSnapshot::collect(ssa, &ops);
         let mut st = St::default();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         {
             let mut c = Cx { pass: cx, rw: &mut rw, st: &mut st, info: &info };
             for &o in &ops {

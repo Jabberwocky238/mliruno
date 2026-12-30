@@ -29,8 +29,8 @@ use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::bounds::{DYNAMIC, preserves_static_information, tensor_like, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
-use crate::GeneralizeTable;
-use crate::passes::{ComposedApply, NamedOps, Ofr, Reifier, upstream_named};
+use crate::behaviors::generalize::{Generalizes, NamedOps, upstream_named};
+use crate::passes::{ComposedApply, Ofr, Reifier};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(EraseSelfCopy);
@@ -38,7 +38,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(TransposeIdentity).add(FoldTransposeWithTranspose).add(FoldTransposeSplatConstant).add(SwapTransposeWithBroadcast);
     t.add(FoldBroadcasts).add(FoldBroadcastSplatConstant).add(EraseIdentityBroadcast);
     t.add(EraseIdentityGeneric).add(FoldUnitIndex).add(InferStaticShapeOfOperands);
-    t.add(FoldTensorCastConsumerOp(GeneralizeTable::upstream())).add(FoldTensorCastProducerOp(GeneralizeTable::upstream()));
+    t.add(FoldTensorCastConsumerOp).add(FoldTensorCastProducerOp);
     upstream_named(&mut NamedRules(t));
 }
 
@@ -511,13 +511,13 @@ pub(super) fn dps_init(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
 // ---------------------------------------------------------------- 结构化 op 与 tensor.cast
 
 /// linalg 结构化 op（MLIR `LinalgOp`：`linalg.generic` 与命名 op）的（输入, init, 各操作数的 indexing map）
-fn structured(table: &GeneralizeTable, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
+fn structured(named: Generalizes<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
     let ctx = ssa.ctx();
     if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
         let maps = NamedParts::maps_of(ctx, g.indexing_maps)?;
         return Some((g.inputs, g.outputs, maps));
     }
-    table.operand_maps(ssa, op)
+    named.operand_maps(ssa, op)
 }
 
 /// 在 `op` 前克隆出一个操作数换成 `operands`、结果类型换成 `results` 的 op（MLIR 的 `clone(b, op, types, operands)`）
@@ -675,7 +675,7 @@ fn infer_static_shape(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId],
 }
 
 /// `cast(linalg 结果)` 更静态：init 先 cast，新 op 的结果直接给 cast 的使用者
-struct FoldTensorCastConsumerOp(GeneralizeTable);
+struct FoldTensorCastConsumerOp;
 
 impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
     type Root = tensor::CastOp;
@@ -689,7 +689,7 @@ impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
         if rw.ssa().op(producer).parent_block() != rw.ssa().op(op).parent_block() {
             return false;
         }
-        let Some((inputs, inits, _)) = structured(&self.0, rw.ssa(), producer) else { return false };
+        let Some((inputs, inits, _)) = structured(rw.behaviors().generalize(), rw.ssa(), producer) else { return false };
         let Some(n) = rw.ssa().op(producer).results().iter().position(|&x| x == r.source) else { return false };
         let Some(&init) = inits.get(n) else { return false };
         let new_init = rw.create_value(&tensor::CastOp { source: init, dest: r.dest, ..Default::default() }, producer);
@@ -710,7 +710,7 @@ impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
 }
 
 /// 结构化 op 的操作数是更静态的值 cast 来的：直接用源，结果类型跟着 init 变
-struct FoldTensorCastProducerOp(GeneralizeTable);
+struct FoldTensorCastProducerOp;
 
 impl<'a> Rule<'a> for FoldTensorCastProducerOp {
     type Root = tensor::CastOp;
@@ -723,7 +723,7 @@ impl<'a> Rule<'a> for FoldTensorCastProducerOp {
         let result = rw.ssa().op(op).results()[0];
         let users: Vec<OpId> = rw.ssa().value(result).uses().iter().map(|u| u.op).collect();
         for user in users {
-            let Some((inputs, inits, _)) = structured(&self.0, rw.ssa(), user) else { continue };
+            let Some((inputs, inits, _)) = structured(rw.behaviors().generalize(), rw.ssa(), user) else { continue };
             let all: Vec<ValueId> = inputs.iter().chain(&inits).copied().collect();
             if mixed(rw, &all) {
                 continue;

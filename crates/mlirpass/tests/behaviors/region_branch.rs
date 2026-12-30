@@ -5,10 +5,10 @@ use core::ops::Range;
 
 use mlircontext::{AttrData, OpId};
 use mlircontext::StaticSingleAssignment;
-use mlirpass::{BranchCx, Point, RegionBranch, RegionTerminator, Sccp, Successor};
+use mlirpass::{Behaviors, BranchCx, Point, RegionBranch, RegionTerminator, Sccp, Successor};
 use smallvec::{SmallVec, smallvec};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::{If, Yield};
 
 /// test.if：进入时按条件去 then（region 0）/ else（region 1），终结符回到 op 之后；结果是回传的值
@@ -59,15 +59,15 @@ fn sccp(cond: &str, t: &str, f: &str, op: bool, term: bool) -> String {
 }}
 "
     );
-    let mut pass = Sccp::new();
-    let table = pass.behaviors_mut().region_mut();
-    if op {
-        table.add_op::<If>();
-    }
-    if term {
-        table.add_terminator::<Yield>();
-    }
-    run(pass, &src)
+    let setup = |b: &mut Behaviors| {
+        if op {
+            b.op::<If>().region_branch();
+        }
+        if term {
+            b.op::<Yield>().region_terminator();
+        }
+    };
+    run_with(Sccp::new(), setup, &src)
 }
 
 #[test]

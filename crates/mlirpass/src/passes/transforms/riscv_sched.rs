@@ -90,10 +90,6 @@ impl Target for RiscvSched {
     fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
         super::riscv_regalloc::reg_of(ctx, t)
     }
-
-    fn copy_roles(&self) -> crate::behaviors::Roles {
-        super::riscv_regalloc::copy_roles()
-    }
 }
 
 /// SpacemitX60 的调度表；可分配的整数寄存器约 26 个、浮点 32 个
@@ -196,7 +192,7 @@ mod tests {
     use mlirformat::{dialect, Dialects};
 
     use super::*;
-    use crate::PassManager;
+    use crate::{Behaviors, PassManager};
 
     fn run(src: &str) -> Result<String, PassError> {
         let mut ds = Dialects::new();
@@ -207,7 +203,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(RiscvSched::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa)?;
+        PassManager::new().add(RiscvSched::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &Behaviors::upstream(&ds))), &mut ssa)?;
         Ok(ds.print((&crate::test_exec(), &ctx), &ssa, false))
     }
 

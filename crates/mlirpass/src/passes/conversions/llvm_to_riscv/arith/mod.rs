@@ -33,7 +33,7 @@ use crate::passes::conversions::instruction_select::{InstructionSelect, SelectTa
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 
 use super::{block_args, const_pool, removable};
-use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, Rewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`；公共遍历见 [`InstructionSelect`]）
 pub type ArithToRiscv<X = riscv::Rv64> = InstructionSelect<ArithRiscvSelect<X>>;
@@ -94,13 +94,13 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     }
 
     /// 块参数按调用约定换成寄存器；帧对象（入口块里静态大小的 `memref.alloca`）先放好，见 [`memref::frame_objects`]
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError> {
         // 声明（没有函数体）
         if ssa.region(ssa.op(f).regions()[0]).blocks().is_empty() {
             return Ok(false);
         }
         block_args(pass, cx, ssa, f, self.cc)?;
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         memref::frame_objects::<X>(&mut rw, f);
         Ok(true)
     }

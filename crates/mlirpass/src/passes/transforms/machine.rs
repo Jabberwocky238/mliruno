@@ -18,7 +18,7 @@ use mlirformat::{AccessKind, AccessSize, Const};
 pub(super) fn copy_prop(
     ssa: &mut StaticSingleAssignment<'_>,
     region: RegionId,
-    roles: &Roles,
+    roles: Roles<'_>,
     reg: impl Fn(Ty) -> Option<(RegClass, u8)>,
     plain: impl Fn(&StaticSingleAssignment<'_>, OpId) -> bool,
     sp: u8,
@@ -120,7 +120,7 @@ pub(super) fn copy_prop(
 /// `at` 所在块里之后的读都是 SSA 使用，由调用方另看
 fn dead_at_end(
     ssa: &StaticSingleAssignment<'_>,
-    roles: &Roles,
+    roles: Roles<'_>,
     at: OpId,
     r: (RegClass, u8),
     phys: &impl Fn(&StaticSingleAssignment<'_>, ValueId) -> Option<(RegClass, u8)>,
@@ -213,7 +213,7 @@ fn outgoing_args(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Option<(
 pub(super) fn redundant_slot_stores(
     ssa: &mut StaticSingleAssignment<'_>,
     region: RegionId,
-    roles: &Roles,
+    roles: Roles<'_>,
     accesses: &Accesses,
     narrow: impl Fn(Ty) -> Option<(u64, u64)>,
 ) {
@@ -327,7 +327,7 @@ pub(super) fn redundant_slot_stores(
 pub(super) fn redundant_slot_loads(
     ssa: &mut StaticSingleAssignment<'_>,
     region: RegionId,
-    roles: &Roles,
+    roles: Roles<'_>,
     accesses: &Accesses,
     phys: impl Fn(Ty) -> Option<(RegClass, u8)>,
     scratch: &[(RegClass, u8)],
@@ -437,7 +437,7 @@ enum SlotUse {
 /// 后向活跃性：块出口活跃 = 各后继入口之并；读 `[sp, #k]` 使这段字节活跃，写把它覆盖的活跃段作废，写的时候与任何活跃段都不重叠
 /// 则是死写。调用（被调者可读栈上实参区）、访存不明的 op、没有后继又不是返回的终结符（`brk`、尾调用）处一切都活跃；
 /// 返回处什么都不活跃。只看以 `is_sp` 为真的值为基址的定长读写：溢出槽的地址从不外泄，别的指针读不到它
-pub(super) fn dead_slot_stores(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, roles: &Roles, accesses: &Accesses) {
+pub(super) fn dead_slot_stores(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, roles: Roles<'_>, accesses: &Accesses) {
     // 访存用到的 sp 只能有一个值（同一处内存经两个 sp 值、不同偏移访问时按值比对不上），一个都没有就没有栈槽。
     // 终结符不算（x86 的 `ret` 读尾声 `lea rsp, [rsp + n]` 之后那个 sp 上的返回地址；走查里终结符本来就单独处理：
     // 返回处什么都不活跃）。原来它让 x86 上这一步整个放弃，div32_const 入口把常数存进槽的死写都留着
@@ -611,7 +611,7 @@ mod tests {
 
     
     use crate::passes::transforms::Aarch64PostRa;
-    use crate::{PassCx, PassManager};
+    use crate::{Behaviors, PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra，再打印回汇编
     fn run(asm: &str) -> String {
@@ -636,7 +636,7 @@ mod tests {
             let a = crate::consts::CtxBuild::dense_array(&ctx, 64, &v);
             ssa.op_mut(f).edit(|o, ctx| o.set_attr(ctx.sym(super::OUTGOING_ARGS), a));
         }
-        PassManager::new().add(Aarch64PostRa::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Aarch64PostRa::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
 

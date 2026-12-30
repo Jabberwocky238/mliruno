@@ -4,7 +4,7 @@
 use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{Dialects, dialect};
-use mlirpass::{Canonicalize, PassCx, PassManager};
+use mlirpass::{Behaviors, Canonicalize, PassCx, PassManager};
 
 /// 函数里只有 `%r = llvm.getelementptr %p[下标]`，跑 canonicalize 后的打印结果
 fn canon(index: &str) -> String {
@@ -13,6 +13,7 @@ fn canon(index: &str) -> String {
     ds.add(dialect!(Llvm));
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = functable::MultiThreadExecutor::default();
     let ty = if index.starts_with('%') { "(!llvm.ptr, i64)" } else { "(!llvm.ptr)" };
     let ir = format!(
@@ -20,7 +21,7 @@ fn canon(index: &str) -> String {
     );
     let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Canonicalize::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    PassManager::new().add(Canonicalize::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
     ds.print((&exec, &ctx), &ssa, false)
 }
 

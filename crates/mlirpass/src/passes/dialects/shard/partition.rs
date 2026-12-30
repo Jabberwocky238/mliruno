@@ -3,7 +3,7 @@
 //! - 只处理含 `shard.shard` 的块，先查是否全标注（上游 `checkFullyAnnotated`）；
 //! - 新建块，块参数换成分片后的类型，旧块里的 op 按映射逐个分区到新块，最后删掉旧块；
 //! - `shard.sharding` 不复制；`shard.get_sharding` 复制源的分片定义；`shard.shard` 链上重分片；
-//!   其余 op 按 [`PartitionTable`] 里的实现分区，没登记的全复制；
+//!   其余 op 按行为表里的实现分区（[`Behaviors::partition`](crate::Behaviors::partition)），没登记的全复制；
 //! - 函数类型改成入口块参数与 `return` 操作数的类型。
 
 use mlirformat::Shaped;
@@ -17,35 +17,16 @@ use mlirformat::dialects::{func, shard};
 use mlircontext::BlockId;
 use mlircontext::{Mapping, StaticSingleAssignment};
 
-use crate::behaviors::{CombineTable, PartitionTable, Partitioner, Sharding};
+use crate::behaviors::{Partitioner, Sharding};
 use crate::{Pass, PassCx, PassError};
 
 /// 按分片标注改写成 SPMD 形式
-pub struct ShardPartition {
-    table: PartitionTable,
-    /// 认归约的组合运算（外部扩展往里登记）
-    combine: CombineTable,
-}
-
-impl Default for ShardPartition {
-    fn default() -> Self {
-        Self { table: PartitionTable::upstream(), combine: CombineTable::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct ShardPartition;
 
 impl ShardPartition {
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 分区的实现表（外部扩展往里登记）
-    pub fn table_mut(&mut self) -> &mut PartitionTable {
-        &mut self.table
-    }
-
-    /// 组合运算表（外部扩展往里登记）
-    pub fn combine_mut(&mut self) -> &mut CombineTable {
-        &mut self.combine
+        Self
     }
 }
 
@@ -165,7 +146,7 @@ fn result_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding>
 }
 
 /// 分区一个 op（上游 `partitionOperation(Operation &, IRMapping &, ..)`）
-fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, '_>, op: OpId) -> Result<(), PassError> {
+fn partition_op(cx: PassCx<'_>, p: &mut Partitioner<'_, '_>, op: OpId) -> Result<(), PassError> {
     let ctx = cx.ctx();
     let ssa = p.ssa();
     if ssa.op(op).is::<shard::ShardingOp>() {
@@ -200,7 +181,7 @@ fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, 
     let operands: Vec<ValueId> = ssa.op(op).operands().iter().map(|&v| p.mapped(v)).collect();
     let (os, rs) = (operand_shardings(ssa, op), result_shardings(ssa, op));
     let results = ssa.op(op).results().to_vec();
-    let new = match table.partition(ctx, p, op, &operands, &os, &rs) {
+    let new = match cx.behaviors().partition().partition(ctx, p, op, &operands, &os, &rs) {
         Some(r) => r.map_err(|m| fail(op, m))?,
         // 没有分区实现：全复制（上游 partitionFullyReplicatedOperation）
         None => {
@@ -263,9 +244,9 @@ impl<E: Executor + Sync> Pass<E> for ShardPartition {
                 map.map_value(a, na);
             }
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            let mut p = Partitioner::new(ssa, cx.dialects(), &self.combine, &mut map, nb, module);
+            let mut p = Partitioner::new(ssa, cx.dialects(), cx.behaviors().combine(), &mut map, nb, module);
             for o in ops {
-                partition_op(cx, &self.table, &mut p, o)?;
+                partition_op(cx, &mut p, o)?;
             }
         }
         ssa.erase_blocks(&blocks);

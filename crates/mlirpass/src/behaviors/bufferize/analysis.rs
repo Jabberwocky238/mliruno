@@ -1,4 +1,4 @@
-//! 缓冲化的查询（上游 `AnalysisState` 与 `BufferizationOptions` 的查询部分）：借着 IR、选项与表。
+//! 缓冲化的查询（上游 `AnalysisState` 与 `BufferizationOptions` 的查询部分）：借着 IR、选项与行为表。
 //!
 //! 带着原地分析的结果（[`OneShotState`]）时按分析结果答；不带时（`copy-before-write`）凡是写的操作数都不原地。
 
@@ -12,21 +12,20 @@ use mlirformat::{Shaped, StridedLayout, AffineMap};
 use mlirformat::dialects::{bufferization, func, tensor};
 use mlircontext::{Def, StaticSingleAssignment};
 
-use super::{Alias, AliasingOperand, ArgAttrs, BufferizeOptions, BufferizeTable, Handler, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
-use crate::Behaviors;
+use super::{Alias, AliasingOperand, ArgAttrs, BufferizeOptions, Handler, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
+use crate::{Behaviors, Branches};
 
 /// 缓冲化的查询
 pub struct BufferAnalysis<'r, 'a> {
     ssa: &'r StaticSingleAssignment<'a>,
     options: &'r BufferizeOptions,
-    table: &'r BufferizeTable,
     behaviors: &'r Behaviors,
     state: Option<&'r OneShotState>,
 }
 
 impl<'r, 'a> BufferAnalysis<'r, 'a> {
-    pub fn new(ssa: &'r StaticSingleAssignment<'a>, options: &'r BufferizeOptions, table: &'r BufferizeTable, behaviors: &'r Behaviors) -> Self {
-        Self { ssa, options, table, behaviors, state: None }
+    pub fn new(ssa: &'r StaticSingleAssignment<'a>, options: &'r BufferizeOptions, behaviors: &'r Behaviors) -> Self {
+        Self { ssa, options, behaviors, state: None }
     }
 
     /// 按原地分析的结果回答
@@ -40,8 +39,8 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         self.state
     }
 
-    /// 分支 op 表（非结构化控制流用）
-    pub(super) fn branch(&self) -> &'r crate::BranchTable {
+    /// 分支 op（非结构化控制流用）
+    pub(super) fn branch(&self) -> Branches<'r> {
         self.behaviors.branch()
     }
 
@@ -127,7 +126,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         if !self.allowed(op) {
             return None;
         }
-        self.table.handler(self.ssa, op)
+        self.behaviors.bufferize().handler(self.ssa, op)
     }
 
     /// `op` 有张量语义：结果、操作数或 region 里的块参数有张量（上游 `hasTensorSemantics`）

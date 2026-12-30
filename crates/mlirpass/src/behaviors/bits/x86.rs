@@ -1,19 +1,24 @@
 //! x86 机器方言的 [`Bits`]：零 / 符号扩展的寄存器与取数形式、拷贝、立即数物化。
 //!
-//! 32 位形式的写（结果是 `x86.r32`）清高 32 位：登记成窄寄存器（[`BitsTable::narrow`]），分析按结果类型收紧已知位；
-//! 带标志结果的运算（结果 + `!x86.eflags`）也按值结果的类型收紧（[`BitsTable::narrow_multi`]）。
+//! 32 位形式的写（结果是 `x86.r32`）清高 32 位，带标志结果的运算（结果 + `!x86.eflags`）也一样：由用到分析的 pass
+//! （`x86-ext-elim`）作参数给出，分析按结果类型收紧已知位，这里不重复。
 //! 只把结果是虚拟寄存器的 `mov r32, r32`、`movzx`、`movsx`、`movsxd` 当扩展（往物理寄存器搬的不动）；
 //! `movzx r32, r8 | r16` 与 `movsx r64, r8 | r16` 的源宽按编码变体选的行（按宽度合并后的绝对行号，见 [`src_bits`]；没选行的不当扩展）。
 
 use mlirformat::dialects::x86::{self, Gpr, Size};
 use mlircontext::StaticSingleAssignment;
 
-use super::{Bits, BitsTable, Ext, Known, KnownMap};
+use super::{Behaviors, Bits, Ext, Known, KnownMap};
 
-pub(super) fn register(t: &mut BitsTable) {
-    t.narrow("x86.r32", 32).narrow_multi();
-    t.add::<x86::MovRr>().add::<x86::MovRi>().add::<x86::MovzxRr>().add::<x86::MovzxRm>();
-    t.add::<x86::MovsxRr>().add::<x86::MovsxRm>().add::<x86::MovsxdRr>().add::<x86::MovsxdRm>();
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<x86::MovRr>().bits();
+    b.op::<x86::MovRi>().bits();
+    b.op::<x86::MovzxRr>().bits();
+    b.op::<x86::MovzxRm>().bits();
+    b.op::<x86::MovsxRr>().bits();
+    b.op::<x86::MovsxRm>().bits();
+    b.op::<x86::MovsxdRr>().bits();
+    b.op::<x86::MovsxdRm>().bits();
 }
 
 /// `movzx` / `movsx` 寄存器形式的源宽：按编码变体选的行（合并后的绝对行号，从 1 数：1 = r16,r8、2 = r32,r16、3 = r32,r8、

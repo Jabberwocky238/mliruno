@@ -41,7 +41,7 @@ impl CallFacts {
 
     /// 判“调用之后”用的整函数事实。重做（[`Self::remat`]、[`Self::remat_offsets`]）只插、只删不是调用也不是块尾的 op，
     /// 这几样在它们的循环里不变
-    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: &Roles) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: Roles<'_>) -> Self {
         let sites = CallSites::new(ssa, blocks, roles);
         let hot = if sites.is_empty() { BTreeSet::new() } else { Self::call_loops(ssa, blocks, roles) };
         Self { sites, hot }
@@ -86,7 +86,7 @@ impl CallFacts {
 
     /// 含调用的循环里的块：与某个调用块互相可达，即含调用、有环的强连通分量（Tarjan，一遍走完；
     /// 原来从每个调用块各走两遍全图，调用多又不在环里的大函数是平方级的）
-    fn call_loops(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: &Roles) -> BTreeSet<BlockId> {
+    fn call_loops(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: Roles<'_>) -> BTreeSet<BlockId> {
         let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
         let succs: Vec<Vec<usize>> = blocks
             .iter()

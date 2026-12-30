@@ -20,22 +20,15 @@ use mlircontext::{Dim, TypeData, OpId, ShapedKind, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// `bufferization.dealloc` → `memref.dealloc` + `scf.if`
-pub struct LowerDeallocations {
-    behaviors: Behaviors,
-}
-
-impl Default for LowerDeallocations {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct LowerDeallocations;
 
 impl LowerDeallocations {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self
     }
 }
 
@@ -49,7 +42,7 @@ impl<E: Executor + Sync> Pass<E> for LowerDeallocations {
         if !ssa.op(root).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(root).is::<func::FuncOp>() {
             return Err(fail("root operation must be a builtin.module or a function").at(root));
         }
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         Self::lower(&mut rw, root, false, Pass::<E>::name(self))
     }
 }

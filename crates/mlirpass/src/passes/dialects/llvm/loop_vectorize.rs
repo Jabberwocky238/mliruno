@@ -59,7 +59,7 @@ use crate::analysis::sext;
 use super::vec_build::{byte_gep, int_const, splat, width_128};
 use crate::analysis::{AliasResult, FuncAlias};
 use crate::layout::{gep_offset, LlvmLayout, P64};
-use crate::behaviors::{ISelTarget, ReduceKind, Reduction, VecOp, WidenTable};
+use crate::behaviors::{ISelTarget, ReduceKind, Reduction, VecOp, Widens};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -80,8 +80,6 @@ pub struct LoopVectorize {
     /// 目标试不试 [`Mode::Lanes`]（只给 AArch64：SSE2 没有把通用寄存器插进第 1 道的指令）
     /// 试 [`Mode::Lanes`]：只给 AArch64（SSE2 没有把通用寄存器插进第 1 道的指令）
     lanediv: bool,
-    /// 各逐元素 op 怎么换成向量版（行为表，op 自己实现）
-    widen: WidenTable,
 }
 
 /// 循环怎么向量化
@@ -128,13 +126,8 @@ impl LoopVectorize {
         Self::new(Target::X86)
     }
 
-    /// 可按道做的 op 表：外部方言在这里登记自己的逐元素 op
-    pub fn widen_mut(&mut self) -> &mut WidenTable {
-        &mut self.widen
-    }
-
     fn new(target: Target) -> Self {
-        Self { target, lanediv: target.lanediv(), widen: WidenTable::upstream() }
+        Self { target, lanediv: target.lanediv() }
     }
 }
 
@@ -156,9 +149,9 @@ impl<E: Executor + Sync> Pass<E> for LoopVectorize {
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
                 #[cfg(feature = "dialect-aarch64")]
-                Target::Aarch64 => vectorize_region::<crate::passes::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.lanediv),
+                Target::Aarch64 => vectorize_region::<crate::passes::conversions::Aarch64>(cx, ssa, op, r, self.lanediv),
                 #[cfg(feature = "dialect-x86")]
-                Target::X86 => vectorize_region::<crate::passes::conversions::X86>(cx, ssa, op, r, &self.widen, self.lanediv),
+                Target::X86 => vectorize_region::<crate::passes::conversions::X86>(cx, ssa, op, r, self.lanediv),
             }
         }
         Ok(())
@@ -166,7 +159,7 @@ impl<E: Executor + Sync> Pass<E> for LoopVectorize {
 }
 
 /// 逐个最内层循环试；改了一个就重算 CFG（新块、改了前置块）
-fn vectorize_region<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, widen: &WidenTable, lanediv: bool) {
+fn vectorize_region<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId, lanediv: bool) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -192,7 +185,7 @@ fn vectorize_region<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
             done.push(hb);
             mixed_mul_to_signed::<T>(cx, ssa, &cfg, l);
             narrow_mul::<T>(cx, ssa, &cfg, l);
-            let plan = |mode: Mode| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, mode);
+            let plan = |mode: Mode| Plan::<T>::analyze(cx, ssa, func, &cfg, r, l, mode);
             if let Some(plan) = plan(Mode::Vector).or_else(|| lanediv.then(|| plan(Mode::Lanes))?).or_else(|| plan(Mode::Scalar)) {
                 // 次数是小常量、整个展开也不大的循环留给 llvm-loop-unroll 整个展开（同 LLVM：完全展开在循环向量化之前）；
                 // 向量化后它成了向量循环 + 余数循环，展开不了，数组也就留在栈上（sha1 的 `words = [0u32; 16]` 与填它的循环）
@@ -250,7 +243,9 @@ enum Cls {
 }
 
 struct Plan<'w, T> {
-    widen: &'w WidenTable,
+    /// 各逐元素 op 怎么换成向量版（op 自己实现）
+    widen: Widens<'w>,
+    dialects: &'w mlirformat::Dialects,
     header: BlockId,
     pre: BlockId,
     /// 循环里的块（循环头在前）
@@ -291,8 +286,9 @@ struct Plan<'w, T> {
 
 impl<'w, T: ISelTarget> Plan<'w, T> {
     #[allow(clippy::too_many_arguments)]
-    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &StaticSingleAssignment<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, mode: Mode) -> Option<Self> {
+    fn analyze(cx: PassCx<'w>, ssa: &StaticSingleAssignment<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, mode: Mode) -> Option<Self> {
         let ctx = cx.ctx();
+        let widen = cx.behaviors().widen();
         let scalar = mode == Mode::Scalar;
         let [latch] = l.latches[..] else { return None };
         let pre = l.entering(cfg)?;
@@ -425,6 +421,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         }
         let mut plan = Self {
             widen,
+            dialects: cx.dialects(),
             header: hb,
             pre: pb,
             blocks,
@@ -1262,7 +1259,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                             let pos = int_const(&mut b, Ty::I64, j as i64, bt);
                             let e = b.value(&llvm::ExtractElementOp { vector: x, position: pos, res: ty_id, ..Default::default() }, bt);
                             // 有序累加一步：照原来那条 fadd / fmul 建标量版（保留它的标志；累加器放左边，交换两边在 IEEE 下逐位相同）
-                            acc = self.widen.widen(b.ssa, o, &[acc, e], ty, bt).expect("有序归约的 op 在表里");
+                            acc = self.widen.widen(self.dialects, b.ssa, o, &[acc, e], ty, bt).expect("有序归约的 op 在表里");
                         }
                     }
                     back.push(acc);
@@ -1706,7 +1703,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                         for h in 0..ln / lw {
                             let mask = AttrData::DenseArray { elem: Ty::I32, values: (0..lw).map(|k| (h * lw + k) as i64).collect() };
                             let part = b.value(&llvm::ShuffleVectorOp { v1: x, v2: x, mask: ctx.attr(mask), res: vector_ty(ctx, nt, lw), ..Default::default() }, at);
-                            out.push(self.widen.widen(b.ssa, o, &[part], vector_ty(ctx, ty, lw), at).expect("分类时查过表"));
+                            out.push(self.widen.widen(self.dialects, b.ssa, o, &[part], vector_ty(ctx, ty, lw), at).expect("分类时查过表"));
                         }
                     }
                 } else {
@@ -1715,7 +1712,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                         let halves: Vec<ValueId> = (0..per)
                             .map(|h| {
                                 let x = self.operand(b, operands[0], q, t * per + h, sw, parts, uni, at);
-                                self.widen.widen(b.ssa, o, &[x], vector_ty(ctx, nt, lw), at).expect("分类时查过表")
+                                self.widen.widen(self.dialects, b.ssa, o, &[x], vector_ty(ctx, nt, lw), at).expect("分类时查过表")
                             })
                             .collect();
                         let mut acc = halves[0];
@@ -1750,7 +1747,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                     for e in self.extend(b, x, li, wi, w, signed, at) {
                         out.push(if float {
                             // 同宽的整数转浮点：照原来那条 op 建，操作数换成扩展好的整数向量
-                            self.widen.widen(b.ssa, o, &[e], vector_ty(ctx, ty, lo), at).expect("分类时查过表")
+                            self.widen.widen(self.dialects, b.ssa, o, &[e], vector_ty(ctx, ty, lo), at).expect("分类时查过表")
                         } else {
                             e
                         });
@@ -1768,7 +1765,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         for q in 0..ic {
             for t in 0..sub as usize {
                 let xs: Vec<ValueId> = operands.iter().map(|&x| self.operand(b, x, q, t, sub, parts, uni, at)).collect();
-                out.push(self.widen.widen(b.ssa, o, &xs, rt, at).expect("分类时查过表"));
+                out.push(self.widen.widen(self.dialects, b.ssa, o, &xs, rt, at).expect("分类时查过表"));
             }
         }
         parts.insert(res, out);
@@ -1878,7 +1875,7 @@ fn allowed(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 /// `o` 是可交换可结合的整数归约运算时：（种类，两个操作数），由 op 自己说（[`crate::behaviors::Widen::reduction`]）
-fn red_kind(widen: &WidenTable, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(ReduceKind, ValueId, ValueId)> {
+fn red_kind(widen: Widens<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(ReduceKind, ValueId, ValueId)> {
     match widen.reduction(ssa, o)? {
         (Reduction::Int(k), x, y) => Some((k, x, y)),
         (Reduction::Ordered, ..) => None,
@@ -1887,7 +1884,7 @@ fn red_kind(widen: &WidenTable, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Op
 
 /// 回边值 `n` 是从累加器 `a` 起、同一种归约运算串起来的链（`((a ⊕ x) ⊕ y) ⊕ z`，每环只有下一环用）：
 /// （种类，链上另一边的各项，用到累加器的链底 op）
-fn red_chain(widen: &WidenTable, ssa: &StaticSingleAssignment<'_>, a: ValueId, n: ValueId) -> Option<(ReduceKind, Vec<ValueId>, OpId)> {
+fn red_chain(widen: Widens<'_>, ssa: &StaticSingleAssignment<'_>, a: ValueId, n: ValueId) -> Option<(ReduceKind, Vec<ValueId>, OpId)> {
     let top = ssa.value(n).defining_op()?;
     let (kind, _, _) = red_kind(widen, ssa, top)?;
     let mut items = Vec::new();
@@ -2029,7 +2026,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

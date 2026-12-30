@@ -23,7 +23,7 @@ use smallvec::SmallVec;
 
 use super::llvm_lower::header;
 use super::{ReconcileUnrealizedCasts, Split};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, Rule, RuleTable, VecOp};
+use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable, VecOp};
 
 /// 选指令时把这个 op 当成同义的 op 来选（下游方言里与 arith 等同义的 op，如 `calvx.s.addi` ≅ `arith.addi`）。
 /// 经 [`InstructionSelect::select_as`] 登记
@@ -71,7 +71,7 @@ pub trait SelectTarget: Send + Sync {
     }
 
     /// 函数 `f` 的函数体走规则之前的准备；`Ok(false)` 时函数体没有要转换的（声明）
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError>;
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError>;
 
     /// op `o` 的转换轮次：0 其余的 op，1 标量常量的铺满（倒着做），2 常量
     fn round(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> u8 {
@@ -118,7 +118,6 @@ pub struct InstructionSelect<T> {
     rules: RuleTable,
     /// [`SelectAs`] 登记的 op：规则轮次之前原位换成同义的 op（`None`：没有登记，不过这一遍）
     aliases: Option<RuleTable>,
-    behaviors: Behaviors,
     target: T,
 }
 
@@ -134,7 +133,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 
     pub(super) fn with_rules(target: T, rules: RuleTable) -> Self {
-        Self { rules, aliases: None, behaviors: Behaviors::upstream(), target }
+        Self { rules, aliases: None, target }
     }
 
     pub(super) const fn target_mut(&mut self) -> &mut T {
@@ -211,18 +210,18 @@ impl<T: SelectTarget> InstructionSelect<T> {
 
     /// 函数 `f` 的函数体
     fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<(), PassError> {
-        if !self.target.prologue(pass, cx, ssa, f, &self.behaviors)? {
+        if !self.target.prologue(pass, cx, ssa, f)? {
             return Ok(());
         }
         if let Some(aliases) = &self.aliases {
             for o in Split::ops_within(ssa, f, &[]) {
                 if ssa.op(o).exists() {
-                    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+                    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
                     aliases.apply(o, &mut rw);
                 }
             }
         }
-        apply_rounds(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| self.target.round(ssa, o));
+        apply_rounds(cx, ssa, f, &self.rules, |ssa, o| self.target.round(ssa, o));
         dead_code(ssa, f, |name| self.target.dead_llvm(name));
         if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| self.target.is_source(ssa.op(o).name())) {
             return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
@@ -241,7 +240,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
 
 /// 对函数 `f` 里的 op 按轮次（`round`：0 其余，1 铺满，2 常量）逐个试 `rules`：第 0 轮按次序；第 1 轮倒着、
 /// 第 2 轮按次序，这两轮结果没人用的直接删掉
-pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, rules: &RuleTable, behaviors: &Behaviors, round: impl Fn(&StaticSingleAssignment<'_>, OpId) -> u8) {
+pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, rules: &RuleTable, round: impl Fn(&StaticSingleAssignment<'_>, OpId) -> u8) {
     let mut rounds: [Vec<OpId>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for o in Split::ops_within(ssa, f, &[]) {
         rounds[usize::from(round(ssa, o).min(2))].push(o);
@@ -249,7 +248,7 @@ pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
     let [others, splats, consts] = rounds;
     for o in others {
         if ssa.op(o).exists() {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             rules.apply(o, &mut rw);
         }
     }
@@ -262,7 +261,7 @@ pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
             ssa.op_mut(o).erase();
             continue;
         }
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         rules.apply(o, &mut rw);
     }
 }

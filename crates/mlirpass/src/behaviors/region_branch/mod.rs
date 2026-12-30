@@ -6,7 +6,7 @@
 //! - 去向的"后继输入"：入口块参数或 op 结果中的一段；起点传过去的"后继操作数"：op 或终结符操作数中的一段，
 //!   与后继输入一一对应。不是后继输入的块参数 / 结果（如 `scf.for` 的归纳变量）语义由 op 自己定。
 //!
-//! 只有在 [`RegionBranchTable`] 登记了的 op、终结符才参与；查不到的按最坏情况，相关规则不做。
+//! 只有登记了（[`OpRow::region_branch`]、[`OpRow::region_terminator`]）的 op、终结符才参与；查不到的按最坏情况，相关规则不做。
 
 mod affine;
 mod memref;
@@ -20,7 +20,7 @@ use core::ops::Range;
 
 use smallvec::{SmallVec, smallvec};
 
-use super::{Entry, Table, Typed};
+use super::{Behaviors, OpRow, Typed};
 use mlircontext::{Attr, Op, OpId, ValueId};
 use mlirformat::dialects;
 use mlircontext::StaticSingleAssignment;
@@ -107,15 +107,15 @@ pub trait RegionBranch<'a>: Op {
     }
 
     /// 后继操作数 → 它流向的后继输入（全部起点；按起点、去向的先后，MLIR 的 `getSuccessorOperandInputMapping`）；
-    /// 终结符从 `table` 查，查不到的为 `None`
-    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, 'a>, op: OpId) -> Option<OperandInputs> {
+    /// 终结符从 `regions` 查，查不到的为 `None`
+    fn operand_inputs(&self, regions: RegionBranches<'_>, cx: &BranchCx<'_, 'a>, op: OpId) -> Option<OperandInputs> {
         let ssa = cx.ssa;
         let mut out: OperandInputs = Vec::new();
-        for from in table.points(ssa, op) {
+        for from in regions.points(ssa, op) {
             for to in self.successors(cx, op, from) {
                 let (owner, range) = match from {
                     Point::Parent => (op, self.entry_operands(to)),
-                    Point::Terminator(x) => (x, table.terminator_handler(ssa, x)?.successor_operands(ssa, x, to)?),
+                    Point::Terminator(x) => (x, regions.terminator_handler(ssa, x)?.successor_operands(ssa, x, to)?),
                 };
                 let r = self.inputs(ssa, op, to);
                 let inputs: &[ValueId] = match to {
@@ -156,8 +156,8 @@ pub trait OpHandler: Send + Sync {
     fn entry_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
     fn inputs(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
     fn regions_at_most_once(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<bool>;
-    /// 见 [`RegionBranchTable::operand_inputs`]；op 只转换成结构体一次
-    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs>;
+    /// 见 [`RegionBranches::operand_inputs`]；op 只转换成结构体一次
+    fn operand_inputs(&self, regions: RegionBranches<'_>, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs>;
 }
 
 pub trait TerminatorHandler: Send + Sync {
@@ -180,8 +180,8 @@ impl<T: for<'a> RegionBranch<'a>> OpHandler for Typed<T> {
         Some(ssa.op(op).get::<T>()?.regions_at_most_once())
     }
 
-    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs> {
-        cx.ssa.op(op).get::<T>()?.operand_inputs(table, cx, op)
+    fn operand_inputs(&self, regions: RegionBranches<'_>, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs> {
+        cx.ssa.op(op).get::<T>()?.operand_inputs(regions, cx, op)
     }
 }
 
@@ -200,99 +200,96 @@ pub(crate) type OperandInputs = Vec<(Operand, SmallVec<[ValueId; 2]>)>;
 /// 后继输入 → 流向它的后继操作数（多数只有一两个，不另外分配）
 pub(crate) type InputOperands = Vec<(ValueId, SmallVec<[Operand; 2]>)>;
 
-/// "region 分支"的注册表：完整 op 名 → 实现（op 与终结符各一张）。由用到它的 pass 保存
-impl<T: for<'a> RegionBranch<'a> + 'static> Entry<T> for dyn OpHandler {
-    fn entry() -> Box<Self> {
-        Box::new(Typed::<T>::new())
+/// "region 分支"两列（带 region 的 op、终结符）的视图
+#[derive(Clone, Copy)]
+pub struct RegionBranches<'b>(&'b Behaviors);
+
+impl Behaviors {
+    /// "region 分支"两列
+    #[inline]
+    pub fn region(&self) -> RegionBranches<'_> {
+        RegionBranches(self)
     }
 }
 
-impl<T: for<'a> RegionTerminator<'a> + 'static> Entry<T> for dyn TerminatorHandler {
-    fn entry() -> Box<Self> {
-        Box::new(Typed::<T>::new())
+impl<T: Op + 'static> OpRow<'_, T> {
+    /// 登记带 region 的 op
+    pub fn region_branch(self) -> Self
+    where
+        T: for<'a> RegionBranch<'a>,
+    {
+        self.set(|r| r.region = Some(Box::new(Typed::<T>::new())))
+    }
+
+    /// 登记 region 分支的终结符
+    pub fn region_terminator(self) -> Self
+    where
+        T: for<'a> RegionTerminator<'a>,
+    {
+        self.set(|r| r.terminator = Some(Box::new(Typed::<T>::new())))
     }
 }
 
-#[derive(Default)]
-pub struct RegionBranchTable {
-    ops: Table<dyn OpHandler>,
-    terminators: Table<dyn TerminatorHandler>}
+/// 登记上游方言的 region 分支与终结符
+pub(super) fn register(b: &mut Behaviors) {
+    use dialects::{affine, memref, scf};
+    b.op::<affine::ForOp>().region_branch();
+    b.op::<affine::IfOp>().region_branch();
+    b.op::<affine::YieldOp>().region_terminator();
+    b.op::<scf::For>().region_branch();
+    b.op::<scf::If>().region_branch();
+    b.op::<scf::While>().region_branch();
+    b.op::<scf::ExecuteRegion>().region_branch();
+    b.op::<scf::IndexSwitch>().region_branch();
+    b.op::<scf::YieldOp>().region_terminator();
+    b.op::<scf::ConditionOp>().region_terminator();
+    b.op::<memref::AllocaScopeOp>().region_branch();
+    b.op::<memref::AllocaScopeReturnOp>().region_terminator();
+}
 
-impl RegionBranchTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
+impl<'b> RegionBranches<'b> {
+    fn op_handler(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<&'b dyn OpHandler> {
+        self.0.row(ssa, op)?.region.as_deref()
     }
 
-    /// 登记了上游方言全部实现的表
-    pub fn upstream() -> Self {
-        let mut t = Self::new();
-        t.add_op::<dialects::affine::ForOp>().add_op::<dialects::affine::IfOp>();
-        t.add_terminator::<dialects::affine::YieldOp>();
-        t.add_op::<dialects::scf::For>()
-            .add_op::<dialects::scf::If>()
-            .add_op::<dialects::scf::While>()
-            .add_op::<dialects::scf::ExecuteRegion>()
-            .add_op::<dialects::scf::IndexSwitch>();
-        t.add_terminator::<dialects::scf::YieldOp>().add_terminator::<dialects::scf::ConditionOp>();
-        t.add_op::<dialects::memref::AllocaScopeOp>().add_terminator::<dialects::memref::AllocaScopeReturnOp>();
-        t
-    }
-
-    /// 登记带 region 的 op `T`（同名的旧登记被替换）
-    pub fn add_op<T: for<'a> RegionBranch<'a> + 'static>(&mut self) -> &mut Self {
-        self.ops.add::<T>();
-        self
-    }
-
-    /// 登记终结符 `T`（同名的旧登记被替换）
-    pub fn add_terminator<T: for<'a> RegionTerminator<'a> + 'static>(&mut self) -> &mut Self {
-        self.terminators.add::<T>();
-        self
-    }
-
-    fn op_handler(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<&dyn OpHandler> {
-        self.ops.handler(ssa, op)
-    }
-
-    fn terminator_handler(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<&dyn TerminatorHandler> {
-        self.terminators.handler(ssa, op)
+    fn terminator_handler(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<&'b dyn TerminatorHandler> {
+        self.0.row(ssa, op)?.terminator.as_deref()
     }
 
     /// 从 `from` 出发的去向
-    pub(crate) fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Successors> {
+    pub(crate) fn successors(self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Successors> {
         self.op_handler(cx.ssa, op)?.successors(cx, op, from)
     }
 
     /// op 每执行一次，每个 region 都至多执行一次；没登记的为 `false`
-    pub(crate) fn regions_at_most_once(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+    pub(crate) fn regions_at_most_once(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.op_handler(ssa, op).and_then(|h| h.regions_at_most_once(ssa, op)) == Some(true)
     }
 
     /// `to` 的后继输入的位置
-    pub(crate) fn input_range(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
+    pub(crate) fn input_range(self, ssa: &StaticSingleAssignment<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
         self.op_handler(ssa, op)?.inputs(ssa, op, to)
     }
 
     /// 从 `from` 去 `to` 时传过去的操作数（所属 op 与位置）
-    pub(crate) fn successor_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, from: Point, to: Successor) -> Option<(OpId, Range<usize>)> {
+    pub(crate) fn successor_operands(self, ssa: &StaticSingleAssignment<'_>, op: OpId, from: Point, to: Successor) -> Option<(OpId, Range<usize>)> {
         match from {
             Point::Parent => Some((op, self.op_handler(ssa, op)?.entry_operands(ssa, op, to)?)),
             Point::Terminator(t) => Some((t, self.terminator_handler(ssa, t)?.successor_operands(ssa, t, to)?))}
     }
 
     /// `t` 是登记了的终结符
-    pub(crate) fn is_terminator(&self, ssa: &StaticSingleAssignment<'_>, t: OpId) -> bool {
+    pub(crate) fn is_terminator(self, ssa: &StaticSingleAssignment<'_>, t: OpId) -> bool {
         self.terminator_handler(ssa, t).is_some()
     }
 
     /// `op` 登记了 region 分支（上游 `RegionBranchOpInterface`；规则拿着已转换好的结构体时，用它确认 op 参与 region 分支）
-    pub(crate) fn is_branch_op(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+    pub(crate) fn is_branch_op(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.op_handler(ssa, op).is_some()
     }
 
     /// `op` 的第 `from` 个 region 经各终结符的去向能走到第 `to` 个（上游 `isRegionReachable`）
-    pub(crate) fn region_reaches(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, from: usize, to: usize) -> bool {
+    pub(crate) fn region_reaches(self, ssa: &StaticSingleAssignment<'_>, op: OpId, from: usize, to: usize) -> bool {
         let none = |_: ValueId| None;
         let cx = BranchCx::new(ssa, &none, false);
         let regions = ssa.op(op).regions();
@@ -330,12 +327,12 @@ impl RegionBranchTable {
     }
 
     /// 有 region 能绕回自身（上游 `RegionBranchOpInterface::hasLoop`）
-    pub(crate) fn has_loop(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+    pub(crate) fn has_loop(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
         self.is_branch_op(ssa, op) && (0..ssa.op(op).regions().len()).any(|i| self.region_reaches(ssa, op, i, i))
     }
 
     /// 全部起点：`Parent`，以及各 region 各块末尾登记了的终结符（MLIR 的 `getAllRegionBranchPoints`）
-    pub(crate) fn points(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> SmallVec<[Point; 4]> {
+    pub(crate) fn points(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> SmallVec<[Point; 4]> {
         let mut out: SmallVec<[Point; 4]> = smallvec![Point::Parent];
         for &r in ssa.op(op).regions() {
             for &b in ssa.region(r).blocks() {
@@ -350,7 +347,7 @@ impl RegionBranchTable {
     }
 
     /// 后继操作数 → 它流向的后继输入（全部起点；按起点、去向的先后，MLIR 的 `getSuccessorOperandInputMapping`）
-    pub(crate) fn operand_inputs(&self, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs> {
+    pub(crate) fn operand_inputs(self, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs> {
         self.op_handler(cx.ssa, op)?.operand_inputs(self, cx, op)
     }
 }

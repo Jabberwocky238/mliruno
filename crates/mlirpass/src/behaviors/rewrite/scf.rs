@@ -1,7 +1,7 @@
 //! scf 方言的规范化规则（MLIR `SCF.cpp`），各 op 的规则按 MLIR 中的先后登记：先是 op 自己的规则，再是
 //! region 分支的三条通用规则（MakeDead、RemoveDuplicate、RemoveDead），最后是内联。
 //!
-//! `IfOp::fold`（条件是 `xori %c, true` 时换成 `%c` 并交换两个分支）是原地折叠，要搬动块，折叠表的形状装不下，
+//! `IfOp::fold`（条件是 `xori %c, true` 时换成 `%c` 并交换两个分支）是原地折叠，要搬动块，`Fold` 的接口装不下，
 //! 这里做成最高优先级的规则：MLIR 先折叠再套规则，效果相同。
 
 use crate::consts::IrBuild;

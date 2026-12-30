@@ -32,7 +32,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     }
 
     fn a(&self) -> BufferAnalysis<'_, 'a> {
-        BufferAnalysis::new(self.ssa, self.pass.options, self.pass.table, self.pass.behaviors).with_state(&self.state)
+        BufferAnalysis::new(self.ssa, self.pass.options, self.pass.behaviors).with_state(&self.state)
     }
 
     pub(crate) fn into_state(self) -> OneShotState {

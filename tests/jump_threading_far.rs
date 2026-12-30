@@ -9,7 +9,7 @@ use mliruno::context::{Context, StaticSingleAssignment};
 use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::{builtin::BuiltinDialect, func::FuncDialect, llvm::LlvmDialect};
-use mliruno::pass::{JumpThreading, PassCx, PassManager};
+use mliruno::pass::{Behaviors, JumpThreading, PassCx, PassManager};
 use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 
 #[cfg(target_arch = "aarch64")]
@@ -68,10 +68,11 @@ fn run(ir: &str, optimize: bool, args: [u64; 4]) -> u64 {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let mut cfg = ds.parse((&one_thread(), &ctx), ir).unwrap_or_else(|e| panic!("{e}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let pm = if optimize { PassManager::new().add(JumpThreading::new()) } else { PassManager::new() };
-    pm.add(Select::new()).add(Alloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{e}"));
+    pm.add(Select::new()).add(Alloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap_or_else(|e| panic!("{e}"));
     let m = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(m).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();

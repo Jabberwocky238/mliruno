@@ -21,18 +21,17 @@ use mlirformat::{ApInt, Const, Scalar, Shaped, Printer};
 use mlirformat::dialects::{arith, cf, func, math, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// math op 换成调用软件实现
 pub struct MathToFuncs {
-    behaviors: Behaviors,
     min_fpowi_width: u32,
     convert_ctlz: bool,
 }
 
 impl Default for MathToFuncs {
     fn default() -> Self {
-        Self { behaviors: Behaviors::upstream(), min_fpowi_width: 1, convert_ctlz: true }
+        Self { min_fpowi_width: 1, convert_ctlz: true }
     }
 }
 
@@ -106,7 +105,7 @@ impl<E: Executor + Sync> Pass<E> for MathToFuncs {
         let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };
         let ops: Vec<(OpId, Kind, String, Signature)> =
             ssa.op(root).preorder().skip(1).filter_map(|o| self.classify(ssa, o).map(|(k, n, t)| (o, k, n, t))).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         let mut made: Vec<String> = Vec::new();
         for (_, kind, name, fty) in &ops {
             if !made.contains(name) {

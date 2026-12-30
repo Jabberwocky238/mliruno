@@ -16,37 +16,37 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::index::{self, IndexCmpPredicate};
 
 use super::arith::{attr, konst};
-use super::{FoldTable, Fold,  Folded, Materialize, value};
+use crate::Behaviors;
+use super::{Fold, Folded, Materialize, value};
 use crate::behaviors::{CmpPred, ConstantIntRanges};
 
-impl FoldTable {
-    /// index 方言的折叠
-    pub(super) fn index(&mut self) {
-        self.add::<index::MulOp>().add::<index::CmpOp>();
-        self.on(|o: &index::ConstantOp, _, _| Some(vec![Folded::Attr(o.value)]));
-        self.on(|o: &index::BoolConstantOp, _, _| Some(vec![Folded::Attr(o.value)]));
-        self.on(|o: &index::AddOp, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.add(b))).or_else(|| idx(ssa.ctx(), c, 1).filter(|b| b.is_zero()).and_then(|_| value(o.lhs))));
-        self.on(|o: &index::SubOp, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.sub(b))).or_else(|| idx(ssa.ctx(), c, 1).filter(|b| b.is_zero()).and_then(|_| value(o.lhs))));
-        self.on(|_: &index::DivSOp, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.sdiv(b) }));
-        self.on(|_: &index::DivUOp, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.udiv(b) }));
-        self.on(|_: &index::CeilDivSOp, ssa, c| checked(ssa.ctx(), c, ceil_div_s));
-        self.on(|_: &index::CeilDivUOp, ssa, c| checked(ssa.ctx(), c, ceil_div_u));
-        self.on(|_: &index::FloorDivSOp, ssa, c| checked(ssa.ctx(), c, floor_div_s));
-        self.on(|_: &index::RemSOp, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.srem(b) }));
-        self.on(|_: &index::RemUOp, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.urem(b) }));
-        self.on(|_: &index::MaxSOp, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.scmp(b) == Ordering::Greater { a } else { b })));
-        self.on(|_: &index::MaxUOp, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.ucmp(b) == Ordering::Greater { a } else { b })));
-        self.on(|_: &index::MinSOp, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.scmp(b) == Ordering::Less { a } else { b })));
-        self.on(|_: &index::MinUOp, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.ucmp(b) == Ordering::Less { a } else { b })));
-        self.on(|_: &index::ShlOp, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.shl(shift_amount(b)?))));
-        self.on(|_: &index::ShrSOp, ssa, c| checked(ssa.ctx(), c, |a, b| Some(a.ashr(shift_amount(b)?))));
-        self.on(|_: &index::ShrUOp, ssa, c| checked(ssa.ctx(), c, |a, b| Some(a.lshr(shift_amount(b)?))));
-        self.on(|_: &index::AndOp, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.and(b))));
-        self.on(|_: &index::OrOp, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.or(b))));
-        self.on(|_: &index::XOrOp, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.xor(b))));
-        self.on(|o: &index::CastSOp, ssa, c| fold_cast(ssa.ctx(), c, o.output, true));
-        self.on(|o: &index::CastUOp, ssa, c| fold_cast(ssa.ctx(), c, o.output, false));
-    }
+/// index 方言的折叠
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<index::MulOp>().fold();
+    b.op::<index::CmpOp>().fold();
+    b.op::<index::ConstantOp>().fold_with(|o, _, _| Some(vec![Folded::Attr(o.value)]));
+    b.op::<index::BoolConstantOp>().fold_with(|o, _, _| Some(vec![Folded::Attr(o.value)]));
+    b.op::<index::AddOp>().fold_with(|o, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.add(b))).or_else(|| idx(ssa.ctx(), c, 1).filter(|b| b.is_zero()).and_then(|_| value(o.lhs))));
+    b.op::<index::SubOp>().fold_with(|o, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.sub(b))).or_else(|| idx(ssa.ctx(), c, 1).filter(|b| b.is_zero()).and_then(|_| value(o.lhs))));
+    b.op::<index::DivSOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.sdiv(b) }));
+    b.op::<index::DivUOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.udiv(b) }));
+    b.op::<index::CeilDivSOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, ceil_div_s));
+    b.op::<index::CeilDivUOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, ceil_div_u));
+    b.op::<index::FloorDivSOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, floor_div_s));
+    b.op::<index::RemSOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.srem(b) }));
+    b.op::<index::RemUOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| if b.is_zero() { None } else { a.urem(b) }));
+    b.op::<index::MaxSOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.scmp(b) == Ordering::Greater { a } else { b })));
+    b.op::<index::MaxUOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.ucmp(b) == Ordering::Greater { a } else { b })));
+    b.op::<index::MinSOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.scmp(b) == Ordering::Less { a } else { b })));
+    b.op::<index::MinUOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| Some(if a.ucmp(b) == Ordering::Less { a } else { b })));
+    b.op::<index::ShlOp>().fold_with(|_, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.shl(shift_amount(b)?))));
+    b.op::<index::ShrSOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| Some(a.ashr(shift_amount(b)?))));
+    b.op::<index::ShrUOp>().fold_with(|_, ssa, c| checked(ssa.ctx(), c, |a, b| Some(a.lshr(shift_amount(b)?))));
+    b.op::<index::AndOp>().fold_with(|_, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.and(b))));
+    b.op::<index::OrOp>().fold_with(|_, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.or(b))));
+    b.op::<index::XOrOp>().fold_with(|_, ssa, c| unchecked(ssa.ctx(), c, |a, b| Some(a.xor(b))));
+    b.op::<index::CastSOp>().fold_with(|o, ssa, c| fold_cast(ssa.ctx(), c, o.output, true));
+    b.op::<index::CastUOp>().fold_with(|o, ssa, c| fold_cast(ssa.ctx(), c, o.output, false));
 }
 
 /// 内部按 64 位存的 index 值

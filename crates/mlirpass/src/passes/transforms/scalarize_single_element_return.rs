@@ -21,15 +21,8 @@ use crate::behaviors::Folded;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
 /// 单元素张量返回值改成标量
-pub struct ScalarizeSingleElementTensorReturn {
-    behaviors: Behaviors,
-}
-
-impl Default for ScalarizeSingleElementTensorReturn {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct ScalarizeSingleElementTensorReturn;
 
 impl<E: Executor + Sync> Pass<E> for ScalarizeSingleElementTensorReturn {
     fn name(&self) -> &str {
@@ -48,11 +41,11 @@ impl<E: Executor + Sync> Pass<E> for ScalarizeSingleElementTensorReturn {
                 a.state(ssa, f);
             }
         }
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for f in a.order.iter().rev() {
             let (ty, returns) = a.candidates[f].clone();
             let calls = a.calls.get(f).cloned().unwrap_or_default();
-            rewrite(&mut rw, &self.behaviors, *f, ty, &returns, &calls);
+            rewrite(&mut rw, cx.behaviors(), *f, ty, &returns, &calls);
         }
         Ok(())
     }

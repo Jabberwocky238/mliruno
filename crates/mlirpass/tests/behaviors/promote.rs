@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use mlircontext::{BlockId, Op, OpId, RegionId, Ty, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects::ub;
+use mlirformat::Dialects;
 use mlircontext::{At, StaticSingleAssignment};
-use mlirpass::{Access, Allocation, Mem2Reg, PromotableRegion, PromoteTable, SlotAccess};
+use mlirpass::{Access, Allocation, Behaviors, Mem2Reg, PromotableRegion, SlotAccess};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::{Alloca, Exec, Load, Store};
 
 /// test.alloca：槽就是结果，元素类型是结果类型；没写过时读到 poison
@@ -17,10 +18,8 @@ impl<'a> Allocation<'a> for Alloca {
         Some((ssa.op(op).results()[0], self.slot))
     }
 
-    fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, at: At, _: Ty) -> Option<ValueId> {
-        let p = ub::PoisonOp { result: self.slot, ..Default::default() }.to_op(ssa.ctx());
-        let op = ssa.create(p);
-        ssa.op_mut(op).insert(at);
+    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, at: At, _: Ty) -> Option<ValueId> {
+        let op = dialects.create_op(ssa, &ub::PoisonOp { result: self.slot, ..Default::default() }, at);
         Some(ssa.op(op).results()[0])
     }
 }
@@ -47,20 +46,21 @@ impl<'a> PromotableRegion<'a> for Exec {
         vec![(self.region, reaching)]
     }
 
-    fn finalize(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, _: &Dialects, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
         reaching
     }
 }
 
-fn mem2reg(body: &str, setup: impl FnOnce(&mut PromoteTable)) -> String {
+fn mem2reg(body: &str, setup: impl FnOnce(&mut Behaviors)) -> String {
     let src = format!("func.func @f(%x: i32) -> i32 {{\n  %s = test.alloca : i32\n{body}\n  return %r : i32\n}}\n");
-    let mut pass = Mem2Reg::new();
-    setup(pass.promote_mut());
-    run(pass, &src)
+    run_with(Mem2Reg::new(), setup, &src)
 }
 
-fn all(t: &mut PromoteTable) {
-    t.add_allocation::<Alloca>().add_access::<Load>().add_access::<Store>().add_region::<Exec>();
+fn all(b: &mut Behaviors) {
+    b.op::<Alloca>().allocation();
+    b.op::<Load>().slot_access();
+    b.op::<Store>().slot_access();
+    b.op::<Exec>().promotable_region();
 }
 
 const STORE_LOAD: &str = "  test.store %x, %s : i32\n  %r = test.load %s : i32";
@@ -80,8 +80,9 @@ fn registered_slot_promoted() {
 
 #[test]
 fn unregistered_access_blocks_promotion() {
-    let out = mem2reg(STORE_LOAD, |t| {
-        t.add_allocation::<Alloca>().add_access::<Load>();
+    let out = mem2reg(STORE_LOAD, |b| {
+        b.op::<Alloca>().allocation();
+        b.op::<Load>().slot_access();
     });
     assert!(out.contains("test.alloca"), "{out}");
 }
@@ -97,8 +98,10 @@ const LOAD_IN_REGION: &str = "  test.store %x, %s : i32\n  test.exec {\n    %y =
 
 #[test]
 fn unregistered_region_blocks_promotion() {
-    let out = mem2reg(LOAD_IN_REGION, |t| {
-        t.add_allocation::<Alloca>().add_access::<Load>().add_access::<Store>();
+    let out = mem2reg(LOAD_IN_REGION, |b| {
+        b.op::<Alloca>().allocation();
+        b.op::<Load>().slot_access();
+        b.op::<Store>().slot_access();
     });
     assert!(out.contains("test.alloca"), "{out}");
 }

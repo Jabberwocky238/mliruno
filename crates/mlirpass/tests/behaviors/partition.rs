@@ -4,9 +4,9 @@
 use mlircontext::{Context, OpId, ValueId};
 use mlirformat::AffineMap;
 use mlircontext::StaticSingleAssignment;
-use mlirpass::{IteratorType, Partition, PartitionTable, Partitioner, ShardPartition, Shared, Sharding, trivially_shardable};
+use mlirpass::{Behaviors, IteratorType, Partition, Partitioner, ShardPartition, Shared, Sharding, trivially_shardable};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::{Clamp, Copy};
 
 /// test.clamp：逐元素，按结果分片切
@@ -25,7 +25,7 @@ impl<'a> Partition<'a> for Clamp {
 }
 
 /// `op` 夹在按第 0 维切成两片的 shard.shard 之间
-fn partition(op: &str, setup: impl FnOnce(&mut PartitionTable)) -> String {
+fn partition(op: &str, setup: impl FnOnce(&mut Behaviors)) -> String {
     let src = format!(
         "module {{
 shard.grid @grid_1d(shape = 2)
@@ -41,9 +41,7 @@ func.func @f(%arg0: tensor<2xi32>) -> tensor<2xi32> {{
 }}
 "
     );
-    let mut pass = ShardPartition::new();
-    setup(pass.table_mut());
-    run(pass, &src)
+    run_with(ShardPartition::new(), setup, &src)
 }
 
 #[test]
@@ -55,24 +53,24 @@ fn unregistered_op_fully_replicated() {
 
 #[test]
 fn shared_trivial_shards_result() {
-    let out = partition("test.copy", |t| {
-        t.shared::<Copy>(Shared::Trivial);
+    let out = partition("test.copy", |b| {
+        b.op::<Copy>().partition_shared(Shared::Trivial);
     });
     assert!(out.contains("test.copy %arg0 : tensor<1xi32>"), "{out}");
 }
 
 #[test]
 fn shared_replicated_keeps_full_result() {
-    let out = partition("test.copy", |t| {
-        t.shared::<Copy>(Shared::Replicated);
+    let out = partition("test.copy", |b| {
+        b.op::<Copy>().partition_shared(Shared::Replicated);
     });
     assert!(!out.contains("test.copy %arg0 : tensor<1xi32>"), "{out}");
 }
 
 #[test]
 fn registered_partition_shards_result() {
-    let out = partition("test.clamp", |t| {
-        t.add::<Clamp>();
+    let out = partition("test.clamp", |b| {
+        b.op::<Clamp>().partition();
     });
     assert!(out.contains("test.clamp %arg0 : tensor<1xi32>"), "{out}");
 }

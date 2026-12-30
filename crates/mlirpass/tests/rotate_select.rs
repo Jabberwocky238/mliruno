@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{LlvmToX86, PassCx, PassManager};
+use mlirpass::{Behaviors, LlvmToX86, PassCx, PassManager};
 
 /// 只用调用线程的执行器
 fn one_thread() -> MultiThreadExecutor {
@@ -22,12 +22,13 @@ fn select(op: &str, w: u32, second: &str, fixed: bool) -> (usize, usize) {
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = one_thread();
     let (k, n) = if fixed { (format!("%k = llvm.mlir.constant(5 : i{w}) : i{w}\n"), "%k") } else { (String::new(), "%n") };
     let ir = format!("module {{\nllvm.func @f(%a: i{w}, %b: i{w}, %n: i{w}) -> i{w} {{\n{k}%r = llvm.intr.{op}(%a, {second}, {n}) : (i{w}, i{w}, i{w}) -> i{w}\nllvm.return %r : i{w}\n}}\n}}\n");
     let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToX86::new()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+    PassManager::new().add(LlvmToX86::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
     let out = ds.print((&exec, &ctx), &ssa, false);
     (out.matches("x86.rol_").count() + out.matches("x86.ror_").count(), out.matches("x86.or_").count())
 }

@@ -37,7 +37,7 @@ use mliruno::context::At;
 use mliruno::format::{dialect, Dialects, PrintFlags};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
+    AffineToScf, ArithToLlvm, Behaviors, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
     AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness, BufferHoisting, ArithEmulateUnsupportedFloats, MathExtendToSupportedTypes, MathSincosFusion, MathUpliftToFma, SimplifyDepthwiseConv, LinalgToLoops, LoopKind, LinalgToStandard, ReifyResultShapes, SparseAssembler, SparseBufferRewrite, GenerateRuntimeVerification, BufferDeallocationPipeline, OwnershipBasedBufferDeallocation, ElideReinterpretCast, ArithEmulateWideInt, IntRangeNarrowing, IntRangeOptimizations, UnsignedWhenEquivalent, LegalizeForExport, UseDefaultVisibility, TensorToLinalg, MathToEmitC, ComplexToLibm, BufferizationToMemRef, FoldTensorSubsetOps, FlattenMemRefs, NormalizeMemRefs, ArithToApFloat, MathToApFloat,
 };
 use mliruno::pass::{DeadSlotElim, PostRaForward, PreRegAlloc, RegAllocOnly};
@@ -1994,7 +1994,7 @@ impl From<String> for Failure {
 }
 
 /// 处理一段输入，返回打印结果
-fn process((exec, ctx): (&Exec, &Context), o: &Options, dialects: &Dialects, src: &str) -> Result<Vec<u8>, Failure> {
+fn process((exec, ctx): (&Exec, &Context), o: &Options, (dialects, behaviors): (&Dialects, &Behaviors), src: &str) -> Result<Vec<u8>, Failure> {
     let t = std::time::Instant::now();
     let report = |what: &str, t: std::time::Instant| {
         if o.timing {
@@ -2044,7 +2044,7 @@ fn process((exec, ctx): (&Exec, &Context), o: &Options, dialects: &Dialects, src
     let ran = (|| {
         for pm in build_pipeline(o)? {
             let t = std::time::Instant::now();
-            if let Err(e) = pm.run((exec, PassCx::new(ctx, dialects)), &mut ssa) {
+            if let Err(e) = pm.run((exec, PassCx::new(ctx, dialects, behaviors)), &mut ssa) {
                 // 各条错误的 op 都是读入的：报它们在源文本里的行列（同 mlir-opt 的 `file:line:col: error:`）
                 let at: Option<Vec<(usize, usize, String)>> = e
                     .errors()
@@ -2149,6 +2149,7 @@ fn run(o: &Options) -> Result<(), String> {
     };
     let t = std::time::Instant::now();
     let dialects = registered(o.machine);
+    let behaviors = Behaviors::upstream(&dialects);
     let mut ctx = Context::new();
     dialects.declare(&mut ctx);
     if o.timing {
@@ -2170,14 +2171,14 @@ fn run(o: &Options) -> Result<(), String> {
                 out.extend_from_slice(SPLIT_MARKER.as_bytes());
                 out.push(b'\n');
             }
-            match finish(o, &name, chunk, line0, process((exec, &ctx), o, &dialects, chunk)) {
+            match finish(o, &name, chunk, line0, process((exec, &ctx), o, (&dialects, &behaviors), chunk)) {
                 Ok(s) => out.extend_from_slice(&s),
                 Err(e) => failed.extend(e),
             }
             line0 += chunk.matches('\n').count() + 1;
         }
     } else {
-        match finish(o, &name, &src, 0, process((exec, &ctx), o, &dialects, &src)) {
+        match finish(o, &name, &src, 0, process((exec, &ctx), o, (&dialects, &behaviors), &src)) {
             Ok(s) => out = s,
             Err(e) => failed.extend(e),
         }

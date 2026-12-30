@@ -10,7 +10,7 @@ use mlirformat::dialects::{arith, builtin, func, llvm, memref};
 use mlirformat::Dialects;
 
 use super::{FuncToLlvm, LlvmTypes, MemRefToLlvm, ReconcileUnrealizedCasts};
-use crate::{Pass, PassCx};
+use crate::{Behaviors, Pass, PassCx};
 
 fn lower(src: &str) -> String {
     let mut ds = Dialects::new();
@@ -24,7 +24,8 @@ fn lower(src: &str) -> String {
     let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
-    let cx = PassCx::new(&ctx, &ds);
+    let b = Behaviors::upstream(&ds);
+    let cx = PassCx::new(&ctx, &ds, &b);
     let t = LlvmTypes::default();
     MemRefToLlvm::new(t).run((&crate::test_exec(), cx), &mut ssa, top).unwrap();
     FuncToLlvm::new(t).run((&crate::test_exec(), cx), &mut ssa, top).unwrap();

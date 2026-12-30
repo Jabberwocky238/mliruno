@@ -18,6 +18,7 @@ mod promote_buffers;
 mod promote;
 mod region_branch;
 mod rewrite;
+mod shared;
 mod speculate;
 mod symbol_table;
 mod terminator;
@@ -27,7 +28,7 @@ mod widen;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Pass, PassCx, PassManager};
+use mlirpass::{Behaviors, Pass, PassCx, PassManager};
 use functable::MultiThreadExecutor;
 
 use test_dialect::TestDialect;
@@ -39,11 +40,16 @@ fn exec() -> MultiThreadExecutor {
 
 /// 解析 `src`、跑 `pass`、打印
 pub(crate) fn run(pass: impl Pass<functable::MultiThreadExecutor> + 'static, src: &str) -> String {
-    try_run(pass, src).unwrap_or_else(|e| panic!("pass 失败：{e}"))
+    run_with(pass, |_| {}, src)
 }
 
-/// 同 [`run`]，pass 失败时返回错误
-pub(crate) fn try_run(pass: impl Pass<functable::MultiThreadExecutor> + 'static, src: &str) -> Result<String, String> {
+/// 同 [`run`]，跑之前用 `setup` 往共用的行为表上登记
+pub(crate) fn run_with(pass: impl Pass<functable::MultiThreadExecutor> + 'static, setup: impl FnOnce(&mut Behaviors), src: &str) -> String {
+    try_run(pass, setup, src).unwrap_or_else(|e| panic!("pass 失败：{e}"))
+}
+
+/// 同 [`run_with`]，pass 失败时返回错误
+pub(crate) fn try_run(pass: impl Pass<functable::MultiThreadExecutor> + 'static, setup: impl FnOnce(&mut Behaviors), src: &str) -> Result<String, String> {
     let ds = dialects();
     let ctx = context(&ds);
     let exec = exec();
@@ -54,7 +60,9 @@ pub(crate) fn try_run(pass: impl Pass<functable::MultiThreadExecutor> + 'static,
         Some(f) if f == "func.func" && src.trim_start().starts_with("module") => PassManager::new().nest(f, PassManager::new().add(pass)),
         _ => PassManager::new().add(pass),
     };
-    pm.run((&exec, PassCx::new(&ctx, &ds)), &mut ssa).map_err(|e| format!("{e:?}"))?;
+    let mut behaviors = Behaviors::upstream(&ds);
+    setup(&mut behaviors);
+    pm.run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).map_err(|e| format!("{e:?}"))?;
     Ok(ds.print((&exec, &ctx), &ssa, false))
 }
 

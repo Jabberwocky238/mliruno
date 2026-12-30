@@ -18,22 +18,15 @@ use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// 展开 `quant.qcast` / `quant.dcast`
-pub struct LowerQuantOps {
-    behaviors: Behaviors,
-}
-
-impl Default for LowerQuantOps {
-    fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct LowerQuantOps;
 
 impl LowerQuantOps {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 
@@ -45,7 +38,7 @@ impl<E: Executor + Sync> Pass<E> for LowerQuantOps {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<quant::QuantizeCastOp>() || ssa.op(o).is::<quant::DequantizeCastOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for o in ops {
             let quantize = rw.ssa().op(o).is::<quant::QuantizeCastOp>();
             if !(Lower { rw: &mut rw, at: At::Before(o), quantize }).op(ctx, o) {

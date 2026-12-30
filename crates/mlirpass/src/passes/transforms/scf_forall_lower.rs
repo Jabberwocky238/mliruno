@@ -17,32 +17,23 @@ use mlircontext::{Attr, OpId, ValueId};
 use mlirformat::dialects::scf;
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// `scf.forall` → 嵌套 `scf.for`
-pub struct ForallToForLoop {
-    behaviors: Behaviors,
-}
+#[derive(Default)]
+pub struct ForallToForLoop;
 
 /// `scf.forall` → `scf.parallel`
-pub struct ForallToParallelLoop {
-    behaviors: Behaviors,
-}
+#[derive(Default)]
+pub struct ForallToParallelLoop;
 
 /// 没有结果的 `scf.parallel` → 嵌套 `scf.for`
-pub struct ParallelForToNestedFors {
-    behaviors: Behaviors,
-}
-
-impl Default for ParallelForToNestedFors {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct ParallelForToNestedFors;
 
 impl ParallelForToNestedFors {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self
     }
 }
 
@@ -60,34 +51,22 @@ impl<E: Executor + Sync> Pass<E> for ParallelForToNestedFors {
                 continue;
             }
             let Some(&body) = ssa.region(p.region).blocks().first() else { continue };
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             Lowering { rw: &mut rw, op }.nest(&p.lower_bound, &p.upper_bound, &p.step, body);
         }
         Ok(())
     }
 }
 
-impl Default for ForallToForLoop {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ForallToForLoop {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
-
-impl Default for ForallToParallelLoop {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
 impl ForallToParallelLoop {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self
     }
 }
 
@@ -103,7 +82,7 @@ impl<E: Executor + Sync> Pass<E> for ForallToForLoop {
             if !f.outputs.is_empty() {
                 continue;
             }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             Lowering { rw: &mut rw, op }.to_for(&f);
         }
         Ok(())
@@ -122,7 +101,7 @@ impl<E: Executor + Sync> Pass<E> for ForallToParallelLoop {
             if !f.outputs.is_empty() {
                 return Err(PassError::new(Pass::<E>::name(self), "only fully bufferized scf.forall ops can be lowered to scf.parallel").at(op));
             }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             Lowering { rw: &mut rw, op }.to_parallel(&f);
         }
         Ok(())

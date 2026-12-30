@@ -148,7 +148,7 @@ pub use remove_dead_values::RemoveDeadValues;
 pub use scf_for_canon::ScfForLoopCanonicalization;
 pub use affine_vectorize::AffineVectorize;
 pub use linalg_fuse::LinalgFuseElementwise;
-pub use linalg_generalize::{GeneralizeTable, LinalgGeneralize};
+pub use linalg_generalize::LinalgGeneralize;
 pub use linalg_block_pack_matmul::{BlockPackOptions, LinalgBlockPackMatmul};
 pub use scalarize_single_element_return::ScalarizeSingleElementTensorReturn;
 pub use memref_expand::MemRefExpand;
@@ -162,7 +162,6 @@ pub use int_range_opts::{IntRangeNarrowing, IntRangeOptimizations, UnsignedWhenE
 pub use ownership_dealloc::{BufferDeallocationPipeline, OwnershipBasedBufferDeallocation};
 pub use runtime_verification::GenerateRuntimeVerification;
 pub use optimize_allocation_liveness::OptimizeAllocationLiveness;
-pub(crate) use linalg_generalize::{NamedOps, upstream_named};
 pub use linalg_inline_scalar::LinalgInlineScalarOperands;
 pub use linalg_morph::{LinalgMorph, MorphDirections};
 pub use one_shot_bufferize::{EliminateEmptyTensors, OneShotBufferize};

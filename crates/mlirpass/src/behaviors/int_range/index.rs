@@ -11,40 +11,40 @@ use mlirformat::dialects::index::{self, IndexCmpPredicate};
 use mlircontext::StaticSingleAssignment;
 
 use super::infer::{CmpMode, CmpPred};
-use super::{all, by_args, ConstantIntRanges, Handler, InferIntRange, Table, INDEX_MAX_WIDTH, INDEX_MIN_WIDTH};
+use super::{all, by_args, Behaviors, ConstantIntRanges, InferIntRange, INDEX_MAX_WIDTH, INDEX_MIN_WIDTH};
 
-pub(super) fn register(t: &mut Table<dyn Handler>) {
-    by_index::<index::AddOp>(t, CmpMode::Both, |x| ConstantIntRanges::add(x, IntegerOverflowFlags::none));
-    by_index::<index::SubOp>(t, CmpMode::Both, |x| ConstantIntRanges::sub(x, IntegerOverflowFlags::none));
-    by_index::<index::MulOp>(t, CmpMode::Both, |x| ConstantIntRanges::mul(x, IntegerOverflowFlags::none));
-    by_index::<index::DivUOp>(t, CmpMode::Unsigned, ConstantIntRanges::div_u);
-    by_index::<index::DivSOp>(t, CmpMode::Signed, ConstantIntRanges::div_s);
-    by_index::<index::CeilDivUOp>(t, CmpMode::Unsigned, ConstantIntRanges::ceil_div_u);
-    by_index::<index::CeilDivSOp>(t, CmpMode::Signed, ConstantIntRanges::ceil_div_s);
-    by_index::<index::FloorDivSOp>(t, CmpMode::Signed, ConstantIntRanges::floor_div_s);
-    by_index::<index::RemSOp>(t, CmpMode::Signed, ConstantIntRanges::rem_s);
-    by_index::<index::RemUOp>(t, CmpMode::Unsigned, ConstantIntRanges::rem_u);
-    by_index::<index::MaxSOp>(t, CmpMode::Signed, ConstantIntRanges::max_s);
-    by_index::<index::MaxUOp>(t, CmpMode::Unsigned, ConstantIntRanges::max_u);
-    by_index::<index::MinSOp>(t, CmpMode::Signed, ConstantIntRanges::min_s);
-    by_index::<index::MinUOp>(t, CmpMode::Unsigned, ConstantIntRanges::min_u);
-    by_index::<index::ShlOp>(t, CmpMode::Both, |x| ConstantIntRanges::shl(x, IntegerOverflowFlags::none));
-    by_index::<index::ShrSOp>(t, CmpMode::Signed, ConstantIntRanges::shr_s);
-    by_index::<index::ShrUOp>(t, CmpMode::Unsigned, ConstantIntRanges::shr_u);
-    by_index::<index::AndOp>(t, CmpMode::Unsigned, ConstantIntRanges::and);
-    by_index::<index::OrOp>(t, CmpMode::Unsigned, ConstantIntRanges::or);
-    by_index::<index::XOrOp>(t, CmpMode::Unsigned, ConstantIntRanges::xor);
-    t.add::<index::ConstantOp>();
-    t.add::<index::BoolConstantOp>();
-    t.add::<index::CastSOp>();
-    t.add::<index::CastUOp>();
-    t.add::<index::CmpOp>();
-    t.add::<index::SizeOfOp>();
+pub(super) fn register(b: &mut Behaviors) {
+    by_index::<index::AddOp>(b, CmpMode::Both, |x| ConstantIntRanges::add(x, IntegerOverflowFlags::none));
+    by_index::<index::SubOp>(b, CmpMode::Both, |x| ConstantIntRanges::sub(x, IntegerOverflowFlags::none));
+    by_index::<index::MulOp>(b, CmpMode::Both, |x| ConstantIntRanges::mul(x, IntegerOverflowFlags::none));
+    by_index::<index::DivUOp>(b, CmpMode::Unsigned, ConstantIntRanges::div_u);
+    by_index::<index::DivSOp>(b, CmpMode::Signed, ConstantIntRanges::div_s);
+    by_index::<index::CeilDivUOp>(b, CmpMode::Unsigned, ConstantIntRanges::ceil_div_u);
+    by_index::<index::CeilDivSOp>(b, CmpMode::Signed, ConstantIntRanges::ceil_div_s);
+    by_index::<index::FloorDivSOp>(b, CmpMode::Signed, ConstantIntRanges::floor_div_s);
+    by_index::<index::RemSOp>(b, CmpMode::Signed, ConstantIntRanges::rem_s);
+    by_index::<index::RemUOp>(b, CmpMode::Unsigned, ConstantIntRanges::rem_u);
+    by_index::<index::MaxSOp>(b, CmpMode::Signed, ConstantIntRanges::max_s);
+    by_index::<index::MaxUOp>(b, CmpMode::Unsigned, ConstantIntRanges::max_u);
+    by_index::<index::MinSOp>(b, CmpMode::Signed, ConstantIntRanges::min_s);
+    by_index::<index::MinUOp>(b, CmpMode::Unsigned, ConstantIntRanges::min_u);
+    by_index::<index::ShlOp>(b, CmpMode::Both, |x| ConstantIntRanges::shl(x, IntegerOverflowFlags::none));
+    by_index::<index::ShrSOp>(b, CmpMode::Signed, ConstantIntRanges::shr_s);
+    by_index::<index::ShrUOp>(b, CmpMode::Unsigned, ConstantIntRanges::shr_u);
+    by_index::<index::AndOp>(b, CmpMode::Unsigned, ConstantIntRanges::and);
+    by_index::<index::OrOp>(b, CmpMode::Unsigned, ConstantIntRanges::or);
+    by_index::<index::XOrOp>(b, CmpMode::Unsigned, ConstantIntRanges::xor);
+    b.op::<index::ConstantOp>().int_range();
+    b.op::<index::BoolConstantOp>().int_range();
+    b.op::<index::CastSOp>().int_range();
+    b.op::<index::CastUOp>().int_range();
+    b.op::<index::CmpOp>().int_range();
+    b.op::<index::SizeOfOp>().int_range();
 }
 
 /// 登记 op `T`：按 64 位与 32 位各用 `f` 推一次（[`ConstantIntRanges::index_op`]）
-fn by_index<T: Op + 'static>(t: &mut Table<dyn Handler>, mode: CmpMode, f: impl Fn(&[ConstantIntRanges]) -> ConstantIntRanges + Send + Sync + 'static) {
-    by_args(t, move |_: &T, a| ConstantIntRanges::index_op(&f, a, mode));
+fn by_index<T: Op + 'static>(b: &mut Behaviors, mode: CmpMode, f: impl Fn(&[ConstantIntRanges]) -> ConstantIntRanges + Send + Sync + 'static) {
+    by_args(b, move |_: &T, a| ConstantIntRanges::index_op(&f, a, mode));
 }
 
 impl From<IndexCmpPredicate> for CmpPred {

@@ -30,31 +30,25 @@ use mlircontext::OpId;
 use mlirformat::dialects::affine;
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// 超向量化
 pub struct AffineVectorize {
     sizes: Vec<i64>,
     fastest: Vec<i64>,
     reductions: bool,
-    behaviors: Behaviors,
 }
 
 impl AffineVectorize {
     /// 虚拟向量长度 `sizes`（每维一个）
     pub fn new(sizes: Vec<i64>) -> Self {
-        Self { sizes, fastest: Vec::new(), reductions: false, behaviors: Behaviors::upstream() }
+        Self { sizes, fastest: Vec::new(), reductions: false }
     }
 
     /// 各向量维要对应的 memref 维（从最内维往外数，0 为最内维；`test-fastest-varying`）
     pub fn fastest_varying(mut self, dims: Vec<i64>) -> Self {
         self.fastest = dims;
         self
-    }
-
-    /// 用到的行为表（外部方言的组合运算往里登记）
-    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
-        &mut self.behaviors
     }
 
     /// 向量化归约循环（`vectorize-reductions`，只支持一维）
@@ -93,7 +87,7 @@ impl<E: Executor + Sync> Pass<E> for AffineVectorize {
 impl AffineVectorize {
     fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId) {
         let ctx = cx.ctx();
-        let an = AffineLoops { cx, ssa, combine: self.behaviors.combine() };
+        let an = AffineLoops { cx, ssa, combine: cx.behaviors().combine() };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();
         for l in ssa.op(func).postorder() {
@@ -115,7 +109,7 @@ impl AffineVectorize {
             for m in bucket {
                 let mut loop_dim = BTreeMap::new();
                 m.assign(0, &mut loop_dim);
-                let mut v = Vectorizer::new(cx, ssa, &self.behaviors, &self.sizes, &loop_dim, &reductions);
+                let mut v = Vectorizer::new(cx, ssa, &self.sizes, &loop_dim, &reductions);
                 if v.nest(ctx, m.op) {
                     break;
                 }

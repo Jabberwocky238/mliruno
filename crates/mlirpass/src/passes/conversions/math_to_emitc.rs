@@ -9,7 +9,7 @@ use mlircontext::{FloatKind, OpId, Ty, TypeData};
 use mlirformat::dialects::{emitc, math};
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// 被调函数的语言标准
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,13 +20,12 @@ pub enum LanguageTarget {
 
 /// math → emitc 调用
 pub struct MathToEmitC {
-    behaviors: Behaviors,
     target: LanguageTarget,
 }
 
 impl MathToEmitC {
     pub fn new(target: LanguageTarget) -> Self {
-        Self { behaviors: Behaviors::upstream(), target }
+        Self { target }
     }
 }
 
@@ -38,7 +37,7 @@ impl<E: Executor + Sync> Pass<E> for MathToEmitC {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for o in ops {
             let Some(name) = callee(rw.ssa(), o) else { continue };
             let ssa = rw.ssa();

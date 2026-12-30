@@ -82,7 +82,7 @@ impl Step for DeadSlotElimStep {
         let isa = &target.isa();
         for region in bodies(ssa, op) {
             let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
-            dead_slot_stores(ssa, region, isa.roles(), &accesses);
+            dead_slot_stores(ssa, region, cx.behaviors().roles(), &accesses);
         }
         Ok(())
     }
@@ -100,7 +100,7 @@ impl Step for PostRaForwardStep {
     fn run((_, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config) -> Result<(), String> {
         let ctx = cx.ctx();
         let isa = &target.isa();
-        let (roles, regs) = (isa.roles(), isa.regs(ctx, true));
+        let (roles, regs) = (cx.behaviors().roles(), isa.regs(ctx, true));
         let phys = |t: Ty| isa.reg_of(ctx, t).and_then(|(c, n)| Some((c, n?)));
         for region in bodies(ssa, op) {
             let plain = |ssa: &StaticSingleAssignment<'_>, o| roles.plain_operands(ssa, o);

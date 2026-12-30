@@ -3,9 +3,9 @@
 
 use mlircontext::{Attr, Context, OpId, Ty};
 use mlircontext::StaticSingleAssignment;
-use mlirpass::{Canonicalize, Fold, Folded, Materialize};
+use mlirpass::{Behaviors, Canonicalize, Fold, Folded, Materialize};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::{Absorb, Add, Constant};
 
 /// 第 `i` 个操作数是整数 0
@@ -40,12 +40,10 @@ impl<'a> Materialize<'a> for Constant {
     }
 }
 
-/// 函数体 `body`（最后一个值 `%r` 返回）跑 canonicalize；`setup` 往折叠表里登记
-fn canon(body: &str, setup: impl FnOnce(&mut mlirpass::FoldTable)) -> String {
+/// 函数体 `body`（最后一个值 `%r` 返回）跑 canonicalize；`setup` 往行为表里登记
+fn canon(body: &str, setup: impl FnOnce(&mut Behaviors)) -> String {
     let src = format!("func.func @f(%x: i32) -> i32 {{\n{body}\n  return %r : i32\n}}\n");
-    let mut pass = Canonicalize::new();
-    setup(pass.behaviors_mut().fold_mut());
-    run(pass, &src)
+    run_with(Canonicalize::new(), setup, &src)
 }
 
 const ADD_ZERO: &str = "  %c0 = arith.constant 0 : i32\n  %r = test.add %x, %c0 : i32";
@@ -58,8 +56,8 @@ fn unregistered_fold_keeps_op() {
 
 #[test]
 fn registered_fold_replaces_with_value() {
-    let out = canon(ADD_ZERO, |t| {
-        t.add::<Add>();
+    let out = canon(ADD_ZERO, |b| {
+        b.op::<Add>().fold();
     });
     assert!(!out.contains("test.add"), "{out}");
     assert!(out.contains("return %arg0 : i32"), "{out}");
@@ -67,8 +65,8 @@ fn registered_fold_replaces_with_value() {
 
 #[test]
 fn registered_fold_keeps_op_when_it_declines() {
-    let out = canon("  %c1 = arith.constant 1 : i32\n  %r = test.add %x, %c1 : i32", |t| {
-        t.add::<Add>();
+    let out = canon("  %c1 = arith.constant 1 : i32\n  %r = test.add %x, %c1 : i32", |b| {
+        b.op::<Add>().fold();
     });
     assert!(out.contains("test.add"), "{out}");
 }
@@ -77,16 +75,17 @@ const TEST_ZERO: &str = "  %c0 = test.constant 0 : i32\n  %r = test.add %x, %c0 
 
 #[test]
 fn constant_like_without_fold_has_no_value() {
-    let out = canon(TEST_ZERO, |t| {
-        t.add::<Add>();
+    let out = canon(TEST_ZERO, |b| {
+        b.op::<Add>().fold();
     });
     assert!(out.contains("test.add"), "{out}");
 }
 
 #[test]
 fn constant_like_with_fold_provides_value() {
-    let out = canon(TEST_ZERO, |t| {
-        t.add::<Add>().add::<Constant>();
+    let out = canon(TEST_ZERO, |b| {
+        b.op::<Add>().fold();
+        b.op::<Constant>().fold();
     });
     assert!(!out.contains("test.add"), "{out}");
 }
@@ -95,16 +94,18 @@ const ABSORB: &str = "  %c5 = arith.constant 5 : i32\n  %r = test.absorb %x, %c5
 
 #[test]
 fn folded_constant_without_materializer_keeps_op() {
-    let out = canon(ABSORB, |t| {
-        t.add::<Absorb>();
+    let out = canon(ABSORB, |b| {
+        b.op::<Absorb>().fold();
     });
     assert!(out.contains("test.absorb"), "{out}");
 }
 
 #[test]
 fn folded_constant_materialized_by_dialect() {
-    let out = canon(ABSORB, |t| {
-        t.add::<Absorb>().add::<Constant>().materialize_with::<Constant>("test");
+    let out = canon(ABSORB, |b| {
+        b.op::<Absorb>().fold();
+        b.op::<Constant>().fold();
+        b.materialize_with::<Constant>("test");
     });
     assert!(!out.contains("test.absorb"), "{out}");
     assert!(out.contains("test.constant 5 : i32"), "{out}");

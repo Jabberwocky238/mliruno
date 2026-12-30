@@ -64,7 +64,7 @@ use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_lower::{NarrowExt, leaves};
 use crate::layout::LlvmTy;
 use super::{Build, Split};
-use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, Rewriter, RuleTable};
 
 /// llvm → riscv 选指令（XLEN 是类型参数 `X`：[`riscv::Rv64`] / [`riscv::Rv32`]；公共遍历见 [`InstructionSelect`]）
 pub type LlvmToRiscv<X = riscv::Rv64> = InstructionSelect<RiscvSelect<X>>;
@@ -163,7 +163,7 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
         if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::ResumeOp>() { 2 } else { 0 }
     }
 
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError> {
         // 声明（没有函数体）
         if ssa.region(ssa.op(f).regions()[0]).blocks().is_empty() {
             return Ok(false);
@@ -176,7 +176,7 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
         // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]；结果降级时的各返回、`va_start`
         // 要知道函数的签名，不走规则
         {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             mem::frame_objects::<X>(&mut rw, f);
             if let Some(h) = hidden
                 && !ctrl::demoted_returns::<X>(&mut rw, f, h)
@@ -469,11 +469,10 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }
     // RV32 按整数传的 f64：一对整数经栈上的临时槽拼回
-    let behaviors = Behaviors::upstream();
     for (a, old, vals, copies) in pending {
         let Some(anchor) = first else { break };
         let f = {
-            let mut rw = Rewriter::new(b.ssa, cx.ctx(), cx.dialects(), &behaviors);
+            let mut rw = Rewriter::new(b.ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             let mut e = Emit::<X>::new(&mut rw, anchor);
             abi::pair_to_f64(ctx, &mut e, vals[0], vals[1])
         };

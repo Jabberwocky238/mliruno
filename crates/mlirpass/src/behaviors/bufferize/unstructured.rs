@@ -12,11 +12,11 @@ use mlirformat::dialects::{bufferization, cf, memref};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, LayoutMap, Relation};
-use crate::{BranchTable, BufferizeError};
+use crate::{Branches, BufferizeError};
 use crate::consts::IrBuild;
 
 /// 分支 op 给各后继传的操作数在 op 操作数里的（起点, 个数）：按后继顺序在操作数里依次往后找
-fn forwarded_ranges(ssa: &StaticSingleAssignment<'_>, branch: &BranchTable, op: OpId) -> Vec<(usize, usize)> {
+fn forwarded_ranges(ssa: &StaticSingleAssignment<'_>, branch: Branches<'_>, op: OpId) -> Vec<(usize, usize)> {
     let operands = ssa.op(op).operands();
     let mut from = 0;
     let mut out = Vec::new();
@@ -31,7 +31,7 @@ fn forwarded_ranges(ssa: &StaticSingleAssignment<'_>, branch: &BranchTable, op: 
 }
 
 /// 块参数 `v` 的各个调用者操作数：前驱分支传给它的（分支 op, 操作数下标）（上游 `getCallerOpOperands`）
-pub(super) fn caller_operands(ssa: &StaticSingleAssignment<'_>, branch: &BranchTable, v: ValueId) -> Vec<(OpId, usize)> {
+pub(super) fn caller_operands(ssa: &StaticSingleAssignment<'_>, branch: Branches<'_>, v: ValueId) -> Vec<(OpId, usize)> {
     let Def::Arg(b, j) = ssa.value(v).def() else { return Vec::new() };
     let mut out = Vec::new();
     for u in ssa.block(b).preds() {

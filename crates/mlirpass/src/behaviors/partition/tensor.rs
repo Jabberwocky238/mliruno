@@ -11,10 +11,11 @@ use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{shard, tensor};
 use mlircontext::StaticSingleAssignment;
 
-use super::{IteratorType, PartitionTable, Partition, Partitioner, Sharding};
+use super::{Behaviors, IteratorType, Partition, Partitioner, Sharding};
 
-pub(super) fn register(t: &mut PartitionTable) {
-    t.add::<tensor::EmptyOp>().add::<tensor::SplatOp>();
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<tensor::EmptyOp>().partition();
+    b.op::<tensor::SplatOp>().partition();
 }
 
 fn rank(ctx: &Context, ty: Ty) -> usize {

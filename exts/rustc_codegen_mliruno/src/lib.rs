@@ -58,6 +58,7 @@ use rustc_session::config::OutputFilenames;
 use rustc_session::output::OutputType;
 
 use mliruno::format::Dialects;
+use mliruno::pass::Behaviors;
 use functable::{Executor, MultiThreadExecutor};
 
 /// `codegen_crate` 交给 `join_codegen` 的结果：代码生成是同步做完的
@@ -78,15 +79,15 @@ struct Job {
 
 impl Job {
     /// pass → 发射；`--emit=llvm-ir` 时先按 custom 形式打印
-    /// `machine`：目标机器；只出 `.ll` 时为 `None`。`dialects`：建模块时登记的方言（整个后端建一次）
-    fn run(&mut self, exec: &(impl Executor + Sync + 'static), machine: Option<&target::Machine>, dialects: &Dialects, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
+    /// `machine`：目标机器；只出 `.ll` 时为 `None`。`dialects`：建模块时登记的方言；`behaviors`：按它建的行为表（都是整个后端建一次）
+    fn run(&mut self, exec: &(impl Executor + Sync + 'static), machine: Option<&target::Machine>, (dialects, behaviors): (&Dialects, &Behaviors), own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let Some(mut m) = self.module.take() else { return Ok(()) };
         if let Some(path) = &self.ir {
             let printed = m.print(exec, dialects);
             std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         }
         if let (Some(machine), Some(path)) = (machine, &self.obj) {
-            machine.object(exec, dialects, m, path, own_sections, pic, optimize)?;
+            machine.object(exec, (dialects, behaviors), m, path, own_sections, pic, optimize)?;
         }
         Ok(())
     }
@@ -152,8 +153,9 @@ impl CodegenBackend for MlirunoBackend {
         } else {
             None
         };
-        // 方言：整个后端建一次，各 CGU 共用
+        // 方言与行为表：整个后端各建一次，各 CGU 共用
         let dialects = machine.as_ref().map_or_else(ModuleIr::dialects, target::Machine::dialects);
+        let behaviors = &Behaviors::upstream(&dialects);
         // 每个函数、每个全局量各自成节（同 rustc 的 `function_sections`：-Zfunction-sections，缺省按目标）
         let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
         // 位置无关（同 rustc 的 `-Crelocation-model`，缺省按目标）：带地址的只读数据放 `.data.rel.ro`
@@ -181,7 +183,7 @@ impl CodegenBackend for MlirunoBackend {
             let exec = &exec;
             let put = IntoDynSyncSend(|out, mut job: Job, here: bool| {
                 let task = move || {
-                    let result = job.run(exec, machine, dialects.0, own_sections, pic, optimize);
+                    let result = job.run(exec, machine, (dialects.0, behaviors), own_sections, pic, optimize);
                     _ = Option::insert(out, (job, result));
                 };
                 if here {

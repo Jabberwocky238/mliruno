@@ -12,48 +12,55 @@ use mlirformat::dialects::math;
 use alloc::vec::Vec;
 
 use super::arith::{attr, binary, bool_scalar, filled, konst, min_normal, poisoned, unary};
-use super::{FoldTable, Fold, Folded};
+use crate::Behaviors;
+use super::{Fold, Folded};
 
-impl FoldTable {
-    /// math 方言的折叠
-    pub(super) fn math(&mut self) {
-        self.add::<math::AbsF>().add::<math::AbsIOp>().add::<math::Atan2Op>().add::<math::CopySignOp>().add::<math::FPowIOp>();
-        self.add::<math::IPowIOp>().add::<math::IsNormalOp>().add::<math::Log1pOp>().add::<math::RsqrtOp>().add::<math::SincosOp>();
-        self.on(|o: &math::AcosOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::acos, never));
-        self.on(|o: &math::AcoshOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::acosh, never));
-        self.on(|o: &math::AsinOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::asin, never));
-        self.on(|o: &math::AsinhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::asinh, never));
-        self.on(|o: &math::AtanOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::atan, never));
-        self.on(|o: &math::AtanhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::atanh, never));
-        self.on(|o: &math::CbrtOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cbrt, never));
-        self.on(|o: &math::CosOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cos, never));
-        self.on(|o: &math::CoshOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cosh, never));
-        self.on(|o: &math::SinOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sin, never));
-        self.on(|o: &math::SinhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sinh, never));
-        self.on(|o: &math::ErfOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::erf, never));
-        self.on(|o: &math::ErfcOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::erfc, never));
-        self.on(|o: &math::LogOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log, negative));
-        self.on(|o: &math::Log2Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log2, negative));
-        self.on(|o: &math::Log10Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log10, negative));
-        self.on(|o: &math::SqrtOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sqrt, negative));
-        self.on(|o: &math::ExpOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::exp, never));
-        self.on(|o: &math::Exp2Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::exp2, never));
-        self.on(|o: &math::ExpM1Op, ssa, c| libm1(ssa.ctx(), c, o.result, libm::expm1, never));
-        self.on(|o: &math::TanOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::tan, never));
-        self.on(|o: &math::TanhOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::tanh, never));
-        self.on(|o: &math::RoundOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::round, never));
-        self.on(|o: &math::TruncOp, ssa, c| libm1(ssa.ctx(), c, o.result, libm::trunc, never));
-        self.on(|o: &math::PowFOp, ssa, c| libm2(ssa.ctx(), c, o.result, libm::pow));
-        self.on(|o: &math::CeilOp, ssa, c| exact(ssa.ctx(), c, o.result, f64::ceil));
-        self.on(|o: &math::FloorOp, ssa, c| exact(ssa.ctx(), c, o.result, f64::floor));
-        self.on(|o: &math::RoundEvenOp, ssa, c| exact(ssa.ctx(), c, o.result, f64::round_ties_even));
-        self.on(|o: &math::CountLeadingZerosOp, ssa, c| count(ssa.ctx(), c, o.result, ApInt::count_leading_zeros));
-        self.on(|o: &math::CountTrailingZerosOp, ssa, c| count(ssa.ctx(), c, o.result, ApInt::count_trailing_zeros));
-        self.on(|o: &math::CtPopOp, ssa, c| count(ssa.ctx(), c, o.result, ApInt::popcount));
-        self.on(|o: &math::IsFiniteOp, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(!x.is_nan() && !x.is_inf())));
-        self.on(|o: &math::IsInfOp, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(x.is_inf())));
-        self.on(|o: &math::IsNaNOp, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(x.is_nan())));
-    }
+/// math 方言的折叠
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<math::AbsF>().fold();
+    b.op::<math::AbsIOp>().fold();
+    b.op::<math::Atan2Op>().fold();
+    b.op::<math::CopySignOp>().fold();
+    b.op::<math::FPowIOp>().fold();
+    b.op::<math::IPowIOp>().fold();
+    b.op::<math::IsNormalOp>().fold();
+    b.op::<math::Log1pOp>().fold();
+    b.op::<math::RsqrtOp>().fold();
+    b.op::<math::SincosOp>().fold();
+    b.op::<math::AcosOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::acos, never));
+    b.op::<math::AcoshOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::acosh, never));
+    b.op::<math::AsinOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::asin, never));
+    b.op::<math::AsinhOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::asinh, never));
+    b.op::<math::AtanOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::atan, never));
+    b.op::<math::AtanhOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::atanh, never));
+    b.op::<math::CbrtOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cbrt, never));
+    b.op::<math::CosOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cos, never));
+    b.op::<math::CoshOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::cosh, never));
+    b.op::<math::SinOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sin, never));
+    b.op::<math::SinhOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sinh, never));
+    b.op::<math::ErfOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::erf, never));
+    b.op::<math::ErfcOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::erfc, never));
+    b.op::<math::LogOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log, negative));
+    b.op::<math::Log2Op>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log2, negative));
+    b.op::<math::Log10Op>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::log10, negative));
+    b.op::<math::SqrtOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::sqrt, negative));
+    b.op::<math::ExpOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::exp, never));
+    b.op::<math::Exp2Op>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::exp2, never));
+    b.op::<math::ExpM1Op>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::expm1, never));
+    b.op::<math::TanOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::tan, never));
+    b.op::<math::TanhOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::tanh, never));
+    b.op::<math::RoundOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::round, never));
+    b.op::<math::TruncOp>().fold_with(|o, ssa, c| libm1(ssa.ctx(), c, o.result, libm::trunc, never));
+    b.op::<math::PowFOp>().fold_with(|o, ssa, c| libm2(ssa.ctx(), c, o.result, libm::pow));
+    b.op::<math::CeilOp>().fold_with(|o, ssa, c| exact(ssa.ctx(), c, o.result, f64::ceil));
+    b.op::<math::FloorOp>().fold_with(|o, ssa, c| exact(ssa.ctx(), c, o.result, f64::floor));
+    b.op::<math::RoundEvenOp>().fold_with(|o, ssa, c| exact(ssa.ctx(), c, o.result, f64::round_ties_even));
+    b.op::<math::CountLeadingZerosOp>().fold_with(|o, ssa, c| count(ssa.ctx(), c, o.result, ApInt::count_leading_zeros));
+    b.op::<math::CountTrailingZerosOp>().fold_with(|o, ssa, c| count(ssa.ctx(), c, o.result, ApInt::count_trailing_zeros));
+    b.op::<math::CtPopOp>().fold_with(|o, ssa, c| count(ssa.ctx(), c, o.result, ApInt::popcount));
+    b.op::<math::IsFiniteOp>().fold_with(|o, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(!x.is_nan() && !x.is_inf())));
+    b.op::<math::IsInfOp>().fold_with(|o, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(x.is_inf())));
+    b.op::<math::IsNaNOp>().fold_with(|o, ssa, c| classify(ssa.ctx(), c, o.result, |x| Some(x.is_nan())));
 }
 
 /// f32 / f64 的一元 libm 函数；`skip` 成立的输入不折叠

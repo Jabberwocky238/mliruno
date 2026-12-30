@@ -18,29 +18,19 @@ use functable::Executor;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::OpId;
 
-use crate::behaviors::BitsTable;
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 use consts::{merge_consts, zero_operands};
 use flags::{and_into_cmp, csel_inc_to_csinc, cset_add_to_cinc, cset_branch, cset_retest, merge_flags, merge_flags_across, sink_sub_into_cmp, sub_with_cmp};
 use mem::{frame_base_fold, pair_loads, post_index, uniform_entry_args};
 
 /// aarch64 的窥孔优化
-pub struct Aarch64Peephole {
-    /// 常量物化（行为 `Bits` 的常量值）
-    table: BitsTable,
-    branches: BranchTable,
-}
+#[derive(Clone, Copy, Default)]
+pub struct Aarch64Peephole;
 
 impl Aarch64Peephole {
     pub fn new() -> Self {
-        Self { table: BitsTable::aarch64(), branches: BranchTable::machine() }
-    }
-}
-
-impl Default for Aarch64Peephole {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
@@ -56,10 +46,10 @@ impl<E: Executor + Sync> Pass<E> for Aarch64Peephole {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         // 各步是 #[inline(never)] 的独立函数：每步只在这里调一次，全内联进 run 时单个函数 97 KB，拖慢 mliruno 自身的 release 编译
-        let (table, branches) = (&self.table, &self.branches);
+        let (bits, branches) = (cx.behaviors().bits(), cx.behaviors().branch());
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            merge_consts(ssa, region, table);
+            merge_consts(ssa, region, bits);
             zero_operands(ssa, region);
             and_into_cmp(ssa, region, cx.dialects());
             sink_sub_into_cmp(ssa, region, cx.dialects());

@@ -15,22 +15,15 @@ use mlirformat::dialects::{arith, linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use crate::passes::Ofr;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// tensor → linalg
-pub struct TensorToLinalg {
-    behaviors: Behaviors,
-}
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TensorToLinalg;
 
 impl TensorToLinalg {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
-    }
-}
-
-impl Default for TensorToLinalg {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
@@ -41,7 +34,7 @@ impl<E: Executor + Sync> Pass<E> for TensorToLinalg {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let pads: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for p in pads {
             let Some(x) = rw.ssa().op(p).get::<tensor::PadOp>() else { continue };
             decompose(&mut rw, p, &x);

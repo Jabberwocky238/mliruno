@@ -2,9 +2,9 @@
 //! 每个用例一个检验点。
 
 use mlircontext::{Attr, AttrData, Context, ValueId};
-use mlirpass::{Branch, Sccp};
+use mlirpass::{Behaviors, Branch, Sccp};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::CondBr;
 
 /// test.cond_br：后继 0 为真分支、1 为假分支；条件是常量 i1 时走定一边
@@ -46,11 +46,12 @@ fn sccp(cond: &str, t: &str, f: &str, register: bool) -> String {
 }}
 "
     );
-    let mut pass = Sccp::new();
-    if register {
-        pass.behaviors_mut().branch_mut().add::<CondBr>();
-    }
-    run(pass, &src)
+    let setup = |b: &mut Behaviors| {
+        if register {
+            b.op::<CondBr>().branch();
+        }
+    };
+    run_with(Sccp::new(), setup, &src)
 }
 
 #[test]

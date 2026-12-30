@@ -18,11 +18,10 @@ use mlircontext::{At, Mapping, StaticSingleAssignment};
 use crate::consts::IrBuild;
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
 use crate::passes::conversions::Build;
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// `affine-loop-unroll`
 pub struct AffineLoopUnroll {
-    behaviors: Behaviors,
     factor: i64,
     up_to_factor: bool,
     reps: u32,
@@ -38,7 +37,7 @@ impl Default for AffineLoopUnroll {
 
 impl AffineLoopUnroll {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream(), factor: 4, up_to_factor: false, reps: 1, full_threshold: None, cleanup: false }
+        Self { factor: 4, up_to_factor: false, reps: 1, full_threshold: None, cleanup: false }
     }
 
     /// 选项 `unroll-factor`（-1 为完全展开）
@@ -73,7 +72,7 @@ impl AffineLoopUnroll {
 
     /// 上游 `runOnAffineForOp`
     fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
-        let u = Unroller { cx, behaviors: &self.behaviors };
+        let u = Unroller { cx };
         if self.factor == -1 {
             return u.full(ssa, lp);
         }
@@ -93,7 +92,7 @@ impl<E: Executor + Sync> Pass<E> for AffineLoopUnroll {
         if !(self.factor > 0 || self.factor == -1) {
             return Err(PassError::new(Pass::<E>::name(self), "Invalid option: 'unroll-factor' should be greater than 0 or equal to -1"));
         }
-        let u = Unroller { cx, behaviors: &self.behaviors };
+        let u = Unroller { cx };
         if let (-1, Some(th)) = (self.factor, self.full_threshold) {
             let loops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<affine::ForOp>()).filter(|&o| u.trip_count(ssa, o).is_some_and(|t| t <= th)).collect();
             for lp in loops {
@@ -124,10 +123,10 @@ fn innermost(ssa: &StaticSingleAssignment<'_>, lp: OpId) -> bool {
 }
 
 /// 上游 `promoteIfSingleIteration`：只迭代一次的循环换成循环体
-pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
+pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
     let ctx = cx.ctx();
     let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
-    let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, behaviors);
+    let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, cx.behaviors());
     if AffineForLoop::new(composer, f.clone()).static_trip_count(ctx) != Some(1) {
         return false;
     }
@@ -175,14 +174,13 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors,
 /// 展开用到的上下文
 struct Unroller<'c> {
     cx: PassCx<'c>,
-    behaviors: &'c Behaviors,
 }
 
 impl Unroller<'_> {
     fn trip_count(&self, ssa: &StaticSingleAssignment<'_>, lp: OpId) -> Option<u64> {
         let ctx = ssa.ctx();
         let f = ssa.op(lp).get::<affine::ForOp>()?;
-        AffineForLoop::new(MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors), f).static_trip_count(ctx)
+        AffineForLoop::new(MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.cx.behaviors()), f).static_trip_count(ctx)
     }
 
     /// 上游 `getTripCountMapAndOperands`：迭代次数的映射（上界多结果时每个一项）与操作数
@@ -197,7 +195,7 @@ impl Unroller<'_> {
         }
         let [lb_expr] = &lb.results[..] else { return None };
         let splat = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
-        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors);
+        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.cx.behaviors());
         let (diff, ops) = composer.difference(ctx, (&ub, &f.upper_bound_operands), (&splat, &f.lower_bound_operands));
         let results = diff.results.iter().map(|r| r.clone().ceil_div(AffineExpr::Const(step))).collect();
         Some((AffineMap { dims: diff.dims, syms: diff.syms, results }, ops))
@@ -222,7 +220,7 @@ impl Unroller<'_> {
     fn full(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
         match self.trip_count(ssa, lp) {
             Some(0) => true,
-            Some(1) => promote_if_single_iteration(self.cx, self.behaviors, ssa, lp),
+            Some(1) => promote_if_single_iteration(self.cx, ssa, lp),
             Some(n) => self.by_factor(ssa, lp, n, false),
             None => false,
         }
@@ -242,7 +240,7 @@ impl Unroller<'_> {
         let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         let trip = self.trip_count(ssa, lp);
         if factor == 1 {
-            return trip != Some(1) || promote_if_single_iteration(self.cx, self.behaviors, ssa, lp);
+            return trip != Some(1) || promote_if_single_iteration(self.cx, ssa, lp);
         }
         let Some(&body) = ssa.region(f.region).blocks().first() else { return false };
         let ops: Vec<OpId> = ssa.block(body).ops().collect();
@@ -271,7 +269,7 @@ impl Unroller<'_> {
         f.step = ctx.attr(AttrData::int((step * factor as i64) as i128, Some(Ty::INDEX)));
         ssa.op_mut(lp).update(&f).expect("同一个 affine.for");
         self.generate(ssa, body, factor, step);
-        promote_if_single_iteration(self.cx, self.behaviors, ssa, lp);
+        promote_if_single_iteration(self.cx, ssa, lp);
         true
     }
 
@@ -330,7 +328,7 @@ impl Unroller<'_> {
         }
         let created = operands.clone();
         let mut map = AffineMap { dims: 1 + tc.results.len() as u32, syms: 0, results };
-        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors);
+        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.cx.behaviors());
         composer.fully_compose(ctx, &mut map, &mut operands);
         map = map.simplified();
         composer.canonicalize(ctx, &mut map, &mut operands);
@@ -353,7 +351,7 @@ impl Unroller<'_> {
         cf.lower_bound_map = map.attr(ctx);
         cf.lower_bound_operands = operands.clone();
         ssa.op_mut(c).update(&cf).expect("同一个 affine.for");
-        promote_if_single_iteration(self.cx, self.behaviors, ssa, c);
+        promote_if_single_iteration(self.cx, ssa, c);
         let Some(mut nf) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         nf.upper_bound_map = map.attr(ctx);
         nf.upper_bound_operands = operands;

@@ -8,7 +8,7 @@ use mlirformat::dialects::aarch64::Gpr;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
-use crate::behaviors::BitsTable;
+use crate::behaviors::MachineBits;
 use crate::passes::transforms::ext_replaceable as replaceable;
 
 /// 常量 0（`movz #0`，虚拟寄存器）作 operand、而那个位置的 31 号是零寄存器时，直接读零寄存器（入口块里不是第一个的
@@ -74,38 +74,38 @@ fn zr_slots<'s>(ssa: &'s StaticSingleAssignment<'_>, o: OpId) -> &'s [usize] {
 }
 
 /// 删掉没人用的常量链 `o`（链上前一个值跟着删）
-fn erase_const_chain(ssa: &mut StaticSingleAssignment<'_>, o: OpId, table: &BitsTable) {
+fn erase_const_chain(ssa: &mut StaticSingleAssignment<'_>, o: OpId, bits: MachineBits<'_>) {
     let inputs = ssa.op(o).operands().to_vec();
     ssa.op_mut(o).erase();
     for x in inputs {
         if !ssa.value(x).has_uses()
             && let Some(d) = ssa.value(x).defining_op()
-            && table.constant(ssa, d).is_some()
+            && bits.constant(ssa, d).is_some()
         {
-            erase_const_chain(ssa, d, table);
+            erase_const_chain(ssa, d, bits);
         }
     }
 }
 
 /// 同一块里同值、同类型的常量物化合成一份：链的最后一条（结果给常量链以外的 op 用）按值查，后面的改用前面的
 #[inline(never)]
-pub(super) fn merge_consts(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, table: &BitsTable) {
+pub(super) fn merge_consts(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, bits: MachineBits<'_>) {
     for b in ssa.region(region).blocks().to_vec() {
         let mut seen: Vec<(u64, ValueId)> = Vec::new();
         for o in ssa.block(b).ops().collect::<Vec<_>>() {
             if !ssa.op(o).exists() || ssa.op(o).results().len() != 1 {
                 continue;
             }
-            let Some(v) = table.constant(ssa, o) else { continue };
+            let Some(v) = bits.constant(ssa, o) else { continue };
             let r = ssa.op(o).results()[0];
             // 链中间的（只给链上下一条用）不算
-            if ssa.value(r).uses().iter().all(|u| table.constant(ssa, u.op).is_some()) {
+            if ssa.value(r).uses().iter().all(|u| bits.constant(ssa, u.op).is_some()) {
                 continue;
             }
             match seen.iter().find(|&&(k, x)| k == v && replaceable(ssa, r, x)) {
                 Some(&(_, x)) => {
                     ssa.value_mut(r).replace_all_uses(x);
-                    erase_const_chain(ssa, o, table);
+                    erase_const_chain(ssa, o, bits);
                 }
                 None => seen.push((v, r)),
             }

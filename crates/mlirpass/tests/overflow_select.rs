@@ -5,7 +5,7 @@
 use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Canonicalize, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassError, PassManager, X86Sched};
+use mlirpass::{Behaviors, Canonicalize, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassError, PassManager, X86Sched};
 
 fn run(pass: impl Pass<functable::MultiThreadExecutor> + 'static, ir: &str) -> String {
     pipeline(PassManager::new().add(pass), ir).unwrap()
@@ -20,10 +20,11 @@ fn pipeline(passes: PassManager<functable::MultiThreadExecutor>, ir: &str) -> Re
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    passes.run((&exec, PassCx::new(&ctx, &ds)), &mut ssa)?;
+    passes.run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa)?;
     Ok(ds.print((&exec, &ctx), &ssa, false))
 }
 

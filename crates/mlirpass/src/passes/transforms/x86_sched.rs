@@ -54,10 +54,6 @@ impl Target for X86Sched {
     fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
         super::x86_regalloc::reg_of(ctx, t)
     }
-
-    fn copy_roles(&self) -> crate::behaviors::Roles {
-        super::x86_regalloc::roles()
-    }
 }
 
 /// 可分配的通用寄存器 14 个（rsp、rbp 外）、xmm 16 个：压力阈值留两三个余量

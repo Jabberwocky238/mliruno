@@ -119,7 +119,7 @@ mod tests {
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::on("func.func")
             .add(TrivialDeadCodeElimination::new())
-            .run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa)
+            .run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa)
             .unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }

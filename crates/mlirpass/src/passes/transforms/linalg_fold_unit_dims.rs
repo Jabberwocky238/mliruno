@@ -13,11 +13,10 @@ use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::Reifier;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
 
 pub struct LinalgFoldUnitExtentDims {
     drop: RuleTable,
-    behaviors: Behaviors,
     driver: Canonicalize,
 }
 
@@ -37,7 +36,7 @@ impl LinalgFoldUnitExtentDims {
         Reifier::register_fold_empty(&mut rules);
         Reifier::register_resolve(&mut rules);
         let driver = Canonicalize::with_rules(rules);
-        Self { drop, behaviors: Behaviors::upstream(), driver }
+        Self { drop, driver }
     }
 }
 
@@ -52,7 +51,7 @@ impl<E: Executor + Sync> Pass<E> for LinalgFoldUnitExtentDims {
             if o == root || !ssa.op(o).exists() {
                 continue;
             }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             self.drop.apply(o, &mut rw);
         }
         self.driver.run((exec, cx), ssa, root)

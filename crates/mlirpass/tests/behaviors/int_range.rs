@@ -4,9 +4,9 @@
 use mlircontext::OpId;
 use mlirformat::ApInt;
 use mlircontext::StaticSingleAssignment;
-use mlirpass::{ConstantIntRanges, InferIntRange, IntRangeOptimizations};
+use mlirpass::{Behaviors, ConstantIntRanges, InferIntRange, IntRangeOptimizations};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::{Clamp, Copy};
 
 /// test.clamp：结果在 [0, 7]
@@ -27,11 +27,13 @@ impl<'a> InferIntRange<'a> for Copy {
 /// 函数体 `body`（最后一个值 `%r` 返回）跑 int-range-optimizations；`register`：登记 test.clamp / test.copy
 fn opt(body: &str, ret: &str, register: bool) -> String {
     let src = format!("func.func @f(%x: i32) -> {ret} {{\n{body}\n  return %r : {ret}\n}}\n");
-    let mut pass = IntRangeOptimizations::new();
-    if register {
-        pass.int_range_mut().add::<Clamp>().add::<Copy>();
-    }
-    run(pass, &src)
+    let setup = |b: &mut Behaviors| {
+        if register {
+            b.op::<Clamp>().int_range();
+            b.op::<Copy>().int_range();
+        }
+    };
+    run_with(IntRangeOptimizations::new(), setup, &src)
 }
 
 fn cmp_clamp(bound: i32) -> String {

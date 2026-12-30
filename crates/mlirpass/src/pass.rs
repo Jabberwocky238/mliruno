@@ -6,18 +6,19 @@ use mlircontext::{Context, OpId};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Dialects;
 
-use crate::PassError;
+use crate::{Behaviors, PassError};
 
-/// pass 运行时共享的只读环境：`Context`（类型 / 属性、trait 位图）与已注册的方言
+/// pass 运行时共享的只读环境：`Context`（类型 / 属性、trait 位图）、已注册的方言与整条流水线共用的行为表
 #[derive(Clone, Copy)]
 pub struct PassCx<'c> {
     ctx: &'c Context,
     dialects: &'c Dialects,
+    behaviors: &'c Behaviors,
 }
 
 impl<'c> PassCx<'c> {
-    pub fn new(ctx: &'c Context, dialects: &'c Dialects) -> Self {
-        Self { ctx, dialects }
+    pub fn new(ctx: &'c Context, dialects: &'c Dialects, behaviors: &'c Behaviors) -> Self {
+        Self { ctx, dialects, behaviors }
     }
 
     pub fn ctx(&self) -> &'c Context {
@@ -26,6 +27,11 @@ impl<'c> PassCx<'c> {
 
     pub fn dialects(&self) -> &'c Dialects {
         self.dialects
+    }
+
+    /// 行为表：按 [`Self::dialects`] 建的那一份
+    pub fn behaviors(&self) -> &'c Behaviors {
+        self.behaviors
     }
 }
 

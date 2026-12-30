@@ -9,11 +9,11 @@ use mlirformat::{ApInt, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{memref, tensor};
 
-use super::{ConstantIntRanges, Handler, InferIntRange, Table};
+use super::{Behaviors, ConstantIntRanges, InferIntRange};
 
-pub(super) fn register(t: &mut Table<dyn Handler>) {
-    t.add::<memref::DimOp>();
-    t.add::<tensor::DimOp>();
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<memref::DimOp>().int_range();
+    b.op::<tensor::DimOp>().int_range();
 }
 
 fn dim(ssa: &StaticSingleAssignment<'_>, source: ValueId, result: Ty, index: Option<ConstantIntRanges>) -> ConstantIntRanges {

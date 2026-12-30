@@ -19,9 +19,8 @@ use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, linalg, memref, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::Canonicalize;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Generalizes, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 下降成哪种循环
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,15 +33,13 @@ pub enum LoopKind {
 /// linalg 结构化 op 下降成循环
 pub struct LinalgToLoops {
     kind: LoopKind,
-    table: GeneralizeTable,
-    behaviors: Behaviors,
     tidy: Canonicalize,
 }
 
 impl LinalgToLoops {
     pub fn new(kind: LoopKind) -> Self {
         let tidy = Canonicalize::with_rules(RuleTable::new());
-        Self { kind, table: GeneralizeTable::upstream(), behaviors: Behaviors::upstream(), tidy }
+        Self { kind, tidy }
     }
 }
 
@@ -57,12 +54,12 @@ impl<E: Executor + Sync> Pass<E> for LinalgToLoops {
 
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         for o in ops {
             if !rw.ssa().op(o).exists() {
                 continue;
             }
-            if let Some(s) = self.structured(rw.ssa(), o) {
+            if let Some(s) = Structured::of(cx.behaviors().generalize(), rw.ssa(), o) {
                 Lower { rw: &mut rw, kind: self.kind, op: o, s }.run();
             }
         }
@@ -83,9 +80,9 @@ fn is_memref(ctx: &Context, t: Ty) -> bool {
     Shaped::memref(t, ctx).is_some()
 }
 
-impl LinalgToLoops {
+impl Structured {
     /// 缓冲区语义的结构化 op（操作数里没有张量）
-    fn structured(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Structured> {
+    fn of(named: Generalizes<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Self> {
         let ctx = ssa.ctx();
         let s = if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
             let maps = linalg::NamedParts::maps_of(ctx, g.indexing_maps)?;
@@ -93,14 +90,14 @@ impl LinalgToLoops {
                 AttrData::Array(xs) => xs.iter().map(|x| linalg::IteratorType::of(*x, ctx) == Some(linalg::IteratorType::parallel)).collect(),
                 _ => return None,
             };
-            Structured { inputs: g.inputs, outputs: g.outputs, maps, iters, region: g.region }
+            Self { inputs: g.inputs, outputs: g.outputs, maps, iters, region: g.region }
         } else {
-            let p = self.table.parts(ssa, op)?;
-            let maps = maps_of(ssa, &p);
+            let p = named.parts(ssa, op)?;
+            let maps = p.maps_of(ssa);
             let n = maps.first().map_or(0, |m| m.dims);
             let outs = &maps[p.inputs.len().min(maps.len())..];
             let iters = (0..n).map(|d| outs.iter().any(|m| m.uses_dim(d))).collect();
-            Structured { inputs: p.inputs, outputs: p.outputs, maps, iters, region: p.region }
+            Self { inputs: p.inputs, outputs: p.outputs, maps, iters, region: p.region }
         };
         let all_buffers = s.inputs.iter().chain(&s.outputs).all(|&v| {
             let t = ssa.value(v).ty();

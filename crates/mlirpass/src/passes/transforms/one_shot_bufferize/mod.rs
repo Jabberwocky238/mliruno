@@ -1,7 +1,7 @@
 //! `OneShotBufferize`：把张量语义的 op 改写成缓冲区（memref）上的 op（MLIR 的 `-one-shot-bufferize`，
 //! `Bufferize.cpp` / `TensorCopyInsertion.cpp`）。
 //!
-//! - 每个 op 怎样缓冲化查 [`BufferizeTable`]；选项见 [`BufferizeOptions`]。
+//! - 每个 op 怎样缓冲化查行为表（[`Behaviors::bufferize`](crate::Behaviors::bufferize)）；选项见 [`BufferizeOptions`]。
 //! - `copy-before-write`：不分析，凡是写的张量操作数先拷贝（插 `bufferization.alloc_tensor copy(..)`）。
 //! - 再按后序逐个缓冲化：操作数经 `to_buffer` 取缓冲区，张量结果经 `to_tensor` 包回；途中新建的张量 op 也排进工作表。
 //! - 最后化掉 `to_buffer(to_tensor(x))`，删掉没人用的 `to_tensor`，检查有没有漏掉的 op。
@@ -26,35 +26,18 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::Change;
 use crate::behaviors::ArgAttrs;
-use crate::{BufferAnalysis, Behaviors, LayoutMap, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, BufferizeOptions, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
 use crate::analysis::{Failure, OneShotAnalyzer, OneShotConfig, OneShotModule};
 
 /// one-shot-bufferize
+#[derive(Default)]
 pub struct OneShotBufferize {
     options: BufferizeOptions,
-    table: BufferizeTable,
-    behaviors: Behaviors,
-}
-
-impl Default for OneShotBufferize {
-    fn default() -> Self {
-        Self::new(BufferizeOptions::default())
-    }
 }
 
 impl OneShotBufferize {
-    /// 分析用的那部分
-    fn config(&self) -> OneShotConfig<'_> {
-        OneShotConfig { options: &self.options, table: &self.table, behaviors: &self.behaviors }
-    }
-
     pub fn new(options: BufferizeOptions) -> Self {
-        Self { options, table: BufferizeTable::upstream(), behaviors: Behaviors::upstream() }
-    }
-
-    /// 可缓冲化的表（外部扩展往里登记）
-    pub fn table_mut(&mut self) -> &mut BufferizeTable {
-        &mut self.table
+        Self { options }
     }
 }
 
@@ -90,17 +73,27 @@ struct Run<'p, 'c> {
 }
 
 impl<'p, 'c> Run<'p, 'c> {
+    /// 分析用的选项与行为表
+    fn config<'r>(&self) -> OneShotConfig<'r>
+    where
+        'p: 'r,
+        'c: 'r,
+    {
+        OneShotConfig { options: &self.pass.options, behaviors: self.cx.behaviors() }
+    }
+
     fn analysis<'r, 'a>(&self, ssa: &'r StaticSingleAssignment<'a>) -> BufferAnalysis<'r, 'a>
     where
         'p: 'r,
+        'c: 'r,
     {
-        BufferAnalysis::new(ssa, &self.pass.options, &self.pass.table, &self.pass.behaviors)
+        BufferAnalysis::new(ssa, &self.pass.options, self.cx.behaviors())
     }
 
     /// 在 `ssa` 上做一步改写，记下删掉、新建的 op；返回新建的 op
     fn step<'a, R>(&mut self, ssa: &mut StaticSingleAssignment<'a>, f: impl FnOnce(&mut Bufferizer<'_, '_, 'a>) -> R) -> (R, Vec<OpId>) {
-        let rw = Rewriter::new(ssa, self.cx.ctx(), self.cx.dialects(), &self.pass.behaviors);
-        let mut b = Bufferizer::new(rw, &self.pass.options, &self.pass.table);
+        let rw = Rewriter::new(ssa, self.cx.ctx(), self.cx.dialects(), self.cx.behaviors());
+        let mut b = Bufferizer::new(rw, &self.pass.options);
         if let Some(s) = &self.state {
             b = b.with_state(s);
         }
@@ -124,9 +117,9 @@ impl<'p, 'c> Run<'p, 'c> {
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
-                OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).run(ctx, root)?
+                OneShotModule::new(ssa, self.config(), self.cx.ctx()).run(ctx, root)?
             } else {
-                let mut an = OneShotAnalyzer::new(ssa, self.pass.config(), self.cx.ctx());
+                let mut an = OneShotAnalyzer::new(ssa, self.config(), self.cx.ctx());
                 an.run(ctx, root)?;
                 (an.into_state(), alloc::vec![root])
             };
@@ -161,7 +154,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
     fn bufferize_module(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId) -> Result<(), Failure> {
         let ctx = self.cx.ctx();
-        let (mut funcs, remaining) = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).ordered(ctx, module)?;
+        let (mut funcs, remaining) = OneShotModule::new(ssa, self.config(), self.cx.ctx()).ordered(ctx, module)?;
         funcs.extend(remaining);
         let options = &self.pass.options;
         for f in funcs {
@@ -184,7 +177,7 @@ impl<'p, 'c> Run<'p, 'c> {
             }
             self.bufferize_op(ssa, o)?;
         }
-        for f in OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).funcs(module) {
+        for f in OneShotModule::new(ssa, self.config(), self.cx.ctx()).funcs(module) {
             let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { continue };
             let mut attrs = ArgAttrs::new(&mut fo);
             let removed = attrs.remove(ctx, "bufferization.buffer_layout") | attrs.remove(ctx, "bufferization.writable");
@@ -202,7 +195,7 @@ impl<'p, 'c> Run<'p, 'c> {
         if ssa.region(fo.body).blocks().is_empty() {
             return;
         }
-        let returns = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).returns(f);
+        let returns = OneShotModule::new(ssa, self.config(), self.cx.ctx()).returns(f);
         let Some(&first) = returns.first() else { return };
         // 上游 `unpackCast`：不从无秩转成有秩的转换
         let unpack = |v: ValueId| match ssa.value(v).defining::<memref::CastOp>() {
@@ -243,7 +236,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 返回处 `__equivalent_func_args__ = [与各返回值等价的参数下标，没有为 -1]`
     fn annotate_funcs(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId, state: &OneShotState) {
         let ctx = self.cx.ctx();
-        let m = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx());
+        let m = OneShotModule::new(ssa, self.config(), self.cx.ctx());
         let mut equivalents: Vec<(OpId, Vec<i64>)> = Vec::new();
         let mut funcs: Vec<(OpId, func::FuncOp)> = Vec::new();
         for f in m.funcs(module) {
@@ -304,7 +297,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 if !a.tensor_semantics(ctx, o) || !a.allowed(o) {
                     continue;
                 }
-                match self.pass.table.get(&name) {
+                match self.cx.behaviors().bufferize().handler(ssa, o) {
                     Some(h) => h,
                     None => continue,
                 }
@@ -350,7 +343,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 continue;
             }
             let unused = ssa.op(o).results().iter().all(|&v| !ssa.value(v).has_uses());
-            if unused && self.pass.behaviors.speculation().pure(self.cx.ctx(), self.cx.dialects(), ssa, o) {
+            if unused && self.cx.behaviors().speculation().pure(self.cx.ctx(), self.cx.dialects(), ssa, o) {
                 continue;
             }
             return Err(Failure::at(o, format!("'{}' op was not bufferized", ssa.op(o).name())));
@@ -450,7 +443,7 @@ impl<'p, 'c> Run<'p, 'c> {
             if self.analysis(ssa).handler(o).is_none() {
                 continue;
             }
-            if let Some(h) = self.pass.table.handler(ssa, o) {
+            if let Some(h) = self.cx.behaviors().bufferize().handler(ssa, o) {
                 self.step(ssa, |b| h.resolve_conflicts(o, b)).0.map_err(|m| Failure::caused(o, m))?;
             }
         }

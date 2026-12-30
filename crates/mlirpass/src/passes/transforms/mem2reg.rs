@@ -1,11 +1,11 @@
 //! `Mem2Reg`：把可提升的内存槽换成 SSA 值（MLIR 的 `mem2reg`）。
 //!
-//! 对 op 内部每个分配 op（查 pass 保存的 [`PromoteTable`]）：
+//! 对 op 内部每个分配 op（查行为表的 [`Promotes`]）：
 //! 1. 槽的每个使用者都是登记过的访存 op、用法可提升才提升。读写可以在子 region 里：所在 region 沿父链到分配所在的
 //!    region，经过的都得由登记了“可提升区域”的 op 持有且可提升（如 `scf.forall` 里只能读）。只用到地址的可删用法、
 //!    地址别名（别名的使用者也都得可删）在哪里都行，提升后删掉。不可达块里的读换成初值、写删掉。
 //! 2. 写过槽的块（分配所在的块算一次写，写入初值）的迭代支配边界里、槽在入口处活着的块，各加一个块参数（剪枝的 SSA）。
-//!    给这些块传参的前驱终结符都要在 [`BranchTable`] 里登记（能改传给后继的操作数），否则不提升。
+//!    给这些块传参的前驱终结符都要在 [`Branches`] 里登记（能改传给后继的操作数），否则不提升。
 //! 3. 沿支配树走：读换成当前值，写更新当前值，读写都删掉；进入加了参数的块时当前值换成块参数，前驱分支补上传出的当前值。
 //! 4. 删掉可删的用法与别名、分配；初值（建在 region 入口块开头）没人用时也删掉。
 //! 5. 提升了一个槽后再找一遍（槽里存的是另一个槽的地址时，前者提升后后者才可提升）。
@@ -23,34 +23,15 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::Frontiers;
 use crate::behaviors::Access;
-use crate::{BranchTable, Pass, PassCx, PassError, PromoteTable};
+use crate::{Branches, Pass, PassCx, PassError, Promotes};
 
 /// 内存槽提升为 SSA 值
-pub struct Mem2Reg {
-    promote: PromoteTable,
-    branch: BranchTable,
-}
-
-impl Default for Mem2Reg {
-    fn default() -> Self {
-        Self { promote: PromoteTable::upstream(), branch: BranchTable::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct Mem2Reg;
 
 impl Mem2Reg {
-    /// 登记了上游方言实现的 mem2reg
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 槽表：外部扩展在这里登记自己的分配 / 访存 op
-    pub fn promote_mut(&mut self) -> &mut PromoteTable {
-        &mut self.promote
-    }
-
-    /// 分支表：外部扩展在这里登记自己的分支 op
-    pub fn branch_mut(&mut self) -> &mut BranchTable {
-        &mut self.branch
+        Self
     }
 }
 
@@ -64,14 +45,15 @@ impl<E: Executor + Sync> Pass<E> for Mem2Reg {
     }
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        let p = Promoter { promote: cx.behaviors().promote(), branch: cx.behaviors().branch() };
         // 各 region 的控制流只算一次，各槽共用（提升只加块参数、改分支实参，不改块与后继）
         let mut cfgs = Cfgs::new();
         loop {
-            let allocs: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();
+            let allocs: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| p.promote.slot(ssa, o).is_some()).collect();
             let mut changed = false;
             for a in allocs {
                 if ssa.op(a).exists() {
-                    changed |= self.promote_one(ssa, a, &mut cfgs, cx.dialects());
+                    changed |= p.promote_one(ssa, a, &mut cfgs, cx.dialects());
                 }
             }
             if !changed {
@@ -191,12 +173,19 @@ fn cold_escape(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: ValueId, root: R
     true
 }
 
-impl Mem2Reg {
+/// 提升时要查的两种行为
+#[derive(Clone, Copy)]
+struct Promoter<'b> {
+    promote: Promotes<'b>,
+    branch: Branches<'b>,
+}
+
+impl Promoter<'_> {
     /// 提升分配 op `alloc` 的槽；不可提升时什么都不改，返回 `false`
     fn promote_one(&self, ssa: &mut StaticSingleAssignment<'_>, alloc: OpId, cfgs: &mut Cfgs, dialects: &mlirformat::Dialects) -> bool {
         let Some(plan) = self.plan(ssa, alloc, cfgs) else { return false };
         let entry = cfgs.0[&plan.root].blocks[0];
-        let Some(init) = self.promote.default_value(ssa, alloc, At::Start(entry), plan.elem) else { return false };
+        let Some(init) = self.promote.default_value(dialects, ssa, alloc, At::Start(entry), plan.elem) else { return false };
         let mut at_end = BTreeMap::new();
         let mut args = Vec::new();
         self.promote_region(ssa, &plan, cfgs, plan.root, None, init, &mut at_end, &mut args, dialects);
@@ -206,11 +195,11 @@ impl Mem2Reg {
         for &(o, acc) in &plan.dead {
             match acc {
                 Access::Load(r) => {
-                    let v = self.promote.loaded(ssa, o, init);
+                    let v = self.promote.loaded(dialects, ssa, o, init);
                     ssa.value_mut(r).replace_all_uses(v);
                 }
                 Access::Read => {
-                    self.promote.loaded(ssa, o, init);
+                    self.promote.loaded(dialects, ssa, o, init);
                 }
                 _ => {}
             }
@@ -505,7 +494,7 @@ impl Mem2Reg {
                             self.promote_region(ssa, plan, cfgs, sub, Some(def), init, at_end, args_out, dialects);
                         }
                     }
-                    cur = Some(self.promote.finalize_region(ssa, o, plan.elem, reaching, has, at_end));
+                    cur = Some(self.promote.finalize_region(dialects, ssa, o, plan.elem, reaching, has, at_end));
                     continue;
                 }
                 if !ssa.op(o).operands().contains(&plan.slot) {
@@ -520,16 +509,16 @@ impl Mem2Reg {
                 }
                 match self.promote.access(ssa, o, plan.slot) {
                     Some(Access::Load(res)) => {
-                        let v = self.promote.loaded(ssa, o, cur.unwrap_or(init));
+                        let v = self.promote.loaded(dialects, ssa, o, cur.unwrap_or(init));
                         ssa.value_mut(res).replace_all_uses(v);
                         ssa.op_mut(o).erase();
                     }
                     Some(Access::Store(v)) => {
-                        cur = Some(self.promote.stored(ssa, o, cur.unwrap_or(init)).unwrap_or(v));
+                        cur = Some(self.promote.stored(dialects, ssa, o, cur.unwrap_or(init)).unwrap_or(v));
                         ssa.op_mut(o).erase();
                     }
                     Some(Access::Read) => {
-                        self.promote.loaded(ssa, o, cur.unwrap_or(init));
+                        self.promote.loaded(dialects, ssa, o, cur.unwrap_or(init));
                         ssa.op_mut(o).erase();
                     }
                     Some(Access::Discard | Access::Forward(_)) | None => {}
@@ -648,7 +637,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::on("func.func").add(Mem2Reg::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::on("func.func").add(Mem2Reg::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -681,7 +670,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run((&crate::one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run((&crate::one_thread(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
         let out = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(!out.contains("getelementptr") && !out.contains("alloca") && out.contains("llvm.return %arg0"), "{}", &out[..out.len().min(400)]);

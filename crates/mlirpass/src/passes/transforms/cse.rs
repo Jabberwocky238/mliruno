@@ -291,7 +291,7 @@ mod tests {
         let (ctx, ds) = setup();
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

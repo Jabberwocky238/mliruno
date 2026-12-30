@@ -10,22 +10,15 @@ use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::behaviors::BufferOrigin;
-use crate::{Behaviors, Pass, PassCx, PassError, RuleTable};
+use crate::{Pass, PassCx, PassError, RuleTable};
 
 /// 化简 `bufferization.dealloc`
-pub struct BufferDeallocationSimplification {
-    behaviors: Behaviors,
-}
-
-impl Default for BufferDeallocationSimplification {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Default)]
+pub struct BufferDeallocationSimplification;
 
 impl BufferDeallocationSimplification {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self
     }
 }
 
@@ -35,7 +28,7 @@ impl<E: Executor + Sync> Pass<E> for BufferDeallocationSimplification {
     }
 
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let origin = Arc::new(BufferOrigin::new(ssa, &self.behaviors, op));
+        let origin = Arc::new(BufferOrigin::new(ssa, cx.behaviors(), op));
         let mut driver = Canonicalize::new();
         let rules = driver.rules_mut();
         *rules = RuleTable::new();

@@ -20,7 +20,7 @@ pub(crate) struct CallSites {
 }
 
 impl CallSites {
-    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: &Roles) -> Self {
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], roles: Roles<'_>) -> Self {
         let mut x = Self { at: IdMap::default(), calls: IdMap::default() };
         for &b in blocks {
             for (k, o) in (1..).zip(ssa.block(b).ops()) {
@@ -65,7 +65,7 @@ pub(crate) struct AcrossCall<'s, 'a> {
 }
 
 impl<'s, 'a> AcrossCall<'s, 'a> {
-    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, region: RegionId, roles: &Roles) -> Self {
+    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, region: RegionId, roles: Roles<'_>) -> Self {
         Self { ssa, sites: CallSites::new(ssa, ssa.region(region).blocks(), roles), seen: IdMap::default(), round: 0, todo: Vec::new() }
     }
 

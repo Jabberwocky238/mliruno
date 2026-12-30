@@ -6,7 +6,6 @@
 //! 要求这些值支配插入点、插入点支配用处（上游 `findValidInsertionPoint`）；都不行时把这些值的定义挪到用处之前
 //! （`moveValueDefinitions`）。
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -14,10 +13,9 @@ use mlircontext::OpId;
 use mlirformat::dialects::{builtin, tensor};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
-use crate::analysis::{OneShotAnalyzer, OneShotModule};
+use crate::analysis::{OneShotAnalyzer, OneShotConfig, OneShotModule};
 use crate::analysis::BlockDominance;
 use crate::passes::transforms::move_definitions::DefinitionMover;
-use super::OneShotBufferize;
 use crate::{BufferAnalysis, BufferizeOptions, Bufferizer, Pass, PassCx, PassError, Rewriter, Traversal};
 
 /// 消掉能写进插入目的的 `tensor.empty`
@@ -38,25 +36,26 @@ impl<E: Executor + Sync> Pass<E> for EliminateEmptyTensors {
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let module = ssa.op(op).is::<builtin::ModuleOp>();
-        let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
+        let options = &BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() };
+        let config = OneShotConfig { options, behaviors: cx.behaviors() };
         let state = if module {
-            OneShotModule::new(ssa, pass.config(), cx.ctx()).run(ctx, op).map_err(|f| f.pass_error(Pass::<E>::name(self)))?.0
+            OneShotModule::new(ssa, config, cx.ctx()).run(ctx, op).map_err(|f| f.pass_error(Pass::<E>::name(self)))?.0
         } else {
-            let mut an = OneShotAnalyzer::new(ssa, pass.config(), cx.ctx());
+            let mut an = OneShotAnalyzer::new(ssa, config, cx.ctx());
             an.run(ctx, op).map_err(|f| f.pass_error(Pass::<E>::name(self)))?;
             an.into_state()
         };
         let inserts: Vec<OpId> = {
-            let a = BufferAnalysis::new(ssa, &pass.options, &pass.table, &pass.behaviors).with_state(&state);
+            let a = BufferAnalysis::new(ssa, options, cx.behaviors()).with_state(&state);
             ssa.op(op).postorder().into_iter().filter(|&o| a.subset_insertion(o).is_some()).collect()
         };
         for ins in inserts {
             if !ssa.op(ins).exists() {
                 continue;
             }
-            let Some(h) = pass.table.get(&String::from(ssa.op(ins).name())) else { continue };
-            let rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &pass.behaviors);
-            let mut b = Bufferizer::new(rw, &pass.options, &pass.table).with_state(&state);
+            let Some(h) = cx.behaviors().bufferize().handler(ssa, ins) else { continue };
+            let rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
+            let mut b = Bufferizer::new(rw, options).with_state(&state);
             // 找要换的 `tensor.empty` 用处与插入点
             let plans: Vec<(OpId, usize, OpId, OpId, Vec<OpId>)> = {
                 let a = b.analysis();
@@ -93,7 +92,7 @@ impl<E: Executor + Sync> Pass<E> for EliminateEmptyTensors {
                     };
                     if let Some(p) = candidates.into_iter().find(|&p| ok(p)) {
                         plans.push((e, idx, user, p, Vec::new()));
-                    } else if let Some(moves) = (DefinitionMover { ssa, ctx: cx.ctx(), dialects: cx.dialects(), behaviors: &pass.behaviors }).plan(&needed, user) {
+                    } else if let Some(moves) = (DefinitionMover { ssa, ctx: cx.ctx(), dialects: cx.dialects(), behaviors: cx.behaviors() }).plan(&needed, user) {
                         // 找不到插入点：把要用到的值的定义挪到用处之前（上游 `moveValueDefinitions`）
                         plans.push((e, idx, user, user, moves));
                     }

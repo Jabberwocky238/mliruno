@@ -8,8 +8,9 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Op, OpId, Operation, Part, RegionId, Ty, ValueId};
+use mlircontext::{BlockId, Op, OpId, Part, RegionId, Ty, ValueId};
 use mlirformat::dialects::scf;
+use mlirformat::Dialects;
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::PromotableRegion;
@@ -27,12 +28,10 @@ fn update_terminator(ssa: &mut StaticSingleAssignment<'_>, b: BlockId, default: 
     ssa.op_mut(t).set_operand_group(groups - 1, &vs);
 }
 
-/// 换成多了结果的同名 op（`st` 是新 op 的），各 region 的内容挪过去，旧结果换成新结果的前几个；给出新 op 的最后一个结果
+/// 换成多了结果的同名 op `x`，各 region 的内容挪过去，旧结果换成新结果的前几个；给出新 op 的最后一个结果
 /// （上游 `memoryslot::replaceWithNewResults`）
-fn replace_with_results<'a>(ssa: &mut StaticSingleAssignment<'_>, old: OpId, mut st: Operation) -> ValueId {
-    st.set_kind(ssa.op(old).data().kind());
-    let new = ssa.create(st);
-    ssa.op_mut(new).insert(At::Before(old));
+fn replace_with_results<T: Op>(dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, old: OpId, x: &T) -> ValueId {
+    let new = dialects.create_op(ssa, x, At::Before(old));
     let (from, to) = (ssa.op(old).regions().to_vec(), ssa.op(new).regions().to_vec());
     for (a, b) in from.into_iter().zip(to) {
         ssa.region_mut(a).splice(b, 0);
@@ -59,7 +58,7 @@ impl<'a> PromotableRegion<'a> for scf::ExecuteRegion {
         vec![(self.region, reaching)]
     }
 
-    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
         if !has_stores {
             return reaching;
         }
@@ -70,8 +69,7 @@ impl<'a> PromotableRegion<'a> for scf::ExecuteRegion {
         }
         let mut x = self.clone();
         x.result.push(elem);
-        let st = x.to_op(ssa.ctx());
-        replace_with_results(ssa, op, st)
+        replace_with_results(dialects, ssa, op, &x)
     }
 }
 
@@ -92,7 +90,7 @@ impl<'a> PromotableRegion<'a> for scf::For {
         vec![(self.region, arg)]
     }
 
-    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
         if !has_stores {
             return reaching;
         }
@@ -102,8 +100,7 @@ impl<'a> PromotableRegion<'a> for scf::For {
         }
         let mut x = x;
         x.results.push(elem);
-        let st = x.to_op(ssa.ctx());
-        replace_with_results(ssa, op, st)
+        replace_with_results(dialects, ssa, op, &x)
     }
 }
 
@@ -116,7 +113,7 @@ impl<'a> PromotableRegion<'a> for scf::If {
         vec![(self.then_region, reaching), (self.else_region, reaching)]
     }
 
-    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
         if !has_stores {
             return reaching;
         }
@@ -128,15 +125,11 @@ impl<'a> PromotableRegion<'a> for scf::If {
             update_terminator(ssa, b, reaching, at_end);
         } else {
             let b = ssa.region_mut(self.else_region).add_block();
-            let y = scf::YieldOp { results: vec![reaching], ..Default::default() };
-            let y = y.to_op(ssa.ctx());
-            let o = ssa.create(y);
-            ssa.op_mut(o).insert(At::End(b));
+            dialects.create_op(ssa, &scf::YieldOp { results: vec![reaching], ..Default::default() }, At::End(b));
         }
         let mut x = self.clone();
         x.results.push(elem);
-        let st = x.to_op(ssa.ctx());
-        replace_with_results(ssa, op, st)
+        replace_with_results(dialects, ssa, op, &x)
     }
 }
 
@@ -151,7 +144,7 @@ impl<'a> PromotableRegion<'a> for scf::IndexSwitch {
         out
     }
 
-    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
         if !has_stores {
             return reaching;
         }
@@ -162,8 +155,7 @@ impl<'a> PromotableRegion<'a> for scf::IndexSwitch {
         }
         let mut x = self.clone();
         x.results.push(elem);
-        let st = x.to_op(ssa.ctx());
-        replace_with_results(ssa, op, st)
+        replace_with_results(dialects, ssa, op, &x)
     }
 }
 
@@ -188,7 +180,7 @@ impl<'a> PromotableRegion<'a> for scf::While {
         out
     }
 
-    fn finalize(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
         if !has_stores {
             return reaching;
         }
@@ -202,8 +194,7 @@ impl<'a> PromotableRegion<'a> for scf::While {
         }
         let mut x = x;
         x.results.push(elem);
-        let st = x.to_op(ssa.ctx());
-        replace_with_results(ssa, op, st)
+        replace_with_results(dialects, ssa, op, &x)
     }
 }
 
@@ -216,7 +207,7 @@ impl<'a> PromotableRegion<'a> for scf::ForallOp {
         ssa.op(op).regions().iter().map(|&r| (r, reaching)).collect()
     }
 
-    fn finalize(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, _: &Dialects, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
         reaching
     }
 }
@@ -230,7 +221,7 @@ impl<'a> PromotableRegion<'a> for scf::ParallelOp {
         vec![(self.region, reaching)]
     }
 
-    fn finalize(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, _: &Dialects, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
         reaching
     }
 }
@@ -244,7 +235,7 @@ impl<'a> PromotableRegion<'a> for scf::ReduceOp {
         self.reductions.iter().map(|&r| (r, reaching)).collect()
     }
 
-    fn finalize(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, _: &Dialects, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
         reaching
     }
 }

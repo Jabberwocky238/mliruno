@@ -2,7 +2,7 @@
 //! `populateRegionBranchOpInterfaceCanonicalizationPatterns` 与 `...InliningPattern`）。
 //!
 //! 每条规则按根 op 类型 `T` 泛型，由用到它的方言为自己的 op 逐个登记（MLIR 里也是按 op 名登记的）；
-//! 数据流从 [`RegionBranchTable`](crate::RegionBranchTable) 查。
+//! 数据流从 [`RegionBranches`](crate::RegionBranches) 查。
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;

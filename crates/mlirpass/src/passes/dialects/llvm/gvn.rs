@@ -35,18 +35,17 @@ use crate::passes::conversions::{Build, case_values};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::analysis::{clobbers, edge_operands, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, RegionDom};
 use crate::layout::{PtrWidth, P64};
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
 /// 指针宽度是类型参数（[`P64`] / [`P32`]）
 pub struct GlobalValueNumbering<P = P64> {
     width: PhantomData<fn() -> P>,
-    branches: BranchTable,
 }
 
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
-        Self { width: PhantomData, branches: BranchTable::upstream() }
+        Self { width: PhantomData }
     }
 }
 
@@ -73,7 +72,7 @@ impl<P: PtrWidth, E: Executor + Sync> Pass<E> for GlobalValueNumbering<P> {
             return run_each((exec, cx), self, ssa, children);
         }
         for r in ssa.op(op).regions().to_vec() {
-            let mut f = Func { gvn: self, ctx, cx, bidx: mlircontext::IdMap::default() };
+            let mut f = Func { width: self.width, ctx, cx, bidx: mlircontext::IdMap::default() };
             f.region(ssa, op, r);
         }
         Ok(())
@@ -90,15 +89,15 @@ struct Known {
     val: ValueId,
 }
 
-struct Func<'g, 'c, P> {
-    gvn: &'g GlobalValueNumbering<P>,
+struct Func<'c, P> {
+    width: PhantomData<fn() -> P>,
     ctx: &'c Context,
     cx: PassCx<'c>,
     /// 当前 region 的块 → 序号（[`Self::region`] 开头建；原来各处 blocks.iter().position 线性查）
     bidx: mlircontext::IdMap<BlockId, usize>,
 }
 
-impl<P: PtrWidth> Func<'_, '_, P> {
+impl<P: PtrWidth> Func<'_, P> {
     fn region(&mut self, ssa: &mut StaticSingleAssignment<'_>, func: OpId, r: RegionId) {
         if ssa.region(r).blocks().is_empty() {
             return;
@@ -294,14 +293,13 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
     /// 做一处沿块参数的读；做了返回 `true`
     fn phi_load(&self, ssa: &mut StaticSingleAssignment<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>, memo: &mut PhiMemo) -> bool {
-        let ctx = self.ctx;
         /// 前驱的着落
         enum Src {
             Have(ValueId),
             Select(ValueId, ValueId, ValueId),
             Load(ValueId),
         }
-        let branches = &self.gvn.branches;
+        let branches = self.cx.behaviors().branch();
         for (h, &hb) in blocks.iter().enumerate().skip(1) {
             let args: Vec<ValueId> = ssa.block(hb).args().to_vec();
             if args.is_empty() || preds[h].is_empty() {
@@ -384,7 +382,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     };
                     let (_, i, mut ins) = edge_operands(ssa, branches, pb, hb).expect("checked");
                     ins.push(val);
-                    branches.get(ctx.sym_str(ssa.op(term).data().name())).expect("checked").set_operands(ssa, term, i, ins);
+                    branches.set_operands(ssa, term, i, ins);
                 }
                 let res = ssa.op(o).results()[0];
                 // 改到的块：这个头、各前驱（终结符的实参、补读 / select）、读的结果的使用者所在的块（往外找到本 region 的块）
@@ -415,7 +413,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// 以 `br` 进 H 时补读）。没转过的循环：头里先调用、下一块再读的循环变量（hex encode 里 String 的 len 跨过 next 的调用）
     fn phi_load_up(&self, ssa: &mut StaticSingleAssignment<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>) -> bool {
         let ctx = self.ctx;
-        let branches = &self.gvn.branches;
+        let branches = self.cx.behaviors().branch();
         for (x, &xb) in blocks.iter().enumerate().skip(1) {
             if preds[x].len() != 1 {
                 continue;
@@ -588,7 +586,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     };
                     let (_, i, mut ins) = edge_operands(ssa, branches, pb, hb).expect("checked");
                     ins.push(val);
-                    branches.get(ctx.sym_str(ssa.op(term).data().name())).expect("checked").set_operands(ssa, term, i, ins);
+                    branches.set_operands(ssa, term, i, ins);
                 }
                 let res = ssa.op(o).results()[0];
                 ssa.value_mut(res).replace_all_uses(arg);
@@ -923,7 +921,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -980,7 +978,7 @@ llvm.func @f(%c: i1) {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert_eq!((got.matches("@g(%arg0)").count(), got.matches("call @g(").count()), (2, 3), "{got}");
     }
@@ -1018,7 +1016,7 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let gvn = GlobalValueNumbering::<crate::layout::P64>::new();
-        PassManager::new().add(gvn).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(gvn).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let lines: Vec<&str> = got.lines().collect();
         let head = lines.iter().position(|l| l.trim_start().starts_with("^bb1(")).expect("环头");

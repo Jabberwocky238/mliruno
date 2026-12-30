@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::{Dialects, dialect};
-use mlirpass::{Aarch64RegAlloc, PassCx, PassManager};
+use mlirpass::{Aarch64RegAlloc, Behaviors, PassCx, PassManager};
 
 /// 只用调用线程的执行器
 fn one_thread() -> MultiThreadExecutor {
@@ -24,6 +24,7 @@ fn loads(body: &[&str]) -> usize {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let mut text = String::from("module {\n  func.func private @f(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<30>) {\n    %s0 = aarch64.add_imm %arg0, 0 : !aarch64.x<0> -> !aarch64.x\n    %k = aarch64.movz [imm16 = 4660, hw = 0] : -> !aarch64.x\n");
     let mut n = 0;
     for part in body {
@@ -37,7 +38,7 @@ fn loads(body: &[&str]) -> usize {
     text += &format!("    %r = aarch64.add_imm %s{n}, 0 : !aarch64.x -> !aarch64.x<0>\n    aarch64.ret %arg1 implicit(%r) : !aarch64.x<30>, !aarch64.x<0>\n  }}\n}}\n");
     let mut cfg = ds.parse((&one_thread(), &ctx), &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Aarch64RegAlloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    PassManager::new().add(Aarch64RegAlloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let out = ds.print((&one_thread(), &ctx), &ssa, false);
     out.matches("aarch64.movz").count()
 }

@@ -19,13 +19,12 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use crate::passes::Canonicalize;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
 use unroll::State;
 
 /// xegpu 按指令块展开
 pub struct XeGPUBlocking {
     cleanup: Canonicalize,
-    behaviors: Behaviors,
 }
 
 impl Default for XeGPUBlocking {
@@ -38,7 +37,7 @@ impl XeGPUBlocking {
     pub fn new() -> Self {
         // 同上游空规则集的 `applyPatternsGreedily`：只折叠
         let cleanup = Canonicalize::with_rules(RuleTable::new()).top_down(false);
-        Self { cleanup, behaviors: Behaviors::upstream() }
+        Self { cleanup }
     }
 }
 
@@ -364,7 +363,7 @@ impl<E: Executor + Sync> Pass<E> for XeGPUBlocking {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let mut st = State::default();
         let plans = plan(cx, ssa, &ops, &mut st.result_layouts);
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         let mut loops: Vec<Loop> = Vec::new();
         let mut plans = plans.into_iter().peekable();
         for o in ops {

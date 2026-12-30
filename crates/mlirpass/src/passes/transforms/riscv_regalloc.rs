@@ -1,7 +1,7 @@
 //! `RiscvRegAlloc`：riscv 方言的寄存器分配与栈帧，跑在选指令（[`LlvmToRiscv`](crate::LlvmToRiscv)、
 //! [`ArithToRiscv`](crate::ArithToRiscv)）之后。RV64（LP64D，`RiscvRegAlloc::<Rv64>`）与 RV32（ilp32d，`RiscvRegAlloc::<Rv32>`）
 //! 只差在整数的存取（`ld` / `sd` 与 `lw` / `sw`）和常量的拼法（`addiw` 与 `addi`）；溢出槽一律 8 字节（RV32 上 `f64` 也要 8 字节）。
-//! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 riscv 的寄存器表、op 角色与发射：
+//! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 riscv 的寄存器表与发射（op 角色在 `behaviors/machine/riscv.rs`）：
 //!
 //! - 预处理：`auipc` 在每个使用者前重算一份（结果放 `t3`），`%pcrel_lo` 配对的是紧挨着的那份；原来的删掉。
 //! - 可分配：调用者保存的 `a*`、`t0`–`t2`、`t4`、`t5`、`ra`（先用），被调用者保存的 `s1`–`s11`（不作帧指针时还有 `s0`）；
@@ -31,7 +31,6 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
 use mlircontext::{At, StaticSingleAssignment};
 use unoalloc::RegClass;
 
-use crate::behaviors::{MachineOp, Roles};
 use super::pre_regalloc::PreRegAllocStep;
 use super::regalloc::{self, ClassRegs, Config, Cursor, Cx, Isa, RegFile};
 use super::riscv_pool;
@@ -111,7 +110,7 @@ impl<X: RvXlen> Config for RiscvRegAlloc<X> {
     }
 
     fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
-        regalloc::run(exec, ssa, cx.dialects(), op, &self.isa(), self.fast)?;
+        regalloc::run((exec, cx), ssa, op, &self.isa(), self.fast)?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
     }
@@ -190,14 +189,6 @@ pub(super) fn reg_of(ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
     Fpr::from_type(ctx, t).ok().map(|f| (RegClass::Float, f.num))
 }
 
-/// 立即数 / 偏移（`%lo` 等符号的为 `None`）
-fn imm(l: &Lo12) -> Option<i64> {
-    match l {
-        Lo12::Imm(v) => Some(*v),
-        _ => None,
-    }
-}
-
 /// 12 位有符号立即数放得下
 const fn fits12(v: i64) -> bool {
     -2048 <= v && v < 2048
@@ -220,31 +211,19 @@ fn li<X: RvXlen>(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
     r
 }
 
-/// riscv 的发射与 op 角色表
+/// riscv 的发射
 pub(super) struct Riscv<X> {
     xlen: PhantomData<fn() -> X>,
     /// 出调用帧信息（[`RiscvRegAlloc::unwind_tables`]）
     unwind: bool,
-    roles: Roles,
     fpr_spill: bool,
     single: bool,
     caller_only: bool,
 }
 
-/// riscv 认拷贝的事实表（分配前调度用）：`addi rd, rs, 0`、`fsgnj.d / .s rd, rs, rs`
-pub(super) fn copy_roles() -> Roles {
-    let mut roles = Roles::default();
-    roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::FsgnjS>();
-    roles
-}
-
 impl<X: RvXlen> Riscv<X> {
     fn new(o: &RiscvRegAlloc<X>) -> Self {
-        let mut roles = Roles::default();
-        roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::FsgnjS>().add::<riscv::Add>();
-        roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>().add::<riscv::Invoke>();
-        roles.add::<riscv::Lb>().add::<riscv::Lbu>().add::<riscv::Lh>().add::<riscv::Lhu>().add::<riscv::Lw>().add::<riscv::Lwu>().add::<riscv::Ld>().add::<riscv::Flw>().add::<riscv::Fld>().add::<riscv::Sb>().add::<riscv::Sh>().add::<riscv::Sw>().add::<riscv::Sd>().add::<riscv::Fsw>().add::<riscv::Fsd>();
-        Self { xlen: PhantomData, unwind: o.unwind, roles, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
+        Self { xlen: PhantomData, unwind: o.unwind, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
     }
 
     /// （基址, 12 位偏移）：放不进时用 t6 现算
@@ -253,172 +232,6 @@ impl<X: RvXlen> Riscv<X> {
             return (base, off);
         }
         (self.add_const(cx, c, base, off, ADDR), 0)
-    }
-}
-
-/// `addi rd, rs, 0` 是拷贝；`addi` 的立即数是相对 sp 的偏移
-impl<'a> MachineOp<'a> for riscv::Addi {
-    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| matches!(op.imm, Lo12::Imm(0)).then_some(op.rs1));
-
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.imm)
-    }
-}
-
-/// `fsgnj.d rd, rs, rs` 是拷贝
-impl<'a> MachineOp<'a> for riscv::FsgnjD {
-    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.rs1 == op.rs2).then_some(op.rs1));
-}
-
-/// `add sp, k`（`k` 是常量）
-impl<'a> MachineOp<'a> for riscv::Add {
-    fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, sp: ValueId) -> Option<i64> {
-        const_of(ssa, if self.rs1 == sp { self.rs2 } else { self.rs1 })
-    }
-}
-
-/// 调用并终结本块：正常返回落空到第 0 个后继
-impl<'a> MachineOp<'a> for riscv::Invoke {
-    fn is_call() -> bool {
-        true
-    }
-
-    fn fall() -> Option<usize> {
-        Some(0)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Call {
-    fn is_call() -> bool {
-        true
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Jalr {
-    fn is_call() -> bool {
-        true
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Jr {
-    fn is_ret() -> bool {
-        true
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Bcond {
-    fn fall() -> Option<usize> {
-        Some(1)
-    }
-
-    /// eq↔ne、lt↔ge、ltu↔geu：funct3 最低位取反
-    fn inverted(&self) -> Option<Self> {
-        let mut b = self.clone();
-        b.cond ^= 1;
-        core::mem::swap(&mut b.dest, &mut b.fall);
-        core::mem::swap(&mut b.dest_args, &mut b.fall_args);
-        Some(b)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Fallthrough {
-    fn fall() -> Option<usize> {
-        Some(0)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Lb {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Lbu {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Lh {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Lhu {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Lw {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Lwu {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Ld {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Flw {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Fld {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Sb {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Sh {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Sw {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Sd {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-impl<'a> MachineOp<'a> for riscv::Fsw {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
-    }
-}
-
-/// `fsgnj.s rd, rs, rs` 是拷贝
-impl<'a> MachineOp<'a> for riscv::FsgnjS {
-    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.rs1 == op.rs2).then_some(op.rs1));
-}
-
-impl<'a> MachineOp<'a> for riscv::Fsd {
-    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: ValueId) -> Option<i64> {
-        imm(&self.offset)
     }
 }
 
@@ -466,10 +279,6 @@ impl<X: RvXlen> Isa for Riscv<X> {
             fp: 8,
             lr: Some(1),
         }
-    }
-
-    fn roles(&self) -> &Roles {
-        &self.roles
     }
 
     fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
@@ -559,29 +368,4 @@ impl<X: RvXlen> Isa for Riscv<X> {
             _ => cx.val(c, &X::mv_to_gp(src, Gpr::x(dst))),
         }
     }
-}
-
-/// `v` 若是由 `x0` 起算的常量（`addi` / `addiw` / `lui` / `slli` 链），它的值
-pub(super) fn const_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
-    let ctx = ssa.ctx();
-    let Some(o) = ssa.value(v).defining_op() else {
-        return (reg_of(ctx, ssa.value(v).ty()) == Some((RegClass::Int, Some(0)))).then_some(0);
-    };
-    if let Some(a) = ssa.op(o).get::<riscv::Addi>() {
-        return Some(const_of(ssa, a.rs1)? + imm(&a.imm)?);
-    }
-    if let Some(a) = ssa.op(o).get::<riscv::Addiw>() {
-        return Some(i64::from((const_of(ssa, a.rs1)? + imm(&a.imm)?) as i32));
-    }
-    if let Some(a) = ssa.op(o).get::<riscv::Lui>() {
-        let Hi20::Imm(h) = a.imm else { return None };
-        return Some(i64::from((h << 12) as i32));
-    }
-    if let Some(a) = ssa.op(o).get::<riscv::Slli>() {
-        return Some(const_of(ssa, a.rs1)? << a.shamt.0);
-    }
-    if let Some(a) = ssa.op(o).get::<riscv::SlliRv32>() {
-        return Some(i64::from((const_of(ssa, a.rs1)? << a.shamt.0) as i32));
-    }
-    None
 }

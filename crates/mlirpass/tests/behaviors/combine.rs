@@ -1,8 +1,8 @@
 //! 行为"组合运算"（Combine）：经 affine-super-vectorize（向量化归约）检验。每个用例一个检验点。
 
-use mlirpass::{AffineVectorize, Combine, Combiner};
+use mlirpass::{AffineVectorize, Behaviors, Combine, Combiner};
 
-use crate::run;
+use crate::run_with;
 use crate::test_dialect::Add;
 
 /// test.add：整数加
@@ -23,11 +23,12 @@ const REDUCE_SRC: &str = "func.func @sum(%in: memref<256xi32>) -> i32 {
 
 /// 向量化归约；`register`：登记 test.add 是整数加
 fn vectorize(register: bool) -> String {
-    let mut v = AffineVectorize::new(vec![8]).reductions(true);
-    if register {
-        v.behaviors_mut().combine_mut().add::<Add>();
-    }
-    run(v, REDUCE_SRC)
+    let setup = |b: &mut Behaviors| {
+        if register {
+            b.op::<Add>().combine();
+        }
+    };
+    run_with(AffineVectorize::new(vec![8]).reductions(true), setup, REDUCE_SRC)
 }
 
 #[test]

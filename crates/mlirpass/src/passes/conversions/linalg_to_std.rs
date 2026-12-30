@@ -19,19 +19,11 @@ use mlirformat::dialects::{func, linalg, memref};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Build;
-use crate::passes::GeneralizeTable;
 use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError};
 
 /// linalg 结构化 op 换成库函数调用
-pub struct LinalgToStandard {
-    table: GeneralizeTable,
-}
-
-impl Default for LinalgToStandard {
-    fn default() -> Self {
-        Self { table: GeneralizeTable::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct LinalgToStandard;
 
 /// 全动态 strided 布局（保留内存空间）
 fn dynamic_layout(ctx: &Context, t: Ty) -> Ty {
@@ -80,7 +72,7 @@ impl<E: Executor + Sync> Pass<E> for LinalgToStandard {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && (ssa.op(o).is::<linalg::Generic>() || self.table.contains(ssa.op(o).name()))).collect();
+        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && (ssa.op(o).is::<linalg::Generic>() || cx.behaviors().generalize().contains(ssa, o))).collect();
         let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {

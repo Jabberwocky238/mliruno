@@ -15,24 +15,18 @@ use mlirformat::dialects::{func, memref};
 use mlircontext::StaticSingleAssignment;
 
 use super::buffer_results_to_out_params::modifiable;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// 去掉与参数等价的缓冲区返回值
+#[derive(Default)]
 pub struct DropEquivalentBufferResults {
     modify_public: bool,
-    behaviors: Behaviors,
-}
-
-impl Default for DropEquivalentBufferResults {
-    fn default() -> Self {
-        Self::new(false)
-    }
 }
 
 impl DropEquivalentBufferResults {
     /// `modify_public`：也改公开函数的签名（`modify-public-functions`）
     pub fn new(modify_public: bool) -> Self {
-        Self { modify_public, behaviors: Behaviors::upstream() }
+        Self { modify_public }
     }
 }
 
@@ -47,7 +41,7 @@ impl<E: Executor + Sync> Pass<E> for DropEquivalentBufferResults {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         Dropping { pass: self, rw: &mut rw }.run(ctx, op);
         Ok(())
     }

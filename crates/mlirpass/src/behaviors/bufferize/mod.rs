@@ -1,8 +1,8 @@
 //! 行为"可缓冲化"：张量语义的 op 怎样改写成缓冲区（memref）上的 op（MLIR 的 `BufferizableOpInterface`）。
 //!
 //! - [`Bufferize`]：按具体 op 结构体实现；回答第几个张量操作数会被读 / 写、与哪些值别名，以及怎样改写。
-//! - [`BufferizeTable`]：完整 op 名 → 实现，由 one-shot-bufferize 保存；外部扩展往里登记更多 op。
-//! - 查询经 [`BufferAnalysis`]（上游 `AnalysisState`，借着 IR、选项与表），改写经 [`Bufferizer`]（包着 [`Rewriter`](crate::Rewriter)）。
+//! - 登记在行为表的一列里（[`OpRow::bufferize`]），经 [`Bufferizes`] 查；外部扩展往同一份 [`Behaviors`] 登记更多 op。
+//! - 查询经 [`BufferAnalysis`]（上游 `AnalysisState`，借着 IR、选项与行为表），改写经 [`Bufferizer`]（包着 [`Rewriter`](crate::Rewriter)）。
 
 mod analysis;
 mod arg_attrs;
@@ -34,11 +34,11 @@ mod view_types;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Op, OpId, Ty, ValueId, Context};
+use mlircontext::{Op, OpId, StaticSingleAssignment, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects;
 
-use super::{Entry, Table, Typed};
+use super::{Behaviors, OpRow, Typed};
 
 pub use analysis::BufferAnalysis;
 pub(crate) use arg_attrs::ArgAttrs;
@@ -348,144 +348,171 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     }
 }
 
-impl<T: for<'a> Bufferize<'a> + 'static> Entry<T> for dyn Handler {
-    fn entry() -> Box<Self> {
-        Box::new(Typed::<T>::new())
+/// 可缓冲化的 op
+#[derive(Clone, Copy)]
+pub struct Bufferizes<'b>(&'b Behaviors);
+
+impl<'b> Bufferizes<'b> {
+    /// `op` 的实现；没登记为 `None`
+    pub(crate) fn handler(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<&'b dyn Handler> {
+        self.0.row(ssa, op)?.bufferize.as_deref()
     }
 }
 
-/// "可缓冲化"的注册表：完整 op 名 → 实现
-#[derive(Default)]
-pub struct BufferizeTable {
-    table: Table<dyn Handler>,
-}
-
-impl core::ops::Deref for BufferizeTable {
-    type Target = Table<dyn Handler>;
-
-    fn deref(&self) -> &Table<dyn Handler> {
-        &self.table
+impl Behaviors {
+    /// 各 op 怎样缓冲化
+    pub fn bufferize(&self) -> Bufferizes<'_> {
+        Bufferizes(self)
     }
 }
 
-impl core::ops::DerefMut for BufferizeTable {
-    fn deref_mut(&mut self) -> &mut Table<dyn Handler> {
-        &mut self.table
+impl<T: for<'a> Bufferize<'a> + 'static> OpRow<'_, T> {
+    /// 登记"可缓冲化"
+    pub fn bufferize(self) -> Self {
+        self.set(|r| r.bufferize = Some(Box::new(Typed::<T>::new())))
     }
 }
 
-impl BufferizeTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 登记了上游方言实现的表
-    pub fn upstream() -> Self {
-        let mut t = Self::default();
-        t.add::<dialects::arith::Constant>().add::<dialects::arith::IndexCast>().add::<dialects::arith::Select>();
-        t.add::<dialects::func::FuncOp>().add::<dialects::func::Call>().add::<dialects::func::Return>();
-        t.add::<dialects::cf::Br>().add::<dialects::cf::CondBr>();
-        t.add::<dialects::ml_program::GlobalOp>().add::<dialects::ml_program::GlobalLoadOp>().add::<dialects::ml_program::GlobalStoreOp>();
-        t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
-        t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
-        t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>().add::<dialects::tensor::ConcatOp>();
-        t.add::<dialects::tensor::CastOp>().add::<dialects::tensor::CollapseShapeOp>().add::<dialects::tensor::ExpandShapeOp>();
-        t.add::<dialects::tensor::ExtractSliceOp>().add::<dialects::tensor::InsertSliceOp>().add::<dialects::tensor::ParallelInsertSliceOp>();
-        t.add::<dialects::tensor::GenerateOp>().add::<dialects::tensor::SplatOp>().add::<dialects::tensor::PadOp>().add::<dialects::tensor::ReshapeOp>();
-        t.add::<dialects::scf::For>().add::<dialects::scf::If>().add::<dialects::scf::YieldOp>().add::<dialects::scf::ForallOp>().add::<dialects::scf::InParallelOp>();
-        t.add::<dialects::scf::While>().add::<dialects::scf::ConditionOp>().add::<dialects::scf::ExecuteRegion>().add::<dialects::scf::IndexSwitch>();
-        t.add::<dialects::linalg::Generic>().add::<dialects::linalg::SoftmaxOp>().add::<dialects::linalg::PackOp>().add::<dialects::linalg::UnPackOp>().add::<dialects::linalg::Reduce>();
-        t.structured::<dialects::linalg::Abs>();
-        t.structured::<dialects::linalg::Add>();
-        t.structured::<dialects::linalg::BatchMatmul>();
-        t.structured::<dialects::linalg::BatchMatvec>();
-        t.structured::<dialects::linalg::BatchMmt4D>();
-        t.structured::<dialects::linalg::BatchReduceMatmul>();
-        t.structured::<dialects::linalg::BatchVecmat>();
-        t.structured::<dialects::linalg::Ceil>();
-        t.structured::<dialects::linalg::Contract>();
-        t.structured::<dialects::linalg::Conv1d>();
-        t.structured::<dialects::linalg::Conv1dNcwFcw>();
-        t.structured::<dialects::linalg::Conv1dNwcWcf>();
-        t.structured::<dialects::linalg::Conv2d>();
-        t.structured::<dialects::linalg::Conv2dNchwFchw>();
-        t.structured::<dialects::linalg::Conv2dNchwFchwQ>();
-        t.structured::<dialects::linalg::Conv2dNgchwFgchw>();
-        t.structured::<dialects::linalg::Conv2dNgchwGfchw>();
-        t.structured::<dialects::linalg::Conv2dNgchwGfchwQ>();
-        t.structured::<dialects::linalg::Conv2dNhwcFhwc>();
-        t.structured::<dialects::linalg::Conv2dNhwcFhwcQ>();
-        t.structured::<dialects::linalg::Conv2dNhwcHwcf>();
-        t.structured::<dialects::linalg::Conv2dNhwcHwcfQ>();
-        t.structured::<dialects::linalg::Conv2dNhwgcGfhwc>();
-        t.structured::<dialects::linalg::Conv2dNhwgcGfhwcQ>();
-        t.structured::<dialects::linalg::Conv3d>();
-        t.structured::<dialects::linalg::Conv3dNcdhwFcdhw>();
-        t.structured::<dialects::linalg::Conv3dNdhwcDhwcf>();
-        t.structured::<dialects::linalg::Conv3dNdhwcDhwcfQ>();
-        t.structured_copy::<dialects::linalg::Copy>();
-        t.structured::<dialects::linalg::DepthwiseConv1dNcwCw>();
-        t.structured::<dialects::linalg::DepthwiseConv1dNwcWc>();
-        t.structured::<dialects::linalg::DepthwiseConv1dNwcWcm>();
-        t.structured::<dialects::linalg::DepthwiseConv2dNchwChw>();
-        t.structured::<dialects::linalg::DepthwiseConv2dNhwcHwc>();
-        t.structured::<dialects::linalg::DepthwiseConv2dNhwcHwcQ>();
-        t.structured::<dialects::linalg::DepthwiseConv2dNhwcHwcm>();
-        t.structured::<dialects::linalg::DepthwiseConv2dNhwcHwcmQ>();
-        t.structured::<dialects::linalg::DepthwiseConv3dNcdhwCdhw>();
-        t.structured::<dialects::linalg::DepthwiseConv3dNdhwcDhwc>();
-        t.structured::<dialects::linalg::DepthwiseConv3dNdhwcDhwcm>();
-        t.structured::<dialects::linalg::Broadcast>();
-        t.structured::<dialects::linalg::Div>();
-        t.structured::<dialects::linalg::Elementwise>();
-        t.structured::<dialects::linalg::DivUnsigned>();
-        t.structured::<dialects::linalg::Dot>();
-        t.structured::<dialects::linalg::Erf>();
-        t.structured::<dialects::linalg::Exp>();
-        t.structured::<dialects::linalg::Fill>();
-        t.structured::<dialects::linalg::Floor>();
-        t.structured::<dialects::linalg::Log>();
-        t.structured::<dialects::linalg::Map>();
-        t.structured::<dialects::linalg::Matmul>();
-        t.structured::<dialects::linalg::Matvec>();
-        t.structured::<dialects::linalg::Max>();
-        t.structured::<dialects::linalg::Min>();
-        t.structured::<dialects::linalg::Mmt4D>();
-        t.structured::<dialects::linalg::Mul>();
-        t.structured::<dialects::linalg::Negf>();
-        t.structured::<dialects::linalg::PoolingNchwMax>();
-        t.structured::<dialects::linalg::PoolingNchwSum>();
-        t.structured::<dialects::linalg::PoolingNcwMax>();
-        t.structured::<dialects::linalg::PoolingNcwSum>();
-        t.structured::<dialects::linalg::PoolingNdhwcMax>();
-        t.structured::<dialects::linalg::PoolingNdhwcMin>();
-        t.structured::<dialects::linalg::PoolingNdhwcSum>();
-        t.structured::<dialects::linalg::PoolingNhwcMax>();
-        t.structured::<dialects::linalg::PoolingNhwcMaxUnsigned>();
-        t.structured::<dialects::linalg::PoolingNhwcMin>();
-        t.structured::<dialects::linalg::PoolingNhwcMinUnsigned>();
-        t.structured::<dialects::linalg::PoolingNhwcSum>();
-        t.structured::<dialects::linalg::PoolingNwcMax>();
-        t.structured::<dialects::linalg::PoolingNwcMaxUnsigned>();
-        t.structured::<dialects::linalg::PoolingNwcMin>();
-        t.structured::<dialects::linalg::PoolingNwcMinUnsigned>();
-        t.structured::<dialects::linalg::PoolingNwcSum>();
-        t.structured::<dialects::linalg::Powf>();
-        t.structured::<dialects::linalg::QuantizedBatchMatmul>();
-        t.structured::<dialects::linalg::QuantizedMatmul>();
-        t.structured::<dialects::linalg::Reciprocal>();
-        t.structured::<dialects::linalg::Round>();
-        t.structured::<dialects::linalg::Rsqrt>();
-        t.structured::<dialects::linalg::Select>();
-        t.structured::<dialects::linalg::Sqrt>();
-        t.structured::<dialects::linalg::Square>();
-        t.structured::<dialects::linalg::Sub>();
-        t.structured::<dialects::linalg::Tanh>();
-        t.structured::<dialects::linalg::Transpose>();
-        t.structured::<dialects::linalg::Vecmat>();
-        t.add::<dialects::vector::TransferReadOp>().add::<dialects::vector::TransferWriteOp>().add::<dialects::vector::MaskOp>().add::<dialects::vector::YieldOp>();
-        t.add::<dialects::vector::GatherOp>().add::<dialects::vector::ScatterOp>();
-        t
-    }
+/// 登记上游方言的实现
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<dialects::arith::Constant>().bufferize();
+    b.op::<dialects::arith::IndexCast>().bufferize();
+    b.op::<dialects::arith::Select>().bufferize();
+    b.op::<dialects::func::FuncOp>().bufferize();
+    b.op::<dialects::func::Call>().bufferize();
+    b.op::<dialects::func::Return>().bufferize();
+    b.op::<dialects::cf::Br>().bufferize();
+    b.op::<dialects::cf::CondBr>().bufferize();
+    b.op::<dialects::ml_program::GlobalOp>().bufferize();
+    b.op::<dialects::ml_program::GlobalLoadOp>().bufferize();
+    b.op::<dialects::ml_program::GlobalStoreOp>().bufferize();
+    b.op::<dialects::bufferization::AllocTensorOp>().bufferize();
+    b.op::<dialects::bufferization::ToBufferOp>().bufferize();
+    b.op::<dialects::bufferization::ToTensorOp>().bufferize();
+    b.op::<dialects::bufferization::MaterializeInDestinationOp>().bufferize();
+    b.op::<dialects::tensor::DimOp>().bufferize();
+    b.op::<dialects::tensor::RankOp>().bufferize();
+    b.op::<dialects::tensor::EmptyOp>().bufferize();
+    b.op::<dialects::tensor::ExtractOp>().bufferize();
+    b.op::<dialects::tensor::FromElementsOp>().bufferize();
+    b.op::<dialects::tensor::InsertOp>().bufferize();
+    b.op::<dialects::tensor::ConcatOp>().bufferize();
+    b.op::<dialects::tensor::CastOp>().bufferize();
+    b.op::<dialects::tensor::CollapseShapeOp>().bufferize();
+    b.op::<dialects::tensor::ExpandShapeOp>().bufferize();
+    b.op::<dialects::tensor::ExtractSliceOp>().bufferize();
+    b.op::<dialects::tensor::InsertSliceOp>().bufferize();
+    b.op::<dialects::tensor::ParallelInsertSliceOp>().bufferize();
+    b.op::<dialects::tensor::GenerateOp>().bufferize();
+    b.op::<dialects::tensor::SplatOp>().bufferize();
+    b.op::<dialects::tensor::PadOp>().bufferize();
+    b.op::<dialects::tensor::ReshapeOp>().bufferize();
+    b.op::<dialects::scf::For>().bufferize();
+    b.op::<dialects::scf::If>().bufferize();
+    b.op::<dialects::scf::YieldOp>().bufferize();
+    b.op::<dialects::scf::ForallOp>().bufferize();
+    b.op::<dialects::scf::InParallelOp>().bufferize();
+    b.op::<dialects::scf::While>().bufferize();
+    b.op::<dialects::scf::ConditionOp>().bufferize();
+    b.op::<dialects::scf::ExecuteRegion>().bufferize();
+    b.op::<dialects::scf::IndexSwitch>().bufferize();
+    b.op::<dialects::linalg::Generic>().bufferize();
+    b.op::<dialects::linalg::SoftmaxOp>().bufferize();
+    b.op::<dialects::linalg::PackOp>().bufferize();
+    b.op::<dialects::linalg::UnPackOp>().bufferize();
+    b.op::<dialects::linalg::Reduce>().bufferize();
+    b.op::<dialects::linalg::Abs>().structured();
+    b.op::<dialects::linalg::Add>().structured();
+    b.op::<dialects::linalg::BatchMatmul>().structured();
+    b.op::<dialects::linalg::BatchMatvec>().structured();
+    b.op::<dialects::linalg::BatchMmt4D>().structured();
+    b.op::<dialects::linalg::BatchReduceMatmul>().structured();
+    b.op::<dialects::linalg::BatchVecmat>().structured();
+    b.op::<dialects::linalg::Ceil>().structured();
+    b.op::<dialects::linalg::Contract>().structured();
+    b.op::<dialects::linalg::Conv1d>().structured();
+    b.op::<dialects::linalg::Conv1dNcwFcw>().structured();
+    b.op::<dialects::linalg::Conv1dNwcWcf>().structured();
+    b.op::<dialects::linalg::Conv2d>().structured();
+    b.op::<dialects::linalg::Conv2dNchwFchw>().structured();
+    b.op::<dialects::linalg::Conv2dNchwFchwQ>().structured();
+    b.op::<dialects::linalg::Conv2dNgchwFgchw>().structured();
+    b.op::<dialects::linalg::Conv2dNgchwGfchw>().structured();
+    b.op::<dialects::linalg::Conv2dNgchwGfchwQ>().structured();
+    b.op::<dialects::linalg::Conv2dNhwcFhwc>().structured();
+    b.op::<dialects::linalg::Conv2dNhwcFhwcQ>().structured();
+    b.op::<dialects::linalg::Conv2dNhwcHwcf>().structured();
+    b.op::<dialects::linalg::Conv2dNhwcHwcfQ>().structured();
+    b.op::<dialects::linalg::Conv2dNhwgcGfhwc>().structured();
+    b.op::<dialects::linalg::Conv2dNhwgcGfhwcQ>().structured();
+    b.op::<dialects::linalg::Conv3d>().structured();
+    b.op::<dialects::linalg::Conv3dNcdhwFcdhw>().structured();
+    b.op::<dialects::linalg::Conv3dNdhwcDhwcf>().structured();
+    b.op::<dialects::linalg::Conv3dNdhwcDhwcfQ>().structured();
+    b.op::<dialects::linalg::Copy>().structured_copy();
+    b.op::<dialects::linalg::DepthwiseConv1dNcwCw>().structured();
+    b.op::<dialects::linalg::DepthwiseConv1dNwcWc>().structured();
+    b.op::<dialects::linalg::DepthwiseConv1dNwcWcm>().structured();
+    b.op::<dialects::linalg::DepthwiseConv2dNchwChw>().structured();
+    b.op::<dialects::linalg::DepthwiseConv2dNhwcHwc>().structured();
+    b.op::<dialects::linalg::DepthwiseConv2dNhwcHwcQ>().structured();
+    b.op::<dialects::linalg::DepthwiseConv2dNhwcHwcm>().structured();
+    b.op::<dialects::linalg::DepthwiseConv2dNhwcHwcmQ>().structured();
+    b.op::<dialects::linalg::DepthwiseConv3dNcdhwCdhw>().structured();
+    b.op::<dialects::linalg::DepthwiseConv3dNdhwcDhwc>().structured();
+    b.op::<dialects::linalg::DepthwiseConv3dNdhwcDhwcm>().structured();
+    b.op::<dialects::linalg::Broadcast>().structured();
+    b.op::<dialects::linalg::Div>().structured();
+    b.op::<dialects::linalg::Elementwise>().structured();
+    b.op::<dialects::linalg::DivUnsigned>().structured();
+    b.op::<dialects::linalg::Dot>().structured();
+    b.op::<dialects::linalg::Erf>().structured();
+    b.op::<dialects::linalg::Exp>().structured();
+    b.op::<dialects::linalg::Fill>().structured();
+    b.op::<dialects::linalg::Floor>().structured();
+    b.op::<dialects::linalg::Log>().structured();
+    b.op::<dialects::linalg::Map>().structured();
+    b.op::<dialects::linalg::Matmul>().structured();
+    b.op::<dialects::linalg::Matvec>().structured();
+    b.op::<dialects::linalg::Max>().structured();
+    b.op::<dialects::linalg::Min>().structured();
+    b.op::<dialects::linalg::Mmt4D>().structured();
+    b.op::<dialects::linalg::Mul>().structured();
+    b.op::<dialects::linalg::Negf>().structured();
+    b.op::<dialects::linalg::PoolingNchwMax>().structured();
+    b.op::<dialects::linalg::PoolingNchwSum>().structured();
+    b.op::<dialects::linalg::PoolingNcwMax>().structured();
+    b.op::<dialects::linalg::PoolingNcwSum>().structured();
+    b.op::<dialects::linalg::PoolingNdhwcMax>().structured();
+    b.op::<dialects::linalg::PoolingNdhwcMin>().structured();
+    b.op::<dialects::linalg::PoolingNdhwcSum>().structured();
+    b.op::<dialects::linalg::PoolingNhwcMax>().structured();
+    b.op::<dialects::linalg::PoolingNhwcMaxUnsigned>().structured();
+    b.op::<dialects::linalg::PoolingNhwcMin>().structured();
+    b.op::<dialects::linalg::PoolingNhwcMinUnsigned>().structured();
+    b.op::<dialects::linalg::PoolingNhwcSum>().structured();
+    b.op::<dialects::linalg::PoolingNwcMax>().structured();
+    b.op::<dialects::linalg::PoolingNwcMaxUnsigned>().structured();
+    b.op::<dialects::linalg::PoolingNwcMin>().structured();
+    b.op::<dialects::linalg::PoolingNwcMinUnsigned>().structured();
+    b.op::<dialects::linalg::PoolingNwcSum>().structured();
+    b.op::<dialects::linalg::Powf>().structured();
+    b.op::<dialects::linalg::QuantizedBatchMatmul>().structured();
+    b.op::<dialects::linalg::QuantizedMatmul>().structured();
+    b.op::<dialects::linalg::Reciprocal>().structured();
+    b.op::<dialects::linalg::Round>().structured();
+    b.op::<dialects::linalg::Rsqrt>().structured();
+    b.op::<dialects::linalg::Select>().structured();
+    b.op::<dialects::linalg::Sqrt>().structured();
+    b.op::<dialects::linalg::Square>().structured();
+    b.op::<dialects::linalg::Sub>().structured();
+    b.op::<dialects::linalg::Tanh>().structured();
+    b.op::<dialects::linalg::Transpose>().structured();
+    b.op::<dialects::linalg::Vecmat>().structured();
+    b.op::<dialects::vector::TransferReadOp>().bufferize();
+    b.op::<dialects::vector::TransferWriteOp>().bufferize();
+    b.op::<dialects::vector::MaskOp>().bufferize();
+    b.op::<dialects::vector::YieldOp>().bufferize();
+    b.op::<dialects::vector::GatherOp>().bufferize();
+    b.op::<dialects::vector::ScatterOp>().bufferize();
 }

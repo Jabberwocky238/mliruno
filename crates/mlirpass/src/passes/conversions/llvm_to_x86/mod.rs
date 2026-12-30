@@ -39,7 +39,7 @@ use mlircontext::StaticSingleAssignment;
 use super::Build;
 use super::call_shape::retype_block_args;
 use super::instruction_select::{InstructionSelect, SelectTarget};
-use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
+use crate::{PassCx, PassError, Rewriter, RuleTable};
 
 /// llvm → x86-64 选指令（公共遍历见 [`InstructionSelect`]）
 pub type LlvmToX86 = InstructionSelect<X86Select>;
@@ -86,7 +86,7 @@ impl SelectTarget for X86Select {
         "convert-llvm-to-x86"
     }
 
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError> {
         let ctx = cx.ctx();
         let region = ssa.op(f).regions()[0];
         super::overflow_idiom::recognize(ssa, cx.dialects(), region, true);
@@ -98,7 +98,7 @@ impl SelectTarget for X86Select {
         let mut b = Build::new(ssa, cx.dialects());
         ctrl::entry_args(pass, &mut b, entry)?;
         retype_block_args(pass, ctx, &mut b, rest, emit::virt)?;
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         mem::frame_objects(&mut rw, f);
         Ok(true)
     }

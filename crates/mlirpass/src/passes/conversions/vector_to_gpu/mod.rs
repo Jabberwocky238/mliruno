@@ -22,13 +22,12 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// vector 到 gpu 矩阵 op
 pub struct VectorToGpu {
     use_nvgpu: bool,
     prepare: Canonicalize,
-    behaviors: Behaviors,
 }
 
 impl VectorToGpu {
@@ -40,7 +39,7 @@ impl VectorToGpu {
             rules.add(prepare::ContractToMma).add(prepare::FoldTransposeIntoRead);
         }
         let prepare = Canonicalize::with_rules(rules).top_down(false);
-        Self { use_nvgpu, prepare, behaviors: Behaviors::upstream() }
+        Self { use_nvgpu, prepare }
     }
 }
 
@@ -52,7 +51,7 @@ impl<E: Executor + Sync> Pass<E> for VectorToGpu {
     fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         self.prepare.run((exec, cx), ssa, op)?;
         let ops = slice::ops_to_convert(cx, ssa, op, self.use_nvgpu);
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         let mut map = Mapping::default();
         for o in ops {
             if !rw.ssa().op(o).exists() {

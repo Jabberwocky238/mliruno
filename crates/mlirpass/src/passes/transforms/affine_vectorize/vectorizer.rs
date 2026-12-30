@@ -11,7 +11,7 @@ use mlirformat::dialects::{affine, arith, ub, vector};
 use mlircontext::{Def, Mapping, StaticSingleAssignment};
 
 use super::{AffineLoops, Cursor, Kind, Reduction};
-use crate::{Behaviors, PassCx, Rewriter};
+use crate::{PassCx, Rewriter};
 
 pub(super) struct Vectorizer<'v, 's, 'a> {
     rw: Rewriter<'s, 'a>,
@@ -32,13 +32,13 @@ pub(super) struct Vectorizer<'v, 's, 'a> {
 }
 
 impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
-    pub(super) fn new(cx: PassCx<'v>, ssa: &'s mut StaticSingleAssignment<'a>, behaviors: &'v Behaviors, sizes: &'v [i64], loop_dim: &'v BTreeMap<OpId, usize>, reductions: &'v BTreeMap<OpId, Vec<Reduction>>) -> Self
+    pub(super) fn new(cx: PassCx<'v>, ssa: &'s mut StaticSingleAssignment<'a>, sizes: &'v [i64], loop_dim: &'v BTreeMap<OpId, usize>, reductions: &'v BTreeMap<OpId, Vec<Reduction>>) -> Self
     where
         'v: 's,
     {
         let top = ssa.cfg().top();
         Self {
-            rw: Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors),
+            rw: Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors()),
             cx,
             sizes,
             loop_dim,

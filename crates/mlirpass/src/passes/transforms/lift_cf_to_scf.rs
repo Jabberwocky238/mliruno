@@ -23,22 +23,15 @@ use mlircontext::{At, StaticSingleAssignment};
 use crate::analysis::{BlockSccs, DfsDom};
 use crate::passes::conversions::Build;
 use crate::behaviors::{CfCase, cf_case_bits, cf_cases, make_cf_switch};
-use crate::{BranchTable, Pass, PassCx, PassError};
+use crate::{Branches, Pass, PassCx, PassError};
 
 /// `cf` → `scf`（`func.func` 里各 region，由内向外）
-pub struct LiftControlFlowToScf {
-    branch: BranchTable,
-}
-
-impl Default for LiftControlFlowToScf {
-    fn default() -> Self {
-        Self { branch: BranchTable::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct LiftControlFlowToScf;
 
 impl LiftControlFlowToScf {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 
@@ -60,7 +53,7 @@ impl<E: Executor + Sync> Pass<E> for LiftControlFlowToScf {
                     continue;
                 }
                 for r in ssa.op(o).regions().to_vec() {
-                    let mut l = Lift { b: Build::new(ssa, cx.dialects()), branch: &self.branch, region: r, results: &results, undef: Vec::new(), switch: Vec::new(), exits: Vec::new() };
+                    let mut l = Lift { b: Build::new(ssa, cx.dialects()), branch: cx.behaviors().branch(), region: r, results: &results, undef: Vec::new(), switch: Vec::new(), exits: Vec::new() };
                     l.run(ctx).map_err(|m| PassError::new(Pass::<E>::name(self), m))?;
                 }
             }
@@ -87,7 +80,7 @@ struct Mux {
 /// 处理一个 region 的状态
 struct Lift<'s, 'b, 'a> {
     b: Build<'s, 'a>,
-    branch: &'b BranchTable,
+    branch: Branches<'b>,
     region: RegionId,
     /// 所在函数的结果类型（造不可达的出口时 `func.return` 的 poison）
     results: &'b [Ty],

@@ -8,7 +8,7 @@
 //!   不同的操作数改成新的块参数，由各前驱传入。
 //! - 删冗余块参数（[`RegionSimplify::Aggressive`]）：所有前驱都传同一个值的块参数换成那个值。
 //!
-//! 改写前驱的操作数要用分支行为（[`BranchTable`]）；查不到的终结符按最坏情况：它的后继的块参数都算活，
+//! 改写前驱的操作数要用分支行为（[`Branches`]）；查不到的终结符按最坏情况：它的后继的块参数都算活，
 //! 它所在的块、它的后继不参与合并与删参数。
 
 use mlircontext::Def;
@@ -20,7 +20,7 @@ use mlirformat::Dialects;
 use smallvec::SmallVec;
 
 use crate::analysis::{ops_equivalent, post_order, BlockNumbering, RegionLive};
-use crate::{Behaviors, BranchTable};
+use crate::{Behaviors, Branches};
 
 /// 区域化简做到哪一步（MLIR 的 `GreedySimplifyRegionLevel`，不含 `Disabled`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -406,7 +406,7 @@ impl Cluster {
         true
     }
 
-    fn merge(self, ssa: &mut StaticSingleAssignment<'_>, branch: &BranchTable) -> bool {
+    fn merge(self, ssa: &mut StaticSingleAssignment<'_>, branch: Branches<'_>) -> bool {
         if self.blocks.is_empty() {
             return false;
         }

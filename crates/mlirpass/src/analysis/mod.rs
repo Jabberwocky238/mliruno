@@ -81,7 +81,7 @@ pub(crate) use constraints::decide_by_constraints;
 pub(crate) use dominance::{BlockDominance, DfsDom, Frontiers, RegionDom};
 pub(crate) use equivalence::{ops_equivalent, BlockNumbering, RegionEquivalence};
 pub(crate) use induction_ranges::InductionRanges;
-pub use int_ranges::IntRanges;
+pub use int_ranges::{IntRangeOptions, IntRanges};
 pub(crate) use live_values::{LiveValues, RegionLive};
 pub(crate) use liveness::{live_through, BlockLiveness, LiveBlocks};
 pub(crate) use loop_memory::LoopMemory;

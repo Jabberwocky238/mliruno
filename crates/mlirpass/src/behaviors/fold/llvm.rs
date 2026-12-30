@@ -17,24 +17,31 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::arith::{binary, bool_scalar, filled, int_at, konst, unary};
-use super::{FoldTable, Fold, Folded, Materialize};
+use crate::Behaviors;
+use super::{Fold, Folded, Materialize};
 
-impl FoldTable {
-    /// llvm 方言的折叠
-    pub(super) fn llvm(&mut self) {
-        self.add::<llvm::ExtractValueOp>().add::<llvm::BitcastOp>().add::<llvm::AddrSpaceCastOp>().add::<llvm::ICmpOp>().add::<llvm::GEPOp>();
-        self.add::<llvm::ShuffleVectorOp>().add::<llvm::ZExtOp>().add::<llvm::ShlOp>().add::<llvm::OrOp>().add::<llvm::DSOLocalEquivalentOp>();
-        self.add::<llvm::ZeroOp>();
-        self.on(|o: &llvm::ConstantOp, _, _| Some(alloc::vec![Folded::Attr(o.value)]));
-        // `llvm.mlir.addressof @g` 的值是符号 `@g`（`AddressOfOp::fold`），物化回 `addressof`
-        self.on(|o: &llvm::AddressOfOp, _, _| Some(alloc::vec![Folded::Attr(o.global_name)]));
-        // `llvm.mlir.metadata_as_value` 的值是它包的元数据（`MetadataAsValueOp::fold`），物化回自己（结果是 `!llvm.metadata`）
-        self.on(|o: &llvm::MetadataAsValueOp, _, _| Some(alloc::vec![Folded::Attr(o.metadata)]));
-        // `llvm.mlir.poison` 的值是 `#llvm.poison`（`PoisonOp::fold`），因此算常量，canonicalize 合并、上提它
-        self.on(|_: &llvm::PoisonOp, ssa, _| Some(alloc::vec![Folded::Attr(llvm::PoisonAttr.attr(ssa.ctx()))]));
-        // `llvm.mlir.undef` 的值是 `#llvm.undef`（`UndefOp::fold`）
-        self.on(|_: &llvm::UndefOp, ssa, _| Some(alloc::vec![Folded::Attr(llvm::UndefAttr.attr(ssa.ctx()))]));
-    }
+/// llvm 方言的折叠
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<llvm::ExtractValueOp>().fold();
+    b.op::<llvm::BitcastOp>().fold();
+    b.op::<llvm::AddrSpaceCastOp>().fold();
+    b.op::<llvm::ICmpOp>().fold();
+    b.op::<llvm::GEPOp>().fold();
+    b.op::<llvm::ShuffleVectorOp>().fold();
+    b.op::<llvm::ZExtOp>().fold();
+    b.op::<llvm::ShlOp>().fold();
+    b.op::<llvm::OrOp>().fold();
+    b.op::<llvm::DSOLocalEquivalentOp>().fold();
+    b.op::<llvm::ZeroOp>().fold();
+    b.op::<llvm::ConstantOp>().fold_with(|o, _, _| Some(alloc::vec![Folded::Attr(o.value)]));
+    // `llvm.mlir.addressof @g` 的值是符号 `@g`（`AddressOfOp::fold`），物化回 `addressof`
+    b.op::<llvm::AddressOfOp>().fold_with(|o, _, _| Some(alloc::vec![Folded::Attr(o.global_name)]));
+    // `llvm.mlir.metadata_as_value` 的值是它包的元数据（`MetadataAsValueOp::fold`），物化回自己（结果是 `!llvm.metadata`）
+    b.op::<llvm::MetadataAsValueOp>().fold_with(|o, _, _| Some(alloc::vec![Folded::Attr(o.metadata)]));
+    // `llvm.mlir.poison` 的值是 `#llvm.poison`（`PoisonOp::fold`），因此算常量，canonicalize 合并、上提它
+    b.op::<llvm::PoisonOp>().fold_with(|_, ssa, _| Some(alloc::vec![Folded::Attr(llvm::PoisonAttr.attr(ssa.ctx()))]));
+    // `llvm.mlir.undef` 的值是 `#llvm.undef`（`UndefOp::fold`）
+    b.op::<llvm::UndefOp>().fold_with(|_, ssa, _| Some(alloc::vec![Folded::Attr(llvm::UndefAttr.attr(ssa.ctx()))]));
 }
 
 /// 常量容器里第 `i` 个元素（MLIR `extractElementAt`）：一维元素常量、数组属性；`#llvm.zero` / `undef` / `poison` 取出来还是自己

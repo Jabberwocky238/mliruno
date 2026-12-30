@@ -2,10 +2,10 @@
 //! 经 loop-invariant-code-motion 检验：可推测（且无副作用）的循环不变量才外提。每个用例一个检验点。
 
 use mlircontext::OpId;
-use mlirpass::{LoopInvariantCodeMotion, SpecCx, Speculatability, Speculate};
+use mlirpass::{Behaviors, LoopInvariantCodeMotion, SpecCx, Speculatability, Speculate};
 
 use crate::test_dialect::Div;
-use crate::{in_loop, run};
+use crate::{in_loop, run_with};
 
 /// test.div：除数是非零常量时可推测
 impl Speculate<'_> for Div {
@@ -28,11 +28,12 @@ fn licm(body: &str, register: bool) -> String {
 }}
 "
     );
-    let mut pass = LoopInvariantCodeMotion::new();
-    if register {
-        pass.behaviors_mut().speculate_mut().add::<Div>();
-    }
-    run(pass, &src)
+    let setup = |b: &mut Behaviors| {
+        if register {
+            b.op::<Div>().speculate();
+        }
+    };
+    run_with(LoopInvariantCodeMotion::new(), setup, &src)
 }
 
 #[test]

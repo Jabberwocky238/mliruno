@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use mlircontext::Context;
 use mlirformat::dialects::{aarch64::Aarch64, x86::{Bits64, X86}};
 use mlirformat::{dialect, Dialects};
-use mlirpass::{LlvmToAarch64, LlvmToX86, Pass, PassCx, PassManager};
+use mlirpass::{Behaviors, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassManager};
 
 /// 一个用例：名字与函数体（`%p` / `%q` / `%o` 是指针，`%s` 是 i64，`%b` 是 i1）
 struct Case {
@@ -248,6 +248,7 @@ fn check<P: Pass<functable::MultiThreadExecutor> + 'static>(dialect: &str, expec
     ds.add(X86::<Bits64>::default());
     let mut ctx = Context::new();
     ds.declare(&mut ctx);
+    let behaviors = Behaviors::upstream(&ds);
     let exec = functable::MultiThreadExecutor::from(std::num::NonZeroUsize::MIN);
     let op = |l: &str| {
         // 结果名之后（没有结果就是行首）的 op 名，通用写法带引号
@@ -264,7 +265,7 @@ fn check<P: Pass<functable::MultiThreadExecutor> + 'static>(dialect: &str, expec
         let ir = c.ir();
         let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap_or_else(|e| panic!("{}：{e:?}\n{ir}", c.name));
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        let ops = match PassManager::new().add(pass()).run((&exec, PassCx::new(&ctx, &ds)), &mut ssa) {
+        let ops = match PassManager::new().add(pass()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa) {
             Ok(_) => {
                 let out = ds.print((&exec, &ctx), &ssa, false);
                 writeln!(full, "=== {dialect} {}\n{out}", c.name).unwrap();

@@ -24,7 +24,7 @@ use super::regalloc::{Cursor, Cx, funcs};
 
 use crate::passes::RvXlen;
 use crate::{Pass, PassCx, PassError};
-use super::riscv_regalloc::const_of;
+use crate::behaviors::riscv_const_of;
 
 /// 池的符号名
 const POOL: &str = "__uno_const_pool";
@@ -71,8 +71,8 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
             if !is_virtual_gpr(ssa, r) || chain_len(ssa, r) < 2 {
                 continue;
             }
-            let Some(v) = const_of(ssa, r) else { continue };
-            let tail = ssa.value(r).uses().iter().any(|u| ssa.op(u.op).results().first().is_none_or(|&x| const_of(ssa, x).is_none()));
+            let Some(v) = riscv_const_of(ssa, r) else { continue };
+            let tail = ssa.value(r).uses().iter().any(|u| ssa.op(u.op).results().first().is_none_or(|&x| riscv_const_of(ssa, x).is_none()));
             if tail {
                 cands.push((o, r, v));
                 *count.entry(v).or_default() += 1;
@@ -252,7 +252,7 @@ fn erase_chain(ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
         }
         let srcs: Vec<OpId> = ssa.op(o).operands().iter().filter_map(|&x| ssa.value(x).defining_op()).collect();
         ssa.op_mut(o).erase();
-        stack.extend(srcs.into_iter().filter(|&s| !ssa.op(s).is::<riscv::Auipc>() && ssa.op(s).results().first().is_some_and(|&r| const_of(ssa, r).is_some())));
+        stack.extend(srcs.into_iter().filter(|&s| !ssa.op(s).is::<riscv::Auipc>() && ssa.op(s).results().first().is_some_and(|&r| riscv_const_of(ssa, r).is_some())));
     }
 }
 

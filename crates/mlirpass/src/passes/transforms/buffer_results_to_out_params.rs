@@ -20,9 +20,10 @@ use mlirformat::dialects::{func, memref};
 use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::SymbolVisibility;
 
-use crate::{BufferAnalysis, Behaviors, LayoutMap, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
 
 /// 把 memref 返回值改成出参
+#[derive(Default)]
 pub struct BufferResultsToOutParams {
     /// 出参带 `bufferize.result` 参数属性
     pub add_result_attribute: bool,
@@ -32,13 +33,6 @@ pub struct BufferResultsToOutParams {
     pub hoist_dynamic_allocs: bool,
     /// 也改公开函数
     pub modify_public_functions: bool,
-    behaviors: Behaviors,
-}
-
-impl Default for BufferResultsToOutParams {
-    fn default() -> Self {
-        Self { add_result_attribute: false, hoist_static_allocs: false, hoist_dynamic_allocs: false, modify_public_functions: false, behaviors: Behaviors::upstream() }
-    }
 }
 
 impl<E: Executor + Sync> Pass<E> for BufferResultsToOutParams {
@@ -52,7 +46,7 @@ impl<E: Executor + Sync> Pass<E> for BufferResultsToOutParams {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(ctx, op).map_err(|(o, m)| PassError::new(Pass::<E>::name(self), m).at(o))
     }
 }

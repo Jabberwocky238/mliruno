@@ -5,29 +5,32 @@ use mlirformat::Shaped;
 use mlircontext::{OpId, Context};
 use mlirformat::dialects::{affine, arith, gpu, linalg, llvm, memref, scf, tensor, vector};
 
-use super::{SpecCx, Speculatability, Speculate, SpeculateTable};
+use super::{SpecCx, Speculatability, Speculate};
+use crate::Behaviors;
 
-pub(super) fn register(t: &mut SpeculateTable) {
-    t.on(|o: &arith::DivUI, cx, _| nonzero(cx, o.rhs));
-    t.on(|o: &arith::CeilDivUI, cx, _| nonzero(cx, o.rhs));
-    t.on(|o: &arith::RemUI, cx, _| nonzero(cx, o.rhs));
-    t.on(|o: &llvm::UDivOp, cx, _| nonzero(cx, o.rhs));
-    t.on(|o: &llvm::URemOp, cx, _| nonzero(cx, o.rhs));
-    t.on(|o: &arith::DivSI, cx, _| nonzero_not_minus_one(cx, o.rhs));
-    t.on(|o: &arith::CeilDivSI, cx, _| nonzero_not_minus_one(cx, o.rhs));
-    t.on(|o: &llvm::SDivOp, cx, _| nonzero_not_minus_one(cx, o.rhs));
+pub(in crate::behaviors) fn register(b: &mut Behaviors) {
+    b.op::<arith::DivUI>().speculate_with(|o, cx, _| nonzero(cx, o.rhs));
+    b.op::<arith::CeilDivUI>().speculate_with(|o, cx, _| nonzero(cx, o.rhs));
+    b.op::<arith::RemUI>().speculate_with(|o, cx, _| nonzero(cx, o.rhs));
+    b.op::<llvm::UDivOp>().speculate_with(|o, cx, _| nonzero(cx, o.rhs));
+    b.op::<llvm::URemOp>().speculate_with(|o, cx, _| nonzero(cx, o.rhs));
+    b.op::<arith::DivSI>().speculate_with(|o, cx, _| nonzero_not_minus_one(cx, o.rhs));
+    b.op::<arith::CeilDivSI>().speculate_with(|o, cx, _| nonzero_not_minus_one(cx, o.rhs));
+    b.op::<llvm::SDivOp>().speculate_with(|o, cx, _| nonzero_not_minus_one(cx, o.rhs));
     // 除数也不能是 -1：x86 的 `idiv` 算 `INT_MIN rem -1` 同样触发异常（`llvm-licm` 的条件也是这样）
-    t.on(|o: &llvm::SRemOp, cx, _| nonzero_not_minus_one(cx, o.rhs));
+    b.op::<llvm::SRemOp>().speculate_with(|o, cx, _| nonzero_not_minus_one(cx, o.rhs));
     // 取余不溢出：除数非零即可
-    t.on(|o: &arith::RemSI, cx, _| nonzero(cx, o.rhs));
-    t.on(|o: &memref::DimOp, cx, _| dim(cx.ssa().ctx(), cx, o.source, o.index));
-    t.on(|o: &tensor::DimOp, cx, _| dim(cx.ssa().ctx(), cx, o.source, o.index));
+    b.op::<arith::RemSI>().speculate_with(|o, cx, _| nonzero(cx, o.rhs));
+    b.op::<memref::DimOp>().speculate_with(|o, cx, _| dim(cx.ssa().ctx(), cx, o.source, o.index));
+    b.op::<tensor::DimOp>().speculate_with(|o, cx, _| dim(cx.ssa().ctx(), cx, o.source, o.index));
     // 纯张量语义（不涉及 memref）的 vector 读写可推测
-    t.on(|_: &vector::TransferReadOp, cx, id| Speculatability::when(cx.tensor_semantics(cx.ssa().ctx(), id)));
-    t.on(|_: &vector::TransferWriteOp, cx, id| Speculatability::when(cx.tensor_semantics(cx.ssa().ctx(), id)));
-    t.add::<affine::ForOp>().add::<scf::For>();
-    t.add::<linalg::PackOp>().add::<linalg::UnPackOp>();
-    t.add::<gpu::SubgroupBroadcastOp>();
+    b.op::<vector::TransferReadOp>().speculate_with(|_, cx, id| Speculatability::when(cx.tensor_semantics(cx.ssa().ctx(), id)));
+    b.op::<vector::TransferWriteOp>().speculate_with(|_, cx, id| Speculatability::when(cx.tensor_semantics(cx.ssa().ctx(), id)));
+    b.op::<affine::ForOp>().speculate();
+    b.op::<scf::For>().speculate();
+    b.op::<linalg::PackOp>().speculate();
+    b.op::<linalg::UnPackOp>().speculate();
+    b.op::<gpu::SubgroupBroadcastOp>().speculate();
 }
 
 // 除法与取余：除数是非零常量；有符号除法还不能是 -1（上游用整数范围分析，这里只认常量）

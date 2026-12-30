@@ -29,7 +29,6 @@ use mlirformat::dialects::{func, ub};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Dialects;
 
-use super::Sccp;
 use crate::analysis::{LiveValues, Reach};
 use crate::behaviors::MemEffects;
 use crate::{Behaviors, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
@@ -37,14 +36,12 @@ use crate::{Behaviors, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rew
 /// 按活性分析删掉没用的值
 pub struct RemoveDeadValues {
     canonicalize: bool,
-    behaviors: Behaviors,
-    sccp: Sccp,
     rules: RuleTable,
 }
 
 impl Default for RemoveDeadValues {
     fn default() -> Self {
-        Self { canonicalize: true, behaviors: Behaviors::upstream(), sccp: Sccp::new(), rules: RuleTable::upstream() }
+        Self { canonicalize: true, rules: RuleTable::upstream() }
     }
 }
 
@@ -71,9 +68,9 @@ impl<E: Executor + Sync> Pass<E> for RemoveDeadValues {
 
     fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let reach = Reach::solve(ctx, self.sccp.behaviors(), ssa, root);
+        let reach = Reach::solve(ctx, cx.behaviors(), ssa, root);
         let list = {
-            let mut l = LiveValues { ctx, dialects: cx.dialects(), b: &self.behaviors, ssa, reach: &reach, live: IdSet::default() };
+            let mut l = LiveValues { ctx, dialects: cx.dialects(), b: cx.behaviors(), ssa, reach: &reach, live: IdSet::default() };
             l.solve(root);
             let mut c = Collect { l: &l, dead: IdSet::default(), list: Cleanup::default() };
             // 不含 root 自身
@@ -84,9 +81,9 @@ impl<E: Executor + Sync> Pass<E> for RemoveDeadValues {
             }
             c.list
         };
-        let poisons = list.apply(ctx, cx.dialects(), &self.behaviors, ssa);
+        let poisons = list.apply(ctx, cx.dialects(), cx.behaviors(), ssa);
         if self.canonicalize {
-            self.canonicalize_region_ops(ctx, cx.dialects(), ssa, root);
+            self.canonicalize_region_ops(cx, ssa, root);
         }
         // 没人用的 ub.poison（含规范化之后才没人用的）
         for p in poisons {
@@ -402,8 +399,9 @@ impl RemoveDeadValues {
 
     /// 各 region 分支 op 跑规范化规则（上游 `applyOpPatternsGreedily`，`ExistingAndNewOps`）：工作表起初是这些 op，
     /// 规则新建 / 挪进来的 op 也进表；表里的 op 死了就删，能折成已有值的折掉，否则试以它为根的规则
-    fn canonicalize_region_ops(&self, ctx: &Context, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-        let mut work: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| self.behaviors.region().is_branch_op(ssa, o)).collect();
+    fn canonicalize_region_ops(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
+        let (ctx, dialects, b) = (cx.ctx(), cx.dialects(), cx.behaviors());
+        let mut work: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| b.region().is_branch_op(ssa, o)).collect();
         work.reverse();
         let mut allowed: IdSet<OpId> = work.iter().copied().collect();
         let mut budget = 10 * (work.len() + 16);
@@ -415,7 +413,7 @@ impl RemoveDeadValues {
             let folded = if dialects.trivially_dead(ctx, ssa, o) || self.ctx_constant(ctx, ssa, o) {
                 None
             } else {
-                match self.behaviors.fold().fold(ctx, ssa, o) {
+                match b.fold().fold(ctx, ssa, o) {
                     FoldOutcome::InPlace => {
                         work.push(o);
                         continue;
@@ -424,7 +422,7 @@ impl RemoveDeadValues {
                     FoldOutcome::None => None,
                 }
             };
-            let mut rw = Rewriter::new(ssa, ctx, dialects, &self.behaviors);
+            let mut rw = Rewriter::new(ssa, ctx, dialects, b);
             if dialects.trivially_dead(ctx, rw.ssa(), o) {
                 rw.erase(o);
             } else if let Some(vs) = folded {

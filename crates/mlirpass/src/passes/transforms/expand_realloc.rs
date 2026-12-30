@@ -29,12 +29,11 @@ use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::ViewTypes;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// `memref.realloc` → `scf.if` + 分配 / 拷贝
 pub struct ExpandRealloc {
     emit_deallocs: bool,
-    behaviors: Behaviors,
 }
 
 impl Default for ExpandRealloc {
@@ -46,7 +45,7 @@ impl Default for ExpandRealloc {
 impl ExpandRealloc {
     /// `emit_deallocs`：新分配后释放旧缓冲区（`emit-deallocs`）
     pub fn new(emit_deallocs: bool) -> Self {
-        Self { emit_deallocs, behaviors: Behaviors::upstream() }
+        Self { emit_deallocs }
     }
 }
 
@@ -59,7 +58,7 @@ impl<E: Executor + Sync> Pass<E> for ExpandRealloc {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<memref::ReallocOp>()).collect();
         for op in work {
             let Some(r) = ssa.op(op).get::<memref::ReallocOp>() else { continue };
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
             Expansion { rw: &mut rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
         }
         Ok(())

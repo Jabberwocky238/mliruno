@@ -1,8 +1,8 @@
 //! 行为"组合运算"：可归约的二元组合运算（`arith.addf`、`arith.maxsi` ..，MLIR 的 `arith::AtomicRMWKind` 里除 `assign` 外的那些）
 //! 共有的性质——种类、单位元（MLIR `arith::getIdentityValueAttr`）、归约名。
 //!
-//! 按 trait 生效：组合运算的 op 结构体实现 [`Combine`]（给出种类），登记进 [`CombineTable`]；外部方言的组合运算往用到它的
-//! pass 的表里登记。原子读改写按种类编号认（[`Combiner::of_atomic_rmw`]）。
+//! 按 trait 生效：组合运算的 op 结构体实现 [`Combine`]（给出种类），用 [`OpRow::combine`] 登记，
+//! 外部方言也一样。原子读改写按种类编号认（[`Combiner::of_atomic_rmw`]）。
 //! 用到的地方：affine-super-vectorize、lower-affine 的 `affine.parallel` 归约、shard-partition 的 linalg 归约。
 
 use alloc::boxed::Box;
@@ -12,7 +12,7 @@ use mlirformat::{ApFloat, ApInt, Scalar, Shaped};
 use mlirformat::dialects::arith;
 use mlircontext::StaticSingleAssignment;
 
-use super::{Entry, Table, Typed};
+use super::{Behaviors, OpRow, Typed};
 
 /// 行为"组合运算"：按具体 op 结构体实现，给出它是哪种组合运算
 pub trait Combine {
@@ -30,44 +30,52 @@ impl<T: Combine> CombineHandler for Typed<T> {
     }
 }
 
-impl<T: Combine + Op + 'static> Entry<T> for dyn CombineHandler {
-    fn entry() -> Box<Self> {
-        Box::new(Typed::<T>::new())
-    }
-}
+/// "组合运算"一列的视图
+#[derive(Clone, Copy)]
+pub struct Combines<'b>(&'b Behaviors);
 
-/// "组合运算"的注册表：由用到它的 pass 保存，外部方言的组合运算往里登记
-#[derive(Default)]
-pub struct CombineTable {
-    table: Table<dyn CombineHandler>,
-}
-
-impl CombineTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 登记组合运算 op `T`（同名的旧登记被替换）
-    pub fn add<T: Combine + Op + 'static>(&mut self) -> &mut Self {
-        self.table.add::<T>();
-        self
-    }
-
-    /// 登记了上游 arith 组合运算的表
-    pub fn upstream() -> Self {
-        let mut t = Self::default();
-        t.add::<arith::AddF>().add::<arith::MulF>().add::<arith::AddI>().add::<arith::MulI>();
-        t.add::<arith::AndI>().add::<arith::OrI>().add::<arith::XOrI>();
-        t.add::<arith::MinimumF>().add::<arith::MaximumF>().add::<arith::MinNumF>().add::<arith::MaxNumF>();
-        t.add::<arith::MinSI>().add::<arith::MaxSI>().add::<arith::MinUI>().add::<arith::MaxUI>();
-        t
-    }
-
+impl Combines<'_> {
     /// `op` 是哪种组合运算；不是（没登记）为 `None`
-    pub fn of(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Combiner> {
-        self.table.handler(ssa, op).map(|h| h.kind())
+    pub fn of(self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Combiner> {
+        Some(self.0.row(ssa, op)?.combine.as_deref()?.kind())
     }
+}
+
+impl Behaviors {
+    /// "组合运算"一列（可归约的二元运算）
+    #[inline]
+    pub fn combine(&self) -> Combines<'_> {
+        Combines(self)
+    }
+}
+
+impl<T: Op + 'static> OpRow<'_, T> {
+    /// 登记组合运算
+    pub fn combine(self) -> Self
+    where
+        T: Combine,
+    {
+        self.set(|r| r.combine = Some(Box::new(Typed::<T>::new())))
+    }
+}
+
+/// 登记上游 arith 的组合运算
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<arith::AddF>().combine();
+    b.op::<arith::MulF>().combine();
+    b.op::<arith::AddI>().combine();
+    b.op::<arith::MulI>().combine();
+    b.op::<arith::AndI>().combine();
+    b.op::<arith::OrI>().combine();
+    b.op::<arith::XOrI>().combine();
+    b.op::<arith::MinimumF>().combine();
+    b.op::<arith::MaximumF>().combine();
+    b.op::<arith::MinNumF>().combine();
+    b.op::<arith::MaxNumF>().combine();
+    b.op::<arith::MinSI>().combine();
+    b.op::<arith::MaxSI>().combine();
+    b.op::<arith::MinUI>().combine();
+    b.op::<arith::MaxUI>().combine();
 }
 
 impl Combine for arith::AddF {

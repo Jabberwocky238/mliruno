@@ -34,7 +34,7 @@ use crate::analysis::live_through;
 use crate::analysis::{AliasResult, FuncAlias, MemLoc};
 use crate::behaviors::MemEffects;
 use crate::layout::P64;
-use crate::behaviors::Roles;
+use crate::behaviors::{Branches, Roles};
 use crate::PassCx;
 
 /// op 的类别
@@ -155,8 +155,6 @@ pub(super) trait Target {
     fn model(&self) -> &Model;
     /// 值的寄存器：类与物理编号（`None` 为虚拟）；不是寄存器为 `None`
     fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)>;
-    /// 认拷贝的事实表（[`Roles::copy_src`]），给 biasPhysReg 用；表里是 `dyn`、不跨线程，每次调度现建
-    fn copy_roles(&self) -> Roles;
 }
 
 /// 唯一的资源：物理寄存器，或不参与分配的寄存器类型（按类型名）
@@ -187,8 +185,7 @@ fn vclass(ctx: &Context, t: &dyn Target, ty: Ty) -> Option<usize> {
 /// 调度 `root` 里每个 `func.func` 的每个块
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
     let ctx = cx.ctx();
-    let branches = crate::BranchTable::machine();
-    let roles = t.copy_roles();
+    let (branches, roles) = (cx.behaviors().branch(), cx.behaviors().roles());
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
@@ -197,7 +194,7 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: Op
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
-            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, &loop_carried(ssa, &branches, b), &roles)?;
+            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, &loop_carried(ssa, branches, b), roles)?;
             if order != ops {
                 let term = *ops.last().expect("块非空");
                 for &o in &order[..order.len() - 1] {
@@ -217,7 +214,7 @@ struct Edge {
 
 /// 一个块里 op 的新次序；`base`：穿过这个块的虚拟寄存器数
 /// 块 `b` 的终结符传给各后继的（后继的块参数，实参）：实参进到块参数（如环的回边：新值替换旧值进下一圈）
-fn loop_carried(ssa: &StaticSingleAssignment<'_>, branches: &crate::BranchTable, b: BlockId) -> Vec<(ValueId, ValueId)> {
+fn loop_carried(ssa: &StaticSingleAssignment<'_>, branches: Branches<'_>, b: BlockId) -> Vec<(ValueId, ValueId)> {
     let Some(t) = ssa.block(b).ops().last() else { return Vec::new() };
     let mut out = Vec::new();
     for (k, &s) in ssa.op(t).successors().iter().enumerate() {
@@ -232,7 +229,7 @@ fn loop_carried(ssa: &StaticSingleAssignment<'_>, branches: &crate::BranchTable,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], carried: &[(ValueId, ValueId)], roles: &Roles) -> Result<Vec<OpId>, String> {
+fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], carried: &[(ValueId, ValueId)], roles: Roles<'_>) -> Result<Vec<OpId>, String> {
     let ctx = ssa.ctx();
     let model = t.model();
     let n = ops.len();
@@ -531,7 +528,7 @@ mod tests {
 
     use super::*;
     use crate::passes::transforms::Aarch64Sched;
-    use crate::{PassCx, PassManager};
+    use crate::{Behaviors, PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64 的调度（Aarch64Sched，经 sched::run），再打印回汇编
     fn run(asm: &str) -> String {
@@ -547,7 +544,7 @@ mod tests {
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).regions()[0];
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
-        PassManager::new().add(Aarch64Sched::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        PassManager::new().add(Aarch64Sched::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &Behaviors::upstream(&ds))), &mut ssa).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
 

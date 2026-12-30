@@ -19,7 +19,7 @@ use mlircontext::{TypeData, FloatKind, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Pass, PassCx, PassError, Rewriter};
 
 /// 哪些类型要扩、作用于哪些 op
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,7 +35,6 @@ struct Widening {
     scope: Scope,
     kinds: Vec<FloatKind>,
     target: FloatKind,
-    behaviors: Behaviors,
 }
 
 fn parse_kind(s: &str) -> Result<FloatKind, String> {
@@ -84,7 +83,7 @@ impl ArithEmulateUnsupportedFloats {
         if kinds.contains(&target) {
             return Err(String::from("target type cannot be an unsupported source type"));
         }
-        Ok(Self(Widening { scope: Scope::Arith, kinds, target, behaviors: Behaviors::upstream() }))
+        Ok(Self(Widening { scope: Scope::Arith, kinds, target }))
     }
 }
 
@@ -96,7 +95,7 @@ impl MathExtendToSupportedTypes {
         let target = parse_kind(target)?;
         let mut kinds = extra.iter().map(|s| parse_kind(s)).collect::<Result<Vec<_>, _>>()?;
         kinds.extend([FloatKind::F64, FloatKind::F32]);
-        Ok(Self(Widening { scope: Scope::Math, kinds, target, behaviors: Behaviors::upstream() }))
+        Ok(Self(Widening { scope: Scope::Math, kinds, target }))
     }
 }
 
@@ -130,7 +129,7 @@ impl Widening {
     fn run(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
         let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && self.candidate(ssa.op(o).name()) && ssa.op(o).regions().is_empty()).collect();
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), cx.behaviors());
         // 值 → 扩到目标类型的值
         let mut widened: BTreeMap<ValueId, ValueId> = BTreeMap::new();
         for o in ops {

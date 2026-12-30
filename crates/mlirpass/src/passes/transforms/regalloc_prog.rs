@@ -21,7 +21,7 @@ use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, Ope
 use crate::analysis::{rpo_order, AcrossCall, BlockFreq};
 use crate::behaviors::Roles;
 use super::regalloc::{Isa, RegFile, TupleOp};
-use crate::BranchTable;
+use crate::Behaviors;
 
 /// 指令的一个 operand 对应 IR 里的什么
 #[derive(Clone, Copy, Debug)]
@@ -62,9 +62,9 @@ struct BlockInfo {
 }
 
 
-fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
+fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors) -> BTreeMap<ValueId, PReg> {
     let ctx = ssa.ctx();
-    let roles = isa.roles();
+    let roles = behaviors.roles();
     let mut hints = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -102,7 +102,7 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let Some(&t) = ops.last() else { continue };
         for (k, &to) in ssa.op(t).successors().iter().enumerate() {
-            let Some(args) = branches.operands(ssa, t, k) else { continue };
+            let Some(args) = behaviors.branch().operands(ssa, t, k) else { continue };
             if !pos.get(&to).zip(pos.get(&b)).is_some_and(|(a, c)| a <= c) {
                 continue;
             }
@@ -166,9 +166,9 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
 /// 调用的过滤）。按频率加权后不再特判：入口那次拷贝按入口频率计入，环里调用的实参拷贝更热就由它定（cg-r26 epsilon_closure
 /// x2 形参在环里当 memcpy 的 x1，提示 x2 落在 x13，每次调用多 `add x1, x13`，3.96M）。
 /// 与 [`def_hints`] 不同，这只是提示：那个寄存器占着时，分配器照常选别的
-fn copy_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
+fn copy_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
     let ctx = ssa.ctx();
-    let roles = isa.roles();
+    let roles = behaviors.roles();
     let mut votes: BTreeMap<ValueId, Vec<(PReg, f32)>> = BTreeMap::new();
     // 值由固定寄存器拷来（入口形参、调用结果）时，定义它的寄存器
     let mut from_def: BTreeMap<ValueId, PReg> = BTreeMap::new();
@@ -230,11 +230,11 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
-        let roles = isa.roles();
+    pub(super) fn new<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors) -> Result<Self, String> {
+        let roles = behaviors.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let hints = def_hints(ssa, region, isa, regs, branches);
+        let hints = def_hints(ssa, region, isa, regs, behaviors);
         let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), prefer: Vec::new(), virtual_defs: Vec::new(), freq: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
@@ -275,7 +275,7 @@ impl Prog {
                 if o == last {
                     for (i, &s) in r.successors().iter().enumerate() {
                         succs.push(Block::new(index[&s]));
-                        let a = match branches.operands(ssa, o, i) {
+                        let a = match behaviors.branch().operands(ssa, o, i) {
                             Some(a) => a,
                             None if ssa.block(s).args().is_empty() => Vec::new(),
                             None => return Err(format!("`{}` 给后继传参的方式不认识", r.name())),
@@ -366,7 +366,7 @@ impl Prog {
         }
         p.freq = p.block_freqs(ssa, roles);
         let freq: BTreeMap<BlockId, f32> = p.blocks.iter().map(|b| b.id).zip(p.freq.iter().copied()).collect();
-        let prefer = copy_hints(ssa, region, isa, regs, &freq);
+        let prefer = copy_hints(ssa, region, isa, regs, behaviors, &freq);
         p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
         Ok(p)
     }
@@ -392,7 +392,7 @@ impl Prog {
     }
 
     /// 各块的相对频率（[`BlockFreq`]）：分支权重取选指令挂在条件跳转上的 [`WEIGHTS`](crate::behaviors::WEIGHTS)
-    fn block_freqs(&self, ssa: &StaticSingleAssignment<'_>, roles: &Roles) -> Vec<f32> {
+    fn block_freqs(&self, ssa: &StaticSingleAssignment<'_>, roles: Roles<'_>) -> Vec<f32> {
         let ctx = ssa.ctx();
         let ids: Vec<BlockId> = self.blocks.iter().map(|b| b.id).collect();
         let succs: Vec<Vec<usize>> = self.blocks.iter().map(|b| b.succs.iter().map(|s| s.index()).collect()).collect();
@@ -540,7 +540,6 @@ mod tests {
     use mlirformat::dialects::{aarch64, func::FuncOp};
     use mlirformat::{Dialects, dialect};
 
-    use super::super::aarch64_regalloc;
     use super::*;
 
     const CALL: &str = "%c = aarch64.bl @g implicit(%arg0) : !aarch64.x<0> -> !aarch64.x<30>";
@@ -561,7 +560,7 @@ mod tests {
         let top = ssa.block(ssa.cfg().top()).ops().next().unwrap();
         let f = ssa.op(top).preorder().find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
         let region = ssa.op(f).regions()[0];
-        let mut x = AcrossCall::new(&ssa, region, &aarch64_regalloc::roles());
+        let mut x = AcrossCall::new(&ssa, region, Behaviors::upstream(&ds).roles());
         let mut out = Vec::new();
         for (i, &b) in (0i64..).zip(ssa.region(region).blocks()) {
             out.extend((0i64..).zip(ssa.block(b).args()).filter(|&(_, &a)| i > 0 && x.contains(a)).map(|(j, _)| -(10 * i + j)));

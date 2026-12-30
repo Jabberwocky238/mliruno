@@ -1,4 +1,4 @@
-//! aarch64 方言的跳转表（其余跳转在 [`super::BranchTable::machine`] 登记）
+//! aarch64 方言的跳转表（其余跳转在 [`super::register`] 登记）
 
 use alloc::vec::Vec;
 

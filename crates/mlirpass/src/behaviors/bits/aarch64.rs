@@ -5,52 +5,57 @@ use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr};
 use mlircontext::StaticSingleAssignment;
 use mlircontext::ValueId;
 
-use super::{Bits, BitsTable, Ext, Known, KnownMap};
+use super::{on, Behaviors, Bits, Ext, Known, KnownMap};
 
-pub(super) fn register(t: &mut BitsTable) {
-    t.narrow("aarch64.w", 32);
-    t.add::<aarch64::Ubfm>().add::<aarch64::Sbfm>().add::<aarch64::Movz>().add::<aarch64::Movn>().add::<aarch64::Movk>().add::<aarch64::AndImm>();
-    t.add::<aarch64::Csel>().add::<aarch64::Csinc>();
-    t.on(|_: &aarch64::Ldrb, _| Known::zext(8), |_, _, _| 64);
-    t.on(|_: &aarch64::LdrbReg, _| Known::zext(8), |_, _, _| 64);
-    t.on(|_: &aarch64::LdarB, _| Known::zext(8), |_, _, _| 64);
-    t.on(|_: &aarch64::Ldrh, _| Known::zext(16), |_, _, _| 64);
-    t.on(|_: &aarch64::LdrhReg, _| Known::zext(16), |_, _, _| 64);
-    t.on(|_: &aarch64::LdarH, _| Known::zext(16), |_, _, _| 64);
-    t.on(|_: &aarch64::Ldrsw, _| Known::sext(32), |_, _, _| 64);
-    t.on(|_: &aarch64::LdrswReg, _| Known::sext(32), |_, _, _| 64);
-    t.on(|o: &aarch64::Ldrsb, _| wide_sext(&o.rt, 8), |_, _, _| 64);
-    t.on(|o: &aarch64::LdrsbReg, _| wide_sext(&o.rt, 8), |_, _, _| 64);
-    t.on(|o: &aarch64::Ldrsh, _| wide_sext(&o.rt, 16), |_, _, _| 64);
-    t.on(|o: &aarch64::LdrshReg, _| wide_sext(&o.rt, 16), |_, _, _| 64);
+pub(super) fn register(b: &mut Behaviors) {
+    b.op::<aarch64::Ubfm>().bits();
+    b.op::<aarch64::Sbfm>().bits();
+    b.op::<aarch64::Movz>().bits();
+    b.op::<aarch64::Movn>().bits();
+    b.op::<aarch64::Movk>().bits();
+    b.op::<aarch64::AndImm>().bits();
+    b.op::<aarch64::Csel>().bits();
+    b.op::<aarch64::Csinc>().bits();
+    on(b, |_: &aarch64::Ldrb, _| Known::zext(8), |_, _, _| 64);
+    on(b, |_: &aarch64::LdrbReg, _| Known::zext(8), |_, _, _| 64);
+    on(b, |_: &aarch64::LdarB, _| Known::zext(8), |_, _, _| 64);
+    on(b, |_: &aarch64::Ldrh, _| Known::zext(16), |_, _, _| 64);
+    on(b, |_: &aarch64::LdrhReg, _| Known::zext(16), |_, _, _| 64);
+    on(b, |_: &aarch64::LdarH, _| Known::zext(16), |_, _, _| 64);
+    on(b, |_: &aarch64::Ldrsw, _| Known::sext(32), |_, _, _| 64);
+    on(b, |_: &aarch64::LdrswReg, _| Known::sext(32), |_, _, _| 64);
+    on(b, |o: &aarch64::Ldrsb, _| wide_sext(&o.rt, 8), |_, _, _| 64);
+    on(b, |o: &aarch64::LdrsbReg, _| wide_sext(&o.rt, 8), |_, _, _| 64);
+    on(b, |o: &aarch64::Ldrsh, _| wide_sext(&o.rt, 16), |_, _, _| 64);
+    on(b, |o: &aarch64::LdrshReg, _| wide_sext(&o.rt, 16), |_, _, _| 64);
     // 逻辑运算与加减：低位只依赖低位
-    t.on(|o: &aarch64::AndShift, k| unshifted(o.amount, k.get(o.rn).zero.min(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
-    t.on(|o: &aarch64::OrrShift, k| unshifted(o.amount, k.get(o.rn).zero.max(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
-    t.on(|o: &aarch64::EorShift, k| unshifted(o.amount, k.get(o.rn).zero.max(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    on(b, |o: &aarch64::AndShift, k| unshifted(o.amount, k.get(o.rn).zero.min(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    on(b, |o: &aarch64::OrrShift, k| unshifted(o.amount, k.get(o.rn).zero.max(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    on(b, |o: &aarch64::EorShift, k| unshifted(o.amount, k.get(o.rn).zero.max(k.get(o.rm).zero)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
     // 进位最多多一位
-    t.on(|o: &aarch64::AddShift, k| unshifted(o.amount, (k.get(o.rn).zero.max(k.get(o.rm).zero) + 1).min(64)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
-    t.on(|_: &aarch64::SubShift, _| Known::UNKNOWN, |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
-    t.on(|_: &aarch64::AddImm, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
-    t.on(|_: &aarch64::SubImm, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
-    t.on(|_: &aarch64::Madd, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
-    t.on(|_: &aarch64::Msub, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    on(b, |o: &aarch64::AddShift, k| unshifted(o.amount, (k.get(o.rn).zero.max(k.get(o.rm).zero) + 1).min(64)), |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    on(b, |_: &aarch64::SubShift, _| Known::UNKNOWN, |o, v, r| w_cap(o.rd, shifted(o.rn, o.rm, o.shift, o.amount, v, r)));
+    on(b, |_: &aarch64::AddImm, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    on(b, |_: &aarch64::SubImm, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    on(b, |_: &aarch64::Madd, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
+    on(b, |_: &aarch64::Msub, _| Known::UNKNOWN, |o, _, r| w_cap(o.rd, r));
     // 要全部位（`w` 形式只读低 32 位），比较（`cmp w`）也一样
-    t.on(|o: &aarch64::Lsrv, k| Known::zext(k.get(o.rn).zero), |o, _, _| w_cap(o.rd, 64));
-    t.on(|o: &aarch64::Udiv, k| Known::zext(k.get(o.rn).zero), |o, _, _| w_cap(o.rd, 64));
-    t.on(|_: &aarch64::Lslv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
-    t.on(|_: &aarch64::Asrv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
-    t.on(|_: &aarch64::Sdiv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
-    t.on(|_: &aarch64::SubsImm, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
-    t.on(|_: &aarch64::SubsShift, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
-    t.on(|_: &aarch64::AddsImm, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
-    t.on(|_: &aarch64::AddsShift, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    on(b, |o: &aarch64::Lsrv, k| Known::zext(k.get(o.rn).zero), |o, _, _| w_cap(o.rd, 64));
+    on(b, |o: &aarch64::Udiv, k| Known::zext(k.get(o.rn).zero), |o, _, _| w_cap(o.rd, 64));
+    on(b, |_: &aarch64::Lslv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    on(b, |_: &aarch64::Asrv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    on(b, |_: &aarch64::Sdiv, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    on(b, |_: &aarch64::SubsImm, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    on(b, |_: &aarch64::SubsShift, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    on(b, |_: &aarch64::AddsImm, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
+    on(b, |_: &aarch64::AddsShift, _| Known::UNKNOWN, |o, _, _| w_cap(o.rd, 64));
     // 存数只读数据的低位；地址要全部位
-    t.on(|_: &aarch64::Strb, _| Known::UNKNOWN, |o, v, _| if o.rn == v { 64 } else { 8 });
-    t.on(|_: &aarch64::Strh, _| Known::UNKNOWN, |o, v, _| if o.rn == v { 64 } else { 16 });
-    t.on(|_: &aarch64::Str, _| Known::UNKNOWN, |o, v, _| if o.rn != v && o.kind == DataKind::W { 32 } else { 64 });
-    t.on(|_: &aarch64::StrbReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v { 64 } else { 8 });
-    t.on(|_: &aarch64::StrhReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v { 64 } else { 16 });
-    t.on(|_: &aarch64::StrReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v || o.kind != DataKind::W { 64 } else { 32 });
+    on(b, |_: &aarch64::Strb, _| Known::UNKNOWN, |o, v, _| if o.rn == v { 64 } else { 8 });
+    on(b, |_: &aarch64::Strh, _| Known::UNKNOWN, |o, v, _| if o.rn == v { 64 } else { 16 });
+    on(b, |_: &aarch64::Str, _| Known::UNKNOWN, |o, v, _| if o.rn != v && o.kind == DataKind::W { 32 } else { 64 });
+    on(b, |_: &aarch64::StrbReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v { 64 } else { 8 });
+    on(b, |_: &aarch64::StrhReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v { 64 } else { 16 });
+    on(b, |_: &aarch64::StrReg, _| Known::UNKNOWN, |o, v, _| if o.rn == v || o.rm == v || o.kind != DataKind::W { 64 } else { 32 });
 }
 
 /// 立即数的有效位数
