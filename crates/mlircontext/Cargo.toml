@@ -6,6 +6,8 @@ description = "mliruno 上下文：Context（相对单例）、Operation、驻�
 license = "Apache-2.0"
 
 [dependencies]
+# 借出时按 op 并行走图
+functable = { version = "=0.4.0", features = ["std"] }
 # op 的 trait 位集（精确的存在性查询；布隆过滤器有假阳性，不能用）
 fixedbitset = { version = "0.5", default-features = false }
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }

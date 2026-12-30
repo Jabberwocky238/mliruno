@@ -1002,7 +1002,7 @@ impl Split {
         // 借不出的留给外层；借出的搬成单独的图，各在一个任务里做，做完依次归还
         let mut results: Vec<Option<(ControlFlowGraph, Result<T, PassError>)>> = units.iter().map(|_| None).collect();
         exec.scope(|s| {
-            for (loan, out) in ssa.lend(&units).into_iter().zip(results.iter_mut()) {
+            for (loan, out) in ssa.lend(&units, exec).into_iter().zip(results.iter_mut()) {
                 s.execute(move || {
                     let op = loan.op();
                     if let Ok(mut child) = loan.take() {

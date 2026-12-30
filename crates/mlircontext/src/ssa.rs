@@ -9,6 +9,8 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
+use functable::MultiThreadExecutor;
+
 use crate::cfg::{Slab, gone};
 use crate::{
     At, AttrData, BlockId, BlockRef, ControlFlowGraph, Fork, IdSet, Ids, Context, Lend, LendError, Loan, Mapping, Mismatch, Op, OpId, OpRef, Operation, Part,
@@ -358,8 +360,8 @@ impl<'c> StaticSingleAssignment<'c> {
 }
 
 impl Lend for StaticSingleAssignment<'_> {
-    fn lend(&mut self, ops: &[OpId]) -> Vec<Loan<'_>> {
-        self.cfg.lend(ops)
+    fn lend(&mut self, ops: &[OpId], exec: &MultiThreadExecutor) -> Vec<Loan<'_>> {
+        self.cfg.lend(ops, exec)
     }
 
     fn unlend(&mut self, child: ControlFlowGraph) -> Result<(), LendError> {
@@ -912,9 +914,13 @@ mod tests {
         assert!(ssa.undefined().eq(built.undefined()));
     }
 
+    fn exec() -> MultiThreadExecutor {
+        MultiThreadExecutor::default()
+    }
+
     /// 只借一个
     fn lend(ssa: &mut Ssa<'_>, op: OpId) -> ControlFlowGraph {
-        ssa.lend(&[op]).remove(0).take().unwrap()
+        ssa.lend(&[op], &exec()).remove(0).take().unwrap()
     }
 
     /// 在块 `b` 里随机改 `steps` 步，由 `seed` 决定；`forget` 时每步之前丢掉缓存
@@ -1245,7 +1251,7 @@ mod tests {
         let mut ssa = Ssa::new(&mut cfg);
         fs.extend((0..60).map(|_| function(&mut ssa)));
         let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
-        let loans = ssa.lend(&heads);
+        let loans = ssa.lend(&heads, &exec());
         let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
             let hs: Vec<_> = loans
                 .into_iter()
@@ -1369,7 +1375,7 @@ mod tests {
             for round in 0..5 {
                 let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
                 let mut jobs: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
-                for (i, l) in ssa.lend(&heads).into_iter().enumerate() {
+                for (i, l) in ssa.lend(&heads, &exec()).into_iter().enumerate() {
                     jobs[i % threads].push((i, l));
                 }
                 let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
@@ -1417,7 +1423,7 @@ mod tests {
             s.spawn(move || {
                 let mut o = Ssa::new(outer);
                 let heads: Vec<OpId> = fs.iter().map(|f| f.0).collect();
-                let loans = o.lend(&heads);
+                let loans = o.lend(&heads, &exec());
                 let kids: Vec<ControlFlowGraph> = std::thread::scope(|s| {
                     let edit = |(l, b): (Loan<'_>, BlockId)| {
                         let mut kid = l.take().unwrap();
@@ -1514,7 +1520,7 @@ mod tests {
         let mut ssa = Ssa::new(&mut cfg);
         assert_eq!((ssa.value(hole).ty(), ssa.value(hole).uses()), (Ty::I8, &[Use { op: t, index: 0 }][..]));
         // 占位值算外面的值，用着它的借不出
-        assert!(ssa.lend(&[func]).remove(0).take().is_err());
+        assert!(ssa.lend(&[func], &exec()).remove(0).take().is_err());
         ssa.op_mut(t).erase();
         assert!(ssa.value(hole).exists() && ssa.undefined().eq([hole]));
         check(&ssa);
