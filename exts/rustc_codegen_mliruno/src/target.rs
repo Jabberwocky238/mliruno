@@ -231,7 +231,8 @@ impl Machine {
 
     fn passes_for<P: PtrWidth, E: Executor + Sync + 'static>(&self) -> PassManager<E> {
         let pool = self.pool();
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
+        // 内联前先合并重复的运算（同 LLVM 内联前跑的 EarlyCSE）：被调者变小，估价按去重后的算
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(CommonSubexpressionElimination::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
             // 第一轮内联把 always_inline 的小函数（NEON 内建、迭代器适配器）展进来之后先清一遍：被调者的栈槽（NEON 值按 i128
             // 拷贝的槽、Option 临时量）拆掉提升，第二轮按清理后的大小判（xxh3 的 accumulate_512_neon 200 → ~110 行、hex 的 next）
             .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
@@ -257,7 +258,8 @@ impl Machine {
         // SROA 拆掉以后只剩读：hashbrown reserve_rehash 的 hasher 指针（kern::map 传 &map.hasher，map 因此算逃逸）
         let pm = pm.add(FunctionAttrs::new());
         let pm = pm.add(JumpThreading::new()).add(InstCombine::new());
-        let pm = pm.add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new())
+        // 纯运算先合并，GVN 的读转发、约束消除按值比较才认得出同一个地址、同一个下标
+        let pm = pm.add(CommonSubexpressionElimination::new()).add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new())
             // 消不掉的越界检查（for i in 0..len - 3 { d[i] * d[i + 3] }）：按检查成立的迭代分出不检查的主循环，向量化认得它
             .add(RangeCheckSplit::new())
             // 折掉的越界检查（恒真的 cond_br）先清掉、块合并，读合并（LoadCombine）才能把同块里逐字节的读合成宽读，
@@ -282,7 +284,7 @@ impl Machine {
         // 循环优化之后重排结合运算（同 LLVM Reassociate；sha1 每轮 rotl(a) 靠后加，a 的依赖链短一次加）
         let pm = pm.add(Reassociate::new()).add(InstCombine::new());
         let pm = pm.add(LoopUnswitch::new()).add(LoopHoist::<P>::new());
-        let pm = pm.add(GlobalValueNumbering::<P>::new());
+        let pm = pm.add(CommonSubexpressionElimination::new()).add(GlobalValueNumbering::<P>::new());
         // 基本块内 SLP（展开、SROA、GVN 之后：同一行的地址已合并成同一个基址；同 LLVM 在循环 pass 之后）
         let pm = match self {
             Machine::Aarch64 { .. } => pm.add(mliruno::pass::SlpVectorize::aarch64()),

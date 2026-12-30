@@ -18,6 +18,7 @@
 //!
 //! 运算的 `nsw` / `nuw` / `exact` 标记在改写出的新 op 上都不带（只会更保守）。
 
+use super::simplify_cfg::nan_test;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
@@ -462,6 +463,9 @@ impl<'a> Rule<'a> for And {
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ctx = rw.ctx();
+        if let Some(c) = nan_pair(rw.ssa(), r.lhs, r.rhs, false) {
+            return rw.replace_with(op, &c);
+        }
         if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Eq) {
             return to_value(rw, op, v);
         }
@@ -961,6 +965,9 @@ impl<'a> Rule<'a> for Or {
                 }
             }
         }
+        if let Some(c) = nan_pair(rw.ssa(), r.lhs, r.rhs, true) {
+            return rw.replace_with(op, &c);
+        }
         if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Ne) {
             return to_value(rw, op, v);
         }
@@ -975,6 +982,14 @@ impl<'a> Rule<'a> for Or {
         let res = r.res.clone();
         binary(rw, op, Bin::Or, r.lhs, r.rhs, res)
     }
+}
+
+/// 两个判 NaN 合成一次比较（同 LLVM foldLogicOfFCmps）：`x 是 NaN || y 是 NaN` → `fcmp uno x, y`（`nan`），
+/// `x 不是 && y 不是` → `fcmp ord x, y`
+fn nan_pair(ssa: &StaticSingleAssignment<'_>, a: ValueId, b: ValueId, nan: bool) -> Option<llvm::FCmpOp> {
+    let ((x, nx), (y, ny)) = (nan_test(ssa, a)?, nan_test(ssa, b)?);
+    let predicate = if nan { llvm::FCmpPredicate::Uno } else { llvm::FCmpPredicate::Ord };
+    (nx == nan && ny == nan && ssa.value(x).ty() == ssa.value(y).ty()).then(|| llvm::FCmpOp { lhs: x, rhs: y, predicate, res: ssa.value(a).ty(), ..Default::default() })
 }
 
 /// 同一个 x 与两个不同常量的比较（同 LLVM InstCombine foldAndOrOfICmps 的区间合并）：`(x != a) | (x == b)`、`(x == a) & (x != b)`（a ≠ b）

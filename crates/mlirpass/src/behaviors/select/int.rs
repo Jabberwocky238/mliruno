@@ -1020,12 +1020,11 @@ impl<'a> Select<'a> for llvm::ConstantOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if E::width_of(ctx, r.res).is_none() {
-            return fconst(e, op, r);
-        }
+        let Some(w) = E::width_of(ctx, r.res) else { return fconst(e, op, r) };
         let res = rw.ssa().op(op).results()[0];
         let Some(v) = e.const_int(ctx, res) else { return false };
-        let x = e.li(v);
+        // 高 32 位没人看的按 32 位物化：`0xc0100000` 一条 `mov w`，按 64 位符号扩展要 `mov` + `movk`
+        let x = if E::HighBits::anyext(w) { e.w32().li(v) } else { e.li(v) };
         e.replace(op, &[x]);
         true
     }

@@ -641,6 +641,20 @@ impl<'a> Rule<'a> for EdgeSelect {
     }
 }
 
+/// `v` 判断某个浮点数是不是 NaN（自己跟自己比，可再取反）时的（那个数，`v` 为真即是 NaN 吗）
+pub(super) fn nan_test(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(ValueId, bool)> {
+    use llvm::FCmpPredicate as P;
+    if let Some(x) = ssa.value(v).defining::<llvm::XOrOp>().filter(|x| ssa.const_u64(x.rhs).is_some_and(|k| k & 1 == 1)) {
+        return nan_test(ssa, x.lhs).map(|(x, nan)| (x, !nan));
+    }
+    let c = ssa.value(v).defining::<llvm::FCmpOp>().filter(|c| c.lhs == c.rhs)?;
+    match c.predicate {
+        P::Uno | P::Une => Some((c.lhs, true)),
+        P::Ord | P::Oeq => Some((c.lhs, false)),
+        _ => None,
+    }
+}
+
 /// [`fold_to_common_dest`] 挪进来的后继里至多这么多个纯运算
 const COMMON_DEST_OPS: usize = 4;
 
@@ -685,7 +699,10 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) 
         let Some(tt) = ssa.block(t).last_op() else { continue };
         let Some((cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops)) = cond_br(ssa, tt) else { continue };
         let ops: Vec<OpId> = ssa.block(t).ops().filter(|&o| o != tt).collect();
-        if ops.len() > COMMON_DEST_OPS || !ops.iter().all(|&o| cheap(o)) {
+        // 浮点比较只收"两边都是 NaN 就去 F"（`x.is_nan() || y.is_nan()`）：instcombine 随后合成一次比较
+        let nan_first = nan_test(ssa, r.condition).is_some_and(|(_, nan)| nan != side);
+        let nan_too = |o: OpId| nan_first && ssa.op(o).results().first().is_some_and(|&v| nan_test(ssa, v).is_some());
+        if ops.len() > COMMON_DEST_OPS || !ops.iter().all(|&o| cheap(o) || nan_too(o)) {
             continue;
         }
         // T 的 cond_br 有一边是 F（实参相同），另一边是 Y
@@ -1769,6 +1786,36 @@ llvm.func @f(%c: i8) {
 "#;
         let got = run(src);
         assert_eq!(got.matches("llvm.cond_br").count(), 1, "{got}");
+    }
+
+    /// `x.is_nan() || y.is_nan()` 成一次比较；第二个不是判 NaN 的浮点比较不合并
+    #[test]
+    fn nan_tests_share_one_compare() {
+        let src = |second: &str| {
+            alloc::format!(
+                r#"llvm.func @g()
+llvm.func @h()
+llvm.func @f(%x: f64, %y: f64) {{
+  %a = llvm.fcmp "une" %x, %x : f64
+  llvm.cond_br %a, ^bb2, ^bb1
+^bb1:
+  %b = llvm.fcmp {second} : f64
+  llvm.cond_br %b, ^bb2, ^bb3
+^bb2:
+  llvm.call @g() : () -> ()
+  llvm.return
+^bb3:
+  llvm.call @h() : () -> ()
+  llvm.return
+}}
+"#
+            )
+        };
+        let got = run(&src(r#""une" %y, %y"#));
+        assert_eq!((got.matches("llvm.fcmp").count(), got.matches("llvm.cond_br").count()), (1, 1), "{got}");
+        assert!(got.contains(r#"llvm.fcmp "ord""#) || got.contains(r#"llvm.fcmp "uno""#), "{got}");
+        let kept = run(&src(r#""olt" %y, %x"#));
+        assert_eq!((kept.matches("llvm.fcmp").count(), kept.matches("llvm.cond_br").count()), (2, 2), "{kept}");
     }
 
     /// Range::next 的 select 在 if 两支汇合后的回边块里：回边块两个前驱都来自头的真边，next 就是 i + 1

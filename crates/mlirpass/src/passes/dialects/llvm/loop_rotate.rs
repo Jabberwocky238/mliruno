@@ -18,13 +18,14 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, AttrData, Ty};
+use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId, AttrData, Ty};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment, Use};
 
-use crate::analysis::{block_in, edge_operands, loops, Cfg, Loop};
+use crate::analysis::{block_in, edge_operands, loops, offset_from, ptr_offset, Cfg, Loop};
+use crate::layout::is_llvm_ptr;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::passes::conversions::Build;
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -79,6 +80,7 @@ impl<E: Executor + Sync> Pass<E> for LoopRotate {
         }
         for r in ssa.op(op).regions().to_vec() {
             if self.exit_only {
+                drop_unused_args(cx, ssa, r);
                 exit_uses_via_next(cx, ssa, r);
                 // 下标 → 指针归纳变量（在向下数之前，之后 i 可能只剩退出判断）
                 ptr_iv(cx, ssa, r);
@@ -100,85 +102,159 @@ impl<E: Executor + Sync> Pass<E> for LoopRotate {
     }
 }
 
-/// 循环外对归纳变量旧值的用处改用新值（LLVM LSR 的一小块）：循环头的块参数 p，回边传回 q = gep p[C] 或 add p, C（C 常量）；
-/// 循环外、被 q 所在块支配的 p 的用处换成 q - C（gep q[-C] / add q, -C）。p 在 q 之后就没人用了，寄存器分配能把 q 与 p 放进
-/// 同一个寄存器，读 p 再加步长合成后变址（`ldr x, [p], #8`），回边上也不再拷贝。serde_json 的 SWAR：找到转义字符的出口用 p 算位置
+/// 循环外对归纳变量旧值的用处改用新值（LLVM LSR 的一小块）：循环头的块参数 p，回边传回 q = p + C（C 常量字节数 / 64 位加法）；
+/// 出循环后用到的 v = p + K（K 可以是 0）换成 q + (K - C)。p 在 q 之后就没人用了，寄存器分配能把 q 与 p 放进同一个寄存器，
+/// 读 p 再加步长合成后变址（`ldr x, [p], #8`），回边上也不再拷贝。serde_json 的 SWAR：找到转义字符的出口用 p 算位置。
+///
+/// 两种用处：循环外、被 q 所在块支配的 op，就地在它前面算；回边终结符出口那一侧的实参，拆出一个出口块来算
+/// （sort 分区循环的 gap 指针 `p + 8` 只在出口用，原来每圈都算）
 fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
-    let ctx = cx.ctx();
     let Some(cfg) = Cfg::new(ssa, r) else { return };
-    let mut fixes: Vec<(OpId, usize, ValueId, ValueId)> = Vec::new();
+    // 循环外的用处：（使用者，第几个操作数，v，q，K - C）；出口边：（循环头，回边块的序号，回边终结符，出口那侧第几个实参，v，q，K - C）
+    let mut outside: Vec<(OpId, usize, ValueId, ValueId, i64)> = Vec::new();
+    let mut edges: Vec<(BlockId, usize, OpId, Vec<(usize, ValueId, ValueId, i64)>)> = Vec::new();
     for l in loops(&cfg) {
         let [latch] = l.latches[..] else { continue };
-        let hb = cfg.blocks[l.header];
-        let lb = cfg.blocks[latch];
+        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
         let Some(t) = ssa.block(lb).last_op() else { continue };
-        let next: Option<Vec<ValueId>> = if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
-            (br.dest == hb).then_some(br.dest_operands)
-        } else if let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() {
-            if cb.true_dest == hb && cb.false_dest != hb {
-                Some(cb.true_dest_operands)
-            } else if cb.false_dest == hb && cb.true_dest != hb {
-                Some(cb.false_dest_operands)
-            } else {
-                None
-            }
+        // 出口那侧的实参在终结符操作数里从第几个起、有几个（出口在循环外时）
+        let (next, exit) = if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
+            (br.dest_operands, 0..0)
+        } else if let Some((next, exit_true)) = latch_split(ssa, t, hb) {
+            let cb = ssa.op(t).get::<llvm::CondBrOp>().expect("latch_split 认过");
+            let (x, from, n) = if exit_true { (cb.true_dest, 1, cb.true_dest_operands.len()) } else { (cb.false_dest, 1 + next.len(), cb.false_dest_operands.len()) };
+            let out = cfg.index(x).is_some_and(|x| !l.contains(x));
+            (next, if out { from..from + n } else { 0..0 })
         } else {
-            None
+            continue;
         };
-        let Some(next) = next else { continue };
-        let args = ssa.block(hb).args().to_vec();
+        let args = ssa.block(hb).args();
         if next.len() != args.len() {
             continue;
         }
+        let mut edge = Vec::new();
         for (&p, &q) in args.iter().zip(&next) {
-            // q = gep p[C]（只有常量下标）或 add p, C
-            // gep 只认一个常量下标（结构体字段那种多下标的逐个取反不对）；add 只认 64 位（常量按 i64 取负）
-            let one_index = |g: &llvm::GEPOp| matches!(ctx.attr_data(g.raw_constant_indices), AttrData::DenseArray { values, .. } if values.len() == 1);
-            let step_gep = ssa.value(q).defining::<llvm::GEPOp>().filter(|g| g.base == p && g.dynamic_indices.is_empty() && one_index(g));
-            let step_add = ssa
-                .value(q)
-                .defining::<llvm::AddOp>()
-                .filter(|a| a.lhs == p && ssa.const_u64(a.rhs).is_some() && ctx.scalar_int_width(ssa.value(q).ty()) == Some(64));
-            if step_gep.is_none() && step_add.is_none() {
-                continue;
-            }
+            let Some(c) = const_step(cx.ctx(), ssa, q, p).filter(|&c| c != 0) else { continue };
             let Some(qb) = ssa.value(q).defining_op().and_then(|d| ssa.op(d).parent_block()).and_then(|b| cfg.index(b)) else { continue };
-            for u in ssa.value(p).uses() {
-                let Some(ub) = ssa.op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
-                if !l.contains(ub) && cfg.dominates(qb, ub) {
-                    fixes.push((u.op, u.index as usize, p, q));
+            // p 自己，与 p 加常量、循环里只当读写地址用（选指令时并进寻址）的值
+            let derived = ssa.value(p).uses().iter().filter_map(|u| ssa.op(u.op).results().first().copied()).filter(|&v| v != q);
+            for v in core::iter::once(p).chain(derived) {
+                let Some(d) = const_step(cx.ctx(), ssa, v, p).and_then(|k| k.checked_sub(c)).filter(|&d| i32::try_from(d).is_ok()) else { continue };
+                let uses = ssa.value(v).uses();
+                let (mut out, mut on_edge, mut needed) = (Vec::new(), Vec::new(), false);
+                for u in uses {
+                    let i = u.index as usize;
+                    match ssa.op(u.op).parent_block().and_then(|b| cfg.index(b)) {
+                        Some(ub) if !l.contains(ub) => {
+                            if cfg.dominates(qb, ub) {
+                                out.push((u.op, i, v, q, d));
+                            }
+                        }
+                        _ if u.op == t && exit.contains(&i) => on_edge.push((i - exit.start, v, q, d)),
+                        _ => {
+                            let op = ssa.op(u.op);
+                            needed |= !(op.is::<llvm::LoadOp>() || op.get::<llvm::StoreOp>().is_some_and(|s| s.value != v));
+                        }
+                    }
+                }
+                if v == p || !needed {
+                    outside.append(&mut out);
+                    edge.append(&mut on_edge);
                 }
             }
         }
+        if !edge.is_empty() {
+            edges.push((hb, latch, t, edge));
+        }
     }
-    for (user, i, p, q) in fixes {
-        let at = At::Before(user);
-        let mut b = Build::new(ssa, cx.dialects());
-        let prev = if let Some(g) = b.ssa.value(q).defining::<llvm::GEPOp>() {
-            let AttrData::DenseArray { elem: ty, values } = ctx.attr_data(g.raw_constant_indices) else { continue };
-            let neg: Option<Vec<i64>> = values.iter().map(|&k| k.checked_neg()).collect();
-            let Some(neg) = neg else { continue };
-            // 负偏移：去掉 nuw，只留 inbounds
-            let flags = g.no_wrap_flags.and_then(|a| ctx.attr_data(a).as_i64());
-            let no_wrap_flags = flags.map(|f| f & 3).filter(|&f| f != 0).map(|f| ctx.attr(AttrData::int(f as i128, Some(Ty::I32))));
-            let ng = llvm::GEPOp {
-                base: q,
-                dynamic_indices: Vec::new(),
-                raw_constant_indices: ctx.attr(AttrData::DenseArray { elem: ty.clone(), values: neg.into_boxed_slice() }),
-                no_wrap_flags,
-                ..g.clone()
+    let mut stale: Vec<ValueId> = Vec::new();
+    for (user, i, v, q, d) in outside {
+        if ssa.op(user).operands().get(i) == Some(&v) {
+            let x = plus(cx, ssa, q, d, At::Before(user));
+            ssa.op_mut(user).set_operand(i, x);
+            stale.push(v);
+        }
+    }
+    // 从后往前插出口块：前面的块序号不变，不必逐个查位置
+    edges.sort_unstable_by_key(|e| core::cmp::Reverse(e.1));
+    for (hb, latch, t, edge) in edges {
+        let Some(mut cb) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
+        let split = ssa.region_mut(r).insert_block(latch + 1);
+        let (dest, operands) = if cb.true_dest == hb { (&mut cb.false_dest, &mut cb.false_dest_operands) } else { (&mut cb.true_dest, &mut cb.true_dest_operands) };
+        let (dest, mut operands) = (core::mem::replace(dest, split), core::mem::take(operands));
+        // 同一个值在这条边上只算一次
+        let mut made: Option<(ValueId, ValueId)> = None;
+        for (i, v, q, d) in edge {
+            let x = match made {
+                Some((w, x)) if w == v => x,
+                _ => plus(cx, ssa, q, d, At::End(split)),
             };
-            b.value(&ng, at)
-        } else {
-            let a = b.ssa.value(q).defining::<llvm::AddOp>().expect("前面查过");
-            let Some(c) = b.ssa.const_u64(a.rhs) else { continue };
-            let ty_id = b.ssa.value(q).ty();
-            let ty = b.ssa.value(q).ty().clone();
-            let nc = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((-(c as i64)) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, at);
-            b.value(&llvm::AddOp { lhs: q, rhs: nc, res: ty_id, ..Default::default() }, at)
-        };
-        if ssa.op(user).operands().get(i) == Some(&p) {
-            ssa.op_mut(user).set_operand(i, prev);
+            made = Some((v, x));
+            operands[i] = x;
+            stale.push(v);
+        }
+        let mut b = Build::new(ssa, cx.dialects());
+        b.op(&llvm::BrOp { dest, dest_operands: operands, ..Default::default() }, At::End(split));
+        b.op(&cb, At::Before(t));
+        ssa.op_mut(t).erase();
+    }
+    erase_unused(ssa, stale);
+}
+
+/// `v` = `p` + 常量时的常量：指针按字节，整数只认 64 位
+fn const_step(ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId, p: ValueId) -> Option<i64> {
+    if is_llvm_ptr(ctx, ssa.value(p).ty()) {
+        ptr_offset(ssa, v, p)
+    } else {
+        offset_from(ssa, v, p).filter(|_| ctx.scalar_int_width(ssa.value(p).ty()) == Some(64)).map(|c| c as i64)
+    }
+}
+
+/// 在 `at` 处算 `q` + `d`（指针按字节）
+fn plus(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, q: ValueId, d: i64, at: At) -> ValueId {
+    if d == 0 {
+        return q;
+    }
+    let (ctx, res) = (cx.ctx(), ssa.value(q).ty());
+    let ptr = is_llvm_ptr(ctx, res);
+    let mut b = Build::new(ssa, cx.dialects());
+    if ptr {
+        return b.value(&llvm::GEPOp { base: q, raw_constant_indices: ctx.dense_array(32, &[d]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), res, ..Default::default() }, at);
+    }
+    let rhs = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(d as i128, Some(res))), res, ..Default::default() }, at);
+    b.value(&llvm::AddOp { lhs: q, rhs, res, ..Default::default() }, at)
+}
+
+/// 没人用了的地址 / 加法删掉
+fn erase_unused(ssa: &mut StaticSingleAssignment<'_>, mut vs: Vec<ValueId>) {
+    vs.sort_unstable();
+    vs.dedup();
+    for v in vs {
+        if let Some(o) = ssa.value(v).defining_op().filter(|&o| ssa.op(o).is::<llvm::GEPOp>() || ssa.op(o).is::<llvm::AddOp>())
+            && !ssa.value(v).has_uses()
+        {
+            ssa.op_mut(o).erase();
+        }
+    }
+}
+
+/// 头上没人用的块参数去掉（归纳变量合并之后剩下的）：不去掉的话每圈仍要算出它的下一个值
+fn drop_unused_args(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
+    let Some(cfg) = Cfg::new(ssa, r) else { return };
+    for l in loops(&cfg) {
+        let ([latch], Some(pre)) = (&l.latches[..], l.entering(&cfg)) else { continue };
+        let hb = cfg.blocks[l.header];
+        for k in (0..ssa.block(hb).args().len()).rev() {
+            if ssa.value(ssa.block(hb).args()[k]).has_uses() {
+                continue;
+            }
+            let ends = [pre, *latch].map(|b| ssa.block(cfg.blocks[b]).last_op());
+            let [Some(pt), Some(lt)] = ends else { break };
+            let next = latch_split(ssa, lt, hb).map(|(n, _)| n).or_else(|| ssa.op(lt).get::<llvm::BrOp>().map(|b| b.dest_operands));
+            let (Some(next), true) = (next, ssa.op(pt).is::<llvm::BrOp>()) else { break };
+            drop_header_arg(cx, ssa, pt, lt, hb, k);
+            ssa.block_mut(hb).erase_arg(k);
+            erase_unused(ssa, alloc::vec![next[k]]);
         }
     }
 }
@@ -461,13 +537,15 @@ fn latch_split(ssa: &StaticSingleAssignment<'_>, lt: OpId, hb: BlockId) -> Optio
     }
 }
 
-/// 把块参数 k 从头上去掉：前置块的 br、回边的 cond_br 都少送这一个（调用方保证参数已没有别的用处）
+/// 把块参数 k 从头上去掉：前置块的 br、回边的 br / cond_br 都少送这一个（调用方保证参数已没有别的用处）
 fn drop_header_arg(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, pt: OpId, lt: OpId, hb: BlockId, k: usize) {
-    if let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() {
-        br.dest_operands.remove(k);
-        let mut b = Build::new(ssa, cx.dialects());
-        b.op(&br, At::Before(pt));
-        ssa.op_mut(pt).erase();
+    for t in [pt, lt] {
+        if let Some(mut br) = ssa.op(t).get::<llvm::BrOp>() {
+            br.dest_operands.remove(k);
+            let mut b = Build::new(ssa, cx.dialects());
+            b.op(&br, At::Before(t));
+            ssa.op_mut(t).erase();
+        }
     }
     if let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() {
         if cb.true_dest == hb { cb.true_dest_operands.remove(k); } else { cb.false_dest_operands.remove(k); }
@@ -1045,6 +1123,18 @@ llvm.func @f(%r0: i64) -> i64 {
         assert!(!got.contains("%src[%") || got.contains("[1]"), "{got}");
     }
 
+    fn run_exit(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run((&crate::test_exec(), PassCx::new(&ctx, &ds)), &mut ssa).unwrap();
+        ds.print((&crate::test_exec(), &ctx), &ssa, false)
+    }
+
     #[test]
     fn exit_use_via_next() {
         let src = r#"llvm.func @g(i64) -> i1
@@ -1072,6 +1162,51 @@ llvm.func @f(%p0: !llvm.ptr) {
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(got.contains("[-8]"), "出口用 q - 8：{got}");
         assert!(!got.contains("inbounds|nuw %3[-8]") && !got.lines().any(|l| l.contains("[-8]") && l.contains("nuw")), "负偏移不带 nuw：{got}");
+    }
+
+    /// 只在出口用的 p + 8：循环里不再算，出口边上用 q - 8；循环里当比较数用的 p + 4 不动；没人用的头参数去掉
+    #[test]
+    fn exit_edge_via_next() {
+        let got = run_exit(r#"llvm.func @h(!llvm.ptr, !llvm.ptr)
+llvm.func @f(%p0: !llvm.ptr, %e: !llvm.ptr) {
+  llvm.br ^bb1(%p0, %p0 : !llvm.ptr, !llvm.ptr)
+^bb1(%p: !llvm.ptr, %unused: !llvm.ptr):
+  %a = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %b = llvm.getelementptr %p[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %u = llvm.getelementptr %p[24] : (!llvm.ptr) -> !llvm.ptr, i8
+  %x = llvm.load %a : !llvm.ptr -> i64
+  llvm.store %x, %p : i64, !llvm.ptr
+  %q = llvm.getelementptr %p[16] : (!llvm.ptr) -> !llvm.ptr, i8
+  %c = llvm.icmp "ult" %b, %e : !llvm.ptr
+  llvm.cond_br %c, ^bb1(%q, %u : !llvm.ptr, !llvm.ptr), ^bb2(%a, %b : !llvm.ptr, !llvm.ptr)
+^bb2(%y: !llvm.ptr, %z: !llvm.ptr):
+  llvm.call @h(%y, %z) : (!llvm.ptr, !llvm.ptr) -> ()
+  llvm.return
+}
+"#);
+        assert_eq!(got.matches("[-8]").count(), 1, "{got}");
+        assert!(!got.contains("[-12]") && got.contains("[4]"), "循环里要用的值不动：{got}");
+        assert!(!got.contains("[24]") && got.lines().any(|l| l.starts_with("^bb1(") && l.matches("!llvm.ptr").count() == 1), "没人用的头参数去掉：{got}");
+    }
+
+    /// 同一个 p + 8 在出口之后有两处用处，都换成 q - 8；原来那个只删一次
+    #[test]
+    fn exit_value_used_twice() {
+        let got = run_exit(r#"llvm.func @h(!llvm.ptr, !llvm.ptr)
+llvm.func @f(%p0: !llvm.ptr, %e: !llvm.ptr) {
+  llvm.br ^bb1(%p0 : !llvm.ptr)
+^bb1(%p: !llvm.ptr):
+  %a = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %q = llvm.getelementptr %p[16] : (!llvm.ptr) -> !llvm.ptr, i8
+  %c = llvm.icmp "ult" %q, %e : !llvm.ptr
+  llvm.cond_br %c, ^bb1(%q : !llvm.ptr), ^bb2(%a, %a : !llvm.ptr, !llvm.ptr)
+^bb2(%y: !llvm.ptr, %z: !llvm.ptr):
+  llvm.call @h(%y, %z) : (!llvm.ptr, !llvm.ptr) -> ()
+  llvm.call @h(%a, %a) : (!llvm.ptr, !llvm.ptr) -> ()
+  llvm.return
+}
+"#);
+        assert!(!got.contains("[8]") && got.contains("[-8]"), "{got}");
     }
 
     #[test]
