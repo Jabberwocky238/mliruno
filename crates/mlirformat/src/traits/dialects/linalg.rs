@@ -22,6 +22,7 @@ impl LoopMaps {
 
     /// 上游 `IndexingMapOpInterface::verifyImpl` 与循环维数一致的部分
     pub(crate) fn check_maps(ctx: &Context, operands: &[Ty], maps: &[AffineMap]) -> Result<(), String> {
+        LoopMaps::pure(ctx, operands)?;
         if maps.len() != operands.len() {
             return Err(format!("expected the number of indexing_map ({}) to be equal to the number of input/output operands ({})", maps.len(), operands.len()));
         }
@@ -104,7 +105,16 @@ impl LoopMaps {
         })
     }
 
-    pub(crate) fn kind(ctx: &Context, ty: Ty) -> Option<ShapedKind> {
+    /// 操作数里张量与缓冲不混用；上游 `verifyStructuredOpInterface` 先查它，再比对 maps
+    pub(crate) fn pure(ctx: &Context, operands: &[Ty]) -> Result<(), String> {
+        let has = |kind| operands.iter().any(|&t| LoopMaps::kind(ctx, t) == Some(kind));
+        if has(ShapedKind::Tensor) && has(ShapedKind::MemRef) {
+            return Err(String::from("expected to have pure tensor or buffer semantics"));
+        }
+        Ok(())
+    }
+
+    fn kind(ctx: &Context, ty: Ty) -> Option<ShapedKind> {
         Shaped::of(ty, ctx).map(|s| s.kind)
     }
 }

@@ -84,11 +84,7 @@ impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId)> for Structured
         let ctx = ssa.ctx();
         let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
         let tys: Vec<Ty> = operands.iter().map(|&v| ssa.value(v).ty()).collect();
-        let tensor = tys.iter().any(|&t| LoopMaps::kind(ctx, t) == Some(ShapedKind::Tensor));
-        let memref = tys.iter().any(|&t| LoopMaps::kind(ctx, t) == Some(ShapedKind::MemRef));
-        if tensor && memref {
-            return Err(String::from("expected to have pure tensor or buffer semantics"));
-        }
+        LoopMaps::pure(ctx, &tys)?;
         for (k, &t) in tys.iter().enumerate() {
             match Shaped::of(t, ctx) {
                 Some(s) if s.kind == ShapedKind::Tensor && s.shape.is_none() => return Err(format!("operand #{k} must be a ranked tensor, but got '{}'", Printer::type_text(ctx, t))),

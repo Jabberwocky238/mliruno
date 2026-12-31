@@ -1,4 +1,4 @@
-//! `emitc.opaque`、`llvm.poison` / `undef` / `mmra_tag`、`ub.poison`、`nvvm` / `rocdl` / `xevm` 的 `target`：文字与结构体互转。
+//! `emitc.opaque`、`llvm.poison` / `undef` / `mmra_tag` / `md_*`、`ub.poison`、`nvvm` / `rocdl` / `xevm` 的 `target`：文字与结构体互转。
 
 use mlircontext::{Attr, AttrData, AttrTrait, Context};
 use mlirformat::dialects::{emitc, llvm, nvvm::NVVMTarget, rocdl::ROCDLTarget, ub, xevm::XeVMTarget};
@@ -97,4 +97,16 @@ fn dictionary_names_are_quoted_only_when_needed() {
     assert_eq!(read(&ctx, "{\"a.b\"}"), read(&ctx, "{a.b}"));
     assert_eq!(Printer::attr_text(&ctx, read(&ctx, "{\"a.b\"}")), "{a.b}");
     assert!(Cursor::parse_attr(&ctx, "{cmd-options}").is_err());
+}
+
+/// 元数据结点：源码里怎么换行都是同一个属性，印成一行；没写完的不收
+#[test]
+fn metadata_node() {
+    let ctx = context();
+    let line = "#llvm.md_node<#llvm.md_func<@k>, #llvm.md_node<>, #llvm.md_node<#llvm.md_const<0 : i32>, #llvm.md_string<\"a  b\">>>";
+    let one = read(&ctx, line);
+    assert_eq!(Printer::attr_text(&ctx, one), line);
+    assert_eq!(read(&ctx, &line.replace(", ", ",\n    ").replace("_node<#", "_node<\n  #")), one);
+    assert_eq!(llvm::MDNode::of(one, &ctx).unwrap().operands.len(), 3);
+    assert!(Cursor::parse_attr(&ctx, "#llvm.md_node<#llvm.md_const<0 : i32>").is_err());
 }

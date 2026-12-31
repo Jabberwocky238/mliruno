@@ -54,6 +54,19 @@ fn mixed_exp() {
 }"#, "expected to have pure tensor or buffer semantics");
 }
 
+/// 秩也不对时先报混用，再比对 maps
+#[test]
+fn mixed_before_rank() {
+    err::<linalg::FillRng2d>(r#"func.func @f(%a: f64, %b: tensor<4xf64>, %s: i32, %o: memref<16x32xf32>) {
+  linalg.fill_rng_2d ins(%a, %b, %s : f64, tensor<4xf64>, i32) outs(%o : memref<16x32xf32>)
+  return
+}"#, "expected to have pure tensor or buffer semantics");
+    err::<linalg::FillRng2d>(r#"func.func @f(%a: f64, %b: memref<4xf64>, %s: i32, %o: memref<16x32xf32>) {
+  linalg.fill_rng_2d ins(%a, %b, %s : f64, memref<4xf64>, i32) outs(%o : memref<16x32xf32>)
+  return
+}"#, "to match the result rank of indexing_map");
+}
+
 #[test]
 fn mixed_pooling_nhwc_max() {
     err::<linalg::PoolingNhwcMax>(r#"func.func @f(%a0: tensor<1x4x16x1xf32>, %a1: tensor<2x2xf32>, %a2: memref<1x2x4x1xf32>) {
