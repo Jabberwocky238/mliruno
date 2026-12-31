@@ -1046,7 +1046,10 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 - MIR 直接建 SsaCfg op（`fnbuild.rs`），不经文本。缺的构造报"还不支持…"，要写明缺什么。
 - 探测程序 `tests/probe/`（17 个，O0 / -O）在 riscv64、aarch64、x86_64 上与普通 rustc 结果一致（2026-12-11）。
-- 待查：Rust ABI 里 ≤16 字节的聚合实参按指针传，与 LLVM 编的非泛型 core 函数互调时会错位；aarch64 的 `nand` / 最值 / 浮点 `atomicrmw`；
+- **已知算错**（2026-12-31 对照 aarch64 反汇编确认）：不是标量 / 标量对的聚合一律传指针、经 `sret` 返回，与 LLVM 编的一方互调会错位。
+  Rust 约定里不超过一个指针宽的（`[u8; 4]`、返回 `[u8; 8]`）该放整数寄存器，更大的本来就传指针、不受影响；`extern "C"` 的小结构体（参数、返回）该按目标约定
+  放寄存器。`fnbuild.rs` 的 `c_vec` 只处理了短向量，要改成按 `fn_abi` 的 `PassMode::Cast` 来。
+- 待查：aarch64 的 `nand` / 最值 / 浮点 `atomicrmw`；
   标量局部直接用 SSA 值、不经栈槽（R40）。
 
 ### 12.17 访存事实、别名层、冗余
