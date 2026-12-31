@@ -2,15 +2,18 @@
 //!
 //! W^X（SPEC 8.5.2）：
 //! - macOS：`MAP_JIT` 映射一份，写之前 `pthread_jit_write_protect_np(0)` 让本线程可写、写完恢复，其他线程照常执行；
-//! - Linux：`memfd` 双映射，同一物理页映射成可写、可执行两个地址，写入走可写的那个，不来回 `mprotect`。
+//! - Linux：`memfd` 双映射，同一物理页映射成可写、可执行两个地址，写入走可写的那个，不来回 `mprotect`；
+//! - Windows：同样双映射，背后是页面文件里的一个节（section）。
 //!
 //! 写完刷指令缓存：macOS `sys_icache_invalidate`；Linux aarch64 逐行 `dc cvau` / `ic ivau`；RISC-V 用 `riscv_flush_icache`
-//! 系统调用（所有核心，`fence.i` 只管本核）；x86 不用刷。预留的地址按需由系统在首次写入时提交物理页。
+//! 系统调用（所有核心，`fence.i` 只管本核）；Windows `FlushInstructionCache`；x86 不用刷。预留的地址按需由系统在首次写入时
+//! 分配物理页（Windows 上一开始就整块计入提交量，物理页仍按需分配）。
 //!
 //! 这是 mlirtarget 里唯一调系统接口的地方：`unsafe` 只在本文件。
 
 #[cfg(target_os = "linux")]
 use core::ffi::c_int;
+#[cfg(unix)]
 use core::ffi::c_void;
 use core::marker::PhantomData;
 
@@ -66,10 +69,35 @@ mod sys {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-compile_error!("JIT 的可执行内存只支持 macOS 与 Linux");
+#[cfg(windows)]
+mod sys {
+    use core::ffi::c_void;
+    /// `INVALID_HANDLE_VALUE`：节放在页面文件里
+    pub(super) const PAGE_FILE: *mut c_void = usize::MAX as *mut c_void;
+    pub(super) const PAGE_READWRITE: u32 = 0x04;
+    pub(super) const PAGE_EXECUTE_READ: u32 = 0x20;
+    pub(super) const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+    pub(super) const FILE_MAP_WRITE: u32 = 0x02;
+    pub(super) const FILE_MAP_EXECUTE: u32 = 0x20;
+    pub(super) const MEM_RESET: u32 = 0x8_0000;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub(super) fn CreateFileMappingW(file: *mut c_void, security: *const c_void, protect: u32, size_high: u32, size_low: u32, name: *const u16) -> *mut c_void;
+        pub(super) fn MapViewOfFile(section: *mut c_void, access: u32, offset_high: u32, offset_low: u32, len: usize) -> *mut c_void;
+        pub(super) fn UnmapViewOfFile(addr: *const c_void) -> i32;
+        pub(super) fn CloseHandle(handle: *mut c_void) -> i32;
+        pub(super) fn VirtualProtect(addr: *mut c_void, len: usize, protect: u32, old: *mut u32) -> i32;
+        pub(super) fn VirtualAlloc(addr: *mut c_void, len: usize, kind: u32, protect: u32) -> *mut c_void;
+        pub(super) fn GetCurrentProcess() -> *mut c_void;
+        pub(super) fn FlushInstructionCache(process: *mut c_void, addr: *const c_void, len: usize) -> i32;
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+compile_error!("JIT 的可执行内存只支持 macOS、Linux 与 Windows");
 
 /// `mmap` 失败的返回值
+#[cfg(unix)]
 const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
 /// 代码区映射长度的粒度：不小于任何支持的系统的页（最大 64KiB），数据区从这个边界开始
 const MAP_ALIGN: usize = 64 << 10;
@@ -153,6 +181,36 @@ impl ExecMemory {
         }
     }
 
+    /// 可执行视图映射整个节（代码区紧跟数据区），再把两段改成各自的权限；可写视图只映射代码区
+    #[cfg(windows)]
+    fn map(code_len: usize, data_len: usize) -> Result<Self, TargetError> {
+        let len = code_len + data_len;
+        // SAFETY: 参数都是本函数造的，改权限的范围在刚映射的视图里；失败时解除已建的（`mem` 建好后由它的析构做）
+        unsafe {
+            let section = sys::CreateFileMappingW(sys::PAGE_FILE, core::ptr::null(), sys::PAGE_EXECUTE_READWRITE, (len as u64 >> 32) as u32, len as u32, core::ptr::null());
+            if section.is_null() {
+                return Err(TargetError::new("JIT：CreateFileMapping 失败"));
+            }
+            let rx = sys::MapViewOfFile(section, sys::FILE_MAP_WRITE | sys::FILE_MAP_EXECUTE, 0, 0, len).cast::<u8>();
+            let rw = if rx.is_null() { rx } else { sys::MapViewOfFile(section, sys::FILE_MAP_WRITE, 0, 0, code_len).cast() };
+            // 视图还在，节就还在
+            sys::CloseHandle(section);
+            if rx.is_null() {
+                return Err(TargetError::new("JIT：映射可执行视图失败"));
+            }
+            if rw.is_null() {
+                sys::UnmapViewOfFile(rx.cast());
+                return Err(TargetError::new("JIT：映射可写视图失败"));
+            }
+            let mem = Self { rw, rx, code_len, data: rx.wrapping_add(code_len), data_len };
+            let mut old = 0;
+            if sys::VirtualProtect(rx.cast(), code_len, sys::PAGE_EXECUTE_READ, &raw mut old) == 0 || sys::VirtualProtect(mem.data.cast(), data_len, sys::PAGE_READWRITE, &raw mut old) == 0 {
+                return Err(TargetError::new("JIT：设置代码区与数据区的权限失败"));
+            }
+            Ok(mem)
+        }
+    }
+
     /// 代码区起点（可执行视图的地址）
     pub(super) fn code_base(&self) -> u64 {
         self.rx as u64
@@ -184,7 +242,7 @@ impl ExecMemory {
         unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.data.add(off), bytes.len()) };
     }
 
-    /// 代码区 `off` 起 `len` 字节不再用：把整页还给系统（内容变成全零，下次写入时再提交）
+    /// 代码区 `off` 起 `len` 字节不再用：把整页还给系统（内容不再保留，下次写入时再提交）
     pub(super) fn release_code(&mut self, off: usize, len: usize, page: usize) {
         let start = off.next_multiple_of(page);
         let end = (off + len) / page * page;
@@ -201,6 +259,11 @@ impl ExecMemory {
         unsafe {
             sys::fallocate(self.fd, sys::PUNCH_HOLE, start as i64, (end - start) as i64);
         }
+        #[cfg(windows)]
+        // SAFETY: 整页、在代码区内；只说明内容不要了，权限参数不起作用
+        unsafe {
+            sys::VirtualAlloc(self.rw.add(start).cast(), end - start, sys::MEM_RESET, sys::PAGE_READWRITE);
+        }
     }
 
     /// 数据区 `off` 起 `len` 字节不再用：整页还给系统
@@ -213,8 +276,14 @@ impl ExecMemory {
             #[cfg(target_os = "linux")]
             let advice = sys::MADV_DONTNEED;
             // SAFETY: 整页、在数据区内
+            #[cfg(unix)]
             unsafe {
                 sys::madvise(self.data.add(start).cast(), end - start, advice);
+            }
+            // SAFETY: 同上；只说明内容不要了，权限参数不起作用
+            #[cfg(windows)]
+            unsafe {
+                sys::VirtualAlloc(self.data.add(start).cast(), end - start, sys::MEM_RESET, sys::PAGE_READWRITE);
             }
         }
     }
@@ -223,6 +292,13 @@ impl ExecMemory {
 impl Drop for ExecMemory {
     fn drop(&mut self) {
         // SAFETY: 这些映射都由本结构体建立、只在这里解除
+        #[cfg(windows)]
+        unsafe {
+            sys::UnmapViewOfFile(self.rx.cast());
+            sys::UnmapViewOfFile(self.rw.cast());
+        }
+        // SAFETY: 同上
+        #[cfg(unix)]
         unsafe {
             sys::munmap(self.rx.cast(), self.code_len + self.data_len);
             if self.rw != self.rx {
@@ -234,7 +310,7 @@ impl Drop for ExecMemory {
     }
 }
 
-/// 本线程写代码的窗口（一批写入开一次；开着时本线程不能执行 JIT 代码，不能嵌套）：macOS 上打开时关掉 `MAP_JIT` 的写保护，结束时恢复；Linux 走可写视图，什么也不做
+/// 本线程写代码的窗口（一批写入开一次；开着时本线程不能执行 JIT 代码，不能嵌套）：macOS 上打开时关掉 `MAP_JIT` 的写保护，结束时恢复；Linux、Windows 走可写视图，什么也不做
 pub(super) struct WriteWindow {
     /// 写权限是每线程的：窗口不能交给别的线程
     thread: PhantomData<*const ()>,
@@ -296,6 +372,11 @@ unsafe fn flush_icache(p: *mut u8, len: usize) {
     // SAFETY: flags = 0：所有核心都刷
     unsafe {
         sys::syscall(sys::SYS_RISCV_FLUSH_ICACHE, p as usize, p as usize + len, 0usize);
+    }
+    #[cfg(windows)]
+    // SAFETY: 调用方保证范围已映射
+    unsafe {
+        sys::FlushInstructionCache(sys::GetCurrentProcess(), p.cast(), len);
     }
     #[cfg(all(target_os = "linux", not(any(target_arch = "aarch64", target_arch = "riscv64"))))]
     let _ = (p, len);
