@@ -15,8 +15,6 @@ version = "0.4.0-stage.3"
 edition = "2024"
 description = "mliruno 聚合导出包"
 license = "Apache-2.0"
-# 内部交接文档，不随包发布
-exclude = ["migrate.md"]
 
 # 命令行工具：src/main/ 下每个文件一个
 [[bin]]

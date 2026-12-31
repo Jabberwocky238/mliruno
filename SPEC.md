@@ -1191,6 +1191,12 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
 - registry 里每个 op 无条件单态化的包装（X2）剩 8 处。
 - 超长函数：`memref_to_llvm` 的 `one`、`loop_vectorize` 的 `analyze`、`inline_call`。
 - 核心后端的单测仍少：`behaviors/select`、`regalloc.rs`。
+- `memref.subview` 的动态大小个数与静态数组对不上时校验器没拦住，`canonicalize` 会崩：应在 mlirformat 的 `SubViewOp` 校验里报错。
+- `passes/conversions/memref_to_llvm.rs` 的 `one` 逐个试 op 类型，还按名字前缀判断方言，应拆成规则。
+- `MachineOp` 的实现很多只写一句 `plain_operands() -> true`，可以改成登记时给出。
+- `behaviors/select/intr.rs` 开头关于 `ctpop` 的说明已过时：aarch64 的专用规则在 `llvm_to_aarch64/intr.rs`；x86 还没用 `popcnt`。
+- MLIR 缺省布局下，`i24` 一类的数组算总大小时步长是 4 字节，`getelementptr` 与 `transforms/sroa.rs` 按 3 字节算，两处不一致。
+- riscv 选指令不认 `llvm.intr.threadlocal.address`（fastrand 编不过）。
 
 ### 12.24 常量存数值（T43）与类型驻留（T45）
 
