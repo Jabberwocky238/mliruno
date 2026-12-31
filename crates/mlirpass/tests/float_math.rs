@@ -9,7 +9,7 @@ use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::dialects::{aarch64::Aarch64, func::FuncOp, riscv, x86::X86};
 use mlirformat::{Dialect, Dialects, dialect};
-use mlirpass::{Aarch64RegAlloc, Aarch64Sched, Behaviors, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, RiscvSched, X86ExtElim, X86RegAlloc, X86Sched};
+use mlirpass::{Aarch64RegAlloc, Aarch64Sched, Behaviors, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassManager, RiscvSched, X86ExtElim, X86RegAlloc, X86Sched};
 
 /// 只用调用线程的执行器
 fn one_thread() -> MultiThreadExecutor {
@@ -28,7 +28,7 @@ fn select(target: impl Dialect + 'static, pass: impl Pass<functable::MultiThread
     let exec = one_thread();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(pass).add(sched).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(pass).add(sched).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     ds.print((&exec, &ctx), &ssa, false)
 }
 
@@ -119,7 +119,7 @@ fn x86_asm(ir: &str) -> String {
     let exec = one_thread();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }
@@ -153,7 +153,7 @@ fn aarch64_asm(ir: &str) -> String {
     let exec = one_thread();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()
 }

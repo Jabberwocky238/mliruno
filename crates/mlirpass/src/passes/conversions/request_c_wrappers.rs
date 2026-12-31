@@ -4,10 +4,9 @@
 use functable::Executor;
 use mlircontext::{Attr, OpId};
 use mlirformat::dialects::func;
-use mlircontext::StaticSingleAssignment;
 
 use super::Split;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// 要求 C 接口包装的属性名（同 MLIR `LLVMDialect::getEmitCWrapperAttrName`）
 const EMIT_C_INTERFACE: &str = "llvm.emit_c_interface";
@@ -27,11 +26,11 @@ impl<E: Executor + Sync> Pass<E> for RequestCWrappers {
         "llvm-request-c-wrappers"
     }
 
-    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(ssa, op, &[])).filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(rw.ssa(), op, &[])).filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(EMIT_C_INTERFACE), Attr::UNIT));
+            if !rw.ssa().op(f).data().has_attr(rw.ctx(), EMIT_C_INTERFACE) {
+                rw.edit_op(f, |o, ctx| o.push_attr(ctx.sym(EMIT_C_INTERFACE), Attr::UNIT));
             }
         }
         Ok(())

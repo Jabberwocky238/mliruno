@@ -33,10 +33,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Attr, OpId};
 use mlirformat::dialects::{func, gpu};
-use mlircontext::StaticSingleAssignment;
 
 use super::{AmdgpuToRocdl, ConvertToLlvm, Lowering, LlvmTypes, ReconcileUnrealizedCasts};
-use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, RuleTable};
+use crate::{Canonicalize, Chipset, Pass, PassRewriter, PassError, RuleTable};
 
 /// AMDGCN 的数据布局（同上游 `amdgcnDataLayout`）
 const AMDGCN_DATA_LAYOUT: &str = "e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-p8:128:128:128:48-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9";
@@ -76,26 +75,26 @@ impl Lower {
     }
 
     /// 模块 `m` 的准备：（rocdl）数据布局、C 包装
-    fn prepare(ssa: &mut StaticSingleAssignment<'_>, m: OpId, v: Vendor) {
-        let ctx = &ssa.ctx().clone();
-        if matches!(v, Vendor::Rocdl(_)) && !ssa.op(m).data().has_attr(ssa.ctx(), DATA_LAYOUT) {
+    fn prepare(rw: &mut PassRewriter<'_, '_>, m: OpId, v: Vendor) {
+        let ctx = &rw.ctx().clone();
+        if matches!(v, Vendor::Rocdl(_)) && !rw.ssa().op(m).data().has_attr(rw.ctx(), DATA_LAYOUT) {
             let dl = ctx.str_attr(AMDGCN_DATA_LAYOUT);
-            ssa.op_mut(m).edit(|o, ctx| o.push_attr(ctx.sym(DATA_LAYOUT), dl));
+            rw.edit_op(m, |o, ctx| o.push_attr(ctx.sym(DATA_LAYOUT), dl));
         }
-        let Some(&r) = ssa.op(m).regions().first() else { return };
-        let Some(&top) = ssa.region(r).blocks().first() else { return };
-        let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
+        let Some(&r) = rw.ssa().op(m).regions().first() else { return };
+        let Some(&top) = rw.ssa().region(r).blocks().first() else { return };
+        let funcs: Vec<OpId> = rw.ssa().block(top).ops().filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(EMIT_C_INTERFACE), Attr::UNIT));
+            if !rw.ssa().op(f).data().has_attr(rw.ctx(), EMIT_C_INTERFACE) {
+                rw.edit_op(f, |o, ctx| o.push_attr(ctx.sym(EMIT_C_INTERFACE), Attr::UNIT));
             }
         }
     }
 
     /// `root` 里的每个 `gpu.module` 转到 `v`
     #[allow(clippy::too_many_arguments)]
-    fn run(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), pass: &str, v: Vendor, runtime: Runtime, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let modules: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<gpu::GPUModuleOp>()).collect();
+    fn run(&self, exec: &(impl Executor + Sync), pass: &str, v: Vendor, runtime: Runtime, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let modules: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).is::<gpu::GPUModuleOp>()).collect();
         let types = self.types(v);
         // 先贪心改写（同上游 `populateGpuRewritePatterns` + `applyPatternsGreedily`：展开 global_id，顺带折叠、合并常量）
         let mut pre_rules = RuleTable::new();
@@ -103,12 +102,12 @@ impl Lower {
         all_reduce::register(&mut pre_rules);
         let pre = Canonicalize::with_rules(pre_rules).top_down(false);
         for m in modules {
-            Self::prepare(ssa, m, v);
-            pre.run((exec, cx), ssa, m)?;
+            Self::prepare(rw, m, v);
+            pre.run(exec, rw, m)?;
             if let Vendor::Rocdl(chipset) = v {
-                barrier::lower_named(cx, ssa, m, chipset);
+                barrier::lower_named(rw, m, chipset);
             }
-            math::lower(cx, ssa, m, &types, v);
+            math::lower(rw, m, &types, v);
             let mut rules = RuleTable::new();
             match v {
                 Vendor::Rocdl(chipset) => {
@@ -121,23 +120,23 @@ impl Lower {
                     wmma::register(&mut rules, types);
                 }
             }
-            Lowering::partial(rules, &["gpu"]).run((exec, cx), pass, ssa, m)?;
+            Lowering::partial(rules, &["gpu"]).run(exec, pass, rw, m)?;
             if matches!(v, Vendor::Rocdl(_)) {
-                index::declare(cx, ssa, m, &types);
+                index::declare(rw, m, &types);
             }
-            let lowered = gpu_func::lower(cx, ssa, m, &types, v);
-            shmem::lower(cx, ssa, m, &types, v);
-            printf::lower(cx, ssa, m, &types, runtime, v);
+            let lowered = gpu_func::lower(rw, m, &types, v);
+            shmem::lower(rw, m, &types, v);
+            printf::lower(rw, m, &types, runtime, v);
             if let Vendor::Rocdl(chipset) = v {
-                AmdgpuToRocdl::new(chipset).run((exec, cx), ssa, m)?;
+                AmdgpuToRocdl::new(chipset).run(exec, rw, m)?;
             }
             let names: Vec<&str> = self.allowed.iter().map(String::as_str).collect();
             let all = ConvertToLlvm::new(types).bare_ptr_call_conv(self.bare_ptr);
             let rest = if names.is_empty() { all } else { all.filter_dialects(&names).map_err(|e| PassError::new(pass, e))? };
-            rest.run((exec, cx), ssa, m)?;
-            ReconcileUnrealizedCasts::new().run((exec, cx), ssa, m)?;
+            rest.run(exec, rw, m)?;
+            ReconcileUnrealizedCasts::new().run(exec, rw, m)?;
             if !self.bare_ptr {
-                gpu_func::fix_arg_attrs(ssa, m, &types, &lowered);
+                gpu_func::fix_arg_attrs(rw, m, &types, &lowered);
             }
         }
         Ok(())
@@ -191,8 +190,8 @@ impl<E: Executor + Sync> Pass<E> for GpuToRocdl {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.opts.run((exec, cx), Pass::<E>::name(self), Vendor::Rocdl(self.chipset), self.runtime, ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.opts.run(exec, Pass::<E>::name(self), Vendor::Rocdl(self.chipset), self.runtime, rw, root)
     }
 }
 
@@ -235,8 +234,8 @@ impl<E: Executor + Sync> Pass<E> for GpuToNvvm {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.opts.run((exec, cx), Pass::<E>::name(self), Vendor::Nvvm, Runtime::Unknown, ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.opts.run(exec, Pass::<E>::name(self), Vendor::Nvvm, Runtime::Unknown, rw, root)
     }
 }
 
@@ -278,11 +277,11 @@ impl<E: Executor + Sync> Pass<E> for MathToXevm {
         "convert-math-to-xevm"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        math::lower_native(cx, ssa, root, self.arith);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        math::lower_native(rw, root, self.arith);
         if self.ocl {
-            let types = LlvmTypes::new(0).data_layout(ssa, root);
-            math::lower_lib(cx, ssa, root, &types, math::Lib::Ocl);
+            let types = LlvmTypes::new(0).data_layout(rw.ssa(), root);
+            math::lower_lib(rw, root, &types, math::Lib::Ocl);
         }
         Ok(())
     }

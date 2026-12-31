@@ -14,16 +14,14 @@
 
 use functable::Executor;
 use mlircontext::{OpId, Traits};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use crate::consts::IrBuild;
 use crate::analysis::decide_by_constraints;
-use crate::passes::conversions::Build;
 
 use crate::analysis::Cfg;
 use crate::analysis::IntRanges;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 用支配条件折无符号比较
 #[derive(Default)]
@@ -44,21 +42,21 @@ impl<E: Executor + Sync> Pass<E> for ConstraintElimination {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        if !ctx.has_trait(rw.ssa().op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || rw.ssa().op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
+            let children = isolated_children(rw.ssa(), op);
+            return run_each(exec, self, rw, children);
         }
-        let rng = IntRanges::analyze(cx.behaviors(), ssa, op);
-        for r in ssa.op(op).regions().to_vec() {
-            let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let decided = decide_by_constraints(ssa, &cfg, &rng);
+        let rng = IntRanges::analyze(rw.behaviors(), rw.ssa(), op);
+        for r in rw.ssa().op(op).regions().to_vec() {
+            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
+            let decided = decide_by_constraints(rw.ssa(), &cfg, &rng);
             for (o, k) in decided {
-                let res = ssa.op(o).results()[0];
-                let c = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 1, u64::from(k), At::Before(o));
-                ssa.value_mut(res).replace_all_uses(c);
-                ssa.op_mut(o).erase();
+                let res = rw.ssa().op(o).results()[0];
+                let c = rw.llvm_const_bits(ctx, 1, u64::from(k), At::Before(o));
+                rw.replace_all_uses(res, c);
+                rw.erase(o);
             }
         }
         Ok(())
@@ -67,7 +65,7 @@ impl<E: Executor + Sync> Pass<E> for ConstraintElimination {
 
 #[cfg(test)]
 mod tests {
-    use mlircontext::Context;
+    use mlircontext::{Context, StaticSingleAssignment};
     use mlirformat::{dialect, Dialects};
 
     use super::*;
@@ -121,7 +119,7 @@ llvm.func @f(%len: i64) {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(pass).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

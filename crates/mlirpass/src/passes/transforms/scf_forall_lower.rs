@@ -14,9 +14,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Attr, OpId, ValueId};
 use mlirformat::dialects::scf;
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter};
 
 /// `scf.forall` → 嵌套 `scf.for`
 #[derive(Default)]
@@ -41,16 +41,16 @@ impl<E: Executor + Sync> Pass<E> for ParallelForToNestedFors {
         "scf-parallel-for-to-nested-fors"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let work: Vec<OpId> = rw.ssa().op(root).postorder().into_iter().filter(|&o| rw.ssa().op(o).is::<scf::ParallelOp>()).collect();
         for op in work {
-            let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { continue };
+            let Some(p) = rw.ssa().op(op).get::<scf::ParallelOp>() else { continue };
             // 有结果的不支持（上游只记调试信息、跳过）
             if !p.results.is_empty() {
                 continue;
             }
-            let Some(&body) = ssa.region(p.region).blocks().first() else { continue };
-            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+            let Some(&body) = rw.ssa().region(p.region).blocks().first() else { continue };
+            let mut rw = rw.tracked();
             Lowering { rw: &mut rw, op }.nest(&p.lower_bound, &p.upper_bound, &p.step, body);
         }
         Ok(())
@@ -74,14 +74,14 @@ impl<E: Executor + Sync> Pass<E> for ForallToForLoop {
         "scf-forall-to-for"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ForallOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let work: Vec<OpId> = rw.ssa().op(root).postorder().into_iter().filter(|&o| rw.ssa().op(o).is::<scf::ForallOp>()).collect();
         for op in work {
-            let Some(f) = ssa.op(op).get::<scf::ForallOp>() else { continue };
+            let Some(f) = rw.ssa().op(op).get::<scf::ForallOp>() else { continue };
             if !f.outputs.is_empty() {
                 continue;
             }
-            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+            let mut rw = rw.tracked();
             Lowering { rw: &mut rw, op }.to_for(&f);
         }
         Ok(())
@@ -93,14 +93,14 @@ impl<E: Executor + Sync> Pass<E> for ForallToParallelLoop {
         "scf-forall-to-parallel"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ForallOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let work: Vec<OpId> = rw.ssa().op(root).postorder().into_iter().filter(|&o| rw.ssa().op(o).is::<scf::ForallOp>()).collect();
         for op in work {
-            let Some(f) = ssa.op(op).get::<scf::ForallOp>() else { continue };
+            let Some(f) = rw.ssa().op(op).get::<scf::ForallOp>() else { continue };
             if !f.outputs.is_empty() {
                 return Err(PassError::new(Pass::<E>::name(self), "only fully bufferized scf.forall ops can be lowered to scf.parallel").at(op));
             }
-            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+            let mut rw = rw.tracked();
             Lowering { rw: &mut rw, op }.to_parallel(&f);
         }
         Ok(())

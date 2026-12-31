@@ -10,11 +10,10 @@
 use functable::Executor;
 use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{complex, llvm};
-use mlircontext::StaticSingleAssignment;
 
 use super::positions;
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 复数除法的算法（MLIR 选项 `complex-range`）
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +58,8 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLlvm {
         "convert-complex-to-llvm"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

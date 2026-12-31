@@ -8,12 +8,12 @@
 
 use functable::Executor;
 use mlirformat::dialects::x86;
-use mlircontext::{StaticSingleAssignment, Context};
+use mlircontext::Context;
 use mlircontext::{OpId, Ty};
 use unoalloc::RegClass;
 
 use super::sched::{self, Model, Target};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// x86 的指令调度
 pub struct X86Sched {
@@ -41,8 +41,8 @@ impl<E: Executor + Sync> Pass<E> for X86Sched {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(Pass::<E>::name(self), e))
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        sched::run(rw, op, self).map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 

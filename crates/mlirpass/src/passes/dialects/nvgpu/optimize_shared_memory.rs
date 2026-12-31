@@ -15,7 +15,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, RuleRewriter, PassRewriter};
 
 const LINE_BYTES: i64 = 128;
 const VECTOR_BITS: i64 = 128;
@@ -125,7 +125,7 @@ fn set_indices(rw: &mut RuleRewriter<'_, '_>, o: OpId, idx: Vec<ValueId>) {
 }
 
 /// MLIR `optimizeSharedMemoryReadsAndWrites`；不能做时为 `false`
-fn optimize(cx: PassCx<'_>, rw: &mut RuleRewriter<'_, '_>, root: OpId, mem: ValueId) -> bool {
+fn optimize(rw: &mut RuleRewriter<'_, '_>, root: OpId, mem: ValueId) -> bool {
     let ctx = rw.ctx();
     let ty = rw.ssa().value(mem).ty();
     if !shared(ctx, ty) {
@@ -162,7 +162,7 @@ fn optimize(cx: PassCx<'_>, rw: &mut RuleRewriter<'_, '_>, root: OpId, mem: Valu
             Ok(None) => {
                 // 其余读写这块内存的 op：不认识，整个不做
                 if rw.ssa().op(o).operands().contains(&mem)
-                    && let Some(es) = rw.dialects().effects(cx.ctx(), rw.ssa(), o)
+                    && let Some(es) = rw.dialects().effects(rw.ctx(), rw.ssa(), o)
                     && es.iter().any(|e| e.addr == Some(mem) && matches!(e.kind, AccessKind::Read | AccessKind::Write))
                 {
                     return false;
@@ -187,12 +187,12 @@ impl<E: Executor + Sync> Pass<E> for NvgpuOptimizeSharedMemory {
         "nvgpu-optimize-shared-memory"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let (ctx, ssa) = (rw.ctx(), rw.ssa());
         let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ctx, a.memref)).map(|_| ssa.op(o).results()[0])).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let mut rw = rw.tracked();
         for m in allocs {
-            if !optimize(cx, &mut rw, op, m) {
+            if !optimize(&mut rw, op, m) {
                 break;
             }
         }

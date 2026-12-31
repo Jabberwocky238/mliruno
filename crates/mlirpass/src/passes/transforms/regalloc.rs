@@ -33,45 +33,35 @@ use functable::Executor;
 use mlircontext::{BlockId, TypeData, IdMap, IdSet, Op, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::func;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
-use mlirformat::{Dialects, Const};
+use mlirformat::Const;
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
 use crate::analysis::natural_loops;
 use crate::behaviors::Roles;
 use super::regalloc_prog::{Prog, Slot};
 use super::simplify_regions::erase_unreachable_blocks;
-use crate::{Behaviors, PassCx};
+use crate::PassRewriter;
 
 /// 往 `at` 处依次插 op：`Before` 一直插在那个 op 前，其余插在上一个插入的 op 后
 pub(super) struct Cursor {
     pub(super) at: At,
 }
 
-/// 改 IR 用的上下文
-pub(super) struct Cx<'s, 'a> {
-    pub(super) ssa: &'s mut StaticSingleAssignment<'a>,
-    pub(super) dialects: &'s Dialects,
-}
-
-impl<'s, 'a> Cx<'s, 'a> {
-    pub(super) fn new(ssa: &'s mut StaticSingleAssignment<'a>, dialects: &'s Dialects) -> Self {
-        Self { ssa, dialects }
-    }
-
-    /// 在 `c` 处插 op `t`
-    pub(super) fn put<T: Op>(&mut self, c: &mut Cursor, t: &T) -> OpId {
-        let op = self.dialects.create_op(self.ssa, t, c.at);
-        match c.at {
+impl Cursor {
+    /// 在这里插 op `t`
+    pub(super) fn put<T: Op>(&mut self, rw: &mut PassRewriter<'_, '_>, t: &T) -> OpId {
+        let op = rw.create_at(t, self.at);
+        match self.at {
             At::Before(_) | At::End(_) => {}
-            At::Start(_) | At::After(_) => c.at = At::After(op),
+            At::Start(_) | At::After(_) => self.at = At::After(op),
         }
         op
     }
 
-    /// 在 `c` 处插单结果的 op `t`，返回结果
-    pub(super) fn val<T: Op>(&mut self, c: &mut Cursor, t: &T) -> ValueId {
-        let o = self.put(c, t);
-        self.ssa.op(o).results()[0]
+    /// 在这里插单结果的 op `t`，返回结果
+    pub(super) fn val<T: Op>(&mut self, rw: &mut PassRewriter<'_, '_>, t: &T) -> ValueId {
+        let o = self.put(rw, t);
+        rw.ssa().op(o).results()[0]
     }
 }
 
@@ -221,9 +211,9 @@ pub(super) trait Isa {
     /// 把寄存器类型 `t` 换成物理寄存器 `n`（保留位宽等其余信息）
     fn assign(&self, ctx: &Context, t: Ty, n: u8) -> Ty;
     /// 分配前非做不可的目标处理
-    fn prepare(&self, _cx: &mut Cx<'_, '_>, _region: RegionId) {}
+    fn prepare(&self, _rw: &mut PassRewriter<'_, '_>, _region: RegionId) {}
     /// 分配前可省的目标优化（[`super::PreRegAlloc`]）：如交换两地址指令的操作数
-    fn commute(&self, _cx: &mut Cx<'_, '_>, _region: RegionId) {}
+    fn commute(&self, _rw: &mut PassRewriter<'_, '_>, _region: RegionId) {}
     /// 终结符展开时可能暗改、又不在结果里的寄存器（aarch64 的跳转表用 x16 / x17）
     fn branch_scratch(&self) -> &[(RegClass, u8)] {
         &[]
@@ -233,32 +223,32 @@ pub(super) trait Isa {
         None
     }
     /// 物理寄存器间的拷贝：寄存器 `dst` = `src`（类型同 `src`）
-    fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId;
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId;
     /// 从 `base + off` 读出类型为 `ty` 的值到寄存器 `rd`
-    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId;
+    fn load(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId;
     /// 把 `v` 存到 `base + off`（槽的大小由 [`Isa::IntWidth`] / [`Isa::FloatWidth`] 推出）
-    fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64);
+    fn store(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64);
     /// 溢出：把 `v` 写进它的溢出槽（缺省同 [`Isa::store`]）。同一个槽先后放共用一个位置的几个值（跳转实参与块参数，
     /// 如向量累加器的初值是 64 位的 `d`、块参数是 128 位的 `q`），写入要写满之后按最宽的值读回的宽度
-    fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        self.store(cx, c, v, base, off);
+    fn spill(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        self.store(rw, c, v, base, off);
     }
     /// 寄存器类型 `t` 的字节数：从溢出槽读回时取共用这个位置的各值里最宽的类型
     fn reg_bytes(&self, _ctx: &Context, _t: Ty) -> u32 {
         8
     }
     /// 把 `a`、`b` 存到相邻的两个 8 字节槽 `base + off`、`base + off + 8`（序言保存被调用者保存寄存器用；aarch64 用 `stp`）
-    fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
-        self.store(cx, c, a, base, off);
-        self.store(cx, c, b, base, off + 8);
+    fn store_pair(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
+        self.store(rw, c, a, base, off);
+        self.store(rw, c, b, base, off + 8);
     }
     /// 从相邻的两个 8 字节槽读回通用寄存器 `ra`、`rb`（类型 `ty`；尾声恢复用；aarch64 用 `ldp`）
-    fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, ra: u8, rb: u8) {
-        self.load(cx, c, ty, base, off, ra);
-        self.load(cx, c, ty, base, off + 8, rb);
+    fn load_pair(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, ra: u8, rb: u8) {
+        self.load(rw, c, ty, base, off, ra);
+        self.load(rw, c, ty, base, off + 8, rb);
     }
     /// 通用寄存器 `rd = base + v`（`base` 是 sp 或帧指针等；`v` 可为负，可放不进立即数）
-    fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
+    fn add_const(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
 
     /// `op` 除了常量（[`MachineOp::remat`]）之外也能在别处原样重算：不读寄存器，或只读同一条重算链上的值、永不改变的
     /// 寄存器（零寄存器）。aarch64：`adrp`、`add :lo12:sym`（读 `adrp`）、`orr` 立即数读零寄存器（读回溢出值时重算，见
@@ -274,22 +264,22 @@ pub(super) trait Isa {
 
     /// "基址 + 常量" `op`（`add` / `sub` 立即数）改以 `to` 为基址、常量加 `delta`，在 `c` 处新建一条，给出结果（原来的不动）；
     /// 放不下给 `None`
-    fn readd(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _op: OpId, _to: ValueId, _delta: i64) -> Option<ValueId> {
+    fn readd(&self, _rw: &mut PassRewriter<'_, '_>, _c: &mut Cursor, _op: OpId, _to: ValueId, _delta: i64) -> Option<ValueId> {
         None
     }
     /// 不带实参地跳到 `dest`（`fall`：落空，`dest` 紧跟在后）
-    fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool);
+    fn jump(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool);
     /// 整数的溢出槽改放进函数没用到的这一类寄存器（不读写内存）；`None` 不做
     fn spill_class(&self) -> Option<RegClass> {
         None
     }
     /// 跨类拷贝（[`Isa::spill_class`] 用）：把 `src` 放进寄存器 `dst`，`ty` 为结果的类型（另一类）
-    fn cross_mv(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _src: ValueId, _ty: Ty, _dst: u8) -> ValueId {
+    fn cross_mv(&self, _rw: &mut PassRewriter<'_, '_>, _c: &mut Cursor, _src: ValueId, _ty: Ty, _dst: u8) -> ValueId {
         unreachable!("spill_class 为 None 时不跨类拷贝")
     }
     /// 进入函数时已经压在 `sp_in` 处的字节数（x86 `call` 压的返回地址为 8）：帧大小按 `sp_in - 帧大小` 16 字节对齐取
     /// 在 `c` 处把调用 `call` 改成尾调用（跳转，隐式读参数寄存器与读回的返回地址 `ra`）；不支持时返回 `false`
-    fn tail_call(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _call: OpId, _ra: Option<ValueId>) -> bool {
+    fn tail_call(&self, _rw: &mut PassRewriter<'_, '_>, _c: &mut Cursor, _call: OpId, _ra: Option<ValueId>) -> bool {
         false
     }
     /// 调用 `call` 能被 [`Isa::tail_call`] 改成尾调用
@@ -303,14 +293,14 @@ pub(super) trait Isa {
 
     /// 在 `c` 处（序言之后）放上调用帧信息：CFA = sp + `cfa`，`saves` 为（类，寄存器，相对 CFA 的存放偏移）。
     /// 不出展开信息的目标 / 设置不出
-    fn frame_info(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _cfa: i64, _saves: &[(RegClass, u8, i64)]) {}
+    fn frame_info(&self, _rw: &mut PassRewriter<'_, '_>, _c: &mut Cursor, _cfa: i64, _saves: &[(RegClass, u8, i64)]) {}
 
     /// 出调用帧信息（[`Isa::frame_info`] 会放上东西）：不返回的函数也要存返回地址
     fn unwind_info(&self) -> bool {
         false
     }
     /// 以 `base` 为基址、带立即数偏移的 op `op` 能改成以 `to` 为基址、偏移加 `delta`；`apply` 时就地改写
-    fn rebase(&self, _cx: &mut Cx<'_, '_>, _op: OpId, _base: ValueId, _to: ValueId, _delta: i64, _apply: bool) -> bool {
+    fn rebase(&self, _rw: &mut PassRewriter<'_, '_>, _op: OpId, _base: ValueId, _to: ValueId, _delta: i64, _apply: bool) -> bool {
         false
     }
     /// `op` 的第 `i` 个 operand（不固定寄存器的）只能分到编号小于返回值的寄存器（2 的幂）
@@ -330,11 +320,11 @@ pub(super) trait Isa {
         None
     }
     /// 就位地取元组 `tuple`（已分到寄存器）的第 `i` 个单元：结果就是那个单元本身，不出指令
-    fn tuple_get(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _tuple: ValueId, _i: u8) -> ValueId {
+    fn tuple_get(&self, _rw: &mut PassRewriter<'_, '_>, _c: &mut Cursor, _tuple: ValueId, _i: u8) -> ValueId {
         unreachable!("目标没有寄存器元组")
     }
     /// 就位地组元组：`parts` 依次就是类型 `ty`（带首单元编号）的各单元，不出指令
-    fn tuple_make(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _parts: &[ValueId], _ty: Ty) -> ValueId {
+    fn tuple_make(&self, _rw: &mut PassRewriter<'_, '_>, _c: &mut Cursor, _parts: &[ValueId], _ty: Ty) -> ValueId {
         unreachable!("目标没有寄存器元组")
     }
     /// 元组类型 `t` 的一个单元单独放在寄存器 `n` 时的类型（单元单独读回栈槽用）
@@ -343,7 +333,7 @@ pub(super) trait Isa {
     }
     /// 比较的操作数是符号扩展、标志的使用者都只看扩展前后一致的条件时，改成直接比较扩展前的窄值，
     /// 扩展没人用了就删；改了为真
-    fn narrow_ext_cmp(&self, _cx: &mut Cx<'_, '_>, _op: OpId) -> bool {
+    fn narrow_ext_cmp(&self, _rw: &mut PassRewriter<'_, '_>, _op: OpId) -> bool {
         false
     }
     /// `op` 算的是（某值 + 立即数）时给出（那个值，立即数）（[`Func::iv_rebase`]）
@@ -360,8 +350,8 @@ pub(super) trait Config: Send + Sync {
     /// 用 Fastalloc（见 [`run`]）
     fn is_fast(&self) -> bool;
     /// 只分配、建栈帧
-    fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
-        run((exec, cx), ssa, op, &self.isa(), self.is_fast())
+    fn allocate(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), String> {
+        run(exec, rw, op, &self.isa(), self.is_fast())
     }
 }
 
@@ -385,18 +375,17 @@ pub(super) fn bodies(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<RegionId
 /// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
 /// 先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾。函数之间没有共享状态（各函数只改自己的区域、
 /// 编号只增不复用），产物与逐个函数串行做逐字节相同（统筹核过：开 / 关、线程数 1 / 4，release、dev 全 bench）
-pub(super) fn run<I: Isa>((exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId, isa: &I, fast: bool) -> Result<(), String> {
-    let ctx = &ssa.ctx().clone();
+pub(super) fn run<I: Isa>(exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId, isa: &I, fast: bool) -> Result<(), String> {
+    let ctx = rw.ctx();
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
-    let (dialects, behaviors) = (cx.dialects(), cx.behaviors());
-    let funcs = funcs(ssa, op);
+    let funcs = funcs(rw.ssa(), op);
     // 诊断（MLIRUNO_COALESCE_STATS，不改产物）：每个函数分配前块参数与实参合并的计数 [合上, 重叠, 约束, 复杂度]（unoalloc
     // `Output::coalesce`），往 stderr 打一行
     let stats = std::env::var_os("MLIRUNO_COALESCE_STATS").is_some();
     let mut pending = Vec::with_capacity(funcs.len());
     for &f in &funcs {
-        let r = ssa.op(f).regions()[0];
-        pending.push(Func::new(ssa, dialects, r, isa, behaviors).prepare(ctx, RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, coalesce_stats: stats })?);
+        let r = rw.ssa().op(f).regions()[0];
+        pending.push(Func::new(rw, r, isa).prepare(ctx, RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, coalesce_stats: stats })?);
     }
     let mut outs: Vec<_> = pending.iter().map(|_| None).collect();
     exec.scope(|s| {
@@ -406,7 +395,7 @@ pub(super) fn run<I: Isa>((exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa
     });
     for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs.into_iter().flatten()) {
         if stats && let Ok(o) = &out {
-            let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name).unwrap_or_default();
+            let name = rw.ssa().op(f).get::<func::FuncOp>().map(|x| x.sym_name).unwrap_or_default();
             let [m, ov, c, cx, ov_from, ov_to, group, sibling] = o.coalesce;
             if std::env::var_os("MLIRUNO_COALESCE_FAILS").is_some() {
                 for r in &o.coalesce_fails {
@@ -415,25 +404,27 @@ pub(super) fn run<I: Isa>((exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa
             }
             std::eprintln!("coalesce\t{name}\tmerged={m}\toverlap={ov}\tconstraint={c}\tcomplexity={cx}\told_live_at_new_def={ov_from}\tnew_live_at_old_def={ov_to}\tgroup_conflict={group}\tsibling_param={sibling}");
         }
-        Func::resume(ssa, dialects, isa, behaviors, parked).finish(ctx, job, out?)?;
-        retype(ssa, f)?;
+        Func::resume(rw, isa, parked).finish(ctx, job, out?)?;
+        retype(rw, f)?;
     }
     Ok(())
 }
 
 /// 分配之后函数 `f` 的类型：参数取入口块参数（已是物理寄存器类型），没有结果
-fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<(), String> {
-    let ctx = ssa.ctx();
-    let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
-    if let Some(mut func) = ssa.op(f).get::<func::FuncOp>() {
+fn retype(rw: &mut PassRewriter<'_, '_>, f: OpId) -> Result<(), String> {
+    let ctx = rw.ctx();
+    let entry = rw.ssa().region(rw.ssa().op(f).regions()[0]).blocks()[0];
+    let inputs: Vec<Ty> = rw.ssa().block(entry).args().iter().map(|&a| rw.ssa().value(a).ty()).collect();
+    if let Some(mut func) = rw.ssa().op(f).get::<func::FuncOp>() {
         func.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: Vec::new().into() });
-        ssa.op_mut(f).update(&func).map_err(|e| format!("{e:?}"))?;
+        if !rw.update(f, &func) {
+            return Err(String::from("改不了函数的类型"));
+        }
     }
     Ok(())
 }
 
-/// 一个函数准备好之后交给分配器的输入，以及收尾还要用的局部量（不借 SSA，可以跨线程）
+/// 一个函数准备好之后交给分配器的输入，以及收尾还要用的局部量（不借 IR，可以跨线程）
 struct Job {
     regs: RegFile,
     entry: BlockId,
@@ -462,7 +453,7 @@ impl Job {
     }
 }
 
-/// [`Func`] 去掉对 SSA 的借用后的状态：准备和收尾之间放着
+/// [`Func`] 去掉对 IR 的借用后的状态：准备和收尾之间放着
 struct Parked {
     region: RegionId,
     sp1: ValueId,
@@ -521,10 +512,9 @@ impl State {
     }
 }
 
-struct Func<'s, 'a, 'i, I: Isa> {
-    cx: Cx<'s, 'a>,
+struct Func<'r, 's, 'a, 'i, I: Isa> {
+    rw: &'r mut PassRewriter<'s, 'a>,
     isa: &'i I,
-    behaviors: &'i Behaviors,
     region: RegionId,
     /// 溢出后 `sp` 的值（先用占位值，帧大小定了再建）
     sp1: ValueId,
@@ -540,47 +530,47 @@ struct Func<'s, 'a, 'i, I: Isa> {
     ra_store: Option<OpId>,
 }
 
-impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
-    fn new(ssa: &'s mut StaticSingleAssignment<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, behaviors: &'i Behaviors) -> Self {
-        let ctx = ssa.ctx();
+impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
+    fn new(rw: &'r mut PassRewriter<'s, 'a>, region: RegionId, isa: &'i I) -> Self {
+        let ctx = rw.ctx();
         let regs = isa.regs(ctx, false);
         let h_ty = phys(ctx, isa, &regs, RegClass::Int, regs.sp);
-        let sp1 = ssa.forward(h_ty);
-        Self { cx: Cx { ssa, dialects }, isa, behaviors, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None }
+        let sp1 = rw.forward(h_ty);
+        Self { rw, isa, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None }
     }
 
     /// 收尾时接回准备时的状态
-    fn resume(ssa: &'s mut StaticSingleAssignment<'a>, dialects: &'s Dialects, isa: &'i I, behaviors: &'i Behaviors, p: Parked) -> Self {
+    fn resume(rw: &'r mut PassRewriter<'s, 'a>, isa: &'i I, p: Parked) -> Self {
         let Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store } = p;
-        Self { cx: Cx { ssa, dialects }, isa, behaviors, region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store }
+        Self { rw, isa, region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store }
     }
 
     fn ssa(&self) -> &StaticSingleAssignment<'_> {
-        self.cx.ssa
+        self.rw.ssa()
     }
 
-    /// 准备：建帧要的几步与拆边，到 [`Prog`] 建好为止（改本函数的 SSA；可省的优化在 `pre_regalloc.rs`）；交出不借 SSA 的状态和分配的输入
+    /// 准备：建帧要的几步与拆边，到 [`Prog`] 建好为止（改本函数的 SSA；可省的优化在 `pre_regalloc.rs`）；交出不借 IR 的状态和分配的输入
     fn prepare(mut self, ctx: &Context, opts: RegallocOptions) -> Result<(Parked, Job), String> {
         // unoalloc 只从入口块起看块，到不了的块里的值它不认识
-        erase_unreachable_blocks(self.cx.ssa, &[self.region], &IdSet::default());
+        erase_unreachable_blocks(self.rw, &[self.region], &IdSet::default());
         let regs = self.isa.regs(ctx, false);
         let entry = self.ssa().region(self.region).blocks()[0];
         let sp_in = self.live_in(ctx, &regs, entry, RegClass::Int, regs.sp);
         self.outgoing_args(ctx, sp_in)?;
-        self.isa.prepare(&mut self.cx, self.region);
+        self.isa.prepare(self.rw, self.region);
         let no_stack_args = self.used == 0;
         let frame = self.frame_extent(sp_in)?;
         self.tail_ok = no_stack_args && frame == 0;
         // 帧对象、栈上传进来的实参经帧指针访问（先用占位值，序言里定义）
         let fp = self.ssa().value(sp_in).has_uses().then(|| {
-            let fp = self.cx.ssa.forward(phys(ctx, self.isa, &regs, RegClass::Int, regs.fp));
-            self.cx.ssa.value_mut(sp_in).replace_all_uses(fp);
+            let fp = self.rw.forward(phys(ctx, self.isa, &regs, RegClass::Int, regs.fp));
+            self.rw.replace_all_uses(sp_in, fp);
             fp
         });
         self.save_return_address(ctx, &regs, entry);
-        split_edges(&mut self.cx, self.isa, self.behaviors, self.region)?;
-        let regs = self.isa.regs_in(self.ssa(), self.behaviors.roles(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.behaviors)?;
+        split_edges(self.rw, self.isa, self.region)?;
+        let regs = self.isa.regs_in(self.ssa(), self.rw.behaviors().roles(), self.region, fp.is_none());
+        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.rw.behaviors())?;
         let env = regs.env::<I>(&self.isa.tuples());
         let retry = self.isa.addr_scratch().map(|(c, n, limit)| (regs.without(c, n).env::<I>(&self.isa.tuples()), limit, self.used));
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, .. } = self;
@@ -621,7 +611,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 这两段（展开器经调用帧信息读保存区；同 LLVM 被调用者保存寄存器的保存槽是固定帧对象、从不删），溢出槽照常判
         if let Some(f) = self.ssa().region(self.region).parent() {
             let a = (ctx.sym(super::machine::OUTGOING_ARGS), ctx.dense_array(64, &[slots, self.used]));
-            self.cx.ssa.op_mut(f).edit(|o, _| o.set_attr(a.0, a.1));
+            self.rw.edit_op(f, |o, _| o.set_attr(a.0, a.1));
         }
         let mut saves: Vec<(RegClass, u8, i64)> = Vec::new();
         for (class, n) in saved {
@@ -629,7 +619,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         // 调用时 sp 须 16 字节对齐；进入时已压了 `pushed` 字节（不调用、也没有帧内容时不动 sp）
         let pushed = self.isa.entry_pushed();
-        let calls = ops(self.ssa(), self.region).into_iter().any(|o| self.behaviors.roles().is_call(self.ssa(), o));
+        let calls = ops(self.ssa(), self.region).into_iter().any(|o| self.rw.behaviors().roles().is_call(self.ssa(), o));
         let frame_size = |used| if pushed != 0 && used + frame == 0 && !calls { 0 } else { (used + frame + pushed + 15) / 16 * 16 - pushed };
         // 叶函数（不调用）不建帧指针（同 LLVM）：经帧指针的访存与地址（`[x29, #-k]`）改成相对
         // 序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29；经帧指针的每个用处都能改写才做（函数体里不改 sp）。
@@ -643,7 +633,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let drop_fp = match fp {
             Some(fp) if !calls => {
                 let n0 = frame_size(self.used);
-                fp_uses.iter().all(|&u| self.isa.rebase(&mut self.cx, u, fp, sp1_at, n0, false))
+                fp_uses.iter().all(|&u| self.isa.rebase(self.rw, u, fp, sp1_at, n0, false))
             }
             _ => false,
         };
@@ -651,11 +641,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let n = frame_size(self.used);
         let mut c = Cursor { at: At::Start(entry) };
         if n == 0 {
-            self.cx.ssa.value_mut(self.sp1).define(sp_in);
+            self.rw.define(self.sp1, sp_in);
             self.sp1 = sp_in;
         } else {
-            let sp1 = self.isa.add_const(&mut self.cx, &mut c, sp_in, -n, regs.sp);
-            self.cx.ssa.value_mut(self.sp1).define(sp1);
+            let sp1 = self.isa.add_const(self.rw, &mut c, sp_in, -n, regs.sp);
+            self.rw.define(self.sp1, sp1);
             self.sp1 = sp1;
             // 相邻两个槽的通用寄存器成对存（aarch64 的 `stp`）
             let mut i = 0;
@@ -666,11 +656,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     // 同类、相邻槽的成对存（通用寄存器 `stp x`；浮点 `stp d`，由目标的 store_pair 认，认不了就两条）
                     Some(&(c2, r2, slot2)) if c2 == class && slot2 == slot + 8 => {
                         let v2 = self.live_in(ctx, &regs, entry, class, r2);
-                        self.isa.store_pair(&mut self.cx, &mut c, v, v2, sp1, slot);
+                        self.isa.store_pair(self.rw, &mut c, v, v2, sp1, slot);
                         i += 2;
                     }
                     _ => {
-                        self.isa.store(&mut self.cx, &mut c, v, sp1, slot);
+                        self.isa.store(self.rw, &mut c, v, sp1, slot);
                         i += 1;
                     }
                 }
@@ -680,34 +670,34 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 // 返回地址的槽紧挨在帧指针槽前面时两者成对存（同 LLVM 序言 `stp x29, x30`）：返回地址那条存是
                 // save_return_address 先放在入口块开头的，建帧后排在 `add x29` 之后，隔开了配不上对（json 里每次调用多一条）
                 let ra_pair = match (self.ra_store, self.ra_slot) {
-                    (Some(st), Some(ra)) if ra + 8 == slot && self.ssa().op(st).exists() => self.behaviors.roles().stored_value(self.ssa(), st).map(|v| (st, ra, v)),
+                    (Some(st), Some(ra)) if ra + 8 == slot && self.ssa().op(st).exists() => self.rw.behaviors().roles().stored_value(self.ssa(), st).map(|v| (st, ra, v)),
                     _ => None,
                 };
                 match ra_pair {
                     Some((st, ra, v)) => {
-                        self.cx.ssa.op_mut(st).erase();
+                        self.rw.erase(st);
                         self.ra_store = None;
-                        self.isa.store_pair(&mut self.cx, &mut c, v, fp_in, sp1, ra);
+                        self.isa.store_pair(self.rw, &mut c, v, fp_in, sp1, ra);
                     }
-                    None => self.isa.store(&mut self.cx, &mut c, fp_in, sp1, slot),
+                    None => self.isa.store(self.rw, &mut c, fp_in, sp1, slot),
                 }
-                let new = self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.fp);
-                self.cx.ssa.value_mut(fp).define(new);
+                let new = self.isa.add_const(self.rw, &mut c, sp1, n, regs.fp);
+                self.rw.define(fp, new);
             }
             // 调用帧信息（序言之后）：CFA = 序言之后的 sp + 帧大小 + 进入时已压的字节；各寄存器存放处相对 CFA
             let cfa = n + pushed;
             let mut at: Vec<(RegClass, u8, i64)> = saves.iter().map(|&(class, r, slot)| (class, r, slot - cfa)).collect();
             at.extend(fp_slot.map(|slot| (RegClass::Int, regs.fp, slot - cfa)));
             at.extend(regs.lr.zip(self.ra_slot).map(|(lr, slot)| (RegClass::Int, lr, slot - cfa)));
-            self.isa.frame_info(&mut self.cx, &mut c, cfa, &at);
+            self.isa.frame_info(self.rw, &mut c, cfa, &at);
         }
         if drop_fp && let Some(fp) = fp {
             let sp1 = self.sp1;
             for &u in &fp_uses {
-                let done = self.isa.rebase(&mut self.cx, u, fp, sp1, n, true);
+                let done = self.isa.rebase(self.rw, u, fp, sp1, n, true);
                 debug_assert!(done, "前面查过能改");
             }
-            self.cx.ssa.value_mut(fp).define(sp1);
+            self.rw.define(fp, sp1);
         }
         // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies(ctx);
@@ -723,7 +713,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 不止一条 op、以无条件跳转结尾的边块（拆边放的拷贝），而跳转目标正是边块之后的块（热路径每次都跳过它）时，若边块那一侧冷——
     /// 分支权重说它少走，或条件跳转在循环里、边块跳出循环而另一侧留在循环里——就条件取反（跳到边块、落空到之后的块），边块挪到函数末尾
     fn sink_cold_edges(&mut self, ctx: &Context) {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let n = blocks.len();
         if n < 3 {
@@ -765,7 +755,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 Some(&[taken, fall]) => fall.saturating_mul(16) <= taken,
                 _ => loops.iter().any(|(_, l)| l.contains(&x) && l.contains(&next) && !l.contains(&dest)) || sink,
             };
-            if !cold || !roles.invert(self.cx.ssa, t) {
+            if !cold || !roles.invert(&mut self.rw.tracked(), t) {
                 continue;
             }
             moved.push(e);
@@ -775,14 +765,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         let mut order: Vec<BlockId> = blocks.iter().copied().filter(|b| !moved.contains(b)).collect();
         order.extend(moved);
-        self.cx.ssa.region_mut(self.region).reorder(&order);
+        self.rw.reorder_blocks(self.region, &order);
     }
 
     /// 分配后回边上的拷贝块并进前驱：条件跳转跳到（不是落空到）一个只有它一个前驱、只有拷贝再无条件跳回之前的块（循环头）的边块时，
     /// 拷贝的目标寄存器都不活进条件跳转的另一个后继、条件跳转也不读它们，就把拷贝挪到条件跳转之前、条件跳转直接跳回循环头、边块删掉：
     /// 每圈少一次跳转，出循环那次多做几条拷贝（同 LLVM 把回边的 PHI 拷贝放在循环体末尾）
     fn sink_edge_copies(&mut self, ctx: &Context) {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         // 没有边可挪（空函数进来 `natural_loops` 的支配树会 panic）
         if blocks.len() < 2 {
@@ -828,10 +818,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         for (copies, t, i, dest, e) in done {
             for c in copies {
-                self.cx.ssa.op_mut(c).move_to(mlircontext::At::Before(t));
+                self.rw.move_to(c, mlircontext::At::Before(t));
             }
-            self.cx.ssa.op_mut(t).set_successor(i, dest);
-            self.cx.ssa.block_mut(e).erase();
+            self.rw.set_successor(t, i, dest);
+            self.rw.erase_blocks(&[e]);
         }
     }
 
@@ -897,7 +887,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 分配后把小的返回块复制进以无条件跳转到它的前驱（同 LLVM TailDuplication 对返回块）：返回块只有不超过两条拷贝和返回时，
     /// 前驱末尾的 `b` 换成这几条，省一次跳转；返回块没有前驱了就删掉
     fn tail_dup_ret(&mut self, ctx: &Context) {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let entry = self.ssa().region(self.region).blocks()[0];
         for r in self.ssa().region(self.region).blocks().to_vec() {
             let ops: Vec<OpId> = self.ssa().block(r).ops().collect();
@@ -941,8 +931,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let mut map = Mapping::new();
                 let mut made: BTreeSet<ValueId> = BTreeSet::new();
                 for &o in &ops {
-                    let c = self.cx.ssa.op_mut(o).clone_op(&mut map);
-                    self.cx.ssa.op_mut(c).insert(At::Before(j));
+                    let c = self.rw.clone(o, &mut map, At::Before(j));
                     for (k, v) in self.ssa().op(c).operands().to_vec().into_iter().enumerate() {
                         if made.contains(&v) {
                             continue;
@@ -951,7 +940,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             && let Some(&w) = last.get(&(cl, n))
                             && w != v
                         {
-                            self.cx.ssa.op_mut(c).set_operand(k, w);
+                            self.rw.set_operand(c, k, w);
                         }
                     }
                     for &v in self.ssa().op(c).results() {
@@ -961,17 +950,17 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         }
                     }
                 }
-                self.cx.ssa.op_mut(j).erase();
+                self.rw.erase(j);
             }
             if self.ssa().block(r).preds().is_empty() {
-                self.cx.ssa.block_mut(r).erase();
+                self.rw.erase_blocks(&[r]);
             }
         }
     }
 
     /// 只有一条无条件跳转的块（拆边后没有搬运的，如循环回边）：不经落空到它的前驱直接跳到它的目标，没人再到它就删掉
     fn thread_jumps(&mut self) {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let entry = self.ssa().region(self.region).blocks()[0];
         // 块的原序号（这里只删块、不插块，剩下的块相对次序不变）与删掉了没有：免得每次线性查块的位置
         let order = self.ssa().region(self.region).blocks().to_vec();
@@ -999,31 +988,31 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     // 回边：`j` 的目标不在前驱块之后
                     let at = |x: BlockId| index.get(&x).copied();
                     let back = self.ssa().op(t).parent_block().and_then(at).zip(at(to)).is_some_and(|(p, q)| q <= p);
-                    if preds.len() == 1 && i == 1 && next.is_some() && taken == next && roles.invert(self.cx.ssa, t) {
-                        self.cx.ssa.op_mut(t).set_successor(0, to);
+                    if preds.len() == 1 && i == 1 && next.is_some() && taken == next && roles.invert(&mut self.rw.tracked(), t) {
+                        self.rw.set_successor(t, 0, to);
                         continue;
                     }
                     // 回边（如循环体末尾 `b.eq 出口; b 循环头`）：条件取反直接跳回循环头，本块改成跳出口。每圈少一次跳转，
                     // 只有出循环那一次多走一条 `b`（同 LLVM 把回边放在条件跳转上）
-                    if preds.len() == 1 && i == 1 && back && let Some(exit) = taken && roles.invert(self.cx.ssa, t) {
-                        self.cx.ssa.op_mut(t).set_successor(0, to);
-                        self.cx.ssa.op_mut(t).set_successor(1, b);
-                        self.cx.ssa.op_mut(j).set_successor(0, exit);
+                    if preds.len() == 1 && i == 1 && back && let Some(exit) = taken && roles.invert(&mut self.rw.tracked(), t) {
+                        self.rw.set_successor(t, 0, to);
+                        self.rw.set_successor(t, 1, b);
+                        self.rw.set_successor(j, 0, exit);
                         kept = true;
                         continue;
                     }
                     kept = true;
                 } else {
-                    self.cx.ssa.op_mut(t).set_successor(i, to);
+                    self.rw.set_successor(t, i, to);
                 }
             }
             if !kept {
-                self.cx.ssa.op_mut(j).erase();
+                self.rw.erase(j);
                 dead.push(b);
                 erased[index[&b]] = true;
             }
         }
-        self.cx.ssa.erase_blocks(&dead);
+        self.rw.erase_blocks(&dead);
     }
 
     /// 分配之后：调用全都紧挨着返回、都能改成尾调用（同 LLVM 的 sibling call）时，返回地址寄存器从没被改写，入口存、返回前读回
@@ -1031,7 +1020,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 分配前照常存（返回地址不跨调用活着），分配后看准了才删，有一处做不成尾调用就保留
     fn drop_ra_save(&mut self, ctx: &Context, regs: &RegFile, entry: BlockId) {
         let (Some(lr), Some(slot), Some(store)) = (regs.lr, self.ra_slot, self.ra_store) else { return };
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let ops = ops(self.ssa(), self.region);
         let rets: Vec<OpId> = ops.iter().copied().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         let calls: Vec<OpId> = ops.iter().copied().filter(|&o| roles.is_call(self.ssa(), o)).collect();
@@ -1047,12 +1036,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let ra = self.live_in(ctx, regs, entry, RegClass::Int, lr);
         for &r in &rets {
             let k = roles.ra_operand(self.ssa(), r);
-            self.cx.ssa.op_mut(r).set_operand(k, ra);
+            self.rw.set_operand(r, k, ra);
         }
         for l in core::mem::take(&mut self.ra_loads) {
-            self.cx.ssa.op_mut(l).erase();
+            self.rw.erase(l);
         }
-        self.cx.ssa.op_mut(store).erase();
+        self.rw.erase(store);
         self.ra_slot = None;
         self.ra_store = None;
         if slot + 8 == self.used {
@@ -1063,7 +1052,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 返回前：返回地址拷进返回地址寄存器（它可能在要恢复的寄存器里），恢复被调用者保存寄存器、帧指针、sp（帧大小 `n`）
     fn ret_fixups(&mut self, ctx: &Context, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>) {
         let sp1 = self.sp1;
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let rets: Vec<OpId> = ops(self.ssa(), self.region).into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         for r in rets {
             // 尾调用只在有返回地址寄存器的目标上认（x86 的返回没有返回地址 operand，void 函数的 ret 一个 operand 都没有）
@@ -1073,8 +1062,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let k = roles.ra_operand(self.ssa(), r);
                 let target = self.ssa().op(r).operands()[k];
                 if self.isa.reg_of(ctx, self.ssa().value(target).ty()) != Some((RegClass::Int, Some(lr_reg))) {
-                    let lr = self.isa.mv(&mut self.cx, &mut c, target, lr_reg);
-                    self.cx.ssa.op_mut(r).set_operand(k, lr);
+                    let lr = self.isa.mv(self.rw, &mut c, target, lr_reg);
+                    self.rw.set_operand(r, k, lr);
                 }
             }
             let mut i = 0;
@@ -1083,30 +1072,30 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let ty = phys(ctx, self.isa, regs, class, reg);
                 match saves.get(i + 1) {
                     Some(&(c2, r2, slot2)) if c2 == class && slot2 == slot + 8 => {
-                        self.isa.load_pair(&mut self.cx, &mut c, ty, sp1, slot, reg, r2);
+                        self.isa.load_pair(self.rw, &mut c, ty, sp1, slot, reg, r2);
                         i += 2;
                     }
                     _ => {
-                        self.isa.load(&mut self.cx, &mut c, ty, sp1, slot, reg);
+                        self.isa.load(self.rw, &mut c, ty, sp1, slot, reg);
                         i += 1;
                     }
                 }
             }
             if let Some(slot) = fp_slot {
                 let ty = phys(ctx, self.isa, regs, RegClass::Int, regs.fp);
-                self.isa.load(&mut self.cx, &mut c, ty, sp1, slot, regs.fp);
+                self.isa.load(self.rw, &mut c, ty, sp1, slot, regs.fp);
             }
             if n != 0 {
-                self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.sp);
+                self.isa.add_const(self.rw, &mut c, sp1, n, regs.sp);
             }
             // 尾调用：栈帧拆完之后跳到被调函数，删掉调用与返回
             // 返回地址取 `r` 此刻的第 0 个 operand（读回的或拷回的），跳转隐式读它，免得被当作没人用的拷贝删掉
             if let Some(call) = tail
                 && let ra = self.ssa().op(r).operands()[0]
-                && self.isa.tail_call(&mut self.cx, &mut c, call, Some(ra))
+                && self.isa.tail_call(self.rw, &mut c, call, Some(ra))
             {
-                self.cx.ssa.op_mut(r).erase();
-                self.cx.ssa.op_mut(call).erase();
+                self.rw.erase(r);
+                self.rw.erase(call);
             }
         }
     }
@@ -1115,14 +1104,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 读回返回地址的那条），返回的值都是这个调用的结果。给出这个调用
     fn tail_call_of(&self, r: OpId) -> Option<OpId> {
         let ssa = self.ssa();
-        if !self.tail_ok || self.behaviors.roles().jumps_away(ssa, r) {
+        if !self.tail_ok || self.rw.behaviors().roles().jumps_away(ssa, r) {
             return None;
         }
         let mut prev = ssa.op(r).prev()?;
         if self.ra_loads.contains(&prev) {
             prev = ssa.op(prev).prev()?;
         }
-        if !self.behaviors.roles().is_call(ssa, prev) {
+        if !self.rw.behaviors().roles().is_call(ssa, prev) {
             return None;
         }
         // 第 0 个 operand 是返回地址，其余是返回值
@@ -1134,7 +1123,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 读的值要么在链上，要么由 [`Isa::remat_op`] 担保（零寄存器）；至多四条（aarch64 的 64 位立即数 movz + 3 movk，同 LLVM
     /// `MOVi64imm` 整个可重新物化；再长的重算代价比读一次栈槽大）
     fn remat_chain(&self, ctx: &Context, d: OpId) -> Option<Vec<OpId>> {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let ssa = self.ssa();
         let ok = |o: OpId| ssa.op(o).results().len() == 1 && (roles.remat(ssa, o) || self.isa.remat_op(ssa, o));
         if !ok(d) {
@@ -1175,14 +1164,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for o in chain {
             let r = self.ssa().op(o).results()[0];
             let ty = self.isa.assign(ctx, self.ssa().value(r).ty(), rd);
-            let x = self.cx.ssa.op_mut(o).clone_op(&mut map);
-            self.cx.ssa.op_mut(x).insert(c.at);
+            let x = self.rw.clone(o, &mut map, c.at);
             if let At::Start(_) | At::After(_) = c.at {
                 c.at = At::After(x);
             }
             let nr = self.ssa().op(x).results()[0];
             let t = ty;
-            self.cx.ssa.value_mut(nr).set_ty(t);
+            self.rw.set_type(nr, t);
             map.map_value(r, nr);
             last = Some(nr);
         }
@@ -1194,7 +1182,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 那个寄存器又得在序言 / 尾声里存取，还多两次拷贝
     fn save_return_address(&mut self, ctx: &Context, regs: &RegFile, entry: BlockId) {
         let Some(lr) = regs.lr else { return };
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let ops = ops(self.ssa(), self.region);
         if !ops.iter().any(|&o| roles.is_call(self.ssa(), o)) {
             return;
@@ -1214,16 +1202,16 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.ra_slot = Some(slot);
         let sp1 = self.sp1;
         let mut c = Cursor { at: At::Start(entry) };
-        self.isa.store(&mut self.cx, &mut c, ra, sp1, slot);
+        self.isa.store(self.rw, &mut c, ra, sp1, slot);
         if let At::After(o) = c.at {
             self.ra_store = Some(o);
         }
         let ty = self.ssa().value(ra).ty();
         for r in rets {
             let mut c = Cursor { at: At::Before(r) };
-            let v = self.isa.load(&mut self.cx, &mut c, ty, sp1, slot, lr);
+            let v = self.isa.load(self.rw, &mut c, ty, sp1, slot, lr);
             let k = roles.ra_operand(self.ssa(), r);
-            self.cx.ssa.op_mut(r).set_operand(k, v);
+            self.rw.set_operand(r, k, v);
             if let Some(d) = self.ssa().value(v).defining_op() {
                 self.ra_loads.push(d);
             }
@@ -1237,7 +1225,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 输入本身（链尾）还有别的用处时（同一块里），查冲突的区间延到它最后一次被用，元组与拷贝的结果读这个单元不算冲突
     /// （元组只被读，单元里一直是这个值）
     fn merge_tuple_inputs(&mut self, ctx: &Context, prog: &Prog, env: &MachineEnv) {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let virt: BTreeSet<ValueId> = prog.virtual_defs().iter().copied().collect();
         for t in ops(self.ssa(), self.region) {
             if self.isa.tuple_op(self.ssa(), t) != Some(TupleOp::Make) {
@@ -1298,25 +1286,25 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 for v in chain {
                     let ty = self.isa.assign(ctx, self.ssa().value(v).ty(), u);
-                    self.cx.ssa.value_mut(v).set_ty(ty);
+                    self.rw.set_type(v, ty);
                 }
             }
         }
     }
 
     fn drop_self_copies(&mut self, ctx: &Context) {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let mut gone = Vec::new();
         for o in ops(self.ssa(), self.region) {
             let Some(src) = roles.copy_src(self.ssa(), o) else { continue };
             let dst = self.ssa().op(o).results()[0];
             let (Some(a), Some(b)) = (self.isa.reg_of(ctx, self.ssa().value(src).ty()), self.isa.reg_of(ctx, self.ssa().value(dst).ty())) else { continue };
             if a == b && a.1.is_some() && (a.0, a.1) != (RegClass::Int, Some(self.isa.regs(ctx, false).sp)) {
-                self.cx.ssa.value_mut(dst).replace_all_uses(src);
+                self.rw.replace_all_uses(dst, src);
                 gone.push(o);
             }
         }
-        self.cx.ssa.erase_ops(&gone);
+        self.rw.erase_ops(&gone);
     }
 
     /// 入口块里物理寄存器 `class`/`n` 的 live-in（没有就添一个入口块参数；同一寄存器有几个时取第一个）
@@ -1325,7 +1313,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             return v;
         }
         let ty = phys(ctx, self.isa, regs, class, n);
-        self.cx.ssa.block_mut(entry).add_arg(ty, None)
+        self.rw.add_arg(entry, ty)
     }
 
     /// 新的 8 字节槽
@@ -1338,7 +1326,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 调用时栈上的实参：选指令用"`sp_in` 拷到 sp"标出"调用时的 sp"，这里换成序言之后的 `sp`，
     /// 并在槽区最下面留出实参区（取各处最大的偏移）
     fn outgoing_args(&mut self, ctx: &Context, sp_in: ValueId) -> Result<(), String> {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let sp = self.isa.regs(ctx, false).sp;
         let ssa = self.ssa();
         let marks: Vec<OpId> = ssa
@@ -1356,8 +1344,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 size = size.max(off + 8);
             }
             let sp1 = self.sp1;
-            self.cx.ssa.value_mut(r).replace_all_uses(sp1);
-            self.cx.ssa.op_mut(m).erase();
+            self.rw.replace_all_uses(r, sp1);
+            self.rw.erase(m);
         }
         self.used = self.used.max((size + 15) / 16 * 16);
         Ok(())
@@ -1365,7 +1353,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
 
     /// 帧对象占的字节数：`sp_in` 的使用者里最深的负偏移
     fn frame_extent(&self, sp_in: ValueId) -> Result<i64, String> {
-        let roles = self.behaviors.roles();
+        let roles = self.rw.behaviors().roles();
         let mut deepest = 0i64;
         for u in self.ssa().value(sp_in).uses() {
             let off = roles.sp_offset(self.ssa(), u.op, sp_in).ok_or_else(|| format!("`{}` 用到 `sp` 的方式不认识", self.ssa().op(u.op).name()))?;
@@ -1475,7 +1463,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                                     let v = if ps.len() > 1 { self.tuple_value(ctx, prog, &mut st, &mut c, vr, l, &ps)? } else { st.value(l, vr)? };
                                     let o = op.expect("真指令");
                                     if self.ssa().op(o).operands()[i] != v {
-                                        self.cx.ssa.op_mut(o).set_operand(i, v);
+                                        self.rw.set_operand(o, i, v);
                                     }
                                 }
                                 Slot::Def(..) => {}
@@ -1486,7 +1474,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             for &(i, first) in prog.dups(inst) {
                                 let v = self.ssa().op(o).operands()[first];
                                 if self.ssa().op(o).operands()[i] != v {
-                                    self.cx.ssa.op_mut(o).set_operand(i, v);
+                                    self.rw.set_operand(o, i, v);
                                 }
                             }
                         }
@@ -1501,8 +1489,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                                 let Loc::Reg(_, want) = u else { return Err(String::from("元组被分到了栈槽")) };
                                 let v = self.ssa().op(o).operands()[i];
                                 if self.isa.reg_of(ctx, self.ssa().value(v).ty()).and_then(|r| r.1) != Some(want) {
-                                    let m = self.isa.mv(&mut self.cx, &mut c, v, want);
-                                    self.cx.ssa.op_mut(o).set_operand(i, m);
+                                    let m = self.isa.mv(self.rw, &mut c, v, want);
+                                    self.rw.set_operand(o, i, m);
                                 }
                             }
                         }
@@ -1522,7 +1510,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             if ps.len() > 1 {
                                 // 元组：各单元都记上
                                 let t = self.isa.assign(ctx, self.ssa().value(r).ty(), n);
-                                self.cx.ssa.value_mut(r).set_ty(t);
+                                self.rw.set_type(r, t);
                                 for (j, &u) in ps.iter().enumerate() {
                                     note(u, &mut saved);
                                     st.at.insert(u, Held { vregs: vec![vr], value: Some(r), part: Some(Part { index: j as u8, whole: true }) });
@@ -1547,12 +1535,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             match unit {
                                 Some(u) if u != n => {
                                     let t = self.isa.assign(ctx, self.ssa().value(r).ty(), u);
-                                    self.cx.ssa.value_mut(r).set_ty(t);
+                                    self.rw.set_type(r, t);
                                     after.push((r, l, vr));
                                 }
                                 _ => {
                                     let t = self.isa.assign(ctx, self.ssa().value(r).ty(), n);
-                                    self.cx.ssa.value_mut(r).set_ty(t);
+                                    self.rw.set_type(r, t);
                                     st.at.insert(l, Held { vregs: vec![vr], value: Some(r), part: None });
                                 }
                             }
@@ -1562,7 +1550,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         }
                         for (r, l, vr) in after {
                             let Loc::Reg(_, n) = l else { unreachable!() };
-                            let m = self.isa.mv(&mut self.cx, &mut c, r, n);
+                            let m = self.isa.mv(self.rw, &mut c, r, n);
                             st.at.insert(l, Held { vregs: vec![vr], value: Some(m), part: None });
                         }
                     }
@@ -1581,27 +1569,27 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if let Some(p) = held.part
             && p.whole
         {
-            let piece = self.isa.tuple_get(&mut self.cx, c, held.value.expect("寄存器里有值"), p.index);
+            let piece = self.isa.tuple_get(self.rw, c, held.value.expect("寄存器里有值"), p.index);
             held.value = Some(piece);
             held.part = Some(Part { whole: false, ..p });
             st.at.insert(from, held.clone());
         }
         let sp1 = self.sp1;
         let value = match (from, to) {
-            (Loc::Reg(..), Loc::Reg(_, n)) => Some(self.isa.mv(&mut self.cx, c, held.value.expect("寄存器里有值"), n)),
+            (Loc::Reg(..), Loc::Reg(_, n)) => Some(self.isa.mv(self.rw, c, held.value.expect("寄存器里有值"), n)),
             (Loc::Slot(s), Loc::Reg(_, n)) if in_regs.contains_key(&s) => {
                 let ty = self.isa.assign(ctx, self.ssa().value(prog.value(held.vregs[0])).ty(), n);
-                Some(self.isa.cross_mv(&mut self.cx, c, held.value.expect("寄存器里有值"), ty, n))
+                Some(self.isa.cross_mv(self.rw, c, held.value.expect("寄存器里有值"), ty, n))
             }
             (Loc::Reg(..), Loc::Slot(s)) if in_regs.contains_key(&s) => {
                 let class = self.isa.spill_class().expect("有改放进寄存器的槽");
                 let n = in_regs[&s];
                 let ty = phys(ctx, self.isa, regs, class, n);
-                Some(self.isa.cross_mv(&mut self.cx, c, held.value.expect("寄存器里有值"), ty, n))
+                Some(self.isa.cross_mv(self.rw, c, held.value.expect("寄存器里有值"), ty, n))
             }
             (Loc::Slot(s), Loc::Reg(_, n)) if held.part.is_some() => {
                 let ty = self.isa.tuple_part_ty(ctx, self.ssa().value(prog.value(held.vregs[0])).ty(), n);
-                Some(self.isa.load(&mut self.cx, c, ty, sp1, slots + 8 * s as i64, n))
+                Some(self.isa.load(self.rw, c, ty, sp1, slots + 8 * s as i64, n))
             }
             (Loc::Slot(s), Loc::Reg(_, n)) => {
                 // 共用这个位置的值里最宽的（同宽取头一个）：块参数比跳转实参宽时按块参数读满
@@ -1624,12 +1612,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     Some(r) => Some(r),
                     None => {
                         let ty = self.isa.assign(ctx, self.ssa().value(v).ty(), n);
-                        Some(self.isa.load(&mut self.cx, c, ty, sp1, slots + 8 * s as i64, n))
+                        Some(self.isa.load(self.rw, c, ty, sp1, slots + 8 * s as i64, n))
                     }
                 }
             }
             (Loc::Reg(..), Loc::Slot(s)) => {
-                self.isa.spill(&mut self.cx, c, held.value.expect("寄存器里有值"), sp1, slots + 8 * s as i64);
+                self.isa.spill(self.rw, c, held.value.expect("寄存器里有值"), sp1, slots + 8 * s as i64);
                 None
             }
             (Loc::Slot(_), Loc::Slot(_)) => return Err(String::from("unoalloc 给了栈槽到栈槽的搬运")),
@@ -1657,11 +1645,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let mut parts: Vec<ValueId> = Vec::new();
         for (j, h) in held.iter().enumerate() {
             let v = h.value.expect("寄存器里有值");
-            parts.push(if h.part.is_some_and(|p| p.whole) { self.isa.tuple_get(&mut self.cx, c, v, j as u8) } else { v });
+            parts.push(if h.part.is_some_and(|p| p.whole) { self.isa.tuple_get(self.rw, c, v, j as u8) } else { v });
         }
         let Loc::Reg(_, n) = l else { return Err(String::from("元组不在寄存器里")) };
         let ty = self.isa.assign(ctx, self.ssa().value(prog.value(vr)).ty(), n);
-        let t = self.isa.tuple_make(&mut self.cx, c, &parts, ty);
+        let t = self.isa.tuple_make(self.rw, c, &parts, ty);
         for (j, (&u, h)) in ps.iter().zip(held).enumerate() {
             st.at.insert(u, Held { vregs: h.vregs, value: Some(t), part: Some(Part { index: j as u8, whole: true }) });
         }
@@ -1674,18 +1662,19 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for &b in &blocks {
             let Some(t) = self.ssa().block(b).ops().last() else { continue };
             for i in 0..self.ssa().op(t).successors().len() {
-                if self.behaviors.branch().operands(self.ssa(), t, i).is_some_and(|a| !a.is_empty()) && !self.behaviors.branch().set_operands(self.cx.ssa, t, i, Vec::new()) {
+                if self.rw.behaviors().branch().operands(self.ssa(), t, i).is_some_and(|a| !a.is_empty()) && !self.rw.set_branch_operands(t, i, Vec::new()) {
                     return Err(format!("改不了 `{}` 传给后继的实参", self.ssa().op(t).name()));
                 }
             }
         }
         for &b in &blocks[1..] {
-            for i in (0..self.ssa().block(b).args().len()).rev() {
-                let a = self.ssa().block(b).args()[i];
-                if self.ssa().value(a).has_uses() {
-                    return Err(format!("块参数 {a:?}（{:?}）还有使用者", prog.vreg(a)));
-                }
-                self.cx.ssa.block_mut(b).erase_arg(i);
+            let args = self.ssa().block(b).args();
+            if let Some(&a) = args.iter().rev().find(|&&a| self.ssa().value(a).has_uses()) {
+                return Err(format!("块参数 {a:?}（{:?}）还有使用者", prog.vreg(a)));
+            }
+            let all: Vec<usize> = (0..args.len()).collect();
+            if !all.is_empty() {
+                self.rw.erase_block_args(b, &all);
             }
         }
         Ok(())
@@ -1700,7 +1689,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let Some((class, _)) = self.isa.reg_of(ctx, self.ssa().value(r).ty()) else { continue };
             if let Some(z) = regs.class(class).and_then(|k| k.sink) {
                 let t = self.isa.assign(ctx, self.ssa().value(r).ty(), z);
-                self.cx.ssa.value_mut(r).set_ty(t);
+                self.rw.set_type(r, t);
             }
         }
     }
@@ -1723,48 +1712,49 @@ pub(super) fn ops(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Vec<OpI
 }
 
 /// 第 2 步：多后继的跳转里，带实参的边与通往多前驱块（入口块算多一个前驱）的边拆出一个块
-pub(super) fn split_edges<I: Isa>(cx: &mut Cx<'_, '_>, isa: &I, behaviors: &Behaviors, region: RegionId) -> Result<(), String> {
-    let blocks = cx.ssa.region(region).blocks().to_vec();
+pub(super) fn split_edges<I: Isa>(rw: &mut PassRewriter<'_, '_>, isa: &I, region: RegionId) -> Result<(), String> {
+    let (roles, branches) = (rw.behaviors().roles(), rw.behaviors().branch());
+    let blocks = rw.ssa().region(region).blocks().to_vec();
     // 当前块在 region 里的位置：原序号加上已插在它前面的新块数（落空边的新块紧插在各自的块之后，别的放在末尾）
     let mut inserted = 0usize;
     let mut preds: BTreeMap<BlockId, usize> = BTreeMap::new();
     preds.insert(blocks[0], 1);
     for &b in &blocks {
-        let Some(t) = cx.ssa.block(b).ops().last() else { continue };
-        for &s in cx.ssa.op(t).successors() {
+        let Some(t) = rw.ssa().block(b).ops().last() else { continue };
+        for &s in rw.ssa().op(t).successors() {
             *preds.entry(s).or_default() += 1;
         }
     }
     for (pos, b) in blocks.into_iter().enumerate() {
-        let Some(t) = cx.ssa.block(b).ops().last() else { continue };
-        let succs = cx.ssa.op(t).successors().to_vec();
+        let Some(t) = rw.ssa().block(b).ops().last() else { continue };
+        let succs = rw.ssa().op(t).successors().to_vec();
         if succs.len() < 2 {
             continue;
         }
-        let fall = behaviors.roles().fall(cx.ssa, t);
+        let fall = roles.fall(rw.ssa(), t);
         for (i, &s) in succs.iter().enumerate() {
-            let args = behaviors.branch().operands(cx.ssa, t, i);
+            let args = branches.operands(rw.ssa(), t, i);
             let has_args = args.as_ref().is_none_or(|a| !a.is_empty());
             if !has_args && preds.get(&s).copied().unwrap_or(0) < 2 {
                 continue;
             }
-            let args = args.ok_or_else(|| format!("`{}` 给后继传参的方式不认识", cx.ssa.op(t).name()))?;
+            let args = args.ok_or_else(|| format!("`{}` 给后继传参的方式不认识", rw.ssa().op(t).name()))?;
             // 落空的后继须紧跟在后：新块插在本块之后，再落空到原来的后继；其余新块放在函数末尾
             let e = if fall == Some(i) {
                 let at = pos + inserted;
-                debug_assert_eq!(cx.ssa.region(region).blocks().get(at), Some(&b));
+                debug_assert_eq!(rw.ssa().region(region).blocks().get(at), Some(&b));
                 inserted += 1;
-                cx.ssa.region_mut(region).insert_block(at + 1)
+                rw.insert_block(region, at + 1)
             } else {
-                cx.ssa.region_mut(region).add_block()
+                rw.add_block(region)
             };
             let mut c = Cursor { at: At::End(e) };
-            isa.jump(cx, &mut c, s, fall == Some(i));
-            let j = cx.ssa.block(e).ops().last().expect("刚放的跳转");
-            if !behaviors.branch().set_operands(cx.ssa, j, 0, args) || !behaviors.branch().set_operands(cx.ssa, t, i, Vec::new()) {
-                return Err(format!("改不了 `{}` 传给后继的实参", cx.ssa.op(t).name()));
+            isa.jump(rw, &mut c, s, fall == Some(i));
+            let j = rw.ssa().block(e).ops().last().expect("刚放的跳转");
+            if !rw.set_branch_operands(j, 0, args) || !rw.set_branch_operands(t, i, Vec::new()) {
+                return Err(format!("改不了 `{}` 传给后继的实参", rw.ssa().op(t).name()));
             }
-            cx.ssa.op_mut(t).set_successor(i, e);
+            rw.set_successor(t, i, e);
         }
     }
     Ok(())

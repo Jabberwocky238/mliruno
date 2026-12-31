@@ -21,7 +21,7 @@ use mlirformat::{ApInt, Const, Scalar, Shaped, Printer};
 use mlirformat::dialects::{arith, cf, func, math, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError};
 
 /// math op 换成调用软件实现
 pub struct MathToFuncs {
@@ -100,21 +100,20 @@ impl<E: Executor + Sync> Pass<E> for MathToFuncs {
         "convert-math-to-funcs"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let Some(&r) = ssa.op(root).regions().first() else { return Ok(()) };
-        let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let Some(&r) = rw.ssa().op(root).regions().first() else { return Ok(()) };
+        let Some(&body) = rw.ssa().region(r).blocks().first() else { return Ok(()) };
         let ops: Vec<(OpId, Kind, String, Signature)> =
-            ssa.op(root).preorder().skip(1).filter_map(|o| self.classify(ssa, o).map(|(k, n, t)| (o, k, n, t))).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+            rw.ssa().op(root).preorder().skip(1).filter_map(|o| self.classify(rw.ssa(), o).map(|(k, n, t)| (o, k, n, t))).collect();
         let mut made: Vec<String> = Vec::new();
         for (_, kind, name, fty) in &ops {
             if !made.contains(name) {
                 made.push(name.clone());
-                build_func(&mut rw, body, *kind, name, fty.clone());
+                build_func(rw, body, *kind, name, fty.clone());
             }
         }
         for (o, _, name, fty) in ops {
-            lower(&mut rw, o, &name, &fty);
+            lower(rw, o, &name, &fty);
         }
         Ok(())
     }
@@ -122,7 +121,7 @@ impl<E: Executor + Sync> Pass<E> for MathToFuncs {
 
 /// 构造函数体用的小工具：在 `at` 处接着建
 struct B<'r, 's, 'a> {
-    rw: &'r mut RuleRewriter<'s, 'a>,
+    rw: &'r mut PassRewriter<'s, 'a>,
     at: At,
 }
 
@@ -169,7 +168,7 @@ impl<'a> B<'_, '_, 'a> {
 }
 
 /// 在模块体 `body` 末尾建软件实现
-fn build_func(rw: &mut RuleRewriter<'_, '_>, body: BlockId, kind: Kind, name: &str, fty: Signature) {
+fn build_func(rw: &mut PassRewriter<'_, '_>, body: BlockId, kind: Kind, name: &str, fty: Signature) {
     let ctx = rw.ctx();
     let inputs = fty.inputs.clone();
     let linkage = mlirformat::Linkage::LinkonceOdr;
@@ -400,7 +399,7 @@ fn ctlz(ctx: &Context, b: &mut B<'_, '_, '_>, t: Ty, arg: ValueId) {
 }
 
 /// 把 `o` 换成调用 `@name`；向量先逐元素拆开
-fn lower(rw: &mut RuleRewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
+fn lower(rw: &mut PassRewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
     let ctx = rw.ctx();
     let operands = rw.ssa().op(o).operands().to_vec();
     let rty_id = rw.ssa().value(rw.ssa().op(o).results()[0]).ty();

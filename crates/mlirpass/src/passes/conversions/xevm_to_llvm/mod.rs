@@ -31,8 +31,8 @@ use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, TypeTrai
 use mlirformat::dialects::{builtin, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::{Build, LlvmTypes};
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleTable};
+use super::LlvmTypes;
+use crate::{Canonicalize, Pass, PassRewriter, PassError, RuleTable};
 
 /// convert-xevm-to-llvm
 #[derive(Default)]
@@ -49,17 +49,16 @@ impl<E: Executor + Sync> Pass<E> for XevmToLlvm {
         "convert-xevm-to-llvm"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let types = LlvmTypes::new(0).data_layout(ssa, root);
-        let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let types = LlvmTypes::new(0).data_layout(rw.ssa(), root);
+        let ops: Vec<OpId> = rw.ssa().op(root).preorder().collect();
         let mut ann = cache::Annotator::default();
         let mut allocas = 0;
         for o in ops {
-            let _ = alloca::lower(&mut b, o, &mut allocas) || launch::lower(&mut b, o, &types) || block2d::lower(&mut b, o, &mut ann) || block1d::lower(&mut b, o, &mut ann) || misc::lower(&mut b, o, &mut ann) || mx::lower(&mut b, o) || ann.load_store(&mut b, o);
+            let _ = alloca::lower(rw, o, &mut allocas) || launch::lower(rw, o, &types) || block2d::lower(rw, o, &mut ann) || block1d::lower(rw, o, &mut ann) || misc::lower(rw, o, &mut ann) || mx::lower(rw, o) || ann.load_store(rw, o);
         }
         // 之后不折叠的贪心改写（上游为 `HandleVectorExtractPattern`）：顺带合并常量、提到入口
-        Canonicalize::with_rules(RuleTable::new()).top_down(false).fold(false).run((exec, cx), ssa, root)
+        Canonicalize::with_rules(RuleTable::new()).top_down(false).fold(false).run(exec, rw, root)
     }
 }
 
@@ -130,9 +129,9 @@ fn table_block(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<mlircontext
 /// 调用设备函数 `name`（同上游 `createDeviceFunctionCall`）：没有声明就在符号表开头声明，调用带上声明的属性；
 /// `param_attrs` 是（参数下标，属性名）的单元属性；`call_mem` 为真时调用另带全 none 的 `memory_effects`
 #[allow(clippy::too_many_arguments)]
-fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>, param_attrs: &[(usize, &str)], fa: FuncAttrs, call_mem: bool) -> Option<OpId> {
-    let ctx = &b.ssa.ctx().clone();
-    let top = table_block(b.ssa, op)?;
+fn device_call(rw: &mut PassRewriter<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>, param_attrs: &[(usize, &str)], fa: FuncAttrs, call_mem: bool) -> Option<OpId> {
+    let ctx = rw.ctx();
+    let top = table_block(rw.ssa(), op)?;
     let fty = llvm::LlvmFunc { inputs: arg_tys.to_vec(), result: ret, variadic: false }.ty(ctx);
     let arg_attrs = (!param_attrs.is_empty()).then(|| {
         let dicts: Vec<Attr> = (0..arg_tys.len())
@@ -140,7 +139,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
             .map(|a| ctx.attr(a)).collect();
         AttrData::Array(dicts.into())
     });
-    let exists = b.ssa.block(top).ops().filter_map(|o| b.ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
+    let exists = rw.ssa().block(top).ops().filter_map(|o| rw.ssa().op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
     if !exists {
         let f = llvm::LLVMFuncOp {
             sym_name: ctx.str_attr(name),
@@ -153,7 +152,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
             arg_attrs: arg_attrs.clone().map(|a| ctx.attr(a)),
             ..Default::default()
         };
-        b.op(&f, At::Start(top));
+        rw.create_at(&f, At::Start(top));
     }
     let c = llvm::CallOp {
         callee: Some(ctx.symbol_ref(name)),
@@ -167,7 +166,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
         result: ret.iter().copied().collect(),
         ..Default::default()
     };
-    let call = b.op(&c, At::Before(op));
+    let call = rw.create_at(&c, At::Before(op));
     // 声明自己的属性也照抄到调用上（上游 `callOp->setAttrs(funcOp->getAttrs())`）
     let extra = [
         ("function_type", ctx.attr(AttrData::Type(fty))),
@@ -175,7 +174,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Ty>, arg
         ("sym_name", ctx.str_attr(name)),
         ("visibility_", ctx.attr(AttrData::int(0.into(), Some(Ty::I64)))),
     ];
-    b.ssa.op_mut(call).edit(|o, ctx| {
+    rw.edit_op(call, |o, ctx| {
         for (n, v) in extra {
             o.set_attr(ctx.sym(n), v);
         }

@@ -14,8 +14,8 @@ use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, gpu, llvm, rocdl};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::passes::conversions::{Build, Cast, LlvmTypes};
-use crate::{Chipset, PassCx, RuleRewriter, Rule, RuleTable};
+use crate::passes::conversions::{Cast, LlvmTypes};
+use crate::{Chipset, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(ThreadId(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(SubgroupSize(types, chipset));
@@ -220,30 +220,29 @@ impl<'a> Rule<'a> for SubgroupSize {
 }
 
 /// 模块 `m` 里调了 ockl 函数时，在开头声明它（`(i32) -> i64`）
-pub(super) fn declare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes) {
-    let ctx = cx.ctx();
+pub(super) fn declare(rw: &mut PassRewriter<'_, '_>, m: OpId, t: &LlvmTypes) {
+    let ctx = rw.ctx();
     let called = |ssa: &StaticSingleAssignment<'_>, name: &str| {
         ssa.op(m).preorder().any(|o| ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == name)))
     };
     let mut need = Vec::new();
     for name in [NUM_GROUPS, LOCAL_SIZE] {
-        if called(ssa, name) {
+        if called(rw.ssa(), name) {
             need.push(name);
         }
     }
-    let Some(&r) = ssa.op(m).regions().first() else { return };
-    let Some(&top) = ssa.region(r).blocks().first() else { return };
-    let existing: Vec<String> = ssa.block(top).ops().filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>()).filter_map(|f| match ctx.attr_data(f.sym_name) {
+    let Some(&r) = rw.ssa().op(m).regions().first() else { return };
+    let Some(&top) = rw.ssa().region(r).blocks().first() else { return };
+    let existing: Vec<String> = rw.ssa().block(top).ops().filter_map(|o| rw.ssa().op(o).get::<llvm::LLVMFuncOp>()).filter_map(|f| match ctx.attr_data(f.sym_name) {
             AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
             _ => None,
         }).collect();
-    let mut b = Build::new(ssa, cx.dialects());
     for name in need {
         if existing.iter().any(|e| e == name) {
             continue;
         }
         let ty = t.func_type(ctx, &[I32], &[I64]);
-        b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
+        rw.create_at(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
     }
 }
 

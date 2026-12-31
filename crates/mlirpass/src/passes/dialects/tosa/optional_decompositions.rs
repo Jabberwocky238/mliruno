@@ -10,11 +10,10 @@ use functable::Executor;
 use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::tosa;
-use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::{tosa_const_shape, tosa_equalize_ranks, tosa_storage};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 pub struct TosaOptionalDecompositions {
     driver: Canonicalize,
@@ -40,8 +39,8 @@ impl<E: Executor + Sync> Pass<E> for TosaOptionalDecompositions {
         "tosa-optional-decompositions"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

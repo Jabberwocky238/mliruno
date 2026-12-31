@@ -3,7 +3,7 @@
 
 use mlircontext::{Context, StaticSingleAssignment};
 use mlirformat::{Dialects, dialect};
-use mlirpass::{Behaviors, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager};
+use mlirpass::{Behaviors, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassManager};
 
 const AND: &str = "%c = llvm.and %c0, %c1 : i1";
 /// 先做的比较在值的位置上：不能靠 `select` 的条件位兜住
@@ -40,7 +40,7 @@ fn select(pass: impl Pass<functable::MultiThreadExecutor> + 'static, second: &st
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(pass).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(pass).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     ds.print((&exec, &ctx), &ssa, false)
 }
 

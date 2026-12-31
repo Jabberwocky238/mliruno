@@ -10,11 +10,10 @@ use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{IdSet, OpId, Traits};
-use mlircontext::StaticSingleAssignment;
 use mlirformat::SymbolVisibility;
 
 use crate::analysis::SymbolLiveness;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 删掉没人引用的可丢弃符号
 #[derive(Default)]
@@ -35,8 +34,9 @@ impl<E: Executor + Sync> Pass<E> for SymbolDce {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ssa = rw.ssa();
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(Pass::<E>::name(self), format!("{} 不是符号表，不能跑 symbol-dce", ssa.ctx().sym_str(ssa.op(op).data().name()))).at(op));
         }
@@ -59,8 +59,8 @@ impl<E: Executor + Sync> Pass<E> for SymbolDce {
             }
         }
         for o in dead {
-            if ssa.op(o).exists() {
-                ssa.op_mut(o).erase();
+            if rw.ssa().op(o).exists() {
+                rw.erase(o);
             }
         }
         Ok(())
@@ -69,7 +69,7 @@ impl<E: Executor + Sync> Pass<E> for SymbolDce {
 
 #[cfg(test)]
 mod tests {
-    use mlircontext::Context;
+    use mlircontext::{Context, StaticSingleAssignment};
     use mlirformat::{dialect, Dialects};
 
     use super::*;
@@ -83,7 +83,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(SymbolDce::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(SymbolDce::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

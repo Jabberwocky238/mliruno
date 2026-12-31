@@ -8,6 +8,7 @@ use mlirformat::dialects::aarch64::Gpr;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
+use crate::PassRewriter;
 use crate::behaviors::MachineBits;
 use crate::passes::transforms::ext_replaceable as replaceable;
 
@@ -15,31 +16,31 @@ use crate::passes::transforms::ext_replaceable as replaceable;
 /// `!aarch64.x<31>` 参数），`movz` 没人用就删：条件选择的两个源、移位寄存器形式的加减与按位运算的两个源、乘加的三个源、
 /// 存数的数据（基址那个位置的 31 号是 sp，不换）。skip_to_escape 的 `movz x19, #0` 占着寄存器活全程，只给 csel / subs 用
 #[inline(never)]
-pub(super) fn zero_operands(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
-    let ctx = &ssa.ctx().clone();
-    let blocks = ssa.region(region).blocks().to_vec();
+pub(super) fn zero_operands(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+    let ctx = rw.ctx();
+    let blocks = rw.ssa().region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
     let x31 = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::from_type(ctx, ssa.value(v).ty()).is_ok_and(|g| g.wide && g.num == Some(31));
-    let args: Vec<ValueId> = ssa.block(entry).args().to_vec();
-    let Some(zr) = args.iter().copied().filter(|&a| x31(ssa, a)).nth(1) else { return };
+    let args: Vec<ValueId> = rw.ssa().block(entry).args().to_vec();
+    let Some(zr) = args.iter().copied().filter(|&a| x31(rw.ssa(), a)).nth(1) else { return };
     for b in blocks {
-        for o in ssa.block(b).ops().collect::<Vec<_>>() {
-            if !ssa.op(o).exists() {
+        for o in rw.ssa().block(b).ops().collect::<Vec<_>>() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
-            let Some(m) = ssa.op(o).get::<mlirformat::dialects::aarch64::Movz>() else { continue };
+            let Some(m) = rw.ssa().op(o).get::<mlirformat::dialects::aarch64::Movz>() else { continue };
             if m.imm16 != 0 || m.rd.num.is_some() {
                 continue;
             }
-            let v = ssa.op(o).results()[0];
-            let uses: Vec<(OpId, usize)> = ssa.value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+            let v = rw.ssa().op(o).results()[0];
+            let uses: Vec<(OpId, usize)> = rw.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
             for (u, i) in uses {
-                if zr_slots(ssa, u).contains(&i) {
-                    ssa.op_mut(u).set_operand(i, zr);
+                if zr_slots(rw.ssa(), u).contains(&i) {
+                    rw.set_operand(u, i, zr);
                 }
             }
-            if !ssa.value(v).has_uses() {
-                ssa.op_mut(o).erase();
+            if !rw.ssa().value(v).has_uses() {
+                rw.erase(o);
             }
         }
     }
@@ -74,38 +75,38 @@ fn zr_slots<'s>(ssa: &'s StaticSingleAssignment<'_>, o: OpId) -> &'s [usize] {
 }
 
 /// 删掉没人用的常量链 `o`（链上前一个值跟着删）
-fn erase_const_chain(ssa: &mut StaticSingleAssignment<'_>, o: OpId, bits: MachineBits<'_>) {
-    let inputs = ssa.op(o).operands().to_vec();
-    ssa.op_mut(o).erase();
+fn erase_const_chain(rw: &mut PassRewriter<'_, '_>, o: OpId, bits: MachineBits<'_>) {
+    let inputs = rw.ssa().op(o).operands().to_vec();
+    rw.erase(o);
     for x in inputs {
-        if !ssa.value(x).has_uses()
-            && let Some(d) = ssa.value(x).defining_op()
-            && bits.constant(ssa, d).is_some()
+        if !rw.ssa().value(x).has_uses()
+            && let Some(d) = rw.ssa().value(x).defining_op()
+            && bits.constant(rw.ssa(), d).is_some()
         {
-            erase_const_chain(ssa, d, bits);
+            erase_const_chain(rw, d, bits);
         }
     }
 }
 
 /// 同一块里同值、同类型的常量物化合成一份：链的最后一条（结果给常量链以外的 op 用）按值查，后面的改用前面的
 #[inline(never)]
-pub(super) fn merge_consts(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, bits: MachineBits<'_>) {
-    for b in ssa.region(region).blocks().to_vec() {
+pub(super) fn merge_consts(rw: &mut PassRewriter<'_, '_>, region: RegionId, bits: MachineBits<'_>) {
+    for b in rw.ssa().region(region).blocks().to_vec() {
         let mut seen: Vec<(u64, ValueId)> = Vec::new();
-        for o in ssa.block(b).ops().collect::<Vec<_>>() {
-            if !ssa.op(o).exists() || ssa.op(o).results().len() != 1 {
+        for o in rw.ssa().block(b).ops().collect::<Vec<_>>() {
+            if !rw.ssa().op(o).exists() || rw.ssa().op(o).results().len() != 1 {
                 continue;
             }
-            let Some(v) = bits.constant(ssa, o) else { continue };
-            let r = ssa.op(o).results()[0];
+            let Some(v) = bits.constant(rw.ssa(), o) else { continue };
+            let r = rw.ssa().op(o).results()[0];
             // 链中间的（只给链上下一条用）不算
-            if ssa.value(r).uses().iter().all(|u| bits.constant(ssa, u.op).is_some()) {
+            if rw.ssa().value(r).uses().iter().all(|u| bits.constant(rw.ssa(), u.op).is_some()) {
                 continue;
             }
-            match seen.iter().find(|&&(k, x)| k == v && replaceable(ssa, r, x)) {
+            match seen.iter().find(|&&(k, x)| k == v && replaceable(rw.ssa(), r, x)) {
                 Some(&(_, x)) => {
-                    ssa.value_mut(r).replace_all_uses(x);
-                    erase_const_chain(ssa, o, bits);
+                    rw.replace_all_uses(r, x);
+                    erase_const_chain(rw, o, bits);
                 }
                 None => seen.push((v, r)),
             }

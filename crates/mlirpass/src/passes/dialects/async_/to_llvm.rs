@@ -10,7 +10,7 @@
 //!   → `llvm.intr.coro.suspend` 加 `llvm.switch`）；运行时 op → `func.call` 对应的 API（值的读写经
 //!   `mlirAsyncRuntimeGetValueStorage` 拿到存储指针后 `llvm.load` / `llvm.store`）。
 
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -21,8 +21,8 @@ use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::{Cursor, SymbolOp, Table};
 
 use super::to_runtime::module_body;
-use crate::passes::conversions::{Build, LlvmTypes};
-use crate::{Pass, PassCx, PassError};
+use crate::passes::conversions::LlvmTypes;
+use crate::{Pass, PassError, PassRewriter};
 
 const ADD_REF: &str = "mlirAsyncRuntimeAddRef";
 const DROP_REF: &str = "mlirAsyncRuntimeDropRef";
@@ -93,29 +93,21 @@ impl ConvertAsyncToLlvm {
     }
 }
 
-struct Conv<'c> {
-    cx: PassCx<'c>,
+struct Conv {
     module: OpId,
     body: mlircontext::BlockId,
     types: LlvmTypes,
 }
 
-impl<'c> Conv<'c> {
-    fn b<'s, 'a>(&self, ssa: &'s mut StaticSingleAssignment<'a>) -> Build<'s, 'a>
-    where
-        'c: 's,
-    {
-        Build::new(ssa, self.cx.dialects())
-    }
-
+impl Conv {
     fn has_symbol(&self, ssa: &StaticSingleAssignment<'_>, name: &str) -> bool {
         let symbols = Table::<dyn SymbolOp>::symbols();
         ssa.block(self.body).ops().any(|o| symbols.symbol_name(ssa, o).is_some_and(|n| n == name))
     }
 
     /// 上游 `addAsyncRuntimeApiDeclarations`
-    fn declare_api(&self, ssa: &mut StaticSingleAssignment<'_>) {
-        let ctx = self.cx.ctx();
+    fn declare_api(&self, rw: &mut PassRewriter<'_, '_>) {
+        let ctx = rw.ctx();
         let (p, i1, i64) = (ptr(ctx), Ty::I1, Ty::I64);
         let decls: [(&str, Vec<Ty>, Vec<Ty>); 22] = [
             (ADD_REF, alloc::vec![p, i64], alloc::vec![]),
@@ -142,10 +134,10 @@ impl<'c> Conv<'c> {
             (GET_NUM_WORKER_THREADS, alloc::vec![], alloc::vec![Ty::INDEX]),
         ];
         for (name, inputs, results) in decls {
-            if self.has_symbol(ssa, name) {
+            if self.has_symbol(rw.ssa(), name) {
                 continue;
             }
-            self.b(ssa).op(
+            rw.create_at(
                 &func::FuncOp { sym_name: String::from(name), function_type: ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() }), sym_visibility: Some(String::from("private")), ..Default::default() },
                 At::End(self.body),
             );
@@ -153,13 +145,13 @@ impl<'c> Conv<'c> {
     }
 
     /// 上游 `addResumeFunction`
-    fn resume_fn(&self, ssa: &mut StaticSingleAssignment<'_>) {
-        let ctx = self.cx.ctx();
-        if self.has_symbol(ssa, RESUME) {
+    fn resume_fn(&self, rw: &mut PassRewriter<'_, '_>) {
+        let ctx = rw.ctx();
+        if self.has_symbol(rw.ssa(), RESUME) {
             return;
         }
         let fty = Cursor::fixed_type(ctx, "!llvm.func<void (ptr)>");
-        let f = self.b(ssa).op(
+        let f = rw.create_at(
             &llvm::LLVMFuncOp {
                 sym_name: ctx.str_attr(RESUME),
                 function_type: ctx.attr(AttrData::Type(fty)),
@@ -168,96 +160,89 @@ impl<'c> Conv<'c> {
             },
             At::End(self.body),
         );
-        let r = ssa.op(f).regions()[0];
-        let entry = ssa.region_mut(r).add_block();
-        let h = ssa.block_mut(entry).add_arg(ptr(ctx), None);
-        let mut b = self.b(ssa);
-        b.op(&llvm::CoroResumeOp { handle: h, ..Default::default() }, At::End(entry));
-        b.op(&llvm::ReturnOp::default(), At::End(entry));
+        let r = rw.ssa().op(f).regions()[0];
+        let entry = rw.add_block(r);
+        let h = rw.add_arg(entry, ptr(ctx));
+        rw.create_at(&llvm::CoroResumeOp { handle: h, ..Default::default() }, At::End(entry));
+        rw.create_at(&llvm::ReturnOp::default(), At::End(entry));
     }
 
     /// `llvm.func @name : ty` 声明放到模块开头（上游 `lookupOrCreateFn`）
-    fn llvm_decl(&self, ssa: &mut StaticSingleAssignment<'_>, name: &str, ty: &str) {
-        let ctx = self.cx.ctx();
-        if self.has_symbol(ssa, name) {
+    fn llvm_decl(&self, rw: &mut PassRewriter<'_, '_>, name: &str, ty: &str) {
+        let ctx = rw.ctx();
+        if self.has_symbol(rw.ssa(), name) {
             return;
         }
-        self.b(ssa).op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(Cursor::fixed_type(ctx, ty))), ..Default::default() }, At::Start(self.body));
+        rw.create_at(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(Cursor::fixed_type(ctx, ty))), ..Default::default() }, At::Start(self.body));
     }
 
-    fn call(&self, ssa: &mut StaticSingleAssignment<'_>, callee: &str, operands: Vec<ValueId>, results: Vec<Ty>, at: At) -> OpId {
-        let ctx = self.cx.ctx();
-        self.b(ssa).op(&func::Call { callee: ctx.symbol_ref(callee), operands, results, ..Default::default() }, at)
+    fn call(&self, rw: &mut PassRewriter<'_, '_>, callee: &str, operands: Vec<ValueId>, results: Vec<Ty>, at: At) -> OpId {
+        let ctx = rw.ctx();
+        rw.create_at(&func::Call { callee: ctx.symbol_ref(callee), operands, results, ..Default::default() }, at)
     }
 
-    fn resume_ptr(&self, ssa: &mut StaticSingleAssignment<'_>, at: At) -> ValueId {
-        let ctx = self.cx.ctx();
-        self.resume_fn(ssa);
-        self.b(ssa).value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(RESUME), res: ptr(ctx), ..Default::default() }, at)
+    fn resume_ptr(&self, rw: &mut PassRewriter<'_, '_>, at: At) -> ValueId {
+        let ctx = rw.ctx();
+        self.resume_fn(rw);
+        rw.new_value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(RESUME), res: ptr(ctx), ..Default::default() }, at)
     }
 
     /// 走 LLVM 类型转换器的操作数（上游 `ConvertOpToLLVMPattern` 的 adaptor）：类型要变时接 `unrealized_conversion_cast`
-    fn llvm_operand(&self, ssa: &mut StaticSingleAssignment<'_>, v: ValueId, at: At) -> ValueId {
-        let ctx = self.cx.ctx();
-        let ty = ssa.value(v).ty();
+    fn llvm_operand(&self, rw: &mut PassRewriter<'_, '_>, v: ValueId, at: At) -> ValueId {
+        let ctx = rw.ctx();
+        let ty = rw.ssa().value(v).ty();
         let conv = self.types.convert(ctx, ty);
         if conv == ty {
             return v;
         }
-        self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![conv], ..Default::default() }, at)
-    }
-
-    /// 用 `v` 顶替 `op` 唯一的结果并删掉 `op`
-    fn replace(ssa: &mut StaticSingleAssignment<'_>, op: OpId, vs: &[ValueId]) {
-        ssa.op_mut(op).replace(vs);
+        rw.new_value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![conv], ..Default::default() }, at)
     }
 
     /// 改写一个 op（上游各个 `*Lowering` / `*Conversion`）
-    fn lower(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-        let ctx = self.cx.ctx();
+    fn lower(&self, rw: &mut PassRewriter<'_, '_>, op: OpId) {
+        let ctx = rw.ctx();
         let at = At::Before(op);
         let ty_of = |ssa: &StaticSingleAssignment<'_>, v: ValueId| kind(ctx, ssa.value(v).ty());
-        if ssa.op(op).is::<async_::CoroIdOp>() {
-            let c0 = self.b(ssa).llvm_const_bits(ctx, 32, 0, at);
-            let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(ctx), ..Default::default() }, at);
-            let v = self.b(ssa).value(&llvm::CoroIdOp { align: c0, promise: null, coroaddr: null, fnaddrs: null, res: token(ctx), ..Default::default() }, at);
-            Self::replace(ssa, op, &[v]);
-        } else if let Some(c) = ssa.op(op).get::<async_::CoroBeginOp>() {
+        if rw.ssa().op(op).is::<async_::CoroIdOp>() {
+            let c0 = rw.llvm_const_bits(ctx, 32, 0, at);
+            let null = rw.new_value(&llvm::ZeroOp { res: ptr(ctx), ..Default::default() }, at);
+            let v = rw.new_value(&llvm::CoroIdOp { align: c0, promise: null, coroaddr: null, fnaddrs: null, res: token(ctx), ..Default::default() }, at);
+            rw.replace(op, &[v]);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::CoroBeginOp>() {
             let i64 = Ty::I64;
-            let mut b = self.b(ssa);
-            let size = b.value(&llvm::CoroSizeOp { res: i64, ..Default::default() }, at);
-            let align = b.value(&llvm::CoroAlignOp { res: i64, ..Default::default() }, at);
-            let sum = b.value(&llvm::AddOp { lhs: size, rhs: align, res: i64, ..Default::default() }, at);
-            let one = self.b(ssa).llvm_const_bits(ctx, 64, 1, at);
-            let less = self.b(ssa).value(&llvm::SubOp { lhs: sum, rhs: one, res: i64, ..Default::default() }, at);
-            let zero = self.b(ssa).llvm_const_bits(ctx, 64, 0, at);
-            let neg = self.b(ssa).value(&llvm::SubOp { lhs: zero, rhs: align, res: i64, ..Default::default() }, at);
-            let rounded = self.b(ssa).value(&llvm::AndOp { lhs: less, rhs: neg, res: i64, ..Default::default() }, at);
-            self.llvm_decl(ssa, "aligned_alloc", "!llvm.func<ptr (i64, i64)>");
-            let alloc = self.b(ssa).value(
+            let size = rw.new_value(&llvm::CoroSizeOp { res: i64, ..Default::default() }, at);
+            let align = rw.new_value(&llvm::CoroAlignOp { res: i64, ..Default::default() }, at);
+            let sum = rw.new_value(&llvm::AddOp { lhs: size, rhs: align, res: i64, ..Default::default() }, at);
+            let one = rw.llvm_const_bits(ctx, 64, 1, at);
+            let less = rw.new_value(&llvm::SubOp { lhs: sum, rhs: one, res: i64, ..Default::default() }, at);
+            let zero = rw.llvm_const_bits(ctx, 64, 0, at);
+            let neg = rw.new_value(&llvm::SubOp { lhs: zero, rhs: align, res: i64, ..Default::default() }, at);
+            let rounded = rw.new_value(&llvm::AndOp { lhs: less, rhs: neg, res: i64, ..Default::default() }, at);
+            self.llvm_decl(rw, "aligned_alloc", "!llvm.func<ptr (i64, i64)>");
+            let alloc = rw.new_value(
                 &llvm::CallOp { callee: Some(ctx.symbol_ref("aligned_alloc")), callee_operands: alloc::vec![align, rounded], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), result: alloc::vec![ptr(ctx)], ..Default::default() },
                 at,
             );
-            let v = self.b(ssa).value(&llvm::CoroBeginOp { token: c.id, mem: alloc, res: ptr(ctx), ..Default::default() }, at);
-            Self::replace(ssa, op, &[v]);
-        } else if let Some(c) = ssa.op(op).get::<async_::CoroFreeOp>() {
-            let mem = self.b(ssa).value(&llvm::CoroFreeOp { id: c.id, handle: c.handle, res: ptr(ctx), ..Default::default() }, at);
-            self.llvm_decl(ssa, "free", "!llvm.func<void (ptr)>");
-            self.b(ssa).op(&llvm::CallOp { callee: Some(ctx.symbol_ref("free")), callee_operands: alloc::vec![mem], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), ..Default::default() }, at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::CoroEndOp>() {
-            let f = self.b(ssa).llvm_const_bits(ctx, 1, 0, at);
-            let none = self.b(ssa).value(&llvm::NoneTokenOp { res: token(ctx), ..Default::default() }, at);
-            self.b(ssa).op(&llvm::CoroEndOp { handle: c.handle, unwind: f, retvals: none, res: Ty::I1, ..Default::default() }, at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::CoroSaveOp>() {
-            let v = self.b(ssa).value(&llvm::CoroSaveOp { handle: c.handle, res: token(ctx), ..Default::default() }, at);
-            Self::replace(ssa, op, &[v]);
-        } else if let Some(c) = ssa.op(op).get::<async_::CoroSuspendOp>() {
-            let f = self.b(ssa).llvm_const_bits(ctx, 1, 0, at);
-            let s = self.b(ssa).value(&llvm::CoroSuspendOp { save: c.state, final_: f, res: mlircontext::Ty::I8, ..Default::default() }, at);
-            let ext = self.b(ssa).value(&llvm::SExtOp { arg: s, res: mlircontext::Ty::I32, ..Default::default() }, at);
-            self.b(ssa).op(
+            let v = rw.new_value(&llvm::CoroBeginOp { token: c.id, mem: alloc, res: ptr(ctx), ..Default::default() }, at);
+            rw.replace(op, &[v]);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::CoroFreeOp>() {
+            let mem = rw.new_value(&llvm::CoroFreeOp { id: c.id, handle: c.handle, res: ptr(ctx), ..Default::default() }, at);
+            self.llvm_decl(rw, "free", "!llvm.func<void (ptr)>");
+            rw.create_at(&llvm::CallOp { callee: Some(ctx.symbol_ref("free")), callee_operands: alloc::vec![mem], op_bundle_sizes: ctx.dense_array::<usize>(32, &[]), ..Default::default() }, at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::CoroEndOp>() {
+            let f = rw.llvm_const_bits(ctx, 1, 0, at);
+            let none = rw.new_value(&llvm::NoneTokenOp { res: token(ctx), ..Default::default() }, at);
+            rw.create_at(&llvm::CoroEndOp { handle: c.handle, unwind: f, retvals: none, res: Ty::I1, ..Default::default() }, at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::CoroSaveOp>() {
+            let v = rw.new_value(&llvm::CoroSaveOp { handle: c.handle, res: token(ctx), ..Default::default() }, at);
+            rw.replace(op, &[v]);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::CoroSuspendOp>() {
+            let f = rw.llvm_const_bits(ctx, 1, 0, at);
+            let s = rw.new_value(&llvm::CoroSuspendOp { save: c.state, final_: f, res: mlircontext::Ty::I8, ..Default::default() }, at);
+            let ext = rw.new_value(&llvm::SExtOp { arg: s, res: mlircontext::Ty::I32, ..Default::default() }, at);
+            rw.create_at(
                 &llvm::SwitchOp {
                     value: ext,
                     case_values: Some(ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<[0, 1]>"), ty: Some(Cursor::fixed_type(ctx, "vector<2xi32>")) })),
@@ -268,19 +253,19 @@ impl<'c> Conv<'c> {
                 },
                 at,
             );
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeCreateOp>() {
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeCreateOp>() {
             // 新调用先保留 async 类型（后面的 op 还要按类型选 API），最后统一换成 `!llvm.ptr`
             if kind(ctx, c.result) == Some(Kind::Token) {
-                let call = self.call(ssa, CREATE_TOKEN, Vec::new(), alloc::vec![c.result], at);
-                let r = ssa.op(call).results()[0];
-                Self::replace(ssa, op, &[r]);
+                let call = self.call(rw, CREATE_TOKEN, Vec::new(), alloc::vec![c.result], at);
+                let r = rw.ssa().op(call).results()[0];
+                rw.replace(op, &[r]);
             } else {
                 // 值的字节数：`ptrtoint (gep null[1])`
                 let inner = super::to_runtime::value_inner(ctx, c.result).unwrap_or(Ty::I8);
                 let stored = self.types.convert(ctx, inner);
-                let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(ctx), ..Default::default() }, at);
-                let gep = self.b(ssa).value(
+                let null = rw.new_value(&llvm::ZeroOp { res: ptr(ctx), ..Default::default() }, at);
+                let gep = rw.new_value(
                     &llvm::GEPOp {
                         base: null,
                         raw_constant_indices: ctx.dense_array(32, &[1]),
@@ -290,122 +275,122 @@ impl<'c> Conv<'c> {
                     },
                     at,
                 );
-                let size = self.b(ssa).value(&llvm::PtrToIntOp { arg: gep, res: mlircontext::Ty::I64, ..Default::default() }, at);
-                let call = self.call(ssa, CREATE_VALUE, alloc::vec![size], alloc::vec![c.result], at);
-                let r = ssa.op(call).results()[0];
-                Self::replace(ssa, op, &[r]);
+                let size = rw.new_value(&llvm::PtrToIntOp { arg: gep, res: mlircontext::Ty::I64, ..Default::default() }, at);
+                let call = self.call(rw, CREATE_VALUE, alloc::vec![size], alloc::vec![c.result], at);
+                let r = rw.ssa().op(call).results()[0];
+                rw.replace(op, &[r]);
             }
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeCreateGroupOp>() {
-            let size = self.llvm_operand(ssa, c.size, at);
-            let call = self.call(ssa, CREATE_GROUP, alloc::vec![size], alloc::vec![c.result], at);
-            let r = ssa.op(call).results()[0];
-            Self::replace(ssa, op, &[r]);
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeSetAvailableOp>() {
-            let f = if ty_of(ssa, c.operand) == Some(Kind::Token) { EMPLACE_TOKEN } else { EMPLACE_VALUE };
-            self.call(ssa, f, alloc::vec![c.operand], Vec::new(), at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeSetErrorOp>() {
-            let f = if ty_of(ssa, c.operand) == Some(Kind::Token) { SET_TOKEN_ERROR } else { SET_VALUE_ERROR };
-            self.call(ssa, f, alloc::vec![c.operand], Vec::new(), at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeIsErrorOp>() {
-            let f = match ty_of(ssa, c.operand) {
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeCreateGroupOp>() {
+            let size = self.llvm_operand(rw, c.size, at);
+            let call = self.call(rw, CREATE_GROUP, alloc::vec![size], alloc::vec![c.result], at);
+            let r = rw.ssa().op(call).results()[0];
+            rw.replace(op, &[r]);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeSetAvailableOp>() {
+            let f = if ty_of(rw.ssa(), c.operand) == Some(Kind::Token) { EMPLACE_TOKEN } else { EMPLACE_VALUE };
+            self.call(rw, f, alloc::vec![c.operand], Vec::new(), at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeSetErrorOp>() {
+            let f = if ty_of(rw.ssa(), c.operand) == Some(Kind::Token) { SET_TOKEN_ERROR } else { SET_VALUE_ERROR };
+            self.call(rw, f, alloc::vec![c.operand], Vec::new(), at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeIsErrorOp>() {
+            let f = match ty_of(rw.ssa(), c.operand) {
                 Some(Kind::Token) => IS_TOKEN_ERROR,
                 Some(Kind::Group) => IS_GROUP_ERROR,
                 _ => IS_VALUE_ERROR,
             };
-            let call = self.call(ssa, f, alloc::vec![c.operand], alloc::vec![Ty::I1], at);
-            let r = ssa.op(call).results()[0];
-            Self::replace(ssa, op, &[r]);
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeAwaitOp>() {
-            let f = match ty_of(ssa, c.operand) {
+            let call = self.call(rw, f, alloc::vec![c.operand], alloc::vec![Ty::I1], at);
+            let r = rw.ssa().op(call).results()[0];
+            rw.replace(op, &[r]);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeAwaitOp>() {
+            let f = match ty_of(rw.ssa(), c.operand) {
                 Some(Kind::Token) => AWAIT_TOKEN,
                 Some(Kind::Group) => AWAIT_GROUP,
                 _ => AWAIT_VALUE,
             };
-            self.call(ssa, f, alloc::vec![c.operand], Vec::new(), at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeAwaitAndResumeOp>() {
-            let f = match ty_of(ssa, c.operand) {
+            self.call(rw, f, alloc::vec![c.operand], Vec::new(), at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeAwaitAndResumeOp>() {
+            let f = match ty_of(rw.ssa(), c.operand) {
                 Some(Kind::Token) => AWAIT_TOKEN_AND_EXECUTE,
                 Some(Kind::Group) => AWAIT_ALL_AND_EXECUTE,
                 _ => AWAIT_VALUE_AND_EXECUTE,
             };
-            let resume = self.resume_ptr(ssa, at);
-            self.call(ssa, f, alloc::vec![c.operand, c.handle, resume], Vec::new(), at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeResumeOp>() {
-            let resume = self.resume_ptr(ssa, at);
-            self.call(ssa, EXECUTE, alloc::vec![c.handle, resume], Vec::new(), at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeStoreOp>() {
-            let call = self.call(ssa, GET_VALUE_STORAGE, alloc::vec![c.storage], alloc::vec![ptr(ctx)], at);
-            let p = ssa.op(call).results()[0];
-            let value = self.llvm_operand(ssa, c.value, at);
-            self.b(ssa).op(&llvm::StoreOp { value, addr: p, ..Default::default() }, at);
-            ssa.op_mut(op).erase();
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeLoadOp>() {
-            let call = self.call(ssa, GET_VALUE_STORAGE, alloc::vec![c.storage], alloc::vec![ptr(ctx)], at);
-            let p = ssa.op(call).results()[0];
+            let resume = self.resume_ptr(rw, at);
+            self.call(rw, f, alloc::vec![c.operand, c.handle, resume], Vec::new(), at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeResumeOp>() {
+            let resume = self.resume_ptr(rw, at);
+            self.call(rw, EXECUTE, alloc::vec![c.handle, resume], Vec::new(), at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeStoreOp>() {
+            let call = self.call(rw, GET_VALUE_STORAGE, alloc::vec![c.storage], alloc::vec![ptr(ctx)], at);
+            let p = rw.ssa().op(call).results()[0];
+            let value = self.llvm_operand(rw, c.value, at);
+            rw.create_at(&llvm::StoreOp { value, addr: p, ..Default::default() }, at);
+            rw.erase(op);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeLoadOp>() {
+            let call = self.call(rw, GET_VALUE_STORAGE, alloc::vec![c.storage], alloc::vec![ptr(ctx)], at);
+            let p = rw.ssa().op(call).results()[0];
             let ty = self.types.convert(ctx, c.result);
-            let v = self.b(ssa).value(&llvm::LoadOp { addr: p, res: ty, ..Default::default() }, at);
-            Self::replace(ssa, op, &[v]);
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeAddToGroupOp>() {
-            let call = self.call(ssa, ADD_TOKEN_TO_GROUP, alloc::vec![c.operand, c.group], alloc::vec![Ty::I64], at);
-            let r = ssa.op(call).results()[0];
-            let old = ssa.op(op).results()[0];
-            let v = if ssa.value(old).has_uses() {
+            let v = rw.new_value(&llvm::LoadOp { addr: p, res: ty, ..Default::default() }, at);
+            rw.replace(op, &[v]);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeAddToGroupOp>() {
+            let call = self.call(rw, ADD_TOKEN_TO_GROUP, alloc::vec![c.operand, c.group], alloc::vec![Ty::I64], at);
+            let r = rw.ssa().op(call).results()[0];
+            let old = rw.ssa().op(op).results()[0];
+            let v = if rw.ssa().value(old).has_uses() {
                 // 结果原是 index：同上游的类型转换，接一个 unrealized_conversion_cast
-                self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![r], outputs: alloc::vec![mlircontext::Ty::INDEX], ..Default::default() }, at)
+                rw.new_value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![r], outputs: alloc::vec![mlircontext::Ty::INDEX], ..Default::default() }, at)
             } else {
                 r
             };
-            Self::replace(ssa, op, &[v]);
-        } else if ssa.op(op).is::<async_::RuntimeNumWorkerThreadsOp>() {
-            let call = self.call(ssa, GET_NUM_WORKER_THREADS, Vec::new(), alloc::vec![Ty::INDEX], at);
-            let r = ssa.op(call).results()[0];
-            Self::replace(ssa, op, &[r]);
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeAddRefOp>() {
-            self.ref_count(ssa, op, ADD_REF, c.operand, c.count);
-        } else if let Some(c) = ssa.op(op).get::<async_::RuntimeDropRefOp>() {
-            self.ref_count(ssa, op, DROP_REF, c.operand, c.count);
+            rw.replace(op, &[v]);
+        } else if rw.ssa().op(op).is::<async_::RuntimeNumWorkerThreadsOp>() {
+            let call = self.call(rw, GET_NUM_WORKER_THREADS, Vec::new(), alloc::vec![Ty::INDEX], at);
+            let r = rw.ssa().op(call).results()[0];
+            rw.replace(op, &[r]);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeAddRefOp>() {
+            self.ref_count(rw, op, ADD_REF, c.operand, c.count);
+        } else if let Some(c) = rw.ssa().op(op).get::<async_::RuntimeDropRefOp>() {
+            self.ref_count(rw, op, DROP_REF, c.operand, c.count);
         }
     }
 
     /// 上游 `RefCountingOpLowering`
-    fn ref_count(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, f: &str, operand: ValueId, count: Attr) {
-        let ctx = self.cx.ctx();
+    fn ref_count(&self, rw: &mut PassRewriter<'_, '_>, op: OpId, f: &str, operand: ValueId, count: Attr) {
+        let ctx = rw.ctx();
         let at = At::Before(op);
-        let c = self.b(ssa).int_const(ctx, 64, ctx.attr_data(count).as_i64().unwrap_or(1), at);
-        self.call(ssa, f, alloc::vec![operand, c], Vec::new(), at);
-        ssa.op_mut(op).erase();
+        let c = rw.int_const(ctx, 64, ctx.attr_data(count).as_i64().unwrap_or(1), at);
+        self.call(rw, f, alloc::vec![operand, c], Vec::new(), at);
+        rw.erase(op);
     }
 
     /// 剩下的 async 类型原地换掉：块参数、op 结果、`func.func` 的签名
-    fn retype(&self, ssa: &mut StaticSingleAssignment<'_>) {
-        let ctx = self.cx.ctx();
-        for o in ssa.op(self.module).preorder().collect::<Vec<_>>() {
-            for v in ssa.op(o).results().to_vec() {
-                if let Some(t) = convert_async(ctx, ssa.value(v).ty()) {
-                    ssa.value_mut(v).set_ty(t);
+    fn retype(&self, rw: &mut PassRewriter<'_, '_>) {
+        let ctx = rw.ctx();
+        for o in rw.ssa().op(self.module).preorder().collect::<Vec<_>>() {
+            for v in rw.ssa().op(o).results().to_vec() {
+                if let Some(t) = convert_async(ctx, rw.ssa().value(v).ty()) {
+                    rw.set_type(v, t);
                 }
             }
-            for r in ssa.op(o).regions().to_vec() {
-                for b in ssa.region(r).blocks().to_vec() {
-                    for a in ssa.block(b).args().to_vec() {
-                        if let Some(t) = convert_async(ctx, ssa.value(a).ty()) {
-                            ssa.value_mut(a).set_ty(t);
+            for r in rw.ssa().op(o).regions().to_vec() {
+                for b in rw.ssa().region(r).blocks().to_vec() {
+                    for a in rw.ssa().block(b).args().to_vec() {
+                        if let Some(t) = convert_async(ctx, rw.ssa().value(a).ty()) {
+                            rw.set_type(a, t);
                         }
                     }
                 }
             }
-            if let Some(mut f) = ssa.op(o).get::<func::FuncOp>() {
+            if let Some(mut f) = rw.ssa().op(o).get::<func::FuncOp>() {
                 if let Some(t) = Signature::of(ctx, f.function_type) {
                     let conv = |ts: &[Ty]| ts.iter().map(|t| convert_async(ctx, *t).unwrap_or(*t)).collect::<Vec<_>>();
                     let nt = Signature { inputs: conv(&t.inputs), results: conv(&t.results) };
                     if nt.inputs != t.inputs || nt.results != t.results {
                         f.function_type = nt.ty(ctx);
-                        ssa.op_mut(o).update(&f).expect("同一个 func.func");
+                        assert!(rw.update(o, &f), "同一个 func.func");
                     }
                 }
             }
@@ -418,19 +403,19 @@ impl<E: Executor + Sync> Pass<E> for ConvertAsyncToLlvm {
         "convert-async-to-llvm"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let Some(body) = module_body(ssa, root) else { return Ok(()) };
-        let c = Conv { cx, module: root, body, types: LlvmTypes::default() };
-        c.declare_api(ssa);
-        for op in ssa.op(root).preorder().collect::<Vec<_>>() {
-            if ssa.op(op).exists() {
-                c.lower(ssa, op);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let Some(body) = module_body(rw.ssa(), root) else { return Ok(()) };
+        let c = Conv { module: root, body, types: LlvmTypes::default() };
+        c.declare_api(rw);
+        for op in rw.ssa().op(root).preorder().collect::<Vec<_>>() {
+            if rw.ssa().op(op).exists() {
+                c.lower(rw, op);
             }
         }
-        if let Some(o) = ssa.op(root).preorder().find(|&o| ssa.op(o).dialect() == "async") {
-            return Err(PassError::new(Pass::<E>::name(self), alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
+        if let Some(o) = rw.ssa().op(root).preorder().find(|&o| rw.ssa().op(o).dialect() == "async") {
+            return Err(PassError::new(Pass::<E>::name(self), alloc::format!("`{}` 没能转换", rw.ssa().op(o).name())).at(o));
         }
-        c.retype(ssa);
+        c.retype(rw);
         Ok(())
     }
 }

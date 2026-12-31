@@ -10,11 +10,10 @@ use functable::Executor;
 use crate::consts::CtxBuild;
 use mlircontext::{Op as _, OpId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
-use mlircontext::StaticSingleAssignment;
 
 use super::linalg_morph::{move_body, place, replace};
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleTable};
 
 pub struct LinalgFoldIntoElementwise {
     driver: Canonicalize,
@@ -38,40 +37,40 @@ impl<E: Executor + Sync> Pass<E> for LinalgFoldIntoElementwise {
         "linalg-fold-into-elementwise"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Elementwise>()).collect();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let work: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| o != root && rw.ssa().op(o).is::<linalg::Elementwise>()).collect();
         for op in work {
             // 折完的新 op 可能还能再折（生产者的输入又是 transpose / broadcast 的结果）
             let mut cur = op;
-            while let Some(new) = Self::fold(cx, ssa, cur) {
+            while let Some(new) = Self::fold(rw, cur) {
                 cur = new;
             }
         }
-        self.driver.run((exec, cx), ssa, root)
+        self.driver.run(exec, rw, root)
     }
 }
 
 impl LinalgFoldIntoElementwise {
     /// 折了返回新 op
-    fn fold(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Option<OpId> {
-        let ctx = cx.ctx();
-        let e = ssa.op(op).get::<linalg::Elementwise>()?;
-        let parts = cx.behaviors().generalize().parts(ssa, op)?;
-        let maps = parts.maps_of(ssa);
+    fn fold(rw: &mut PassRewriter<'_, '_>, op: OpId) -> Option<OpId> {
+        let ctx = rw.ctx();
+        let e = rw.ssa().op(op).get::<linalg::Elementwise>()?;
+        let parts = rw.behaviors().generalize().parts(rw.ssa(), op)?;
+        let maps = parts.maps_of(rw.ssa());
         let (mut inputs, mut new_maps, mut changed) = (Vec::new(), Vec::new(), false);
         for (i, &v) in e.inputs.iter().enumerate() {
-            let producer = ssa.value(v).defining_op().filter(|_| maps[i].is_projected_permutation());
+            let producer = rw.ssa().value(v).defining_op().filter(|_| maps[i].is_projected_permutation());
             // 生产者的输入及其 map
             let from = producer.and_then(|d| {
                 
-                if let Some(t) = ssa.op(d).get::<linalg::Transpose>() {
+                if let Some(t) = rw.ssa().op(d).get::<linalg::Transpose>() {
                     {
-                        let q = t.parts(ssa);
+                        let q = t.parts(rw.ssa());
                         q.maps.map(|m| (q.inputs[0], m[0].clone()))
                     }
-                } else if let Some(b) = ssa.op(d).get::<linalg::Broadcast>() {
+                } else if let Some(b) = rw.ssa().op(d).get::<linalg::Broadcast>() {
                     {
-                        let q = b.parts(ssa);
+                        let q = b.parts(rw.ssa());
                         q.maps.map(|m| (q.inputs[0], m[0].clone()))
                     }
                 } else {
@@ -95,9 +94,9 @@ impl LinalgFoldIntoElementwise {
         }
         new_maps.extend(maps.last().cloned());
         let new = linalg::Elementwise { inputs, outputs: e.outputs.clone(), kind: e.kind, indexing_maps: Some(ctx.affine_maps(&new_maps)), result_tensors: e.result_tensors.clone(), ..Default::default() };
-        let new = place(cx, ssa, new.to_op(ssa.ctx()), op);
-        move_body(ssa, e.region, new);
-        replace(ssa, op, new);
+        let new = place(rw, new.to_op(rw.ctx()), op);
+        move_body(rw, e.region, new);
+        replace(rw, op, new);
         Some(new)
     }
 }

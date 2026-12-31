@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use mlircontext::Context;
 use mlirformat::{Dialects, dialect};
-use mlirpass::{Behaviors, CommonSubexpressionElimination, PassCx, PassManager};
+use mlirpass::{Behaviors, CommonSubexpressionElimination, PassManager};
 
 /// 跑 `cse`：（打印出的结果，这一遍的用时）
 fn run(ir: &str) -> (String, Duration) {
@@ -25,7 +25,7 @@ fn run(ir: &str) -> (String, Duration) {
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let at = Instant::now();
-    PassManager::new().add(CommonSubexpressionElimination::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(CommonSubexpressionElimination::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     let took = at.elapsed();
     (ds.print((&exec, &ctx), &ssa, false), took)
 }

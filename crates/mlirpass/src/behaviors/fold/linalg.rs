@@ -4,12 +4,12 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, OpId, Attr};
+use mlircontext::{Op, OpId, Attr};
 use mlirformat::dialects;
 use mlircontext::StaticSingleAssignment;
 
 use super::memref::MemRefCastFold;
-use crate::behaviors::{Behaviors, OpRow};
+use crate::behaviors::{Behaviors, OpRow, RuleRewriter};
 use super::{FoldHandler, FoldOutcome, Folded, Folds};
 
 /// 表项：op `T` 的折叠只换掉可并的 `memref.cast` 操作数（原地）
@@ -20,7 +20,8 @@ impl<T: Op + 'static> FoldHandler for CastOperands<T> {
         None
     }
 
-    fn fold_or_in_place(&self, _: Folds<'_>, _: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
+    fn fold_or_in_place(&self, _: Folds<'_>, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> FoldOutcome {
+        let ssa = rw.ssa();
         if !ssa.op(op).is::<T>() {
             return FoldOutcome::None;
         }
@@ -30,7 +31,7 @@ impl<T: Op + 'static> FoldHandler for CastOperands<T> {
             return FoldOutcome::None;
         }
         for (i, s) in swaps {
-            ssa.op_mut(op).set_operand(i, s);
+            rw.set_operand(op, i, s);
         }
         FoldOutcome::InPlace
     }

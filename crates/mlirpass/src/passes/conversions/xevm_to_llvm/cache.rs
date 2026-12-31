@@ -5,7 +5,7 @@
 use mlircontext::AttrTrait;
 use mlircontext::TypeTrait;
 use mlirformat::dialects::xevm;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,8 +14,8 @@ use mlircontext::{AttrData, OpId, Ty, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm;
 
-use crate::passes::conversions::Build;
 use super::table_block;
+use crate::PassRewriter;
 
 /// 注解串全局的编号（同上游 `globalNameCounter`，这里按一次 pass 计）
 #[derive(Default)]
@@ -64,13 +64,13 @@ fn ptr1(ctx: &Context) -> Ty {
 
 impl Annotator {
     /// 指向内容为 `text`（末尾补 `\0`）的元数据串全局
-    fn string(&mut self, b: &mut Build<'_, '_>, op: OpId, text: &str, hint: &str, at: At) -> Option<ValueId> {
-        let ctx = &b.ssa.ctx().clone();
-        let top = table_block(b.ssa, op)?;
+    fn string(&mut self, rw: &mut PassRewriter<'_, '_>, op: OpId, text: &str, hint: &str, at: At) -> Option<ValueId> {
+        let ctx = rw.ctx();
+        let top = table_block(rw.ssa(), op)?;
         let mut full = String::from(text);
         full.push('\0');
-        let found = b.ssa.block(top).ops().find_map(|g| {
-            let g = b.ssa.op(g).get::<llvm::GlobalOp>()?;
+        let found = rw.ssa().block(top).ops().find_map(|g| {
+            let g = rw.ssa().op(g).get::<llvm::GlobalOp>()?;
             let meta = matches!(g.section.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if ctx.sym_str(*lit) == "llvm.metadata");
             let same = matches!(g.value.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if ctx.sym_str(*lit) == full);
             (meta && same).then(|| g.sym_name.clone())
@@ -92,16 +92,16 @@ impl Annotator {
                     section: Some(ctx.str_attr("llvm.metadata")),
                     ..Default::default()
                 };
-                b.op(&g, At::Start(top));
+                rw.create_at(&g, At::Start(top));
                 name
             }
         };
-        Some(b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr1(ctx), ..Default::default() }, at))
+        Some(rw.new_value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr1(ctx), ..Default::default() }, at))
     }
 
     /// 按缓存控制 `cc` 给 `ptr` 套注解；无须注解时原样返回
-    pub(super) fn annotate(&mut self, b: &mut Build<'_, '_>, op: OpId, ptr: ValueId, cc: Levels, load: bool, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
+    pub(super) fn annotate(&mut self, rw: &mut PassRewriter<'_, '_>, op: OpId, ptr: ValueId, cc: Levels, load: bool, at: At) -> ValueId {
+        let ctx = rw.ctx();
         let Some((l1, l3)) = cc.0 else { return ptr };
         let key = if load { 6442 } else { 6443 };
         let mut payloads: Vec<String> = Vec::new();
@@ -110,35 +110,34 @@ impl Annotator {
                 payloads.push(p);
             }
         }
-        let Some(file) = self.string(b, op, "", ".str.file", at) else { return ptr };
-        let line = b.llvm_const_bits(ctx, 32, 0, at);
-        let null = b.value(&llvm::ZeroOp { res: ptr1(ctx), ..Default::default() }, at);
-        let ty = b.ty(ptr);
+        let Some(file) = self.string(rw, op, "", ".str.file", at) else { return ptr };
+        let line = rw.llvm_const_bits(ctx, 32, 0, at);
+        let null = rw.new_value(&llvm::ZeroOp { res: ptr1(ctx), ..Default::default() }, at);
+        let ty = rw.ty_of(ptr);
         let mut cur = ptr;
         for p in payloads {
-            let Some(s) = self.string(b, op, &p, ".str.cachecontrol", at) else { return cur };
-            cur = b.value(&llvm::PtrAnnotation { ptr: cur, annotation: s, file_name: file, line, attr: null, res: ty, ..Default::default() }, at);
+            let Some(s) = self.string(rw, op, &p, ".str.cachecontrol", at) else { return cur };
+            cur = rw.new_value(&llvm::PtrAnnotation { ptr: cur, annotation: s, file_name: file, line, attr: null, res: ty, ..Default::default() }, at);
         }
         cur
     }
 
     /// 带 `cache_control` 的 `llvm.load` / `llvm.store`：改用注解过的指针，去掉该属性（上游 `LLVMLoadStoreToOCLPattern`）
-    pub(super) fn load_store(&mut self, b: &mut Build<'_, '_>, o: OpId) -> bool {
-        let ctx = b.ssa.ctx();
-        let (load, idx) = if b.ssa.op(o).is::<llvm::LoadOp>() {
+    pub(super) fn load_store(&mut self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> bool {
+        let ctx = rw.ctx();
+        let (load, idx) = if rw.ssa().op(o).is::<llvm::LoadOp>() {
             (true, 0)
-        } else if b.ssa.op(o).is::<llvm::StoreOp>() {
+        } else if rw.ssa().op(o).is::<llvm::StoreOp>() {
             (false, 1)
         } else {
             return false;
         };
-        let Some(cc) = b.ssa.op(o).data().attr(b.ssa.ctx(), "cache_control") else { return false };
+        let Some(cc) = rw.ssa().op(o).data().attr(rw.ctx(), "cache_control") else { return false };
         let cc = if load { xevm::LoadCacheControl::of(cc, ctx).map_or_else(Levels::default, Levels::load) } else { xevm::StoreCacheControl::of(cc, ctx).map_or_else(Levels::default, Levels::store) };
-        let ptr = b.ssa.op(o).operands()[idx];
-        let np = self.annotate(b, o, ptr, cc, load, At::Before(o));
-        let mut m = b.ssa.op_mut(o);
-        m.set_operand(idx, np);
-        b.ssa.op_mut(o).edit(|op, ctx| op.remove_attr(ctx.sym("cache_control")));
+        let ptr = rw.ssa().op(o).operands()[idx];
+        let np = self.annotate(rw, o, ptr, cc, load, At::Before(o));
+        rw.set_operand(o, idx, np);
+        rw.edit_op(o, |op, ctx| op.remove_attr(ctx.sym("cache_control")));
         true
     }
 }

@@ -22,7 +22,7 @@ use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{arith, func, math, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError};
 
 /// arith → apfloat 调用
 #[derive(Debug, Default, Clone, Copy)]
@@ -49,8 +49,8 @@ impl<E: Executor + Sync> Pass<E> for ArithToApFloat {
         "convert-arith-to-apfloat"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        run(cx, ssa, op, false, Pass::<E>::name(self))
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        run(rw, op, false, Pass::<E>::name(self))
     }
 }
 
@@ -59,8 +59,8 @@ impl<E: Executor + Sync> Pass<E> for MathToApFloat {
         "convert-math-to-apfloat"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        run(cx, ssa, op, true, Pass::<E>::name(self))
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        run(rw, op, true, Pass::<E>::name(self))
     }
 }
 
@@ -170,7 +170,7 @@ fn supported(ctx: &Context, t: Ty) -> bool {
 }
 
 struct Lower<'r, 's, 'a> {
-    rw: &'r mut RuleRewriter<'s, 'a>,
+    rw: &'r mut PassRewriter<'s, 'a>,
     module: OpId,
     at: At,
 }
@@ -356,24 +356,22 @@ fn signature(ctx: &Context, kind: &Kind, n: usize) -> (String, Vec<Ty>, Ty) {
 }
 
 /// `math`：改 math 方言的 op，否则改 arith 的
-fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, math: bool, pass: &str) -> Result<(), PassError> {
-    let ctx = cx.ctx();
-    let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+fn run(rw: &mut PassRewriter<'_, '_>, root: OpId, math: bool, pass: &str) -> Result<(), PassError> {
+    let ctx = rw.ctx();
+    let ops: Vec<OpId> = rw.ssa().op(root).preorder().collect();
     for o in ops {
-        let ssa = rw.ssa();
-        if !ssa.op(o).exists() {
+        if !rw.ssa().op(o).exists() {
             continue;
         }
-        let kind = if math { math_kind(ssa, o) } else { arith_kind(ssa, o) };
+        let kind = if math { math_kind(rw.ssa(), o) } else { arith_kind(rw.ssa(), o) };
         let Some(kind) = kind else { continue };
-        let operands = ssa.op(o).operands().to_vec();
-        let Some(&r) = ssa.op(o).results().first() else { continue };
-        let res = ssa.value(r).ty();
-        if !operands.iter().all(|&v| supported(ctx, ssa.value(v).ty())) || !supported(ctx, res) {
+        let operands = rw.ssa().op(o).operands().to_vec();
+        let Some(&r) = rw.ssa().op(o).results().first() else { continue };
+        let res = rw.ssa().value(r).ty();
+        if !operands.iter().all(|&v| supported(ctx, rw.ssa().value(v).ty())) || !supported(ctx, res) {
             continue;
         }
-        let mut l = Lower { rw: &mut rw, module: root, at: At::Before(o) };
+        let mut l = Lower { rw: &mut *rw, module: root, at: At::Before(o) };
         let (name, inputs, ret) = signature(ctx, &kind, operands.len());
         if let Err((f, m)) = l.declare(&name, inputs, ret) {
             return Err(PassError::new(pass, m).at(f));

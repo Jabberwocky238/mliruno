@@ -17,9 +17,9 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{builtin, func, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::passes::conversions::{Build, LlvmTypes};
+use crate::passes::conversions::LlvmTypes;
 use super::Vendor;
-use crate::PassCx;
+use crate::PassRewriter;
 
 /// op 名 → ocml 名的词干；`f32` 为否时 `f32` 不转（交给 math-to-llvm）
 const TABLE: &[(&str, &str, bool)] = &[
@@ -237,43 +237,42 @@ fn is_func(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 /// 模块 `m` 里的 math op 换成调用
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, v: Vendor) {
-    lower_lib(cx, ssa, m, t, Lib::of(v));
+pub(super) fn lower(rw: &mut PassRewriter<'_, '_>, m: OpId, t: &LlvmTypes, v: Vendor) {
+    lower_lib(rw, m, t, Lib::of(v));
 }
 
 /// `root` 之下的 math op 换成 `lib` 的调用（向量逐元素）
-pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, t: &LlvmTypes, lib: Lib) {
-    let ctx = cx.ctx();
-    let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-    let mut b = Build::new(ssa, cx.dialects());
+pub(super) fn lower_lib(rw: &mut PassRewriter<'_, '_>, root: OpId, t: &LlvmTypes, lib: Lib) {
+    let ctx = rw.ctx();
+    let ops: Vec<OpId> = rw.ssa().op(root).preorder().collect();
     for o in ops {
-        let Some(fs) = Funcs::of(lib, b.ssa.op(o).name()) else { continue };
-        let fast = approx(b.ssa, o);
-        let Some(parent) = b.ssa.op(o).ancestors().find(|&p| is_func(b.ssa, p)) else { continue };
-        let [res] = b.ssa.op(o).results() else { continue };
-        let ty = b.ty(*res);
-        let operands = b.ssa.op(o).operands().to_vec();
+        let Some(fs) = Funcs::of(lib, rw.ssa().op(o).name()) else { continue };
+        let fast = approx(rw.ssa(), o);
+        let Some(parent) = rw.ssa().op(o).ancestors().find(|&p| is_func(rw.ssa(), p)) else { continue };
+        let [res] = rw.ssa().op(o).results() else { continue };
+        let ty = rw.ty_of(*res);
+        let operands = rw.ssa().op(o).operands().to_vec();
         let at = At::Before(o);
         let v = if Shaped::vector(ty, ctx).is_some() {
             let Some(&[Dim::Static(n)]) = Shaped::of(ty, ctx).and_then(|s| s.shape) else { continue };
             let elem = ctx.elem(ty);
             let Some((name, promote)) = fs.pick(ctx, elem, fast) else { continue };
-            let mut acc = b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, at);
+            let mut acc = rw.new_value(&llvm::PoisonOp { res: ty, ..Default::default() }, at);
             for i in 0..n {
-                let idx = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i.into(), Some(t.index(ctx)))), res: t.index(ctx), ..Default::default() }, at);
+                let idx = rw.new_value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i.into(), Some(t.index(ctx)))), res: t.index(ctx), ..Default::default() }, at);
                 let scalars: Vec<ValueId> = operands
                     .iter()
-                    .map(|&v| if Shaped::vector(b.ty(v), ctx).is_some() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: elem, ..Default::default() }, at) } else { v })
+                    .map(|&v| if Shaped::vector(rw.ty_of(v), ctx).is_some() { rw.new_value(&llvm::ExtractElementOp { vector: v, position: idx, res: elem, ..Default::default() }, at) } else { v })
                     .collect();
-                let x = call(&mut b, lib, parent, name, promote, elem, &scalars, at, t);
-                acc = b.value(&llvm::InsertElementOp { vector: acc, value: x, position: idx, res: ty, ..Default::default() }, at);
+                let x = call(rw, lib, parent, name, promote, elem, &scalars, at, t);
+                acc = rw.new_value(&llvm::InsertElementOp { vector: acc, value: x, position: idx, res: ty, ..Default::default() }, at);
             }
             acc
         } else {
             let Some((name, promote)) = fs.pick(ctx, ty, fast) else { continue };
-            call(&mut b, lib, parent, name, promote, ty, &operands, at, t)
+            call(rw, lib, parent, name, promote, ty, &operands, at, t)
         };
-        b.ssa.op_mut(o).replace(&[v]);
+        rw.replace(o, &[v]);
     }
 }
 
@@ -284,36 +283,36 @@ fn declared(ssa: &StaticSingleAssignment<'_>, block: mlircontext::BlockId, name:
 }
 
 /// 在 `at` 处声明 `name`（`block` 里已有就不再声明）
-fn declare(b: &mut Build<'_, '_>, block: mlircontext::BlockId, name: &str, fty: Ty, c_conv: Option<llvm::CConv>, at: At) {
-    let ctx = &b.ssa.ctx().clone();
-    if declared(b.ssa, block, name) {
+fn declare(rw: &mut PassRewriter<'_, '_>, block: mlircontext::BlockId, name: &str, fty: Ty, c_conv: Option<llvm::CConv>, at: At) {
+    let ctx = rw.ctx();
+    if declared(rw.ssa(), block, name) {
         return;
     }
-    b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(fty)), c_conv, ..Default::default() }, at);
+    rw.create_at(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(fty)), c_conv, ..Default::default() }, at);
 }
 
 /// 标量调用 `name`；`promote` 时 f16 / bf16 的操作数先提升到 `f32`，结果再截回
 #[allow(clippy::too_many_arguments)]
-fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool, ty: Ty, operands: &[ValueId], at: At, t: &LlvmTypes) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
+fn call(rw: &mut PassRewriter<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool, ty: Ty, operands: &[ValueId], at: At, t: &LlvmTypes) -> ValueId {
+    let ctx = rw.ctx();
     let f32 = Ty::F32;
     let cty = if promote { f32 } else { ty };
     let args: Vec<ValueId> = operands
         .iter()
         .map(|&v| {
-            let small = matches!(ctx.ty_data(b.ty(v)), TypeData::Float(FloatKind::F16 | FloatKind::BF16));
-            if promote && small { b.value(&llvm::FPExtOp { arg: v, res: f32, ..Default::default() }, at) } else { v }
+            let small = matches!(ctx.ty_data(rw.ty_of(v)), TypeData::Float(FloatKind::F16 | FloatKind::BF16));
+            if promote && small { rw.new_value(&llvm::FPExtOp { arg: v, res: f32, ..Default::default() }, at) } else { v }
         })
         .collect();
     let name = String::from(name);
-    let arg_tys: Vec<Ty> = args.iter().map(|&v| b.ty(v)).collect();
-    if let Some(block) = b.ssa.op(parent).parent_block() {
+    let arg_tys: Vec<Ty> = args.iter().map(|&v| rw.ty_of(v)).collect();
+    if let Some(block) = rw.ssa().op(parent).parent_block() {
         let fty = t.func_type(ctx, &arg_tys, std::slice::from_ref(&cty));
-        declare(b, block, &name, fty, lib.cconv(), At::Before(parent));
+        declare(rw, block, &name, fty, lib.cconv(), At::Before(parent));
     }
     let c = llvm::CallOp { callee: Some(ctx.symbol_ref(&name)), callee_operands: args, result: alloc::vec![cty], c_conv: lib.cconv(), ..Default::default() };
-    let r = b.value(&c, at);
-    if promote { b.value(&llvm::FPTruncOp { arg: r, res: ty, ..Default::default() }, at) } else { r }
+    let r = rw.new_value(&c, at);
+    if promote { rw.new_value(&llvm::FPTruncOp { arg: r, res: ty, ..Default::default() }, at) } else { r }
 }
 
 /// native 快速版要求的类型：浮点，或 2 / 3 / 4 / 8 / 16 个浮点的一维向量（同上游 `isSPIRVCompatibleFloatOrVec`）
@@ -348,24 +347,23 @@ fn fastmath(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<Attr> {
 
 /// xevm：fastmath 含 `afn` 的 math（及 `convert_arith` 时的 `arith.divf`）→ 调 `__spirv_ocl_native_*`
 /// （上游 `ConvertNativeFuncPattern`）：不拆向量，声明在最近的符号表开头，调用带上 llvm 的 fastmath
-pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, convert_arith: bool) {
-    let ctx = cx.ctx();
-    let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-    let mut b = Build::new(ssa, cx.dialects());
+pub(super) fn lower_native(rw: &mut PassRewriter<'_, '_>, root: OpId, convert_arith: bool) {
+    let ctx = rw.ctx();
+    let ops: Vec<OpId> = rw.ssa().op(root).preorder().collect();
     for o in ops {
-        let name = b.ssa.op(o).name();
+        let name = rw.ssa().op(o).name();
         let Some(&(_, native)) = NATIVE_TABLE.iter().find(|(n, _)| *n == name) else { continue };
         if name == "arith.divf" && !convert_arith {
             continue;
         }
-        let fm = fastmath(b.ssa, o);
+        let fm = fastmath(rw.ssa(), o);
         if !fm.is_some_and(|a| has_afn(ctx, a)) {
             continue;
         }
-        let [res] = b.ssa.op(o).results() else { continue };
-        let ty = b.ty(*res);
-        let operands = b.ssa.op(o).operands().to_vec();
-        let tys: Vec<Ty> = operands.iter().map(|&v| b.ty(v)).collect();
+        let [res] = rw.ssa().op(o).results() else { continue };
+        let ty = rw.ty_of(*res);
+        let operands = rw.ssa().op(o).operands().to_vec();
+        let tys: Vec<Ty> = operands.iter().map(|&v| rw.ty_of(v)).collect();
         if !native_ok(ctx, ty) || !tys.iter().all(|&t| native_ok(ctx, t)) {
             continue;
         }
@@ -373,14 +371,14 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>,
         for t in &tys {
             fname.push_str(&mangle(ctx, *t));
         }
-        let Some(table) = b.ssa.op(o).ancestors().find(|&p| b.ssa.op(p).is::<builtin::ModuleOp>() || b.ssa.op(p).is::<gpu::GPUModuleOp>()) else { continue };
-        let Some(&r) = b.ssa.op(table).regions().first() else { continue };
-        let Some(&top) = b.ssa.region(r).blocks().first() else { continue };
+        let Some(table) = rw.ssa().op(o).ancestors().find(|&p| rw.ssa().op(p).is::<builtin::ModuleOp>() || rw.ssa().op(p).is::<gpu::GPUModuleOp>()) else { continue };
+        let Some(&r) = rw.ssa().op(table).regions().first() else { continue };
+        let Some(&top) = rw.ssa().region(r).blocks().first() else { continue };
         let fty = llvm::LlvmFunc { inputs: tys, result: Some(ty), variadic: false }.ty(ctx);
-        declare(&mut b, top, &fname, fty, None, At::Start(top));
+        declare(rw, top, &fname, fty, None, At::Start(top));
         let flags = crate::passes::conversions::llvm_fastmath(fm.and_then(|a| mlirformat::dialects::arith::FastMathFlags::of(a, ctx)));
         let c = llvm::CallOp { callee: Some(ctx.symbol_ref(&fname)), callee_operands: operands, fastmath_flags: flags, result: alloc::vec![ty], ..Default::default() };
-        let v = b.value(&c, At::Before(o));
-        b.ssa.op_mut(o).replace(&[v]);
+        let v = rw.new_value(&c, At::Before(o));
+        rw.replace(o, &[v]);
     }
 }

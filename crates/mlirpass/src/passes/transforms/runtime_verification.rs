@@ -21,11 +21,10 @@ use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::index::{self as idx, IndexCmpPredicate};
 use mlirformat::dialects::{cf, linalg, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::Dialects;
 
 use crate::behaviors::Folded;
 use crate::passes::{ComposedApply, Ofr};
-use crate::{Behaviors, Generalizes, Pass, PassCx, PassError, RuleRewriter};
+use crate::{Generalizes, Pass, PassError, PassRewriter};
 
 /// 插入运行时检查
 pub struct GenerateRuntimeVerification {
@@ -49,14 +48,13 @@ impl<E: Executor + Sync> Pass<E> for GenerateRuntimeVerification {
         "generate-runtime-verification"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         if self.verbose > 1 {
             return Err(PassError::new(Pass::<E>::name(self), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
         }
-        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| o != op).collect();
         for o in ops {
-            let mut g = Gen { rw: &mut rw, behaviors: cx.behaviors(), dialects: cx.dialects(), verbose: self.verbose, op: o, at: At::Before(o) };
+            let mut g = Gen { rw, verbose: self.verbose, op: o, at: At::Before(o) };
             g.verify();
         }
         Ok(())
@@ -65,11 +63,9 @@ impl<E: Executor + Sync> Pass<E> for GenerateRuntimeVerification {
 
 /// 给一个 op 插检查
 struct Gen<'r, 's, 'a> {
-    rw: &'r mut RuleRewriter<'s, 'a>,
-    behaviors: &'r Behaviors,
+    rw: &'r mut PassRewriter<'s, 'a>,
     op: OpId,
     at: At,
-    dialects: &'r Dialects,
     verbose: u32,
 }
 
@@ -78,7 +74,7 @@ impl Gen<'_, '_, '_> {
     fn msg(&self, m: &str) -> String {
         let loc = self.rw.ssa().op(self.op).data().loc().map_or_else(|| String::from("loc(unknown)"), |l| alloc::format!("loc({})", self.rw.ctx().sym_str(l)));
         // 1 级时写出 op 本身（region 只写 `{...}`）
-        let op = if self.verbose > 0 { alloc::format!("{}\n", self.dialects.op_text(self.rw.ctx(), self.rw.ssa(), self.op)) } else { String::new() };
+        let op = if self.verbose > 0 { alloc::format!("{}\n", self.rw.dialects().op_text(self.rw.ctx(), self.rw.ssa(), self.op)) } else { String::new() };
         alloc::format!("ERROR: Runtime op verification failed\n{op}^ {m}\nLocation: {loc}")
     }
 
@@ -97,7 +93,7 @@ impl Gen<'_, '_, '_> {
     /// 新建的 op 能折叠就换成折叠结果（上游 `createOrFold`）
     fn fold(&mut self, o: OpId) -> ValueId {
         let v = self.rw.ssa().op(o).results()[0];
-        let fold = self.behaviors.fold();
+        let fold = self.rw.behaviors().fold();
         let consts: Vec<Option<Attr>> = self.rw.ssa().op(o).operands().iter().map(|&x| fold.constant_attr(self.rw.ctx(), self.rw.ssa(), x)).collect();
         let refs: Vec<Option<Attr>> = consts;
         let Some(folded) = fold.fold_with(self.rw.ctx(), self.rw.ssa(), o, &refs) else { return v };
@@ -172,7 +168,7 @@ impl Gen<'_, '_, '_> {
             self.assume_alignment(&x);
         } else if let Some(x) = o.get::<memref::CastOp>() {
             self.cast(&x);
-        } else if let Some((inputs, outputs, maps)) = structured(self.behaviors.generalize(), ssa, self.op) {
+        } else if let Some((inputs, outputs, maps)) = structured(self.rw.behaviors().generalize(), ssa, self.op) {
             self.structured(&inputs, &outputs, &maps);
         }
     }
@@ -425,8 +421,8 @@ impl Gen<'_, '_, '_> {
                     At::Before(o) => o,
                     _ => return,
                 };
-                let si = ComposedApply::new(self.rw, at_op).apply(ctx, &single, &starts);
-                let ei = ComposedApply::new(self.rw, at_op).apply(ctx, &single, &last);
+                let si = ComposedApply::new(&mut self.rw.tracked(), at_op).apply(ctx, &single, &starts);
+                let ei = ComposedApply::new(&mut self.rw.tracked(), at_op).apply(ctx, &single, &last);
                 let si = self.ofr(si);
                 let ei = self.ofr(ei);
                 let mn = self.rw.create_at(&idx::MinSOp { lhs: si, rhs: ei, result: Ty::INDEX, ..Default::default() }, self.at);

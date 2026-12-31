@@ -17,7 +17,7 @@ use functable::Executor;
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, RegionBranches};
+use crate::{Pass, PassError, PassRewriter, RegionBranches};
 
 /// 循环不变量外提
 #[derive(Default)]
@@ -59,13 +59,14 @@ impl<E: Executor + Sync> Pass<E> for LoopInvariantCodeMotion {
         "loop-invariant-code-motion"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let table = cx.behaviors().region();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let table = rw.behaviors().region();
         // 后序：内层先于外层
         let loops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| !Self::loop_regions(table, ssa, o).is_empty()).collect();
         for l in loops {
-            if ssa.op(l).exists() {
-                Self::hoist(cx, ssa, l);
+            if rw.ssa().op(l).exists() {
+                Self::hoist(rw, l);
             }
         }
         Ok(())
@@ -100,22 +101,25 @@ fn region_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<RegionId> {
 
 impl LoopInvariantCodeMotion {
     /// 上游 `moveLoopInvariantCode(LoopLikeOpInterface)`
-    fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, l: OpId) {
-        let (ctx, b) = (cx.ctx(), cx.behaviors());
-        for r in Self::loop_regions(b.region(), ssa, l) {
+    fn hoist(rw: &mut PassRewriter<'_, '_>, l: OpId) {
+        let (ctx, b) = (rw.ctx(), rw.behaviors());
+        for r in Self::loop_regions(b.region(), rw.ssa(), l) {
+            let ssa = rw.ssa();
             let mut work: VecDeque<OpId> = VecDeque::new();
             for &b in ssa.region(r).blocks() {
                 work.extend(ssa.block(b).ops());
             }
             while let Some(o) = work.pop_front() {
+                let ssa = rw.ssa();
                 if !ssa.op(o).exists() || region_of(ssa, o) != Some(r) {
                     continue;
                 }
-                if !b.speculation().pure(ctx, cx.dialects(), ssa, o) || !can_be_hoisted(ctx, ssa, o, l) {
+                if !b.speculation().pure(ctx, rw.dialects(), ssa, o) || !can_be_hoisted(ctx, ssa, o, l) {
                     continue;
                 }
-                ssa.op_mut(o).move_to(At::Before(l));
-                for &v in ssa.op(o).results() {
+                rw.move_to(o, At::Before(l));
+                for &v in rw.ssa().op(o).results() {
+                    let ssa = rw.ssa();
                     for u in ssa.value(v).uses() {
                         if region_of(ssa, u.op) == Some(r) {
                             work.push_back(u.op);

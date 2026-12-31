@@ -10,11 +10,11 @@ use mlircontext::AttrTrait;
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Sym, OpId, Ty, StaticSingleAssignment};
+use mlircontext::{Attr, AttrData, Sym, OpId, Ty};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 
 use crate::passes::conversions::Cast;
-use crate::{Chipset, RuleRewriter, Rule, RuleTable};
+use crate::{Chipset, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
     t.add(Barrier(chipset));
@@ -103,12 +103,12 @@ impl<'a> Rule<'a> for Barrier {
 /// `gpu.initialize_named_barrier` → 共享内存里的 `@__named_barrier` 全局（`!llvm.target<"amdgcn.named.barrier", 0>`）+
 /// `s.barrier.init`（上游 `GPUInitializeNamedBarrierOpLowering`；gfx12+，成员数须是常量）。全局要加到模块里，
 /// 所以在模块一级先做（函数各自拆成独立任务时看不到外层模块）
-pub(super) fn lower_named(cx: crate::PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: OpId, chipset: Chipset) {
+pub(super) fn lower_named(rw: &mut PassRewriter<'_, '_>, module: OpId, chipset: Chipset) {
     if chipset.major < 12 {
         return;
     }
-    let ops: Vec<OpId> = ssa.op(module).preorder().filter(|&o| ssa.op(o).is::<gpu::InitializeNamedBarrierOp>()).collect();
-    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    let ops: Vec<OpId> = rw.ssa().op(module).preorder().filter(|&o| rw.ssa().op(o).is::<gpu::InitializeNamedBarrierOp>()).collect();
+    let mut rw = rw.tracked();
     for op in ops {
         let Some(r) = rw.ssa().op(op).get::<gpu::InitializeNamedBarrierOp>() else { continue };
         init_named(&mut rw, &r, op);

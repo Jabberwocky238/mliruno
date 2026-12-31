@@ -1,39 +1,10 @@
-//! `Pass` trait 与 pass 运行时可用的上下文。
+//! `Pass` trait。
 
 
 use functable::Executor;
-use mlircontext::{Context, OpId};
-use mlircontext::StaticSingleAssignment;
-use mlirformat::Dialects;
+use mlircontext::OpId;
 
-use crate::{Behaviors, PassError};
-
-/// pass 运行时共享的只读环境：`Context`（类型 / 属性、trait 位图）、已注册的方言与整条流水线共用的行为表
-#[derive(Clone, Copy)]
-pub struct PassCx<'c> {
-    ctx: &'c Context,
-    dialects: &'c Dialects,
-    behaviors: &'c Behaviors,
-}
-
-impl<'c> PassCx<'c> {
-    pub fn new(ctx: &'c Context, dialects: &'c Dialects, behaviors: &'c Behaviors) -> Self {
-        Self { ctx, dialects, behaviors }
-    }
-
-    pub fn ctx(&self) -> &'c Context {
-        self.ctx
-    }
-
-    pub fn dialects(&self) -> &'c Dialects {
-        self.dialects
-    }
-
-    /// 行为表：按 [`Self::dialects`] 建的那一份
-    pub fn behaviors(&self) -> &'c Behaviors {
-        self.behaviors
-    }
-}
+use crate::{PassError, PassRewriter};
 
 /// 一个 pass：在一个 op（及其内部）上做变换。会被多个线程同时调用（各自处理不同的 op），所以要 `Send + Sync`。
 ///
@@ -69,10 +40,10 @@ pub trait Pass<E: Executor + Sync>: Send + Sync {
 
     /// 成组按函数跑完模块里各个隔离的子 op 之后，在模块 `op` 上只处理顶层（不进入那些子 op）；缺省什么都不做。
     /// 也会处理模块顶层 op 的按函数 pass（如 cse 删顶层没人用的常量）实现它
-    fn run_top(&self, _: (&E, PassCx<'_>), _ssa: &mut StaticSingleAssignment<'_>, _op: OpId) -> Result<(), PassError> {
+    fn run_top(&self, _: &E, _rw: &mut PassRewriter<'_, '_>, _op: OpId) -> Result<(), PassError> {
         Ok(())
     }
 
-    /// 在 `ssa` 中的 `op` 上运行；需要并行时把子任务交给执行器
-    fn run(&self, exec: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError>;
+    /// 在 `op` 上运行：读 IR 用 `rw.ssa()`，改 IR 只能经 `rw`；行为表、方言注册表也从 `rw` 取。需要并行时把子任务交给执行器
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError>;
 }

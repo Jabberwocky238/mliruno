@@ -19,7 +19,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, RuleTable, PassRewriter};
 use unroll::State;
 
 /// xegpu 按指令块展开
@@ -80,8 +80,8 @@ fn split_of(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, arg: ValueI
 }
 
 #[inline(never)]
-fn plan(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ops: &[OpId], results: &mut Vec<(OpId, usize, Layout)>) -> Vec<(OpId, Plan)> {
-    let ctx = cx.ctx();
+fn plan(ssa: &StaticSingleAssignment<'_>, ops: &[OpId], results: &mut Vec<(OpId, usize, Layout)>) -> Vec<(OpId, Plan)> {
+    let ctx = ssa.ctx();
     let mut ls = XeGpuLayouts::default();
     let mut out = Vec::new();
     for &o in ops {
@@ -114,7 +114,7 @@ fn plan(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ops: &[OpId], results:
             continue;
         }
         if tile::needs_unroll(ssa, &mut ls, o)
-            && let Some(t) = tile::op_tile(cx, ssa, &mut ls, o)
+            && let Some(t) = tile::op_tile(ssa, &mut ls, o)
         {
             out.push((o, Plan::Op(t)));
         }
@@ -358,106 +358,107 @@ impl<E: Executor + Sync> Pass<E> for XeGPUBlocking {
         "xegpu-blocking"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().skip(1).collect();
         let mut st = State::default();
-        let plans = plan(cx, ssa, &ops, &mut st.result_layouts);
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let plans = plan(rw.ssa(), &ops, &mut st.result_layouts);
+        let mut rules = rw.tracked();
         let mut loops: Vec<Loop> = Vec::new();
         let mut plans = plans.into_iter().peekable();
         for o in ops {
-            if !rw.ssa().op(o).exists() {
+            if !rules.ssa().op(o).exists() {
                 continue;
             }
             // 已拆循环的 `scf.yield`
-            if rw.ssa().op(o).is::<scf::YieldOp>()
-                && let Some(p) = rw.ssa().op(o).parent_op()
+            if rules.ssa().op(o).is::<scf::YieldOp>()
+                && let Some(p) = rules.ssa().op(o).parent_op()
                 && let Some(l) = loops.iter().find(|l| l.op == p)
             {
-                split_yield(&mut rw, &st, l, o);
+                split_yield(&mut rules, &st, l, o);
                 continue;
             }
             let Some((_, p)) = plans.next_if(|(x, _)| *x == o) else { continue };
             match p {
                 Plan::Loop(s) => {
-                    split_loop(&mut rw, &mut st, &mut loops, o, s);
+                    split_loop(&mut rules, &mut st, &mut loops, o, s);
                 }
                 Plan::If(s) => {
-                    split_if(&mut rw, &mut st, &mut loops, o, s);
+                    split_if(&mut rules, &mut st, &mut loops, o, s);
                 }
                 Plan::Op(t) => {
-                    let r = rw.ssa().op(o);
+                    let r = rules.ssa().op(o);
                     if r.is::<xegpu::CreateNdDescOp>() {
-                        unroll::create_nd(&mut rw, &mut st, o, &t);
+                        unroll::create_nd(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::LoadNdOp>() {
-                        unroll::load_nd(&mut rw, &mut st, o, &t);
+                        unroll::load_nd(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::StoreNdOp>() {
-                        unroll::store_nd(&mut rw, &mut st, o, &t);
+                        unroll::store_nd(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::PrefetchNdOp>() {
-                        unroll::prefetch_nd(&mut rw, &mut st, o, &t);
+                        unroll::prefetch_nd(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::DpasOp>() {
-                        unroll::dpas(&mut rw, &mut st, o, &t);
+                        unroll::dpas(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::DpasMxOp>() {
-                        unroll::dpas_mx(&mut rw, &mut st, o, &t);
+                        unroll::dpas_mx(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::LoadGatherOp>() {
-                        unroll::load_gather(&mut rw, &mut st, o, &t);
+                        unroll::load_gather(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::StoreScatterOp>() {
-                        unroll::store_scatter(&mut rw, &mut st, o, &t);
+                        unroll::store_scatter(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::LoadMatrixOp>() {
-                        unroll::load_matrix(&mut rw, &mut st, o, &t);
+                        unroll::load_matrix(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::StoreMatrixOp>() {
-                        unroll::store_matrix(&mut rw, &mut st, o, &t);
+                        unroll::store_matrix(&mut rules, &mut st, o, &t);
                     } else if r.is::<xegpu::ConvertLayoutOp>() {
-                        unroll::convert_layout(&mut rw, &mut st, o, &t);
+                        unroll::convert_layout(&mut rules, &mut st, o, &t);
                     } else if r.is::<vector::CreateMaskOp>() {
-                        unroll::create_mask(&mut rw, &mut st, o, &t);
+                        unroll::create_mask(&mut rules, &mut st, o, &t);
                     } else if r.is::<vector::ConstantMaskOp>() {
-                        unroll::constant_mask(&mut rw, &mut st, o, &t);
+                        unroll::constant_mask(&mut rules, &mut st, o, &t);
                     } else if r.is::<vector::StepOp>() {
-                        unroll::step(&mut rw, &mut st, o, &t);
+                        unroll::step(&mut rules, &mut st, o, &t);
                     } else if r.is::<vector::MultiDimReductionOp>() {
-                        unroll::multi_reduction(&mut rw, &mut st, o, &t);
+                        unroll::multi_reduction(&mut rules, &mut st, o, &t);
                     } else if r.is::<vector::TransposeOp>() {
-                        unroll::transpose(&mut rw, &mut st, o, &t);
+                        unroll::transpose(&mut rules, &mut st, o, &t);
                     } else if r.is::<vector::BroadcastOp>() {
-                        unroll::broadcast(&mut rw, &mut st, o, &t);
-                    } else if tile::elementwise(cx, rw.ssa(), o) {
-                        unroll::elementwise(&mut rw, &mut st, o, &t);
+                        unroll::broadcast(&mut rules, &mut st, o, &t);
+                    } else if tile::elementwise(rules.ssa(), o) {
+                        unroll::elementwise(&mut rules, &mut st, o, &t);
                     }
                 }
             }
         }
-        let zeros = finish(&mut rw, &st, &loops);
-        drop_inst_data(&mut rw, op);
-        drop(rw);
+        let zeros = finish(&mut rules, &st, &loops);
+        drop_inst_data(&mut rules, op);
+        drop(rules);
         // 没展开的非锚点 op 与逐元素克隆挂上 `layout_result_*`
         let mut attrs = core::mem::take(&mut st.attrs);
         for (o, i, l) in &st.result_layouts {
-            if ssa.op(*o).exists() && !st.done.contains(o)
+            if rw.ssa().op(*o).exists() && !st.done.contains(o)
                 && let Some(d) = l.drop_inst_data()
             {
                 attrs.push((*o, *i, d.attr(ctx)));
             }
         }
         for (o, i, a) in attrs {
-            if !ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
             let name = alloc::format!("layout_result_{i}");
-            ssa.op_mut(o).edit(|op, ctx| op.set_attr(ctx.sym(&name), a));
+            rw.edit_op(o, |op, ctx| op.set_attr(ctx.sym(&name), a));
         }
-        self.cleanup.run((exec, cx), ssa, op)?;
+        self.cleanup.run(exec, rw, op)?;
         // 上游拼回整值是在展开（已折叠、提前常量）之后，最后一轮折叠时这些 0 常量才被提到所在函数开头
         for z in zeros {
-            if !ssa.op(z).exists() {
+            if !rw.ssa().op(z).exists() {
                 continue;
             }
-            let Some(scope) = ssa.op(z).ancestors().find(|&p| cx.ctx().has_trait(ssa.op(p).data(), Traits::IS_ISOLATED_FROM_ABOVE)) else { continue };
+            let ssa = rw.ssa();
+            let Some(scope) = ssa.op(z).ancestors().find(|&p| ctx.has_trait(ssa.op(p).data(), Traits::IS_ISOLATED_FROM_ABOVE)) else { continue };
             let Some(&r) = ssa.op(scope).regions().first() else { continue };
             let Some(&b) = ssa.region(r).blocks().first() else { continue };
             if ssa.block(b).first_op() != Some(z) {
-                ssa.op_mut(z).move_to(At::Start(b));
+                rw.move_to(z, At::Start(b));
             }
         }
         Ok(())

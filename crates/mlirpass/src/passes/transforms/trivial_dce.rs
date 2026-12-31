@@ -14,7 +14,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::simplify_regions::erase_unreachable_blocks;
 use crate::behaviors::MemEffects;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 删除显然死的 op 与走不到的块
 pub struct TrivialDeadCodeElimination {
@@ -52,31 +52,31 @@ impl<E: Executor + Sync> Pass<E> for TrivialDeadCodeElimination {
         "trivial-dce"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let regions = ssa.op(op).regions().to_vec();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let regions = rw.ssa().op(op).regions().to_vec();
         // 不递归时只看直接的 region：它们块里的 op 都不再往里走
         let direct = |ssa: &StaticSingleAssignment<'_>| -> Vec<OpId> {
             regions.iter().flat_map(|&r| ssa.region(r).blocks().to_vec()).flat_map(|b| ssa.block(b).ops().collect::<Vec<_>>()).collect()
         };
         if self.remove_blocks {
-            let skip: IdSet<OpId> = if self.recursive { IdSet::default() } else { direct(ssa).into_iter().collect() };
-            erase_unreachable_blocks(ssa, &regions, &skip);
+            let skip: IdSet<OpId> = if self.recursive { IdSet::default() } else { direct(rw.ssa()).into_iter().collect() };
+            erase_unreachable_blocks(rw, &regions, &skip);
         }
         // 先序收集后从尾部弹出：块内自下而上，使用者先于定义者被看到
-        let mut work: Vec<OpId> = if self.recursive { ssa.op(op).preorder().skip(1).collect() } else { direct(ssa) };
+        let mut work: Vec<OpId> = if self.recursive { rw.ssa().op(op).preorder().skip(1).collect() } else { direct(rw.ssa()) };
         let in_scope = |ssa: &StaticSingleAssignment<'_>, d: OpId| self.recursive || ssa.op(d).parent_block().and_then(|b| ssa.block(b).parent()).is_some_and(|r| regions.contains(&r));
         while let Some(o) = work.pop() {
-            if !ssa.op(o).exists() || !cx.dialects().trivially_dead(cx.ctx(), ssa, o) {
+            if !rw.ssa().op(o).exists() || !rw.dialects().trivially_dead(rw.ctx(), rw.ssa(), o) {
                 continue;
             }
-            let inner: Vec<OpId> = ssa.op(o).preorder().collect();
+            let inner: Vec<OpId> = rw.ssa().op(o).preorder().collect();
             let defs: Vec<OpId> = inner
                 .iter()
-                .flat_map(|&x| ssa.op(x).operands().iter().copied())
-                .filter_map(|v| ssa.value(v).defining_op())
-                .filter(|d| !inner.contains(d) && in_scope(ssa, *d))
+                .flat_map(|&x| rw.ssa().op(x).operands().iter().copied())
+                .filter_map(|v| rw.ssa().value(v).defining_op())
+                .filter(|d| !inner.contains(d) && in_scope(rw.ssa(), *d))
                 .collect();
-            ssa.op_mut(o).erase();
+            rw.erase(o);
             work.extend(defs);
         }
         Ok(())
@@ -119,7 +119,7 @@ mod tests {
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::on("func.func")
             .add(TrivialDeadCodeElimination::new())
-            .run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa)
+            .run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa)
             .unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }

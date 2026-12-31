@@ -8,6 +8,8 @@ use mlircontext::{ControlFlowGraph, StaticSingleAssignment};
 use mlirformat::Dialects;
 
 use super::{Split, dead_code};
+use crate::analysis::Shared;
+use crate::{Behaviors, PassRewriter};
 
 fn parse(ctx: &mut Context, src: &str) -> (Dialects, ControlFlowGraph) {
     let mut ds = Dialects::new();
@@ -82,7 +84,7 @@ fn same_as_sweeping_until_nothing_changes() {
         let mut b_cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut b = StaticSingleAssignment::new(&mut b_cfg);
         let (fa, fb) = (func(&a), func(&b));
-        dead_code(&mut a, fa, removable);
+        dead_code(&mut PassRewriter::new(&mut a, &ctx, &ds, Shared::new(&Behaviors::new(&ds))), fa, removable);
         let rounds = sweep(&mut b, fb);
         assert_eq!(state(&ds, &ctx, &a), state(&ds, &ctx, &b), "{src}");
         deep += usize::from(rounds >= 3);
@@ -108,10 +110,10 @@ fn long_dead_chain() {
         }
         src += "  llvm.return\n}\n";
         let mut ctx = Context::new();
-        let (_, mut cfg) = parse(&mut ctx, &src);
+        let (ds, mut cfg) = parse(&mut ctx, &src);
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let f = func(&ssa);
-        dead_code(&mut ssa, f, removable);
+        dead_code(&mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&Behaviors::new(&ds))), f, removable);
         let left = Split::ops_within(&ssa, f, &[]).into_iter().filter(|&o| removable(ssa.op(o).name())).count();
         assert_eq!(left, used.unwrap_or(0));
     }

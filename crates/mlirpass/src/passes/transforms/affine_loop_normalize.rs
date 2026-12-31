@@ -13,12 +13,11 @@ use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::affine;
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::affine_loop_unroll::promote_if_single_iteration;
 use crate::passes::affine_apply::MapComposer;
-use crate::passes::conversions::Build;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// `affine-loop-normalize`
 #[derive(Default)]
@@ -38,8 +37,8 @@ impl AffineLoopNormalize {
     }
 
     /// 上游 `normalizeAffineFor`
-    fn normalize(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, f: affine::ForOp) {
-        let ctx = cx.ctx();
+    fn normalize(&self, rw: &mut PassRewriter<'_, '_>, lp: OpId, f: affine::ForOp) {
+        let ctx = rw.ctx();
         let step = f.step_value(ctx);
         let Some(lb) = AffineMap::of(f.lower_bound_map, ctx) else { return };
         let Some(ub) = AffineMap::of(f.upper_bound_map, ctx) else { return };
@@ -47,15 +46,15 @@ impl AffineLoopNormalize {
             return;
         }
         let [lb_expr] = &lb.results[..] else { return };
-        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, cx.behaviors());
+        let composer = MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors());
         // 新上界：(上界 - 下界) 上取整除以步长
         let padded = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
         let (mut diff, mut ub_operands) = composer.difference(ctx, (&ub, &f.upper_bound_operands), (&padded, &f.lower_bound_operands));
         composer.canonicalize(ctx, &mut diff, &mut ub_operands);
         let new_ub = AffineMap { dims: diff.dims, syms: diff.syms, results: diff.results.iter().map(|r| r.clone().ceil_div(AffineExpr::Const(step))).collect() }.simplified();
         // 原归纳变量 = 下界 - (-iv * 步长)
-        let Some(&body) = ssa.region(f.region).blocks().first() else { return };
-        let iv = ssa.block(body).args()[0];
+        let Some(&body) = rw.ssa().region(f.region).blocks().first() else { return };
+        let iv = rw.ssa().block(body).args()[0];
         let scale = AffineMap { dims: 1, syms: 0, results: alloc::vec![AffineExpr::Dim(0).mul_const(step).neg()] };
         let (mut old_iv, mut old_iv_operands) = composer.difference(ctx, (&lb, &f.lower_bound_operands), (&scale, &[iv]));
         composer.canonicalize(ctx, &mut old_iv, &mut old_iv_operands);
@@ -65,20 +64,20 @@ impl AffineLoopNormalize {
         nf.lower_bound_map = AffineMap::constant(0).attr(ctx);
         nf.lower_bound_operands = Vec::new();
         nf.step = ctx.attr(AttrData::int(1, Some(Ty::INDEX)));
-        ssa.op_mut(lp).update(&nf).expect("同名同形的 affine.for");
-        let uses: Vec<(OpId, usize)> = ssa.value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+        assert!(rw.update(lp, &nf), "同名同形的 affine.for");
+        let uses: Vec<(OpId, usize)> = rw.ssa().value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
         let apply = affine::ApplyOp { map: old_iv.attr(ctx), map_operands: old_iv_operands, result: Ty::INDEX, ..Default::default() };
-        let new_iv: ValueId = Build::new(ssa, cx.dialects()).value(&apply, At::Start(body));
+        let new_iv: ValueId = rw.new_value(&apply, At::Start(body));
         for (o, i) in uses {
-            ssa.op_mut(o).set_operand(i, new_iv);
+            rw.set_operand(o, i, new_iv);
         }
     }
 }
 
 impl AffineLoopNormalize {
     /// 上游 `normalizeAffineParallel`
-    fn normalize_parallel(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, p: affine::ParallelOp) {
-        let ctx = cx.ctx();
+    fn normalize_parallel(&self, rw: &mut PassRewriter<'_, '_>, op: OpId, p: affine::ParallelOp) {
+        let ctx = rw.ctx();
         let (lg, ug) = (p.lower_groups(ctx), p.upper_groups(ctx));
         if lg.iter().chain(&ug).any(|&g| g != 1) {
             return;
@@ -91,10 +90,10 @@ impl AffineLoopNormalize {
         }
         let nl = (lb.dims + lb.syms) as usize;
         let (lb_ops, ub_ops) = p.map_operands.split_at(nl);
-        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, cx.behaviors());
+        let composer = MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors());
         let (ranges, range_ops) = composer.difference(ctx, (&ub, ub_ops), (&lb, lb_ops));
-        let Some(&body) = ssa.region(p.region).blocks().first() else { return };
-        let ivs = ssa.block(body).args().to_vec();
+        let Some(&body) = rw.ssa().region(p.region).blocks().first() else { return };
+        let ivs = rw.ssa().block(body).args().to_vec();
         let mut ub_exprs = Vec::new();
         // 倒着在块首插入，`affine.apply` 按维的次序排
         let mut applies = Vec::new();
@@ -115,16 +114,16 @@ impl AffineLoopNormalize {
         np.set_lower_groups(ctx, &alloc::vec![1; dims]);
         np.set_upper_groups(ctx, &alloc::vec![1; dims]);
         np.map_operands = range_ops;
-        ssa.op_mut(op).update(&np).expect("同名同形的 affine.parallel");
+        assert!(rw.update(op, &np), "同名同形的 affine.parallel");
         let mut at = At::Start(body);
         for (iv, map, operands) in applies {
-            let uses: Vec<(OpId, usize)> = ssa.value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+            let uses: Vec<(OpId, usize)> = rw.ssa().value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
             let apply = affine::ApplyOp { map: map.attr(ctx), map_operands: operands, result: Ty::INDEX, ..Default::default() };
-            let v = Build::new(ssa, cx.dialects()).value(&apply, at);
+            let v = rw.new_value(&apply, at);
             for (o, i) in uses {
-                ssa.op_mut(o).set_operand(i, v);
+                rw.set_operand(o, i, v);
             }
-            at = At::After(ssa.value(v).defining_op().expect("apply 的结果"));
+            at = At::After(rw.ssa().value(v).defining_op().expect("apply 的结果"));
         }
     }
 }
@@ -134,18 +133,18 @@ impl<E: Executor + Sync> Pass<E> for AffineLoopNormalize {
         "affine-loop-normalize"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
         // 上游 walk 是后序：内层先
-        for lp in ssa.op(root).postorder() {
-            if let Some(p) = ssa.op(lp).get::<affine::ParallelOp>() {
-                self.normalize_parallel(cx, ssa, lp, p);
+        for lp in rw.ssa().op(root).postorder() {
+            if let Some(p) = rw.ssa().op(lp).get::<affine::ParallelOp>() {
+                self.normalize_parallel(rw, lp, p);
                 continue;
             }
-            let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { continue };
-            if self.promote_single_iter && promote_if_single_iteration(cx, ssa, lp) {
+            let Some(f) = rw.ssa().op(lp).get::<affine::ForOp>() else { continue };
+            if self.promote_single_iter && promote_if_single_iteration(rw, lp) {
                 continue;
             }
-            self.normalize(cx, ssa, lp, f);
+            self.normalize(rw, lp, f);
         }
         Ok(())
     }

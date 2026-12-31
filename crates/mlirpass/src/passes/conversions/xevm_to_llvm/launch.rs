@@ -5,9 +5,9 @@ use alloc::vec;
 
 use mlircontext::{At, OpId, Ty};
 
-use crate::consts::IrBuild;
-use crate::passes::conversions::{Build, LlvmTypes};
+use crate::passes::conversions::LlvmTypes;
 use super::{FuncAttrs, device_call, mangle};
+use crate::PassRewriter;
 
 /// op 名 → （OpenCL 函数，维度；`None`：无参的 subgroup 类）
 fn config(name: &str) -> Option<(&'static str, Option<i64>)> {
@@ -32,22 +32,22 @@ fn config(name: &str) -> Option<(&'static str, Option<i64>)> {
 }
 
 /// 换掉了就返回 `true`
-pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    let Some((base, dim)) = config(b.ssa.op(o).name()) else { return false };
-    let [res] = b.ssa.op(o).results() else { return false };
-    let ret = b.ty(*res);
+pub(super) fn lower(rw: &mut PassRewriter<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
+    let ctx = rw.ctx();
+    let Some((base, dim)) = config(rw.ssa().op(o).name()) else { return false };
+    let [res] = rw.ssa().op(o).results() else { return false };
+    let ret = rw.ty_of(*res);
     let fa = FuncAttrs { no_unwind: true, will_return: true, ..Default::default() };
     let call = match dim {
         Some(d) => {
             let i32t = Ty::I32;
-            let v = b.llvm_const_bits(ctx, 32, d as u64, At::Before(o));
-            device_call(b, o, &mangle(ctx, base, std::slice::from_ref(&i32t), &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
+            let v = rw.llvm_const_bits(ctx, 32, d as u64, At::Before(o));
+            device_call(rw, o, &mangle(ctx, base, std::slice::from_ref(&i32t), &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
         }
-        None => device_call(b, o, &mangle(ctx, base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),
+        None => device_call(rw, o, &mangle(ctx, base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),
     };
     let Some(c) = call else { return false };
-    let r = b.ssa.op(c).results()[0];
-    b.ssa.op_mut(o).replace(&[r]);
+    let r = rw.ssa().op(c).results()[0];
+    rw.replace(o, &[r]);
     true
 }

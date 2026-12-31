@@ -6,7 +6,8 @@ use mlirformat::Dialects;
 use mlirformat::dialects::{arith, builtin, cf, func, index, memref, riscv};
 
 use super::ArithToRiscv;
-use crate::{Behaviors, Pass, PassCx};
+use crate::analysis::Shared;
+use crate::{Behaviors, Pass, PassRewriter};
 
 fn setup(rv32: bool) -> (Context, Dialects) {
     let mut d = Dialects::new();
@@ -32,8 +33,8 @@ fn lower(src: &str, rv32: bool) -> String {
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let b = Behaviors::upstream(&ds);
-    let cx = PassCx::new(&ctx, &ds, &b);
-    if rv32 { ArithToRiscv::rv32().run((&crate::test_exec(), cx), &mut ssa, top) } else { ArithToRiscv::rv64().run((&crate::test_exec(), cx), &mut ssa, top) }.unwrap();
+    let (exec, rw) = (&crate::test_exec(), &mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&b)));
+    if rv32 { ArithToRiscv::rv32().run(exec, rw, top) } else { ArithToRiscv::rv64().run(exec, rw, top) }.unwrap();
     let text = ds.print((&crate::test_exec(), &ctx), &ssa, false);
     // 选出的 op 都在该 XLEN 的 riscv 方言里注册了：读得回来
     ds.parse((&crate::test_exec(), &ctx), &text).unwrap();

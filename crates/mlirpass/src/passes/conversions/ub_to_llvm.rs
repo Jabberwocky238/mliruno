@@ -4,10 +4,9 @@
 use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::{llvm, ub};
-use mlircontext::StaticSingleAssignment;
 
 use super::{Cast, Lowering, LlvmTypes};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// ub → llvm
 pub struct UbToLlvm {
@@ -39,8 +38,8 @@ impl<E: Executor + Sync> Pass<E> for UbToLlvm {
         "convert-ub-to-llvm"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

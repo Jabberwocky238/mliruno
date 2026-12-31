@@ -10,7 +10,6 @@ use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::{Def, StaticSingleAssignment};
 
 use super::{K, M, N, fixed_dims, is_gemm, maps, minor_identity, mma_sync, mnk, perm_map, strides, wmma};
-use crate::PassCx;
 
 /// 有序集合（插入顺序）
 #[derive(Default)]
@@ -42,11 +41,11 @@ fn has_vector_operand(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 /// 后向切片（MLIR `getBackwardSlice`，不含自身；块参数经父 op）
-fn backward(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut SetVec) {
+fn backward(ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut SetVec) {
     let mut visited = BTreeSet::new();
     visited.insert(op);
     let mut local = SetVec::default();
-    backward_impl(cx, ssa, op, &mut visited, &mut local, true);
+    backward_impl(ssa, op, &mut visited, &mut local, true);
     for o in local.items {
         if o != op {
             out.insert(o);
@@ -54,7 +53,7 @@ fn backward(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mu
     }
 }
 
-fn backward_impl(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, visited: &mut BTreeSet<OpId>, out: &mut SetVec, root: bool) {
+fn backward_impl(ssa: &StaticSingleAssignment<'_>, op: OpId, visited: &mut BTreeSet<OpId>, out: &mut SetVec, root: bool) {
     if !root && !has_vector_result(ssa, op) {
         return;
     }
@@ -63,7 +62,7 @@ fn backward_impl(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, vis
         match ssa.value(v).def() {
             Def::Result(d, _) => {
                 if !out.contains(d) && visited.insert(d) {
-                    backward_impl(cx, ssa, d, visited, out, false);
+                    backward_impl(ssa, d, visited, out, false);
                     visited.remove(&d);
                 }
             }
@@ -71,8 +70,8 @@ fn backward_impl(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, vis
                 let Some(p) = ssa.block(b).parent_op() else { continue };
                 let r = ssa.op(p);
                 let single = r.regions().len() == 1 && ssa.region(r.regions()[0]).blocks().len() == 1;
-                if !out.contains(p) && single && !cx.ctx().has_trait(r.data(), Traits::IS_ISOLATED_FROM_ABOVE) {
-                    backward_impl(cx, ssa, p, visited, out, false);
+                if !out.contains(p) && single && !ssa.ctx().has_trait(r.data(), Traits::IS_ISOLATED_FROM_ABOVE) {
+                    backward_impl(ssa, p, visited, out, false);
                 }
             }
             Def::Forward(_) => {}
@@ -135,13 +134,13 @@ fn forward(ssa: &StaticSingleAssignment<'_>, op: OpId, out: &mut SetVec) {
 }
 
 /// 从 `op` 出发的整片（MLIR `getSliceContract`）
-fn slice_of(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<OpId> {
+fn slice_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<OpId> {
     let mut s = SetVec::default();
     s.insert(op);
     let mut i = 0;
     while i < s.items.len() {
         let cur = s.items[i];
-        backward(cx, ssa, cur, &mut s);
+        backward(ssa, cur, &mut s);
         forward(ssa, cur, &mut s);
         i += 1;
     }
@@ -238,8 +237,8 @@ pub(super) fn user_contract(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option
     ssa.value(res).uses().iter().map(|u| u.op).find(|&u| ssa.op(u).is::<vector::ContractionOp>())
 }
 
-fn supported(_cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, nv: bool) -> bool {
-    let ctx = _cx.ctx();
+fn supported(ssa: &StaticSingleAssignment<'_>, o: OpId, nv: bool) -> bool {
+    let ctx = ssa.ctx();
     let r = ssa.op(o);
     if r.is::<scf::For>() || r.is::<scf::YieldOp>() {
         return true;
@@ -279,7 +278,7 @@ fn supported(_cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, nv: boo
 }
 
 /// 要转换的 op，按程序顺序
-pub(super) fn ops_to_convert(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, root: OpId, nv: bool) -> Vec<OpId> {
+pub(super) fn ops_to_convert(ssa: &StaticSingleAssignment<'_>, root: OpId, nv: bool) -> Vec<OpId> {
     let order: Vec<OpId> = ssa.op(root).preorder().collect();
     let pos: BTreeMap<OpId, usize> = order.iter().enumerate().map(|(i, &o)| (o, i)).collect();
     let mut set = BTreeSet::new();
@@ -291,8 +290,8 @@ pub(super) fn ops_to_convert(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, r
         if set.contains(&o) {
             continue;
         }
-        let s = slice_of(cx, ssa, o);
-        if s.iter().any(|&x| !supported(cx, ssa, x, nv)) {
+        let s = slice_of(ssa, o);
+        if s.iter().any(|&x| !supported(ssa, x, nv)) {
             continue;
         }
         set.extend(s);

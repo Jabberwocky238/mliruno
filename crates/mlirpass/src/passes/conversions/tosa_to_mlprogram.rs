@@ -12,11 +12,10 @@ use alloc::string::String;
 use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::{ml_program, tosa};
-use mlircontext::StaticSingleAssignment;
 
 use crate::consts::CtxBuild;
 use super::Lowering;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// tosa 变量 → ml_program 全局量
 pub struct TosaToMLProgram {
@@ -42,8 +41,8 @@ impl<E: Executor + Sync> Pass<E> for TosaToMLProgram {
         "tosa-to-mlprogram"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

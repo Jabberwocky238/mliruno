@@ -11,11 +11,10 @@ use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
 use mlirformat::dialects::arith::{self, CmpFPredicate};
 use mlirformat::dialects::{complex, math};
-use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::op_rule;
 use super::{ComplexRange, Lowering};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// complex → arith / math
 pub struct ComplexToStandard {
@@ -56,8 +55,8 @@ impl<E: Executor + Sync> Pass<E> for ComplexToStandard {
         "convert-complex-to-standard"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

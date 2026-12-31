@@ -7,40 +7,40 @@ use mlircontext::{AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::{arith, vector, xegpu, xevm};
 
-use crate::passes::conversions::Build;
 use crate::passes::dialects::xegpu_chip as chip;
 use super::{Conv, bits, lanes};
+use crate::PassRewriter;
 
 /// 子组宽度与脉动阵列深度
 const EXEC: i64 = 16;
 const DEPTH: i64 = 8;
 
 /// 换掉了就返回 `true`
-pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
-    if let Some(r) = b.ssa.op(o).get::<xegpu::FenceOp>() {
-        return fence(b, o, &r);
+pub(super) fn lower(c: &mut Conv, rw: &mut PassRewriter<'_, '_>, o: OpId) -> bool {
+    if let Some(r) = rw.ssa().op(o).get::<xegpu::FenceOp>() {
+        return fence(rw, o, &r);
     }
-    if let Some(r) = b.ssa.op(o).get::<xegpu::DpasOp>() {
-        return dpas(b, o, &r);
+    if let Some(r) = rw.ssa().op(o).get::<xegpu::DpasOp>() {
+        return dpas(rw, o, &r);
     }
-    if let Some(r) = b.ssa.op(o).get::<xegpu::DpasMxOp>() {
-        return dpas_mx(c, b, o, &r);
+    if let Some(r) = rw.ssa().op(o).get::<xegpu::DpasMxOp>() {
+        return dpas_mx(c, rw, o, &r);
     }
-    if let Some(r) = b.ssa.op(o).get::<arith::ExtF>() {
-        return extf(c, b, o, &r);
+    if let Some(r) = rw.ssa().op(o).get::<arith::ExtF>() {
+        return extf(c, rw, o, &r);
     }
-    if let Some(r) = b.ssa.op(o).get::<arith::TruncF>() {
-        return truncf(c, b, o, &r);
+    if let Some(r) = rw.ssa().op(o).get::<arith::TruncF>() {
+        return truncf(c, rw, o, &r);
     }
     false
 }
 
-fn fence(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::FenceOp) -> bool {
+fn fence(rw: &mut PassRewriter<'_, '_>, o: OpId, r: &xegpu::FenceOp) -> bool {
     let scope = if r.fence_scope == xegpu::FenceScope::gpu { xevm::MemScope::device } else { xevm::MemScope::workgroup };
     let space = if r.memory_kind == xegpu::MemorySpace::slm { xevm::AddrSpace::shared } else { xevm::AddrSpace::global };
     let m = xevm::MemfenceOp { scope, addrspace: Some(space), ..Default::default() };
-    b.op(&m, At::Before(o));
-    b.ssa.op_mut(o).erase();
+    rw.create_at(&m, At::Before(o));
+    rw.erase(o);
     true
 }
 
@@ -71,10 +71,10 @@ fn per_dword(p: xevm::ElemType) -> Option<i64> {
 }
 
 /// `t` 型的零向量常量
-fn zeros(b: &mut Build<'_, '_>, t: Ty, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
+fn zeros(rw: &mut PassRewriter<'_, '_>, t: Ty, at: At) -> ValueId {
+    let ctx = rw.ctx();
     let body = if matches!(ctx.ty_data(ctx.elem(t)), TypeData::Float(_)) { "<0.000000e+00>" } else { "<0>" };
-    b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(body), ty: Some(t) }), result: t, ..Default::default() }, at)
+    rw.new_value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(body), ty: Some(t) }), result: t, ..Default::default() }, at)
 }
 
 fn mma_attrs(m: i64, a: xevm::ElemType, b: xevm::ElemType, c: xevm::ElemType, d: xevm::ElemType) -> Option<(xevm::MMAShape, xevm::MMATypes)> {
@@ -82,67 +82,67 @@ fn mma_attrs(m: i64, a: xevm::ElemType, b: xevm::ElemType, c: xevm::ElemType, d:
     Some((xevm::MMAShape { m, n: EXEC, k }, xevm::MMATypes { d, a, b, c: Some(c) }))
 }
 
-fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    if chip(b.ssa, o).is_none() {
+fn dpas(rw: &mut PassRewriter<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
+    let ctx = rw.ctx();
+    if chip(rw.ssa(), o).is_none() {
         return false;
     }
     let at = At::Before(o);
-    let (Some(pa), Some(pb)) = (precision(ctx, ctx.elem(b.ty(r.lhs))), precision(ctx, ctx.elem(b.ty(r.rhs)))) else { return false };
+    let (Some(pa), Some(pb)) = (precision(ctx, ctx.elem(rw.ty_of(r.lhs))), precision(ctx, ctx.elem(rw.ty_of(r.rhs)))) else { return false };
     let res = r.result;
     let c = match r.acc {
         Some(c) => c,
-        None => zeros(b, res, at),
+        None => zeros(rw, res, at),
     };
-    let ct = b.ty(c);
+    let ct = rw.ty_of(c);
     let (Some(pc), Some(pd)) = (precision(ctx, ctx.elem(ct)), precision(ctx, ctx.elem(res))) else { return false };
     let flat = ctx.vector(&[lanes(ctx, ct)], ctx.elem(ct));
-    let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: flat, ..Default::default() }, at) } else { c };
+    let cv = if flat != ct { rw.new_value(&vector::ShapeCastOp { source: c, result: flat, ..Default::default() }, at) } else { c };
     let Some((shape, types)) = mma_attrs(lanes(ctx, ct), pa, pb, pc, pd) else { return false };
-    let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: flat, ..Default::default() }, at);
+    let mut v = rw.new_value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: flat, ..Default::default() }, at);
     if flat != ct {
-        v = b.value(&vector::ShapeCastOp { source: v, result: res, ..Default::default() }, at);
+        v = rw.new_value(&vector::ShapeCastOp { source: v, result: res, ..Default::default() }, at);
     }
-    b.ssa.op_mut(o).replace(&[v]);
+    rw.replace(o, &[v]);
     true
 }
 
 /// 4 位元素的向量按字节重新打包
-fn pack4(b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    let t = b.ty(v);
+fn pack4(rw: &mut PassRewriter<'_, '_>, v: ValueId, at: At) -> ValueId {
+    let ctx = rw.ctx();
+    let t = rw.ty_of(v);
     if bits(ctx, ctx.elem(t)) != 4 {
         return v;
     }
-    b.value(&vector::BitCastOp { source: v, result: ctx.vector(&[lanes(ctx, t) / 2], Ty::I8), ..Default::default() }, at)
+    rw.new_value(&vector::BitCastOp { source: v, result: ctx.vector(&[lanes(ctx, t) / 2], Ty::I8), ..Default::default() }, at)
 }
 
-fn dpas_mx(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    if chip(b.ssa, o).is_none() {
+fn dpas_mx(c: &mut Conv, rw: &mut PassRewriter<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) -> bool {
+    let ctx = rw.ctx();
+    if chip(rw.ssa(), o).is_none() {
         return false;
     }
     let (Some(sa), Some(sb)) = (r.scale_a, r.scale_b) else { return false };
     let at = At::Before(o);
-    let (Some(pa), Some(pb)) = (precision(ctx, ctx.elem(b.ty(r.a))), precision(ctx, ctx.elem(b.ty(r.b)))) else { return false };
+    let (Some(pa), Some(pb)) = (precision(ctx, ctx.elem(rw.ty_of(r.a))), precision(ctx, ctx.elem(rw.ty_of(r.b)))) else { return false };
     let Some(res) = c.convert(ctx, r.result) else { return false };
     // 同上游适配器：按操作数顺序取转换后的值
-    let a = c.operand(b, r.a);
-    let bv = c.operand(b, r.b);
-    let acc = r.acc.map(|v| c.operand(b, v));
-    let sa = c.operand(b, sa);
-    let sb = c.operand(b, sb);
+    let a = c.operand(rw, r.a);
+    let bv = c.operand(rw, r.b);
+    let acc = r.acc.map(|v| c.operand(rw, v));
+    let sa = c.operand(rw, sa);
+    let sb = c.operand(rw, sb);
     let acc = match acc {
         Some(v) => v,
-        None => zeros(b, res, at),
+        None => zeros(rw, res, at),
     };
-    let a = pack4(b, a, at);
-    let bv = pack4(b, bv, at);
-    let ct = b.ty(acc);
+    let a = pack4(rw, a, at);
+    let bv = pack4(rw, bv, at);
+    let ct = rw.ty_of(acc);
     let (Some(pc), Some(pd)) = (precision(ctx, ctx.elem(ct)), precision(ctx, ctx.elem(res))) else { return false };
     let Some((shape, types)) = mma_attrs(lanes(ctx, ct), pa, pb, pc, pd) else { return false };
-    let v = b.value(&xevm::MMAMxOp { a, b: bv, scale_a: sa, scale_b: sb, c: Some(acc), shape, types, d: res, ..Default::default() }, at);
-    Conv::replace(b, o, v);
+    let v = rw.new_value(&xevm::MMAMxOp { a, b: bv, scale_a: sa, scale_b: sb, c: Some(acc), shape, types, d: res, ..Default::default() }, at);
+    Conv::replace(rw, o, v);
     true
 }
 
@@ -161,9 +161,9 @@ fn rank1(ctx: &Context, t: Ty) -> bool {
     Shaped::of(t, ctx).and_then(|s| s.shape).is_some_and(|s| s.len() == 1)
 }
 
-fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    let st = b.ty(r.input);
+fn extf(c: &mut Conv, rw: &mut PassRewriter<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
+    let ctx = rw.ctx();
+    let st = rw.ty_of(r.input);
     let dt = r.out;
     if !rank1(ctx, st) || !rank1(ctx, dt) || lanes(ctx, dt) != 16 {
         return false;
@@ -184,17 +184,17 @@ fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
         },
     };
     let at = At::Before(o);
-    let src = c.operand(b, r.input);
-    let src = pack4(b, src, at);
+    let src = c.operand(rw, r.input);
+    let src = pack4(rw, src, at);
     let Some(res) = c.convert(ctx, dt) else { return false };
-    let v = b.value(&xevm::ExtfOp { src, src_etype, dst_etype, dst: res, ..Default::default() }, at);
-    Conv::replace(b, o, v);
+    let v = rw.new_value(&xevm::ExtfOp { src, src_etype, dst_etype, dst: res, ..Default::default() }, at);
+    Conv::replace(rw, o, v);
     true
 }
 
-fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    let st = b.ty(r.input);
+fn truncf(c: &mut Conv, rw: &mut PassRewriter<'_, '_>, o: OpId, r: &arith::TruncF) -> bool {
+    let ctx = rw.ctx();
+    let st = rw.ty_of(r.input);
     let dt = r.out;
     if !rank1(ctx, st) || !rank1(ctx, dt) || lanes(ctx, st) != 16 {
         return false;
@@ -215,13 +215,13 @@ fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bo
         },
     };
     let at = At::Before(o);
-    let src = c.operand(b, r.input);
+    let src = c.operand(rw, r.input);
     let packed = ctx.vector(&[lanes(ctx, dt) * bits(ctx, ctx.elem(dt)) / 8], Ty::I8);
-    let mut v = b.value(&xevm::TruncfOp { src, src_etype, dst_etype, dst: packed, ..Default::default() }, at);
+    let mut v = rw.new_value(&xevm::TruncfOp { src, src_etype, dst_etype, dst: packed, ..Default::default() }, at);
     let Some(res) = c.convert(ctx, dt) else { return false };
     if res != packed {
-        v = b.value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);
+        v = rw.new_value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);
     }
-    Conv::replace(b, o, v);
+    Conv::replace(rw, o, v);
     true
 }

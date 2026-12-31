@@ -19,7 +19,7 @@ use mlirformat::dialects::{affine, linalg, memref, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::{Generalizes, Pass, PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{Generalizes, Pass, PassRewriter, PassError, RuleRewriter, RuleTable};
 
 /// 下降成哪种循环
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,18 +51,18 @@ impl<E: Executor + Sync> Pass<E> for LinalgToLoops {
         }
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| o != op).collect();
+        let mut t = rw.tracked();
         for o in ops {
-            if !rw.ssa().op(o).exists() {
+            if !t.ssa().op(o).exists() {
                 continue;
             }
-            if let Some(s) = Structured::of(cx.behaviors().generalize(), rw.ssa(), o) {
-                Lower { rw: &mut rw, kind: self.kind, op: o, s }.run();
+            if let Some(s) = Structured::of(t.behaviors().generalize(), t.ssa(), o) {
+                Lower { rw: &mut t, kind: self.kind, op: o, s }.run();
             }
         }
-        self.tidy.run((exec, cx), ssa, op)
+        self.tidy.run(exec, rw, op)
     }
 }
 

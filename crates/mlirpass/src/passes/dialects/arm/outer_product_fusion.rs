@@ -19,7 +19,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{arith, arm, vector};
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// arm-sme-outer-product-fusion
 pub struct ArmSmeOuterProductFusion {
@@ -46,8 +46,8 @@ impl<E: Executor + Sync> Pass<E> for ArmSmeOuterProductFusion {
         "arm-sme-outer-product-fusion"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

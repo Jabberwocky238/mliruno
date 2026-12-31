@@ -15,7 +15,7 @@ use mlircontext::{At, StaticSingleAssignment};
 use crate::analysis::BufferAliases;
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 释放挪到最后一次使用之后
 #[derive(Default)]
@@ -26,25 +26,27 @@ impl<E: Executor + Sync> Pass<E> for OptimizeAllocationLiveness {
         "optimize-allocation-liveness"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
         // 上游锚定 func.func；这里对 `op` 里（含自身）的每个有函数体的函数各做一遍
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region(f.body).blocks().is_empty())).collect();
         for f in funcs {
-            self.func(cx, ssa, f);
+            self.func(rw, f);
         }
         Ok(())
     }
 }
 
 impl OptimizeAllocationLiveness {
-    fn func(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-        let effects = cx.dialects();
-        let allocs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
+    fn func(&self, rw: &mut PassRewriter<'_, '_>, op: OpId) {
+        let effects = rw.dialects();
+        let allocs: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| o != op).collect();
         for a in allocs {
+            let ssa = rw.ssa();
             if !ssa.op(a).exists() {
                 continue;
             }
-            let Some(es) = effects.effects(cx.ctx(), ssa, a) else { continue };
+            let Some(es) = effects.effects(rw.ctx(), ssa, a) else { continue };
             if !es.iter().any(|e| e.kind == AccessKind::Alloc) {
                 continue;
             }
@@ -54,7 +56,7 @@ impl OptimizeAllocationLiveness {
             let mut free = None;
             let mut many = false;
             for u in ssa.value(res).uses() {
-                let Some(ue) = effects.effects(cx.ctx(), ssa, u.op) else { continue };
+                let Some(ue) = effects.effects(rw.ctx(), ssa, u.op) else { continue };
                 for _ in ue.iter().filter(|e| e.kind == AccessKind::Free) {
                     if free.is_some() {
                         many = true;
@@ -67,7 +69,7 @@ impl OptimizeAllocationLiveness {
             if ssa.op(free).parent_block() != Some(block) {
                 continue;
             }
-            let aliases = BufferAliases::new(ssa, cx.behaviors(), cx.ctx()).aliases(res);
+            let aliases = BufferAliases::new(ssa, rw.behaviors(), rw.ctx()).aliases(res);
             let mut last: Option<OpId> = None;
             for v in aliases {
                 for u in ssa.value(v).uses() {
@@ -81,7 +83,7 @@ impl OptimizeAllocationLiveness {
                 }
             }
             let Some(last) = last else { continue };
-            ssa.op_mut(free).move_to(At::After(last));
+            rw.move_to(free, At::After(last));
         }
     }
 }

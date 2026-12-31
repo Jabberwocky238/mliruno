@@ -22,7 +22,7 @@ use mlirformat::dialects::{arith, memref, ub, vector, x86};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::{strides_and_offset, ViewTypes};
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// convert-vector-to-amx
 pub struct VectorToAmx {
@@ -48,8 +48,8 @@ impl<E: Executor + Sync> Pass<E> for VectorToAmx {
         "convert-vector-to-amx"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

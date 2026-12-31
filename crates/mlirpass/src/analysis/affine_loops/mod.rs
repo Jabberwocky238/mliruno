@@ -14,8 +14,7 @@ use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::behaviors::Combiner as Kind;
 use crate::behaviors::MemEffects;
-use crate::PassCx;
-use mlirformat::AccessKind;
+use mlirformat::{AccessKind, Dialects};
 
 /// 一个归约：迭代参数的序号与种类
 #[derive(Debug, Clone, Copy)]
@@ -25,7 +24,7 @@ pub(crate) struct Reduction {
 
 /// 仿射循环的查询
 pub(crate) struct AffineLoops<'r, 's, 'a> {
-    pub(crate) cx: PassCx<'r>,
+    pub(crate) dialects: &'r Dialects,
     pub(crate) ssa: &'s StaticSingleAssignment<'a>,
     /// 认组合运算用的行为表
     pub(crate) combine: crate::behaviors::Combines<'s>,
@@ -215,7 +214,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
         if self.depends_on(reduced, args, l, &mut BTreeSet::new()) {
             return None;
         }
-        if ssa.op(comb).parent_op() != Some(l) || ssa.op(comb).results().len() != 1 || !self.cx.dialects().is_free(self.cx.ctx(), ssa, comb) {
+        if ssa.op(comb).parent_op() != Some(l) || ssa.op(comb).results().len() != 1 || !self.dialects.is_free(ssa.ctx(), ssa, comb) {
             return None;
         }
         let r = ssa.op(comb).results()[0];
@@ -267,7 +266,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
 
     /// op 的副作用只有一项分配（`on` 给出时还要是分配那个值）
     fn single_alloc(&self, o: OpId, on: Option<ValueId>) -> bool {
-        match self.cx.dialects().effects(self.cx.ctx(), self.ssa, o).as_deref() {
+        match self.dialects.effects(self.ssa.ctx(), self.ssa, o).as_deref() {
             Some([e]) => e.kind == AccessKind::Alloc && on.is_none_or(|v| e.addr == Some(v)),
             _ => false,
         }
@@ -287,7 +286,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
                 }
                 "affine.for" | "affine.yield" | "affine.if" => {}
                 _ => {
-                    if !self.single_alloc(o, None) && !self.cx.dialects().is_free(self.cx.ctx(), ssa, o) {
+                    if !self.single_alloc(o, None) && !self.dialects.is_free(ssa.ctx(), ssa, o) {
                         return false;
                     }
                 }

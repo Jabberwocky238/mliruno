@@ -20,10 +20,9 @@ use std::collections::HashMap;
 use functable::Executor;
 use mlircontext::{Attr, AttrData, Sym, OpId, Traits, ValueId, Context};
 use mlirformat::dialects::llvm;
-use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::{symbol_ref_name, ParamCapture};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 参数属性名
 const NOCAPTURE: &str = "llvm.nocapture";
@@ -57,43 +56,43 @@ impl<E: Executor + Sync> Pass<E> for FunctionAttrs {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
-        let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let Some(&r) = rw.ssa().op(op).regions().first() else { return Ok(()) };
+        let Some(&top) = rw.ssa().region(r).blocks().first() else { return Ok(()) };
         // （函数 op，名字，参数，有没有函数体）
         let mut funcs: Vec<(OpId, String, Vec<ValueId>)> = Vec::new();
         let mut known: HashMap<String, Vec<bool>> = HashMap::new();
-        for o in ssa.block(top).ops().collect::<Vec<_>>() {
-            let Some(f) = ssa.op(o).get::<llvm::LLVMFuncOp>() else { continue };
+        for o in rw.ssa().block(top).ops().collect::<Vec<_>>() {
+            let Some(f) = rw.ssa().op(o).get::<llvm::LLVMFuncOp>() else { continue };
             let Some(name) = symbol_ref_name(ctx, f.sym_name) else { continue };
-            let body = ssa.op(o).regions().first().and_then(|&fr| ssa.region(fr).blocks().first().copied());
-            let args: Vec<ValueId> = body.map_or_else(Vec::new, |b| ssa.block(b).args().to_vec());
+            let body = rw.ssa().op(o).regions().first().and_then(|&fr| rw.ssa().region(fr).blocks().first().copied());
+            let args: Vec<ValueId> = body.map_or_else(Vec::new, |b| rw.ssa().block(b).args().to_vec());
             let n = match ctx.attr_data(f.function_type) {
                 AttrData::Type(t) => mlirformat::dialects::llvm::LlvmFunc::of(*t, ctx).map(|f| f.inputs.len()).or_else(|| Signature::of(ctx, *t).map(|f| f.inputs.len())).unwrap_or(args.len()),
                 _ => args.len(),
             };
             known.insert(name.clone(), nocapture_of(ctx, &f, n));
-            if body.is_some() && !ctx.has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
+            if body.is_some() && !ctx.has_trait(rw.ssa().op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
                 continue;
             }
             if body.is_some() {
                 funcs.push((o, name, args));
             }
         }
-        let ParamCapture { known, proven: changed_any } = ParamCapture::solve(ssa, &funcs, known);
+        let ParamCapture { known, proven: changed_any } = ParamCapture::solve(rw.ssa(), &funcs, known);
         // 调用点也标上（按函数并行跑的 pass 把函数单独借出来，看不到别的函数的声明）：直接调用里传给不捕获参数的实参
-        let all_funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
+        let all_funcs: Vec<OpId> = rw.ssa().block(top).ops().filter(|&o| rw.ssa().op(o).is::<llvm::LLVMFuncOp>()).collect();
         for f in all_funcs {
-            let calls: Vec<OpId> = ssa.op(f).preorder().filter(|&c| ssa.op(c).is::<llvm::CallOp>()).collect();
+            let calls: Vec<OpId> = rw.ssa().op(f).preorder().filter(|&c| rw.ssa().op(c).is::<llvm::CallOp>()).collect();
             for c in calls {
-                let Some(callee) = llvm::CallOp::callee_of(ssa, c).and_then(|a| symbol_ref_name(ctx, a)) else { continue };
+                let Some(callee) = llvm::CallOp::callee_of(rw.ssa(), c).and_then(|a| symbol_ref_name(ctx, a)) else { continue };
                 let Some(flags) = known.get(&callee) else { continue };
-                let n = llvm::CallOp::callee_operands_of(ssa, c).map_or(0, <[_]>::len);
+                let n = llvm::CallOp::callee_operands_of(rw.ssa(), c).map_or(0, <[_]>::len);
                 if !flags.iter().take(n).any(|&b| b) {
                     continue;
                 }
-                let Some(mut call) = ssa.op(c).get::<llvm::CallOp>() else { continue };
+                let Some(mut call) = rw.ssa().op(c).get::<llvm::CallOp>() else { continue };
                 let mut all: Vec<Attr> = match call.arg_attrs.take().map(|x| ctx.attr_data(x)) {
                     Some(AttrData::Array(a)) => a.to_vec(),
                     _ => Vec::new(),
@@ -113,14 +112,14 @@ impl<E: Executor + Sync> Pass<E> for FunctionAttrs {
                 }
                 call.arg_attrs = Some(ctx.attr(AttrData::Array(all.into())));
                 if changed {
-                    let _ = ssa.op_mut(c).update(&call);
+                    rw.update(c, &call);
                 }
             }
         }
         // 写回参数属性
         for (o, i) in changed_any {
-            let Some(mut f) = ssa.op(o).get::<llvm::LLVMFuncOp>() else { continue };
-            let n = ssa.op(o).regions().first().and_then(|&fr| ssa.region(fr).blocks().first().copied()).map_or(0, |b| ssa.block(b).args().len());
+            let Some(mut f) = rw.ssa().op(o).get::<llvm::LLVMFuncOp>() else { continue };
+            let n = rw.ssa().op(o).regions().first().and_then(|&fr| rw.ssa().region(fr).blocks().first().copied()).map_or(0, |b| rw.ssa().block(b).args().len());
             let mut all: Vec<Attr> = match f.arg_attrs.take().map(|x| ctx.attr_data(x)) {
                 Some(AttrData::Array(a)) => a.to_vec(),
                 _ => Vec::new(),
@@ -135,7 +134,7 @@ impl<E: Executor + Sync> Pass<E> for FunctionAttrs {
                 *d = with_nocapture(ctx, old);
             }
             f.arg_attrs = Some(ctx.attr(AttrData::Array(all.into())));
-            let _ = ssa.op_mut(o).update(&f);
+            rw.update(o, &f);
         }
         Ok(())
     }
@@ -143,7 +142,7 @@ impl<E: Executor + Sync> Pass<E> for FunctionAttrs {
 
 #[cfg(test)]
 mod tests {
-    use mlircontext::Context;
+    use mlircontext::{Context, StaticSingleAssignment};
     use mlirformat::dialects::{builtin, llvm};
     use mlirformat::Dialects;
 
@@ -158,7 +157,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(FunctionAttrs::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(FunctionAttrs::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

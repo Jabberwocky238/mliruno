@@ -16,7 +16,7 @@ use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::RegionEquivalence;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// `duplicate-function-elimination`
 #[derive(Default)]
@@ -33,13 +33,14 @@ impl<E: Executor + Sync> Pass<E> for DuplicateFunctionElimination {
         "duplicate-function-elimination"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
         let funcs: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         // 每个函数的代表（第一个与它等价的）；（被删的，代表的名字）
         let mut reps: Vec<OpId> = Vec::new();
         let mut erase: Vec<(OpId, String, String)> = Vec::new();
         for &f in &funcs {
-            match reps.iter().find(|&&r| equal_funcs(cx.ctx(), ssa, r, f)) {
+            match reps.iter().find(|&&r| equal_funcs(rw.ctx(), ssa, r, f)) {
                 Some(&r) => {
                     let name = |o: OpId| ssa.op(o).get::<func::FuncOp>().map(|x| x.sym_name).unwrap_or_default();
                     erase.push((f, name(f), name(r)));
@@ -51,11 +52,11 @@ impl<E: Executor + Sync> Pass<E> for DuplicateFunctionElimination {
             return Ok(());
         }
         let renames: Vec<(&str, &str)> = erase.iter().map(|(_, a, b)| (a.as_str(), b.as_str())).collect();
-        for o in ssa.op(root).preorder().collect::<Vec<_>>() {
-            rename_uses(ssa, o, &renames).map_err(|e| PassError::new(Pass::<E>::name(self), e).at(o))?;
+        for o in rw.ssa().op(root).preorder().collect::<Vec<_>>() {
+            rename_uses(rw, o, &renames).map_err(|e| PassError::new(Pass::<E>::name(self), e).at(o))?;
         }
         for (f, _, _) in erase {
-            ssa.op_mut(f).erase();
+            rw.erase(f);
         }
         Ok(())
     }
@@ -81,24 +82,28 @@ fn mentions(ctx: &Context, a: Attr, renames: &[(&str, &str)]) -> bool {
 }
 
 /// 改写 `o` 里对要删的函数的引用
-fn rename_uses(ssa: &mut StaticSingleAssignment<'_>, o: OpId, renames: &[(&str, &str)]) -> Result<(), String> {
-    let ctx = ssa.ctx();
-    if let Some(mut c) = ssa.op(o).get::<func::Call>() {
+fn rename_uses(rw: &mut PassRewriter<'_, '_>, o: OpId, renames: &[(&str, &str)]) -> Result<(), String> {
+    let ctx = rw.ctx();
+    if let Some(mut c) = rw.ssa().op(o).get::<func::Call>() {
         if let Some(n) = renamed(ctx, c.callee, renames) {
             c.callee = n;
-            ssa.op_mut(o).update(&c).map_err(|e| alloc::format!("{e:?}"))?;
+            if !rw.update(o, &c) {
+                return Err(String::from("改名后的符号引用写不回去"));
+            }
         }
         return Ok(());
     }
-    if let Some(mut c) = ssa.op(o).get::<func::Constant>() {
+    if let Some(mut c) = rw.ssa().op(o).get::<func::Constant>() {
         if let Some(n) = renamed(ctx, c.value, renames) {
             c.value = n;
-            ssa.op_mut(o).update(&c).map_err(|e| alloc::format!("{e:?}"))?;
+            if !rw.update(o, &c) {
+                return Err(String::from("改名后的符号引用写不回去"));
+            }
         }
         return Ok(());
     }
-    let data = ssa.op(o).data();
-    let used = data.prop_list(ssa.ctx()).chain(data.attr_list(ssa.ctx())).any(|(_, v)| mentions(ctx, v, renames));
+    let data = rw.ssa().op(o).data();
+    let used = data.prop_list(ctx).chain(data.attr_list(ctx)).any(|(_, v)| mentions(ctx, v, renames));
     if used {
         return Err(alloc::format!("`{}` 引用了要删的重复函数，但它的符号引用改名没有登记", ctx.sym_str(data.name())));
     }

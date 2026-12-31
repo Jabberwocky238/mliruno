@@ -12,7 +12,7 @@ use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::scf;
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 const HW_IDS: usize = 3;
 
@@ -67,11 +67,11 @@ fn has_mapping(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 /// MLIR `mapParallelOp`
-fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: MappingPolicy) {
-    let ctx = ssa.ctx();
-    let Some(p) = ssa.op(o).get::<scf::ParallelOp>() else { return };
-    let nested_in_parallel = ssa.op(o).ancestors().any(|a| ssa.op(a).is::<scf::ParallelOp>());
-    if has_mapping(ssa, o) || (level == 0 && nested_in_parallel) {
+fn map(rw: &mut PassRewriter<'_, '_>, o: OpId, level: usize, policy: MappingPolicy) {
+    let ctx = rw.ctx();
+    let Some(p) = rw.ssa().op(o).get::<scf::ParallelOp>() else { return };
+    let nested_in_parallel = rw.ssa().op(o).ancestors().any(|a| rw.ssa().op(a).is::<scf::ParallelOp>());
+    if has_mapping(rw.ssa(), o) || (level == 0 && nested_in_parallel) {
         return;
     }
     let n = p.lower_bound.len();
@@ -89,12 +89,12 @@ fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: Mapp
             dim_map(ctx, processor(level, hw))
         })
         .collect();
-    ssa.op_mut(o).edit(|op, ctx| op.push_attr(ctx.sym("mapping"), ctx.attr(AttrData::Array(attrs.into()))));
+    rw.edit_op(o, |op, ctx| op.push_attr(ctx.sym("mapping"), ctx.attr(AttrData::Array(attrs.into()))));
     let next = (level + 1).min(2);
-    let body: Vec<OpId> = ssa.region(p.region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
+    let body: Vec<OpId> = rw.ssa().region(p.region).blocks().iter().flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>()).collect();
     for c in body {
-        if ssa.op(c).is::<scf::ParallelOp>() {
-            map(ssa, c, next, policy);
+        if rw.ssa().op(c).is::<scf::ParallelOp>() {
+            map(rw, c, next, policy);
         }
     }
 }
@@ -104,10 +104,10 @@ impl<E: Executor + Sync> Pass<E> for GpuMapParallelLoops {
         "gpu-map-parallel-loops"
     }
 
-    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let loops: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let loops: Vec<OpId> = rw.ssa().op(op).preorder().skip(1).filter(|&o| rw.ssa().op(o).is::<scf::ParallelOp>()).collect();
         for o in loops {
-            map(ssa, o, 0, self.policy);
+            map(rw, o, 0, self.policy);
         }
         Ok(())
     }

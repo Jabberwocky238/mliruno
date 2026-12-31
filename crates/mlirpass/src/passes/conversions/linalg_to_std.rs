@@ -16,10 +16,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{func, linalg, memref};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use super::Build;
-use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassRewriter, PassError};
 
 /// linalg 结构化 op 换成库函数调用
 #[derive(Default)]
@@ -70,33 +69,32 @@ impl<E: Executor + Sync> Pass<E> for LinalgToStandard {
         Some("builtin.module")
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && (ssa.op(o).is::<linalg::Generic>() || cx.behaviors().generalize().contains(ssa, o))).collect();
-        let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
-        let mut b = Build::new(ssa, cx.dialects());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| o != op && (rw.ssa().op(o).is::<linalg::Generic>() || rw.behaviors().generalize().contains(rw.ssa(), o))).collect();
+        let Some(&top) = rw.ssa().op(op).regions().first().and_then(|&r| rw.ssa().region(r).blocks().first()) else { return Ok(()) };
         for o in ops {
-            let name = match b.ssa.op(o).get::<linalg::Generic>() {
+            let name = match rw.ssa().op(o).get::<linalg::Generic>() {
                 Some(g) => match g.library_call.map(|x| ctx.attr_data(x)) {
                     Some(AttrData::Str { text: lit, .. }) => String::from(ctx.sym_str(*lit)),
                     _ => return Err(PassError::new(Pass::<E>::name(self), "No library call defined for op").at(o)),
                 },
                 None => {
-                    let n = b.ssa.op(o).name().replace('.', "_");
+                    let n = rw.ssa().op(o).name().replace('.', "_");
                     let mut parts = Vec::new();
-                    for &v in b.ssa.op(o).operands() {
-                        let Some(m) = mangle(ctx, b.ssa.value(v).ty()) else { return Err(PassError::new(Pass::<E>::name(self), "No library call defined for op").at(o)) };
+                    for &v in rw.ssa().op(o).operands() {
+                        let Some(m) = mangle(ctx, rw.ssa().value(v).ty()) else { return Err(PassError::new(Pass::<E>::name(self), "No library call defined for op").at(o)) };
                         parts.push(m);
                     }
                     alloc::format!("{n}_{}", parts.join("_"))
                 }
             };
-            if !b.ssa.op(o).results().is_empty() {
+            if !rw.ssa().op(o).results().is_empty() {
                 return Err(PassError::new(Pass::<E>::name(self), "Library call for linalg operation can be generated only for ops that have void return types").at(o));
             }
-            let operands = b.ssa.op(o).operands().to_vec();
-            let types: Vec<Ty> = operands.iter().map(|&v| dynamic_layout(ctx, b.ssa.value(v).ty())).collect();
-            let exists = b.ssa.block(top).ops().any(|f| b.ssa.op(f).get::<func::FuncOp>().is_some_and(|f| f.sym_name == name));
+            let operands = rw.ssa().op(o).operands().to_vec();
+            let types: Vec<Ty> = operands.iter().map(|&v| dynamic_layout(ctx, rw.ssa().value(v).ty())).collect();
+            let exists = rw.ssa().block(top).ops().any(|f| rw.ssa().op(f).get::<func::FuncOp>().is_some_and(|f| f.sym_name == name));
             if !exists {
                 let decl = func::FuncOp {
                     sym_name: name.clone(),
@@ -105,20 +103,20 @@ impl<E: Executor + Sync> Pass<E> for LinalgToStandard {
                     attrs: alloc::vec![(ctx.sym("llvm.emit_c_interface"), Attr::UNIT)],
                     ..Default::default()
                 };
-                let last = b.ssa.block(top).last_op();
-                b.op(&decl, last.map_or(At::End(top), At::Before));
+                let last = rw.ssa().block(top).last_op();
+                rw.create_at(&decl, last.map_or(At::End(top), At::Before));
             }
             let mut args: Vec<ValueId> = Vec::new();
             for (&v, t) in operands.iter().zip(&types) {
-                if b.ssa.value(v).ty() == *t {
+                if rw.ssa().value(v).ty() == *t {
                     args.push(v);
                 } else {
-                    args.push(b.value(&memref::CastOp { source: v, dest: *t, ..Default::default() }, At::Before(o)));
+                    args.push(rw.new_value(&memref::CastOp { source: v, dest: *t, ..Default::default() }, At::Before(o)));
                 }
             }
             let callee = AttrData::SymbolRef(alloc::vec![ctx.sym(&name)].into());
-            b.op(&func::Call { callee: ctx.attr(callee), operands: args, ..Default::default() }, At::Before(o));
-            b.ssa.op_mut(o).erase();
+            rw.create_at(&func::Call { callee: ctx.attr(callee), operands: args, ..Default::default() }, At::Before(o));
+            rw.erase(o);
         }
         Ok(())
     }

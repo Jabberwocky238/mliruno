@@ -28,15 +28,15 @@ use core::marker::PhantomData;
 use functable::Executor;
 use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 use unoalloc::RegClass;
 
 use super::pre_regalloc::PreRegAllocStep;
-use super::regalloc::{self, ClassRegs, Config, Cursor, Cx, Isa, RegFile};
+use super::regalloc::{self, ClassRegs, Config, Cursor, Isa, RegFile};
 use super::riscv_pool;
 use super::target_pass::{Step, finish};
 use crate::passes::RvXlen;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// riscv 的寄存器分配与栈帧；XLEN 是类型参数（[`Rv64`] / [`Rv32`]，SPEC 12.20.2）
 pub struct RiscvRegAlloc<X = Rv64> {
@@ -109,9 +109,9 @@ impl<X: RvXlen> Config for RiscvRegAlloc<X> {
         self.fast
     }
 
-    fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
-        regalloc::run((exec, cx), ssa, op, &self.isa(), self.fast)?;
-        relax_branches(ssa, cx.dialects(), op);
+    fn allocate(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), String> {
+        regalloc::run(exec, rw, op, &self.isa(), self.fast)?;
+        relax_branches(rw, op);
         Ok(())
     }
 }
@@ -127,12 +127,12 @@ impl<X: RvXlen, E: Executor + Sync> Pass<E> for RiscvRegAlloc<X> {
         self.pool.is_empty()
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         if !self.pool.is_empty() {
-            riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
+            riscv_pool::run::<X>(rw, op, &self.pool).map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
         }
-        PreRegAllocStep::run((exec, cx), ssa, op, self).and_then(|()| self.allocate((exec, cx), ssa, op)).map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
-        finish(ssa, op);
+        PreRegAllocStep::run(exec, rw, op, self).and_then(|()| self.allocate(exec, rw, op)).map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
+        finish(rw, op);
         Ok(())
     }
 }
@@ -144,24 +144,24 @@ const BRANCH_RANGE: i64 = 4096;
 
 /// 条件跳转的目标可能超出 ±4 KiB 时改成反着跳过一块、那块里 `j` 到目标（±1 MiB）：块的位置按每条 op
 /// [`OP_BYTES`] 估上界，把超出的都改掉再重新估，直到都放得下（改了只会让别的更远，所以改哪些与次序无关）
-fn relax_branches(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, op: OpId) {
-    for f in regalloc::funcs(ssa, op) {
-        let region = ssa.op(f).regions()[0];
+fn relax_branches(rw: &mut PassRewriter<'_, '_>, op: OpId) {
+    for f in regalloc::funcs(rw.ssa(), op) {
+        let region = rw.ssa().op(f).regions()[0];
         loop {
-            let blocks = ssa.region(region).blocks().to_vec();
+            let blocks = rw.ssa().region(region).blocks().to_vec();
             let mut start = alloc::collections::BTreeMap::new();
             let mut at = 0i64;
             for &b in &blocks {
                 start.insert(b, at);
-                at += OP_BYTES * ssa.block(b).ops().count() as i64;
+                at += OP_BYTES * rw.ssa().block(b).ops().count() as i64;
             }
             let far: Vec<(usize, OpId, riscv::Bcond)> = blocks
                 .iter()
                 .enumerate()
                 .filter_map(|(i, &b)| {
-                    let t = ssa.block(b).last_op()?;
-                    let bc = ssa.op(t).get::<riscv::Bcond>()?;
-                    let here = start[&b] + OP_BYTES * (ssa.block(b).ops().count() as i64 - 1);
+                    let t = rw.ssa().block(b).last_op()?;
+                    let bc = rw.ssa().op(t).get::<riscv::Bcond>()?;
+                    let here = start[&b] + OP_BYTES * (rw.ssa().block(b).ops().count() as i64 - 1);
                     ((start[&bc.dest] - here).abs() >= BRANCH_RANGE - OP_BYTES).then_some((i, t, bc))
                 })
                 .collect();
@@ -170,12 +170,10 @@ fn relax_branches(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::D
             }
             // 从后往前插块，前面的下标不变
             for (i, t, bc) in far.into_iter().rev() {
-                let hop = ssa.region_mut(region).insert_block(i + 1);
-                let mut cx = Cx::new(ssa, dialects);
-                cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new(), ..Default::default() });
+                let hop = rw.insert_block(region, i + 1);
+                rw.create_at(&riscv::J { dest: bc.dest, dest_args: Vec::new(), ..Default::default() }, At::End(hop));
                 let flipped = riscv::Bcond { cond: bc.cond ^ 1, dest: bc.fall, dest_args: bc.fall_args.clone(), fall: hop, fall_args: Vec::new(), ..bc };
-                // 同一个 op 换属性与后继，不会失败
-                let _ = ssa.op_mut(t).update(&flipped);
+                assert!(rw.update(t, &flipped), "同一个 op 换属性与后继，不会失败");
             }
         }
     }
@@ -201,12 +199,12 @@ const ADDR: u8 = 31;
 const AUIPC: u8 = 28;
 
 /// `t6 = v`（|v| < 2^31）：`lui` + `addiw`（RV32 为 `addi`，见 [`RvXlen::add_imm_word`]）
-fn li<X: RvXlen>(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
+fn li<X: RvXlen>(rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
     let lo = (v << 52) >> 52;
     let hi = ((v - lo) >> 12) & 0xF_FFFF;
-    let mut r = cx.val(c, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi), ..Default::default() });
+    let mut r = c.val(rw, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi), ..Default::default() });
     if lo != 0 {
-        r = cx.val(c, &X::add_imm_word(r, Gpr::x(ADDR), Lo12::Imm(lo)));
+        r = c.val(rw, &X::add_imm_word(r, Gpr::x(ADDR), Lo12::Imm(lo)));
     }
     r
 }
@@ -227,11 +225,11 @@ impl<X: RvXlen> Riscv<X> {
     }
 
     /// （基址, 12 位偏移）：放不进时用 t6 现算
-    fn addr(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, off: i64) -> (ValueId, i64) {
+    fn addr(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, base: ValueId, off: i64) -> (ValueId, i64) {
         if fits12(off) {
             return (base, off);
         }
-        (self.add_const(cx, c, base, off, ADDR), 0)
+        (self.add_const(rw, c, base, off, ADDR), 0)
     }
 }
 
@@ -244,17 +242,17 @@ impl<X: RvXlen> Isa for Riscv<X> {
         self.unwind
     }
 
-    fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
+    fn frame_info(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
         if !self.unwind {
             return;
         }
-        cx.put(c, &riscv::Cfi { kind: riscv::Cfi::DEF_CFA_OFFSET, reg: 2, offset: cfa, ..Default::default() });
+        c.put(rw, &riscv::Cfi { kind: riscv::Cfi::DEF_CFA_OFFSET, reg: 2, offset: cfa, ..Default::default() });
         for &(class, r, offset) in saves {
             let reg = match class {
                 RegClass::Int => u16::from(r),
                 _ => 32 + u16::from(r),
             };
-            cx.put(c, &riscv::Cfi { kind: riscv::Cfi::OFFSET, reg, offset, ..Default::default() });
+            c.put(rw, &riscv::Cfi { kind: riscv::Cfi::OFFSET, reg, offset, ..Default::default() });
         }
     }
 
@@ -294,65 +292,65 @@ impl<X: RvXlen> Isa for Riscv<X> {
     }
 
     /// `auipc` 在每个使用者前重算
-    fn prepare(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
-        let ops: Vec<OpId> = cx.ssa.region(region).blocks().iter().flat_map(|&b| cx.ssa.block(b).ops()).filter(|&o| cx.ssa.op(o).is::<riscv::Auipc>()).collect();
+    fn prepare(&self, rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+        let ops: Vec<OpId> = rw.ssa().region(region).blocks().iter().flat_map(|&b| rw.ssa().block(b).ops()).filter(|&o| rw.ssa().op(o).is::<riscv::Auipc>()).collect();
         for a in ops {
-            let Some(op) = cx.ssa.op(a).get::<riscv::Auipc>() else { continue };
-            let v = cx.ssa.op(a).results()[0];
-            let mut users: Vec<OpId> = cx.ssa.value(v).uses().iter().map(|u| u.op).collect();
+            let Some(op) = rw.ssa().op(a).get::<riscv::Auipc>() else { continue };
+            let v = rw.ssa().op(a).results()[0];
+            let mut users: Vec<OpId> = rw.ssa().value(v).uses().iter().map(|u| u.op).collect();
             users.dedup();
             for u in users {
                 let mut c = Cursor { at: At::Before(u) };
-                let nv = cx.val(&mut c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: op.imm.clone(), ..Default::default() });
-                cx.ssa.value_mut(v).replace_uses_if(nv, |x| x.op == u);
+                let nv = c.val(rw, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: op.imm.clone(), ..Default::default() });
+                rw.replace_uses_if(v, nv, |x| x.op == u);
             }
-            cx.ssa.op_mut(a).erase();
+            rw.erase(a);
         }
     }
 
-    fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let ctx = cx.ssa.ctx();
-        match reg_of(ctx, cx.ssa.value(src).ty()) {
-            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
-            Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
-            _ => cx.val(c, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0), ..Default::default() }),
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
+        let ctx = rw.ctx();
+        match reg_of(ctx, rw.ssa().value(src).ty()) {
+            Some((RegClass::Float, _)) if self.single => c.val(rw, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
+            Some((RegClass::Float, _)) => c.val(rw, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
+            _ => c.val(rw, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0), ..Default::default() }),
         }
     }
 
-    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
-        let ctx = &cx.ssa.ctx().clone();
-        let (base, off) = self.addr(cx, c, base, off);
+    fn load(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
+        let ctx = rw.ctx();
+        let (base, off) = self.addr(rw, c, base, off);
         match reg_of(ctx, ty) {
-            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
-            Some((RegClass::Float, _)) => cx.val(c, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
-            _ => cx.val(c, &X::load_word(base, Gpr::x(rd), Lo12::Imm(off))),
+            Some((RegClass::Float, _)) if self.single => c.val(rw, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
+            Some((RegClass::Float, _)) => c.val(rw, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
+            _ => c.val(rw, &X::load_word(base, Gpr::x(rd), Lo12::Imm(off))),
         }
     }
 
-    fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let ctx = &cx.ssa.ctx().clone();
-        let (base, off) = self.addr(cx, c, base, off);
-        match reg_of(ctx, cx.ssa.value(v).ty()) {
-            Some((RegClass::Float, _)) if self.single => cx.put(c, &riscv::Fsw { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
-            Some((RegClass::Float, _)) => cx.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
-            _ => cx.put(c, &X::store_word(v, base, Lo12::Imm(off))),
+    fn store(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        let ctx = rw.ctx();
+        let (base, off) = self.addr(rw, c, base, off);
+        match reg_of(ctx, rw.ssa().value(v).ty()) {
+            Some((RegClass::Float, _)) if self.single => c.put(rw, &riscv::Fsw { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
+            Some((RegClass::Float, _)) => c.put(rw, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
+            _ => c.put(rw, &X::store_word(v, base, Lo12::Imm(off))),
         };
     }
 
-    fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
+    fn add_const(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
         if fits12(v) {
-            cx.val(c, &riscv::Addi { rs1: base, rd: Gpr::x(rd), imm: Lo12::Imm(v), ..Default::default() })
+            c.val(rw, &riscv::Addi { rs1: base, rd: Gpr::x(rd), imm: Lo12::Imm(v), ..Default::default() })
         } else {
-            let k = li::<X>(cx, c, v);
-            cx.val(c, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd), ..Default::default() })
+            let k = li::<X>(rw, c, v);
+            c.val(rw, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd), ..Default::default() })
         }
     }
 
-    fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
+    fn jump(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
         if fall {
-            cx.put(c, &riscv::Fallthrough { dest, dest_args: Vec::new(), ..Default::default() });
+            c.put(rw, &riscv::Fallthrough { dest, dest_args: Vec::new(), ..Default::default() });
         } else {
-            cx.put(c, &riscv::J { dest, dest_args: Vec::new(), ..Default::default() });
+            c.put(rw, &riscv::J { dest, dest_args: Vec::new(), ..Default::default() });
         }
     }
 
@@ -361,11 +359,11 @@ impl<X: RvXlen> Isa for Riscv<X> {
     }
 
     /// 整数 ↔ 浮点寄存器的位拷贝：`fmv.w.x` / `fmv.x.w`（RV64 为 `fmv.d.x` / `fmv.x.d`）
-    fn cross_mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId {
-        let ctx = cx.ssa.ctx();
+    fn cross_mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId {
+        let ctx = rw.ctx();
         match reg_of(ctx, ty) {
-            Some((RegClass::Float, _)) => cx.val(c, &X::mv_to_fp(src, Fpr::f(dst))),
-            _ => cx.val(c, &X::mv_to_gp(src, Gpr::x(dst))),
+            Some((RegClass::Float, _)) => c.val(rw, &X::mv_to_fp(src, Fpr::f(dst))),
+            _ => c.val(rw, &X::mv_to_gp(src, Gpr::x(dst))),
         }
     }
 }

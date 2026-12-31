@@ -25,7 +25,7 @@ use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::ViewTypes;
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// arm-sme-vector-legalization
 pub struct ArmSmeVectorLegalization {
@@ -53,12 +53,13 @@ impl<E: Executor + Sync> Pass<E> for ArmSmeVectorLegalization {
         "arm-sme-vector-legalization"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.pre.run((exec, cx), ssa, op)?;
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.pre.run(exec, rw, op)?;
+        let ssa = rw.ssa();
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if convertible(ssa, f) {
-                legalize(cx, ssa, f);
+            if convertible(rw.ssa(), f) {
+                legalize(rw, f);
             }
         }
         Ok(())
@@ -194,8 +195,8 @@ fn convertible(ssa: &StaticSingleAssignment<'_>, f: OpId) -> bool {
 }
 
 /// 改写一个函数
-fn legalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
-    let ctx = cx.ctx();
+fn legalize(rw: &mut PassRewriter<'_, '_>, f: OpId) {
+    let (ctx, ssa) = (rw.ctx(), rw.ssa());
     let Some(fo) = ssa.op(f).get::<func::FuncOp>() else { return };
     let Some(&entry) = ssa.region(fo.body).blocks().first() else { return };
     let mut map: IdMap<ValueId, Vec<ValueId>> = IdMap::default();
@@ -203,33 +204,34 @@ fn legalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
     let args = ssa.block(entry).args().to_vec();
     let mut old_args = Vec::new();
     for (i, &a) in args.iter().enumerate().rev() {
-        let Some(s) = Split::of(ctx, ssa.value(a).ty()) else { continue };
-        let tiles: Vec<ValueId> = (0..s.count()).map(|k| ssa.block_mut(entry).insert_arg(i + 1 + k, s.tile, None)).collect();
+        let Some(s) = Split::of(ctx, rw.ssa().value(a).ty()) else { continue };
+        let tiles: Vec<ValueId> = (0..s.count()).map(|k| rw.insert_arg(entry, i + 1 + k, s.tile)).collect();
         map.insert(a, tiles);
         old_args.push(i);
     }
     // 2. 逐个改写
-    let ops: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
+    let ops: Vec<OpId> = rw.ssa().op(f).preorder().skip(1).collect();
     let mut dead = Vec::new();
-    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    let mut rules = rw.tracked();
     for o in ops {
-        if !rw.ssa().op(o).exists() {
+        if !rules.ssa().op(o).exists() {
             continue;
         }
-        if rewrite(&mut rw, o, &mut map) {
+        if rewrite(&mut rules, o, &mut map) {
             dead.push(o);
         }
     }
-    drop(rw);
+    drop(rules);
     // 3. 删掉被改写的 op（后的先删）、旧参数，更新函数类型
     for &o in dead.iter().rev() {
-        if ssa.op(o).exists() {
-            ssa.op_mut(o).erase();
+        if rw.ssa().op(o).exists() {
+            rw.erase(o);
         }
     }
     for i in old_args {
-        ssa.block_mut(entry).erase_arg(i);
+        rw.erase_block_args(entry, &[i]);
     }
+    let ssa = rw.ssa();
     let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
     let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
@@ -241,7 +243,6 @@ fn legalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
         }
     }
     fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() });
-    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     rw.update(f, &fo);
 }
 

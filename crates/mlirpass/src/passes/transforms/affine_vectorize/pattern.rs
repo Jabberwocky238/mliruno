@@ -18,7 +18,7 @@ pub(super) struct Pattern<'p, 'r, 's, 'a> {
 
 impl Pattern<'_, '_, '_, '_> {
     pub(super) fn filter(&self, l: OpId, level: usize) -> bool {
-        let ctx = self.an.cx.ctx();
+        let ctx = self.an.ssa().ctx();
         if !self.parallel.contains(&l) {
             return false;
         }

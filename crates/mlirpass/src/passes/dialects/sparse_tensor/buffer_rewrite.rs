@@ -15,11 +15,11 @@ use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::{linalg, memref, scf, sparse_tensor};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::behaviors::ViewTypes;
 use crate::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// 稀疏缓冲区辅助 op 的改写
 pub struct SparseBufferRewrite {
@@ -46,8 +46,8 @@ impl<E: Executor + Sync> Pass<E> for SparseBufferRewrite {
         "sparse-buffer-rewrite"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

@@ -6,7 +6,7 @@
 //! 以及把 `gpu.launch_func` 的实参换成 llvm 值（memref 展开成描述符各字段或 bare 指针，异步依赖换成流）。
 //! `!gpu.async.token` 换成流 / 事件指针 `!llvm.ptr`；`gpu.module` 里面不动。运行时函数在模块末尾按首次使用的先后声明。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -16,8 +16,8 @@ use mlirformat::dialects::{builtin, gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::memref_to_llvm::{Desc, Layout};
-use super::{positions, Build, ConvertToLlvm, LlvmTypes};
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleTable};
+use super::{positions, ConvertToLlvm, LlvmTypes, cast_to};
+use crate::{Canonicalize, Pass, PassRewriter, PassError, RuleTable};
 
 /// gpu-to-llvm
 #[derive(Default)]
@@ -61,30 +61,29 @@ impl<E: Executor + Sync> Pass<E> for GpuToLlvm {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
         // 同上游先跑的一轮贪婪改写（向量 transfer / from_elements 的展开）：驱动顺带折叠各 op（如全真掩码的 vector.mask）
         let mut rules = RuleTable::new();
         crate::behaviors::register_mask_folds(&mut rules);
-        Canonicalize::with_rules(rules).top_down(true).run((exec, cx), ssa, root)?;
-        ConvertToLlvm::new(self.types).bare_ptr_call_conv(self.host_bare).run((exec, cx), ssa, root)?;
-        let t = self.types.data_layout(ssa, root);
-        let ops: Vec<OpId> = ssa
+        Canonicalize::with_rules(rules).top_down(true).run(exec, rw, root)?;
+        ConvertToLlvm::new(self.types).bare_ptr_call_conv(self.host_bare).run(exec, rw, root)?;
+        let t = self.types.data_layout(rw.ssa(), root);
+        let ops: Vec<OpId> = rw.ssa()
             .op(root)
             .preorder()
-            .filter(|&o| ssa.op(o).name().starts_with("gpu.") && !ssa.op(o).ancestors().any(|p| ssa.op(p).is::<gpu::GPUModuleOp>()))
+            .filter(|&o| rw.ssa().op(o).name().starts_with("gpu.") && !rw.ssa().op(o).ancestors().any(|p| rw.ssa().op(p).is::<gpu::GPUModuleOp>()))
             .collect();
-        let mut b = Build::new(ssa, cx.dialects());
         let g = Lower { t, kernel_bare: self.kernel_bare, intersperse: self.intersperse };
         for o in ops {
-            if b.ssa.op(o).exists() {
-                g.lower(&mut b, o);
+            if rw.ssa().op(o).exists() {
+                g.lower(rw, o);
             }
         }
         // 改写后没人用的类型转换
-        let casts: Vec<OpId> = b.ssa.op(root).preorder().filter(|&o| b.ssa.op(o).is::<UnrealizedConversionCast>()).collect();
+        let casts: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).is::<UnrealizedConversionCast>()).collect();
         for &o in casts.iter().rev() {
-            if b.ssa.op(o).exists() && b.ssa.op(o).results().iter().all(|&r| !b.ssa.value(r).has_uses()) {
-                b.ssa.op_mut(o).erase();
+            if rw.ssa().op(o).exists() && rw.ssa().op(o).results().iter().all(|&r| !rw.ssa().value(r).has_uses()) {
+                rw.erase(o);
             }
         }
         Ok(())
@@ -107,20 +106,20 @@ fn module_block(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<BlockId> {
 }
 
 impl Lower {
-    fn lower(&self, b: &mut Build<'_, '_>, o: OpId) {
-        let _ = self.wait(b, o).or_else(|| self.alloc(b, o)).or_else(|| self.dealloc(b, o)).or_else(|| self.memcpy(b, o)).or_else(|| self.memset(b, o)).or_else(|| self.launch(b, o)).or_else(|| self.set_device(b, o));
+    fn lower(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) {
+        let _ = self.wait(rw, o).or_else(|| self.alloc(rw, o)).or_else(|| self.dealloc(rw, o)).or_else(|| self.memcpy(rw, o)).or_else(|| self.memset(rw, o)).or_else(|| self.launch(rw, o)).or_else(|| self.set_device(rw, o));
     }
 
     /// 调用运行时函数 `name`（模块里没有就在末尾声明）
-    fn call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>) -> Option<ValueId> {
-        let ctx = &b.ssa.ctx().clone();
-        let top = module_block(b.ssa, op)?;
-        let exists = b.ssa.block(top).ops().filter_map(|f| b.ssa.op(f).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
+    fn call(&self, rw: &mut PassRewriter<'_, '_>, op: OpId, at: At, name: &str, ret: Option<Ty>, arg_tys: &[Ty], args: Vec<ValueId>) -> Option<ValueId> {
+        let ctx = rw.ctx();
+        let top = module_block(rw.ssa(), op)?;
+        let exists = rw.ssa().block(top).ops().filter_map(|f| rw.ssa().op(f).get::<llvm::LLVMFuncOp>()).any(|f| matches!(ctx.attr_data(f.sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == name));
         if !exists {
             let fty = self.t.func_type(ctx, arg_tys, ret.as_slice());
-            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(fty)), ..Default::default() }, At::End(top));
+            rw.create_at(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(fty)), ..Default::default() }, At::End(top));
         }
-        let c = b.op(
+        let c = rw.create_at(
             &llvm::CallOp {
                 callee: Some(ctx.symbol_ref(name)),
                 callee_operands: args,
@@ -130,38 +129,38 @@ impl Lower {
             },
             at,
         );
-        b.ssa.op(c).results().first().copied()
+        rw.ssa().op(c).results().first().copied()
     }
 
-    fn ptr_call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, args: Vec<ValueId>) -> Option<ValueId> {
-        let p = self.t.ptr(b.ssa.ctx());
+    fn ptr_call(&self, rw: &mut PassRewriter<'_, '_>, op: OpId, at: At, name: &str, args: Vec<ValueId>) -> Option<ValueId> {
+        let p = self.t.ptr(rw.ctx());
         let tys = alloc::vec![p; args.len()];
-        self.call(b, op, at, name, Some(p), &tys, args)
+        self.call(rw, op, at, name, Some(p), &tys, args)
     }
 
-    fn void_call(&self, b: &mut Build<'_, '_>, op: OpId, at: At, name: &str, args: Vec<ValueId>) {
-        let tys = alloc::vec![self.t.ptr(b.ssa.ctx()); args.len()];
-        self.call(b, op, at, name, None, &tys, args);
+    fn void_call(&self, rw: &mut PassRewriter<'_, '_>, op: OpId, at: At, name: &str, args: Vec<ValueId>) {
+        let tys = alloc::vec![self.t.ptr(rw.ctx()); args.len()];
+        self.call(rw, op, at, name, None, &tys, args);
     }
 
     /// 由 `mgpuStreamCreate` 建的流
-    fn is_stream(b: &Build<'_, '_>, v: ValueId) -> bool {
-        let ctx = b.ssa.ctx();
-        b.ssa.value(v).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::CallOp>()).is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == STREAM_CREATE))
+    fn is_stream(rw: &PassRewriter<'_, '_>, v: ValueId) -> bool {
+        let ctx = rw.ctx();
+        rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<llvm::CallOp>()).is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == STREAM_CREATE))
     }
 
     /// 除第一个以外的依赖都换成事件，让 `stream` 等它们（同上游多依赖的处理）
-    fn wait_events(&self, b: &mut Build<'_, '_>, op: OpId, at: At, stream: Option<ValueId>, deps: &[ValueId]) -> Vec<ValueId> {
+    fn wait_events(&self, rw: &mut PassRewriter<'_, '_>, op: OpId, at: At, stream: Option<ValueId>, deps: &[ValueId]) -> Vec<ValueId> {
         let mut events = Vec::new();
         for &d in deps {
-            if !Self::is_stream(b, d) {
+            if !Self::is_stream(rw, d) {
                 events.push(d);
                 continue;
             }
-            let def = b.ssa.value(d).defining_op().expect("流由调用定义");
-            let e = self.ptr_call(b, op, At::After(def), "mgpuEventCreate", Vec::new()).expect("有结果");
-            let e_def = b.ssa.value(e).defining_op().expect("事件由调用定义");
-            self.void_call(b, op, At::After(e_def), "mgpuEventRecord", alloc::vec![e, d]);
+            let def = rw.ssa().value(d).defining_op().expect("流由调用定义");
+            let e = self.ptr_call(rw, op, At::After(def), "mgpuEventCreate", Vec::new()).expect("有结果");
+            let e_def = rw.ssa().value(e).defining_op().expect("事件由调用定义");
+            self.void_call(rw, op, At::After(e_def), "mgpuEventRecord", alloc::vec![e, d]);
             events.push(e);
         }
         let _ = stream;
@@ -169,41 +168,41 @@ impl Lower {
         events
     }
 
-    fn wait(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
-        let r = b.ssa.op(o).get::<gpu::WaitOp>()?;
+    fn wait(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<()> {
+        let r = rw.ssa().op(o).get::<gpu::WaitOp>()?;
         let at = At::Before(o);
         if r.async_token.is_none() {
             for &d in &r.async_dependencies {
-                if Self::is_stream(b, d) {
-                    self.void_call(b, o, at, "mgpuStreamSynchronize", alloc::vec![d]);
-                    self.void_call(b, o, at, "mgpuStreamDestroy", alloc::vec![d]);
+                if Self::is_stream(rw, d) {
+                    self.void_call(rw, o, at, "mgpuStreamSynchronize", alloc::vec![d]);
+                    self.void_call(rw, o, at, "mgpuStreamDestroy", alloc::vec![d]);
                 } else {
-                    self.void_call(b, o, at, "mgpuEventSynchronize", alloc::vec![d]);
-                    self.void_call(b, o, at, "mgpuEventDestroy", alloc::vec![d]);
+                    self.void_call(rw, o, at, "mgpuEventSynchronize", alloc::vec![d]);
+                    self.void_call(rw, o, at, "mgpuEventDestroy", alloc::vec![d]);
                 }
             }
-            b.ssa.op_mut(o).erase();
+            rw.erase(o);
             return Some(());
         }
-        let events = self.wait_events(b, o, at, None, &r.async_dependencies);
-        let stream = self.ptr_call(b, o, at, STREAM_CREATE, Vec::new())?;
+        let events = self.wait_events(rw, o, at, None, &r.async_dependencies);
+        let stream = self.ptr_call(rw, o, at, STREAM_CREATE, Vec::new())?;
         for &e in &events {
-            self.void_call(b, o, at, "mgpuStreamWaitEvent", alloc::vec![stream, e]);
+            self.void_call(rw, o, at, "mgpuStreamWaitEvent", alloc::vec![stream, e]);
         }
         for &e in &events {
-            self.void_call(b, o, at, "mgpuEventDestroy", alloc::vec![e]);
+            self.void_call(rw, o, at, "mgpuEventDestroy", alloc::vec![e]);
         }
-        b.ssa.op_mut(o).replace(&[stream]);
+        rw.replace(o, &[stream]);
         Some(())
     }
 
-    fn zero(&self, b: &mut Build<'_, '_>, at: At, ty: Ty) -> ValueId {
-        b.value(&llvm::ZeroOp { res: ty, ..Default::default() }, at)
+    fn zero(&self, rw: &mut PassRewriter<'_, '_>, at: At, ty: Ty) -> ValueId {
+        rw.new_value(&llvm::ZeroOp { res: ty, ..Default::default() }, at)
     }
 
-    fn alloc(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
-        let ctx = &b.ssa.ctx().clone();
-        let r = b.ssa.op(o).get::<gpu::AllocOp>()?;
+    fn alloc(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<()> {
+        let ctx = rw.ctx();
+        let r = rw.ssa().op(o).get::<gpu::AllocOp>()?;
         let t = self.t;
         let lay = Layout::of(ctx, &t, r.memref).filter(|l| l.identity)?;
         if (r.host_shared && !r.async_token.is_none()) || r.async_dependencies.len() > 1 {
@@ -211,62 +210,62 @@ impl Lower {
         }
         let at = At::Before(o);
         let (sizes, strides, bytes) = {
-            let mut d = Desc::new(b, t, at);
+            let mut d = Desc::new(rw, t, at);
             let (sizes, strides, total) = d.shape(ctx, &lay, &r.dynamic_sizes);
             let bytes = d.bytes(ctx, total, lay.elem);
             (sizes, strides, bytes)
         };
-        let null = self.zero(b, at, t.ptr(ctx));
+        let null = self.zero(rw, at, t.ptr(ctx));
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
-        let shared = b.llvm_const_bits(ctx, 8, u64::from(r.host_shared), at);
-        let mut p = self.call(b, o, at, "mgpuMemAlloc", Some(t.ptr(ctx)), &[t.index(ctx), t.ptr(ctx), Ty::I8], alloc::vec![bytes, stream, shared])?;
+        let shared = rw.llvm_const_bits(ctx, 8, u64::from(r.host_shared), at);
+        let mut p = self.call(rw, o, at, "mgpuMemAlloc", Some(t.ptr(ctx)), &[t.index(ctx), t.ptr(ctx), Ty::I8], alloc::vec![bytes, stream, shared])?;
         if lay.space != 0 {
-            p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: lay.ptr, ..Default::default() }, at);
+            p = rw.new_value(&llvm::AddrSpaceCastOp { arg: p, res: lay.ptr, ..Default::default() }, at);
         }
-        let desc = Desc::new(b, t, at).build_with(ctx, lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
+        let desc = Desc::new(rw, t, at).build_with(ctx, lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
         let memref = r.memref;
-        let m = b.cast_to(desc, memref, at);
+        let m = cast_to(rw, desc, memref, at, &[]);
         if r.async_token.is_none() {
-            b.ssa.op_mut(o).replace(&[m]);
+            rw.replace(o, &[m]);
         } else {
-            b.ssa.op_mut(o).replace(&[m, stream]);
+            rw.replace(o, &[m, stream]);
         }
         Some(())
     }
 
     /// memref 值的描述符与布局
-    fn desc(&self, b: &mut Build<'_, '_>, m: ValueId, at: At) -> Option<(ValueId, Layout)> {
-        let ctx = b.ssa.ctx();
-        let ty = b.ty(m);
+    fn desc(&self, rw: &mut PassRewriter<'_, '_>, m: ValueId, at: At) -> Option<(ValueId, Layout)> {
+        let ctx = rw.ctx();
+        let ty = rw.ty_of(m);
         let lay = Layout::of(ctx, &self.t, ty)?;
         let to = self.t.descriptor_in(ctx, lay.sizes.len(), lay.space);
-        Some((b.cast_to(m, to, at), lay))
+        Some((cast_to(rw, m, to, at, &[]), lay))
     }
 
-    fn dealloc(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
-        let ctx = &b.ssa.ctx().clone();
-        let r = b.ssa.op(o).get::<gpu::DeallocOp>()?;
+    fn dealloc(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<()> {
+        let ctx = rw.ctx();
+        let r = rw.ssa().op(o).get::<gpu::DeallocOp>()?;
         if r.async_dependencies.len() > 1 {
             return Some(());
         }
         let at = At::Before(o);
-        let (d, lay) = self.desc(b, r.memref, at)?;
-        let p = Desc::new(b, self.t, at).get(ctx, d, &[0], lay.ptr);
-        let null = self.zero(b, at, self.t.ptr(ctx));
+        let (d, lay) = self.desc(rw, r.memref, at)?;
+        let p = Desc::new(rw, self.t, at).get(ctx, d, &[0], lay.ptr);
+        let null = self.zero(rw, at, self.t.ptr(ctx));
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
-        self.void_call(b, o, at, "mgpuMemFree", alloc::vec![p, stream]);
+        self.void_call(rw, o, at, "mgpuMemFree", alloc::vec![p, stream]);
         if r.async_token.is_none() {
-            b.ssa.op_mut(o).erase();
+            rw.erase(o);
         } else {
-            b.ssa.op_mut(o).replace(&[stream]);
+            rw.replace(o, &[stream]);
         }
         Some(())
     }
 
     /// 元素个数（同上游 `getNumElements`：静态形状为常量，否则各维大小相乘）
-    fn num_elements(&self, b: &mut Build<'_, '_>, d: ValueId, lay: &Layout, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
-        let mut x = Desc::new(b, self.t, at);
+    fn num_elements(&self, rw: &mut PassRewriter<'_, '_>, d: ValueId, lay: &Layout, at: At) -> ValueId {
+        let ctx = rw.ctx();
+        let mut x = Desc::new(rw, self.t, at);
         if let Some(n) = lay.sizes.iter().copied().collect::<Option<Vec<i64>>>() {
             return x.int(ctx, n.iter().product());
         }
@@ -285,78 +284,78 @@ impl Lower {
     }
 
     /// 对齐指针，不在 0 号地址空间时转过去
-    fn aligned_generic(&self, b: &mut Build<'_, '_>, d: ValueId, lay: &Layout, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
-        let p = Desc::new(b, self.t, at).get(ctx, d, &[1], lay.ptr);
+    fn aligned_generic(&self, rw: &mut PassRewriter<'_, '_>, d: ValueId, lay: &Layout, at: At) -> ValueId {
+        let ctx = rw.ctx();
+        let p = Desc::new(rw, self.t, at).get(ctx, d, &[1], lay.ptr);
         if lay.space == 0 {
             return p;
         }
-        b.value(&llvm::AddrSpaceCastOp { arg: p, res: self.t.ptr(ctx), ..Default::default() }, at)
+        rw.new_value(&llvm::AddrSpaceCastOp { arg: p, res: self.t.ptr(ctx), ..Default::default() }, at)
     }
 
-    fn memcpy(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
-        let ctx = &b.ssa.ctx().clone();
-        let r = b.ssa.op(o).get::<gpu::MemcpyOp>()?;
+    fn memcpy(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<()> {
+        let ctx = rw.ctx();
+        let r = rw.ssa().op(o).get::<gpu::MemcpyOp>()?;
         if r.async_dependencies.len() != 1 || r.async_token.is_none() {
             return Some(());
         }
         let at = At::Before(o);
-        let (sd, sl) = self.desc(b, r.src, at)?;
-        let (dd, dl) = self.desc(b, r.dst, at)?;
+        let (sd, sl) = self.desc(rw, r.src, at)?;
+        let (dd, dl) = self.desc(rw, r.dst, at)?;
         if !sl.identity {
             return Some(());
         }
-        let n = self.num_elements(b, sd, &sl, at);
-        let null = self.zero(b, at, sl.ptr);
-        let g = Desc::new(b, self.t, at).gep(ctx, null, n, sl.elem);
-        let bytes = b.value(&llvm::PtrToIntOp { arg: g, res: self.t.index(ctx), ..Default::default() }, at);
-        let src = self.aligned_generic(b, sd, &sl, at);
-        let dst = self.aligned_generic(b, dd, &dl, at);
+        let n = self.num_elements(rw, sd, &sl, at);
+        let null = self.zero(rw, at, sl.ptr);
+        let g = Desc::new(rw, self.t, at).gep(ctx, null, n, sl.elem);
+        let bytes = rw.new_value(&llvm::PtrToIntOp { arg: g, res: self.t.index(ctx), ..Default::default() }, at);
+        let src = self.aligned_generic(rw, sd, &sl, at);
+        let dst = self.aligned_generic(rw, dd, &dl, at);
         let stream = r.async_dependencies[0];
         let t = self.t;
-        self.call(b, o, at, "mgpuMemcpy", None, &[t.ptr(ctx), t.ptr(ctx), t.index(ctx), t.ptr(ctx)], alloc::vec![dst, src, bytes, stream]);
-        b.ssa.op_mut(o).replace(&[stream]);
+        self.call(rw, o, at, "mgpuMemcpy", None, &[t.ptr(ctx), t.ptr(ctx), t.index(ctx), t.ptr(ctx)], alloc::vec![dst, src, bytes, stream]);
+        rw.replace(o, &[stream]);
         Some(())
     }
 
-    fn memset(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
-        let ctx = &b.ssa.ctx().clone();
-        let r = b.ssa.op(o).get::<gpu::MemsetOp>()?;
+    fn memset(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<()> {
+        let ctx = rw.ctx();
+        let r = rw.ssa().op(o).get::<gpu::MemsetOp>()?;
         if r.async_dependencies.len() != 1 || r.async_token.is_none() {
             return Some(());
         }
         let at = At::Before(o);
-        let vt = b.ty(r.value);
+        let vt = rw.ty_of(r.value);
         let w = ctx.bit_width(vt)?;
         if w != 16 && w != 32 {
             return Some(());
         }
-        let (dd, dl) = self.desc(b, r.dst, at)?;
+        let (dd, dl) = self.desc(rw, r.dst, at)?;
         if !dl.identity {
             return Some(());
         }
-        let n = self.num_elements(b, dd, &dl, at);
+        let n = self.num_elements(rw, dd, &dl, at);
         let it = ctx.int(w);
-        let v = b.value(&llvm::BitcastOp { arg: r.value, res: it, ..Default::default() }, at);
-        let dst = self.aligned_generic(b, dd, &dl, at);
+        let v = rw.new_value(&llvm::BitcastOp { arg: r.value, res: it, ..Default::default() }, at);
+        let dst = self.aligned_generic(rw, dd, &dl, at);
         let stream = r.async_dependencies[0];
         let t = self.t;
         let name = if w == 32 { "mgpuMemset32" } else { "mgpuMemset16" };
-        self.call(b, o, at, name, None, &[t.ptr(ctx), it, t.index(ctx), t.ptr(ctx)], alloc::vec![dst, v, n, stream]);
-        b.ssa.op_mut(o).replace(&[stream]);
+        self.call(rw, o, at, name, None, &[t.ptr(ctx), it, t.index(ctx), t.ptr(ctx)], alloc::vec![dst, v, n, stream]);
+        rw.replace(o, &[stream]);
         Some(())
     }
 
-    fn set_device(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
-        let r = b.ssa.op(o).get::<gpu::SetDefaultDeviceOp>()?;
-        self.call(b, o, At::Before(o), "mgpuSetDefaultDevice", None, &[Ty::I32], alloc::vec![r.dev_index]);
-        b.ssa.op_mut(o).erase();
+    fn set_device(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<()> {
+        let r = rw.ssa().op(o).get::<gpu::SetDefaultDeviceOp>()?;
+        self.call(rw, o, At::Before(o), "mgpuSetDefaultDevice", None, &[Ty::I32], alloc::vec![r.dev_index]);
+        rw.erase(o);
         Some(())
     }
 
-    fn launch(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
-        let ctx = &b.ssa.ctx().clone();
-        let r = b.ssa.op(o).get::<gpu::LaunchFunc>()?;
+    fn launch(&self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<()> {
+        let ctx = rw.ctx();
+        let r = rw.ssa().op(o).get::<gpu::LaunchFunc>()?;
         let t = self.t;
         if r.async_token.is_none() && !r.async_dependencies.is_empty() {
             return Some(());
@@ -365,43 +364,43 @@ impl Lower {
         let stream = match r.async_dependencies.split_first() {
             Some((&first, rest)) => {
                 if !rest.is_empty() {
-                    let events = self.wait_events(b, o, at, Some(first), rest);
+                    let events = self.wait_events(rw, o, at, Some(first), rest);
                     for &e in &events {
-                        self.void_call(b, o, at, "mgpuStreamWaitEvent", alloc::vec![first, e]);
+                        self.void_call(rw, o, at, "mgpuStreamWaitEvent", alloc::vec![first, e]);
                     }
                     for &e in &events {
-                        self.void_call(b, o, at, "mgpuEventDestroy", alloc::vec![e]);
+                        self.void_call(rw, o, at, "mgpuEventDestroy", alloc::vec![e]);
                     }
                 }
                 Some(first)
             }
-            None if !r.async_token.is_none() => self.ptr_call(b, o, at, STREAM_CREATE, Vec::new()),
+            None if !r.async_token.is_none() => self.ptr_call(rw, o, at, STREAM_CREATE, Vec::new()),
             None => None,
         };
         let mut args = Vec::new();
         for &v in &r.kernel_operands {
-            let ty = b.ty(v);
+            let ty = rw.ty_of(v);
             if t.is_unranked_memref(ctx, ty) {
                 if self.kernel_bare {
                     return Some(());
                 }
-                let u = b.cast_to(v, t.unranked_descriptor(ctx), at);
-                let mut x = Desc::new(b, t, at);
+                let u = cast_to(rw, v, t.unranked_descriptor(ctx), at, &[]);
+                let mut x = Desc::new(rw, t, at);
                 args.push(x.get(ctx, u, &[0], t.index(ctx)));
                 args.push(x.get(ctx, u, &[1], t.ptr(ctx)));
             } else if let Some(rank) = t.memref_rank(ctx, ty) {
                 let space = t.memref_space(ctx, ty).unwrap_or(0);
-                let d = b.cast_to(v, t.descriptor_in(ctx, rank, space), at);
+                let d = cast_to(rw, v, t.descriptor_in(ctx, rank, space), at, &[]);
                 if self.kernel_bare {
-                    args.push(Desc::new(b, t, at).get(ctx, d, &[1], t.ptr_in(ctx, space)));
+                    args.push(Desc::new(rw, t, at).get(ctx, d, &[1], t.ptr_in(ctx, space)));
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(ctx, rank, space).into_iter().enumerate() {
-                    args.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
+                    args.push(rw.new_value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
                 }
             } else {
                 let ct = t.convert(ctx, ty);
-                args.push(b.cast_to(v, ct, at));
+                args.push(cast_to(rw, v, ct, at, &[]));
             }
         }
         if self.intersperse {
@@ -410,7 +409,7 @@ impl Lower {
             }
             let mut with = Vec::with_capacity(args.len() * 2);
             for (&a, &v) in args.iter().zip(&r.kernel_operands) {
-                let ty = b.ty(v);
+                let ty = rw.ty_of(v);
                 let lay = Layout::of(ctx, &t, ty)?;
                 let n: i64 = lay.sizes.iter().copied().collect::<Option<Vec<i64>>>()?.iter().product();
                 let bits = i64::from(ctx.bit_width(lay.elem)?);
@@ -418,22 +417,22 @@ impl Lower {
                     return Some(());
                 }
                 with.push(a);
-                with.push(Desc::new(b, t, at).int(ctx, bits / 8 * n));
+                with.push(Desc::new(rw, t, at).int(ctx, bits / 8 * n));
             }
             args = with;
         }
         let idx = t.index(ctx);
-        let cv = |b: &mut Build<'_, '_>, v: ValueId| b.cast_to(v, idx, at);
+        let cv = |rw: &mut PassRewriter<'_, '_>, v: ValueId| cast_to(rw, v, idx, at, &[]);
         let n = gpu::LaunchFunc {
-            grid_size_x: cv(b, r.grid_size_x),
-            grid_size_y: cv(b, r.grid_size_y),
-            grid_size_z: cv(b, r.grid_size_z),
-            block_size_x: cv(b, r.block_size_x),
-            block_size_y: cv(b, r.block_size_y),
-            block_size_z: cv(b, r.block_size_z),
-            cluster_size_x: r.cluster_size_x.iter().map(|&v| cv(b, v)).collect(),
-            cluster_size_y: r.cluster_size_y.iter().map(|&v| cv(b, v)).collect(),
-            cluster_size_z: r.cluster_size_z.iter().map(|&v| cv(b, v)).collect(),
+            grid_size_x: cv(rw, r.grid_size_x),
+            grid_size_y: cv(rw, r.grid_size_y),
+            grid_size_z: cv(rw, r.grid_size_z),
+            block_size_x: cv(rw, r.block_size_x),
+            block_size_y: cv(rw, r.block_size_y),
+            block_size_z: cv(rw, r.block_size_z),
+            cluster_size_x: r.cluster_size_x.iter().map(|&v| cv(rw, v)).collect(),
+            cluster_size_y: r.cluster_size_y.iter().map(|&v| cv(rw, v)).collect(),
+            cluster_size_z: r.cluster_size_z.iter().map(|&v| cv(rw, v)).collect(),
             dynamic_shared_memory_size: r.dynamic_shared_memory_size.clone(),
             kernel_operands: args,
             async_object: stream.into_iter().collect(),
@@ -441,10 +440,10 @@ impl Lower {
             cooperative: r.cooperative,
             ..Default::default()
         };
-        b.op(&n, at);
+        rw.create_at(&n, at);
         match stream {
-            Some(s) if !r.async_token.is_none() => b.ssa.op_mut(o).replace(&[s]),
-            _ => b.ssa.op_mut(o).erase(),
+            Some(s) if !r.async_token.is_none() => rw.replace(o, &[s]),
+            _ => rw.erase(o),
         }
         Some(())
     }

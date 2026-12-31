@@ -27,7 +27,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::Canonicalize;
 use super::linalg_generalize::generalize;
-use crate::{Pass, PassCx, PassError, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleTable};
 
 /// 改写的方向（`-linalg-morph-ops` 的各个选项）
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -67,25 +67,25 @@ impl<E: Executor + Sync> Pass<E> for LinalgMorph {
         self.name
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
         let d = self.dirs;
-        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).name().starts_with("linalg.")).collect();
+        let work: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| o != root && rw.ssa().op(o).name().starts_with("linalg.")).collect();
         for op in work {
-            if !ssa.op(op).exists() {
+            if !rw.ssa().op(op).exists() {
                 continue;
             }
-            let name = String::from(ssa.op(op).name());
+            let name = String::from(rw.ssa().op(op).name());
             if d.named_to_category && named_kind(&name).is_some() {
-                named_to_category(cx, ssa, op);
-            } else if d.category_to_named && name == "linalg.elementwise" && category_to_named(cx, ssa, op) {
+                named_to_category(rw, op);
+            } else if d.category_to_named && name == "linalg.elementwise" && category_to_named(rw, op) {
             } else if (d.named_to_generic || d.category_to_generic) && name != "linalg.generic" {
-                generalize(cx, ssa, op);
+                generalize(rw, op);
             } else if (d.generic_to_named || d.generic_to_category) && name == "linalg.generic" {
-                let op = if self.decompose { decompose_projected_permutation(cx, ssa, op).unwrap_or(op) } else { op };
-                specialize(cx, ssa, op, d.generic_to_category);
+                let op = if self.decompose { decompose_projected_permutation(rw, op).unwrap_or(op) } else { op };
+                specialize(rw, op, d.generic_to_category);
             }
         }
-        self.driver.run((exec, cx), ssa, root)
+        self.driver.run(exec, rw, root)
     }
 }
 
@@ -150,38 +150,38 @@ fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>
 }
 
 /// 在 `before` 前建 op `st`
-pub(super) fn place<'a>(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, mut st: Operation, before: OpId) -> OpId {
-    st.set_loc(ssa.op(before).data().loc());
-    cx.dialects().create_state(ssa, st, At::Before(before))
+pub(super) fn place<'a>(rw: &mut PassRewriter<'_, '_>, mut st: Operation, before: OpId) -> OpId {
+    st.set_loc(rw.ssa().op(before).data().loc());
+    rw.create_state(st, At::Before(before))
 }
 
 /// `new` 顶替 `old`：结果换过去，删掉 `old`
-pub(super) fn replace(ssa: &mut StaticSingleAssignment<'_>, old: OpId, new: OpId) {
-    let (from, to) = (ssa.op(old).results().to_vec(), ssa.op(new).results().to_vec());
+pub(super) fn replace(rw: &mut PassRewriter<'_, '_>, old: OpId, new: OpId) {
+    let (from, to) = (rw.ssa().op(old).results().to_vec(), rw.ssa().op(new).results().to_vec());
     for (o, n) in from.into_iter().zip(to) {
-        ssa.value_mut(o).replace_all_uses(n);
+        rw.replace_all_uses(o, n);
     }
-    ssa.op_mut(old).erase();
+    rw.erase(old);
 }
 
 /// 把 `from` 的块挪进 `new` 的第一个 region
-pub(super) fn move_body(ssa: &mut StaticSingleAssignment<'_>, from: RegionId, new: OpId) {
-    let r = ssa.op(new).regions()[0];
-    ssa.region_mut(from).splice(r, 0);
+pub(super) fn move_body(rw: &mut PassRewriter<'_, '_>, from: RegionId, new: OpId) {
+    let r = rw.ssa().op(new).regions()[0];
+    rw.splice_region(from, r, 0);
 }
 
 /// 给 `new` 造函数体：块参数是各操作数的元素类型，交出第一个参数（copy / fill / broadcast 的函数体）
-fn yield_first(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, new: OpId) {
-    let ctx = cx.ctx();
-    let r = ssa.op(new).regions()[0];
-    let b = ssa.region_mut(r).add_block();
-    let operands = ssa.op(new).operands().to_vec();
+fn yield_first(rw: &mut PassRewriter<'_, '_>, new: OpId) {
+    let ctx = rw.ctx();
+    let r = rw.ssa().op(new).regions()[0];
+    let b = rw.add_block(r);
+    let operands = rw.ssa().op(new).operands().to_vec();
     let mut args = Vec::new();
     for v in operands {
-        let ty = ctx.elem(ssa.value(v).ty());
-        args.push(ssa.block_mut(b).add_arg(ty, None));
+        let ty = ctx.elem(rw.ssa().value(v).ty());
+        args.push(rw.add_arg(b, ty));
     }
-    cx.dialects().create_op(ssa, &linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }, At::End(b));
+    rw.create_at(&linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }, At::End(b));
 }
 
 // ---- 命名 ↔ 类别 ----
@@ -191,33 +191,33 @@ fn elementwise_kind(name: &str) -> linalg::ElementwiseKind {
     mlirformat::Cases::from_word(name).expect("表里的名字都是 `ElementwiseKind` 的取值")
 }
 
-fn named_to_category(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-    let ctx = cx.ctx();
-    let Some(kind) = named_kind(ssa.op(op).name()) else { return };
-    let Some(p) = cx.behaviors().generalize().parts(ssa, op) else { return };
+fn named_to_category(rw: &mut PassRewriter<'_, '_>, op: OpId) {
+    let ctx = rw.ctx();
+    let Some(kind) = named_kind(rw.ssa().op(op).name()) else { return };
+    let Some(p) = rw.behaviors().generalize().parts(rw.ssa(), op) else { return };
     let maps = p.maps.unwrap_or_else(|| {
-        let n = p.outputs.first().map_or(0, |&o| Shaped::of(ssa.value(o).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32));
-        p.inputs.iter().chain(&p.outputs).map(|&v| if Shaped::of(ssa.value(v).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
+        let n = p.outputs.first().map_or(0, |&o| Shaped::of(rw.ssa().value(o).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32));
+        p.inputs.iter().chain(&p.outputs).map(|&v| if Shaped::of(rw.ssa().value(v).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
     });
     let e = linalg::Elementwise { inputs: p.inputs, outputs: p.outputs, kind: elementwise_kind(kind), indexing_maps: Some(ctx.affine_maps(&maps)), result_tensors: p.result_tensors, ..Default::default() };
-    let new = place(cx, ssa, e.to_op(ssa.ctx()), op);
-    move_body(ssa, p.region, new);
-    replace(ssa, op, new);
+    let new = place(rw, e.to_op(rw.ctx()), op);
+    move_body(rw, p.region, new);
+    replace(rw, op, new);
 }
 
 /// maps 全是恒等时换成命名 op；换了返回 `true`
-fn category_to_named(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool {
-    let ctx = cx.ctx();
-    let Some(e) = ssa.op(op).get::<linalg::Elementwise>() else { return false };
+fn category_to_named(rw: &mut PassRewriter<'_, '_>, op: OpId) -> bool {
+    let ctx = rw.ctx();
+    let Some(e) = rw.ssa().op(op).get::<linalg::Elementwise>() else { return false };
     let maps = e.indexing_maps.as_ref().and_then(|a| linalg::NamedParts::maps_of(ctx, *a)).unwrap_or_default();
     if !maps.iter().all(AffineMap::is_identity) {
         return false;
     }
     let kind = mlirformat::Cases::word(e.kind);
-    let Some(st) = named_elementwise(kind, e.inputs.clone(), e.outputs.clone(), e.result_tensors.clone(), ssa.ctx()) else { return false };
-    let new = place(cx, ssa, st, op);
-    move_body(ssa, e.region, new);
-    replace(ssa, op, new);
+    let Some(st) = named_elementwise(kind, e.inputs.clone(), e.outputs.clone(), e.result_tensors.clone(), rw.ctx()) else { return false };
+    let new = place(rw, st, op);
+    move_body(rw, e.region, new);
+    replace(rw, op, new);
     true
 }
 
@@ -271,14 +271,14 @@ impl G {
 
 /// 输入的 map 是带转置 / 广播的投影排列时，先 `linalg.transpose` / `linalg.broadcast` 成与循环同形的张量，map 换成恒等
 /// （上游 `DecomposeProjectedPermutation`）；改了返回新的 generic
-fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Option<OpId> {
-    let ctx = cx.ctx();
-    let g = G::of(ssa, op)?;
-    let tensors = g.inputs.iter().chain(&g.outputs).all(|&v| Shaped::tensor(ssa.value(v).ty(), ctx).is_some());
-    if !tensors || (g.inputs.len() == 1 && g.outputs.len() == 1) || g.single_yield(ssa) || !g.parallel || !g.maps.iter().all(AffineMap::is_projected_permutation) {
+fn decompose_projected_permutation(rw: &mut PassRewriter<'_, '_>, op: OpId) -> Option<OpId> {
+    let ctx = rw.ctx();
+    let g = G::of(rw.ssa(), op)?;
+    let tensors = g.inputs.iter().chain(&g.outputs).all(|&v| Shaped::tensor(rw.ssa().value(v).ty(), ctx).is_some());
+    if !tensors || (g.inputs.len() == 1 && g.outputs.len() == 1) || g.single_yield(rw.ssa()) || !g.parallel || !g.maps.iter().all(AffineMap::is_projected_permutation) {
         return None;
     }
-    let shapes: Vec<Vec<i64>> = g.inputs.iter().chain(&g.outputs).map(|&v| Shaped::dims_of(ssa.value(v).ty(), ctx)).collect::<Option<_>>()?;
+    let shapes: Vec<Vec<i64>> = g.inputs.iter().chain(&g.outputs).map(|&v| Shaped::dims_of(rw.ssa().value(v).ty(), ctx)).collect::<Option<_>>()?;
     if shapes.iter().flatten().any(|&d| d == i64::MIN) {
         return None;
     }
@@ -303,7 +303,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
         if maps[i].is_identity() {
             continue;
         }
-        let elem = ctx.elem(ssa.value(inputs[i]).ty());
+        let elem = ctx.elem(rw.ssa().value(inputs[i]).ty());
         let minor: Vec<i64> = maps[i].results.iter().map(|e| if let AffineExpr::Dim(d) = e { i64::from(*d) } else { 0 }).collect();
         let mut sorted = minor.clone();
         sorted.sort_unstable();
@@ -317,21 +317,21 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
             let src = &shapes[i];
             let tshape: Vec<i64> = perm.iter().map(|&p| src[p as usize]).collect();
             let ty = ctx.tensor(&tshape, elem);
-            let e = place_tensor_empty(cx, ssa, ty, op);
+            let e = place_tensor_empty(rw, ty, op);
             let t = linalg::Transpose { input: inputs[i], init: e, permutation: dense(&perm), result: vec![ty], ..Default::default() };
-            let new = place(cx, ssa, t.to_op(ssa.ctx()), op);
-            yield_first(cx, ssa, new);
-            inputs[i] = ssa.op(new).results()[0];
+            let new = place(rw, t.to_op(rw.ctx()), op);
+            yield_first(rw, new);
+            inputs[i] = rw.ssa().op(new).results()[0];
             changed = true;
         }
         let bcast: Vec<i64> = (0..n as i64).filter(|d| !sorted.contains(d)).collect();
         if !bcast.is_empty() {
             let ty = ctx.tensor(&loops, elem);
-            let e = place_tensor_empty(cx, ssa, ty, op);
+            let e = place_tensor_empty(rw, ty, op);
             let b = linalg::Broadcast { input: inputs[i], init: e, dimensions: dense(&bcast), result: vec![ty], ..Default::default() };
-            let new = place(cx, ssa, b.to_op(ssa.ctx()), op);
-            yield_first(cx, ssa, new);
-            inputs[i] = ssa.op(new).results()[0];
+            let new = place(rw, b.to_op(rw.ctx()), op);
+            yield_first(rw, new);
+            inputs[i] = rw.ssa().op(new).results()[0];
             changed = true;
         }
         maps[i] = AffineMap::identity(n as u32);
@@ -339,33 +339,33 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
     if !changed {
         return None;
     }
-    let old = ssa.op(op).get::<linalg::Generic>()?;
+    let old = rw.ssa().op(op).get::<linalg::Generic>()?;
     let ng = linalg::Generic { inputs, indexing_maps: ctx.affine_maps(&maps), ..old };
-    let new = place(cx, ssa, ng.to_op(ssa.ctx()), op);
-    move_body(ssa, g.region, new);
-    replace(ssa, op, new);
+    let new = place(rw, ng.to_op(rw.ctx()), op);
+    move_body(rw, g.region, new);
+    replace(rw, op, new);
     Some(new)
 }
 
 /// 在 `before` 前建静态形状的 `tensor.empty`
-fn place_tensor_empty(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, ty: Ty, before: OpId) -> ValueId {
-    let mut st = mlirformat::dialects::tensor::EmptyOp { result: ty, ..Default::default() }.to_op(ssa.ctx());
-    st.set_loc(ssa.op(before).data().loc());
-    let e = cx.dialects().create_state(ssa, st, At::Before(before));
-    ssa.op(e).results()[0]
+fn place_tensor_empty(rw: &mut PassRewriter<'_, '_>, ty: Ty, before: OpId) -> ValueId {
+    let mut st = mlirformat::dialects::tensor::EmptyOp { result: ty, ..Default::default() }.to_op(rw.ctx());
+    st.set_loc(rw.ssa().op(before).data().loc());
+    let e = rw.create_state(st, At::Before(before));
+    rw.ssa().op(e).results()[0]
 }
 
-fn specialize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, category: bool) {
-    let Some(g) = G::of(ssa, op) else { return };
-    if elementwise(cx, ssa, &g, category) || contraction(cx, ssa, &g, category) || category {
+fn specialize(rw: &mut PassRewriter<'_, '_>, op: OpId, category: bool) {
+    let Some(g) = G::of(rw.ssa(), op) else { return };
+    if elementwise(rw, &g, category) || contraction(rw, &g, category) || category {
         return;
     }
-    let _ = copy(cx, ssa, &g) || fill(cx, ssa, &g) || broadcast(cx, ssa, &g) || transpose(cx, ssa, &g);
+    let _ = copy(rw, &g) || fill(rw, &g) || broadcast(rw, &g) || transpose(rw, &g);
 }
 
 /// 逐元素：函数体是一个运算加 yield
-fn elementwise(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, category: bool) -> bool {
-    let ctx = cx.ctx();
+fn elementwise(rw: &mut PassRewriter<'_, '_>, g: &G, category: bool) -> bool {
+    let ctx = rw.ctx();
     let arity = g.inputs.len();
     if !g.parallel || g.maps.first().is_none_or(|m| m.dims == 0) || !(arity == 1 || arity == 2) || g.outputs.len() != 1 {
         return false;
@@ -374,18 +374,18 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
     if !identity && !category {
         return false;
     }
-    if g.uses(ssa, arity) || g.body.len() != 2 {
+    if g.uses(rw.ssa(), arity) || g.body.len() != 2 {
         return false;
     }
     let (payload, yield_) = (g.body[0], g.body[1]);
-    let operands = ssa.op(payload).operands().to_vec();
-    if operands.len() < arity || ssa.op(payload).results().len() != 1 || ssa.op(yield_).operands() != [ssa.op(payload).results()[0]] {
+    let operands = rw.ssa().op(payload).operands().to_vec();
+    if operands.len() < arity || rw.ssa().op(payload).results().len() != 1 || rw.ssa().op(yield_).operands() != [rw.ssa().op(payload).results()[0]] {
         return false;
     }
-    if !(0..arity).all(|i| g.uses(ssa, i)) {
+    if !(0..arity).all(|i| g.uses(rw.ssa(), i)) {
         return false;
     }
-    let name = String::from(ssa.op(payload).name());
+    let name = String::from(rw.ssa().op(payload).name());
     let unary = arity == 1;
     let swapped = !unary && operands[0] != g.args[0];
     let scalar = if unary && operands.len() == 2 { operands.iter().position(|v| !g.args.contains(v)) } else { None };
@@ -393,7 +393,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
     let mut kind: Option<(&str, bool)> = None;
     if unary {
         let lhs_one = || {
-            ssa.value(operands[0]).defining_op().and_then(|d| ssa.op(d).get::<mlirformat::dialects::arith::Constant>()).is_some_and(|c| matches!(ctx.attr_data(c.value), AttrData::Float { .. }) && mlirformat::ApFloat::of_attr(ctx, c.value, c.result).is_some_and(|f| f.to_f64() == 1.0))
+            rw.ssa().value(operands[0]).defining_op().and_then(|d| rw.ssa().op(d).get::<mlirformat::dialects::arith::Constant>()).is_some_and(|c| matches!(ctx.attr_data(c.value), AttrData::Float { .. }) && mlirformat::ApFloat::of_attr(ctx, c.value, c.result).is_some_and(|f| f.to_f64() == 1.0))
         };
         kind = match name.as_str() {
             "math.exp" => Some(("exp", true)),
@@ -420,7 +420,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
         }
     }
     if kind.is_none() {
-        let all_bool = operands.iter().all(|&v| matches!(ctx.ty_data(ssa.value(v).ty()), TypeData::Integer { width: 1, .. }));
+        let all_bool = operands.iter().all(|&v| matches!(ctx.ty_data(rw.ssa().value(v).ty()), TypeData::Integer { width: 1, .. }));
         kind = match name.as_str() {
             "arith.addi" | "arith.addf" | "complex.add" => Some("add"),
             "arith.ori" if all_bool => Some("add"),
@@ -453,35 +453,36 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
             extra = Some(i);
         }
         let e = linalg::Elementwise { inputs, outputs: g.outputs.clone(), kind: elementwise_kind(kind), indexing_maps: Some(ctx.affine_maps(&maps)), result_tensors: g.results.clone(), ..Default::default() };
-        let new = place(cx, ssa, e.to_op(ssa.ctx()), g.op);
-        move_body(ssa, g.region, new);
+        let new = place(rw, e.to_op(rw.ctx()), g.op);
+        move_body(rw, g.region, new);
         if let Some(i) = extra {
             // 外部标量成了第 i 个输入：函数体补对应的块参数并改用它
-            let block = ssa.region(ssa.op(new).regions()[0]).blocks()[0];
-            let ty = ssa.value(operands[i]).ty();
-            let arg = ssa.block_mut(block).insert_arg(i, ty, None);
-            ssa.op_mut(payload).set_operand(i, arg);
+            let block = rw.ssa().region(rw.ssa().op(new).regions()[0]).blocks()[0];
+            let ty = rw.ssa().value(operands[i]).ty();
+            let arg = rw.insert_arg(block, i, ty);
+            rw.set_operand(payload, i, arg);
         }
         new
     } else {
-        let Some(st) = named_elementwise(kind, inputs, g.outputs.clone(), g.results.clone(), ssa.ctx()) else { return false };
-        let new = place(cx, ssa, st, g.op);
-        move_body(ssa, g.region, new);
+        let Some(st) = named_elementwise(kind, inputs, g.outputs.clone(), g.results.clone(), rw.ctx()) else { return false };
+        let new = place(rw, st, g.op);
+        move_body(rw, g.region, new);
         new
     };
     if swapped {
         // 输入对调了：块参数随之对调，运算的操作数改回 (arg0, arg1)
-        ssa.op_mut(payload).set_operand(0, g.args[0]);
-        ssa.op_mut(payload).set_operand(1, g.args[1]);
+        rw.set_operand(payload, 0, g.args[0]);
+        rw.set_operand(payload, 1, g.args[1]);
     }
-    replace(ssa, g.op, made);
+    replace(rw, g.op, made);
     true
 }
 
 /// 只有一个操作数、没有副作用的 op（转换之类）往上跳过
-fn skip_unary(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, mut v: ValueId) -> ValueId {
+fn skip_unary(rw: &PassRewriter<'_, '_>, mut v: ValueId) -> ValueId {
+    let ssa = rw.ssa();
     while let Some(d) = ssa.value(v).defining_op() {
-        if ssa.op(d).operands().len() != 1 || !cx.ctx().has_trait(ssa.op(d).data(), Traits::NO_MEMORY_EFFECT) {
+        if ssa.op(d).operands().len() != 1 || !rw.ctx().has_trait(ssa.op(d).data(), Traits::NO_MEMORY_EFFECT) {
             break;
         }
         v = ssa.op(d).operands()[0];
@@ -490,22 +491,23 @@ fn skip_unary(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, mut v: ValueId) 
 }
 
 /// 函数体是乘加：`yield add(arg2, mul(arg0, arg1))`（模去一元转换；同上游 `isContractionBody`）
-fn contraction_body(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, g: &G) -> bool {
-    let ctx = cx.ctx();
+fn contraction_body(rw: &PassRewriter<'_, '_>, g: &G) -> bool {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     if g.args.len() != 3 {
         return false;
     }
     let Some(&y) = g.body.last() else { return false };
     let [yielded] = ssa.op(y).operands() else { return false };
-    let Some(red) = ssa.value(skip_unary(cx, ssa, *yielded)).defining_op() else { return false };
+    let Some(red) = ssa.value(skip_unary(rw, *yielded)).defining_op() else { return false };
     if ssa.op(red).results().len() != 1 || ssa.op(red).operands().len() != 2 {
         return false;
     }
-    let (l, r) = (skip_unary(cx, ssa, ssa.op(red).operands()[0]), skip_unary(cx, ssa, ssa.op(red).operands()[1]));
+    let (l, r) = (skip_unary(rw, ssa.op(red).operands()[0]), skip_unary(rw, ssa.op(red).operands()[1]));
     if l != g.args[2] && r != g.args[2] {
         return false;
     }
-    let contributed = skip_unary(cx, ssa, if matches!(ssa.value(l).def(), Def::Arg(..)) { r } else { l });
+    let contributed = skip_unary(rw, if matches!(ssa.value(l).def(), Def::Arg(..)) { r } else { l });
     let Some(mul) = ssa.value(contributed).defining_op() else { return false };
     if ssa.op(mul).results().len() != 1 || ssa.op(mul).operands().len() != 2 {
         return false;
@@ -517,7 +519,7 @@ fn contraction_body(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, g: &G) -> 
     if !pair {
         return false;
     }
-    let (a, b) = (skip_unary(cx, ssa, ssa.op(mul).operands()[0]), skip_unary(cx, ssa, ssa.op(mul).operands()[1]));
+    let (a, b) = (skip_unary(rw, ssa.op(mul).operands()[0]), skip_unary(rw, ssa.op(mul).operands()[1]));
     (a == g.args[0] && b == g.args[1]) || (a == g.args[1] && b == g.args[0])
 }
 
@@ -593,12 +595,12 @@ fn match_operand(m: &AffineMap, row: usize, want_row: u32, want_col: u32) -> Opt
 }
 
 /// 乘加的缩并：matmul / batch_matmul（类别形态为 `linalg.contract`）
-fn contraction(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, category: bool) -> bool {
-    let ctx = cx.ctx();
-    if g.inputs.len() != 2 || g.outputs.len() != 1 || g.parallel || !g.maps.iter().all(AffineMap::is_projected_permutation) || !contraction_body(cx, ssa, g) {
+fn contraction(rw: &mut PassRewriter<'_, '_>, g: &G, category: bool) -> bool {
+    let ctx = rw.ctx();
+    if g.inputs.len() != 2 || g.outputs.len() != 1 || g.parallel || !g.maps.iter().all(AffineMap::is_projected_permutation) || !contraction_body(rw, g) {
         return false;
     }
-    let Some(unsigned) = cast_kind(ssa, g) else { return false };
+    let Some(unsigned) = cast_kind(rw.ssa(), g) else { return false };
     let cast = unsigned.then(|| linalg::TypeFn::cast_unsigned.attr(ctx));
     let dims = g.maps[2].dims;
     let parallel: Vec<bool> = (0..dims).map(|d| g.maps[2].uses_dim(d)).collect();
@@ -615,7 +617,7 @@ fn contraction(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
     let k = sorted(dims_of(&g.maps[1], &parallel, false).into_iter().filter(|d| ra.contains(d)).collect());
     let st = if category {
         let c = linalg::Contract { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: Some(ctx.affine_maps(&g.maps)), cast, result_tensors: g.results.clone(), ..Default::default() };
-        c.to_op(ssa.ctx())
+        c.to_op(rw.ctx())
     } else if m.len() == 2 && n.len() == 2 && k.len() == 2 {
         // mmt4d：外层 (m0, k0) 与内层 (m1, k1) 两组都能对上（可转置）；保留原 maps，作为附加属性
         if g.maps.iter().any(|x| x.results.len() != 4 || x.dims != 6) {
@@ -632,7 +634,7 @@ fn contraction(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
             attrs.push((ctx.sym("cast"), c));
         }
         attrs.push((ctx.sym("indexing_maps"), ctx.affine_maps(&g.maps)));
-        linalg::Mmt4D { inputs: g.inputs.clone(), outputs: g.outputs.clone(), attrs, result_tensors: g.results.clone(), ..Default::default() }.to_op(ssa.ctx())
+        linalg::Mmt4D { inputs: g.inputs.clone(), outputs: g.outputs.clone(), attrs, result_tensors: g.results.clone(), ..Default::default() }.to_op(rw.ctx())
     } else {
         if m.len() != 1 || n.len() != 1 || k.len() != 1 {
             return false;
@@ -658,14 +660,14 @@ fn contraction(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G, cate
         };
         let maps = Some(ctx.affine_maps(&[make(ta, mi, ki), make(tb, ki, ni), make(tc, mi, ni)]));
         if nb > 0 {
-            linalg::BatchMatmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.to_op(ssa.ctx())
+            linalg::BatchMatmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.to_op(rw.ctx())
         } else {
-            linalg::Matmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.to_op(ssa.ctx())
+            linalg::Matmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.to_op(rw.ctx())
         }
     };
-    let new = place(cx, ssa, st, g.op);
-    move_body(ssa, g.region, new);
-    replace(ssa, g.op, new);
+    let new = place(rw, st, g.op);
+    move_body(rw, g.region, new);
+    replace(rw, g.op, new);
     true
 }
 
@@ -674,39 +676,39 @@ fn unary_parallel(g: &G) -> bool {
     g.parallel && g.inputs.len() == 1 && g.outputs.len() == 1 && g.maps.len() == 2
 }
 
-fn copy(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G) -> bool {
-    if !unary_parallel(g) || !g.maps.iter().all(AffineMap::is_identity) || g.body.len() != 1 || ssa.op(g.body[0]).operands() != [g.args[0]] {
+fn copy(rw: &mut PassRewriter<'_, '_>, g: &G) -> bool {
+    if !unary_parallel(g) || !g.maps.iter().all(AffineMap::is_identity) || g.body.len() != 1 || rw.ssa().op(g.body[0]).operands() != [g.args[0]] {
         return false;
     }
     let c = linalg::Copy { inputs: g.inputs.clone(), outputs: g.outputs.clone(), result_tensors: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, c.to_op(ssa.ctx()), g.op);
-    move_body(ssa, g.region, new);
-    replace(ssa, g.op, new);
+    let new = place(rw, c.to_op(rw.ctx()), g.op);
+    move_body(rw, g.region, new);
+    replace(rw, g.op, new);
     true
 }
 
-fn fill(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G) -> bool {
-    let ctx = cx.ctx();
+fn fill(rw: &mut PassRewriter<'_, '_>, g: &G) -> bool {
+    let ctx = rw.ctx();
     if !g.parallel || g.outputs.len() != 1 || g.body.len() != 1 {
         return false;
     }
-    let value = match (g.inputs.len(), ssa.op(g.body[0]).operands()) {
+    let value = match (g.inputs.len(), rw.ssa().op(g.body[0]).operands()) {
         // 交出 op 外面的常量
-        (0, &[v]) if !g.uses(ssa, 0) && ssa.value(v).defining_op().is_some_and(|d| matches!(ssa.op(d).name(), "arith.constant" | "complex.constant") && ssa.op(d).parent_op() != Some(g.op)) => v,
+        (0, &[v]) if !g.uses(rw.ssa(), 0) && rw.ssa().value(v).defining_op().is_some_and(|d| matches!(rw.ssa().op(d).name(), "arith.constant" | "complex.constant") && rw.ssa().op(d).parent_op() != Some(g.op)) => v,
         // 交出标量输入
-        (1, &[v]) if v == g.args[0] && !g.uses(ssa, 1) && Shaped::dims_of(ssa.value(g.inputs[0]).ty(), ctx).is_none() => g.inputs[0],
+        (1, &[v]) if v == g.args[0] && !g.uses(rw.ssa(), 1) && Shaped::dims_of(rw.ssa().value(g.inputs[0]).ty(), ctx).is_none() => g.inputs[0],
         _ => return false,
     };
     let f = linalg::Fill { inputs: vec![value], outputs: g.outputs.clone(), result_tensors: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, f.to_op(ssa.ctx()), g.op);
-    yield_first(cx, ssa, new);
-    replace(ssa, g.op, new);
+    let new = place(rw, f.to_op(rw.ctx()), g.op);
+    yield_first(rw, new);
+    replace(rw, g.op, new);
     true
 }
 
-fn broadcast(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G) -> bool {
-    let ctx = cx.ctx();
-    if !unary_parallel(g) || !g.single_yield(ssa) || Shaped::dims_of(ssa.value(g.inputs[0]).ty(), ctx).is_none() || Shaped::dims_of(ssa.value(g.outputs[0]).ty(), ctx).is_none() {
+fn broadcast(rw: &mut PassRewriter<'_, '_>, g: &G) -> bool {
+    let ctx = rw.ctx();
+    if !unary_parallel(g) || !g.single_yield(rw.ssa()) || Shaped::dims_of(rw.ssa().value(g.inputs[0]).ty(), ctx).is_none() || Shaped::dims_of(rw.ssa().value(g.outputs[0]).ty(), ctx).is_none() {
         return false;
     }
     let (src, dst) = (&g.maps[0], &g.maps[1]);
@@ -722,15 +724,15 @@ fn broadcast(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G) -> boo
     }
     let dims: Vec<i64> = (0..src.dims).filter(|d| !kept.contains(d)).map(i64::from).collect();
     let b = linalg::Broadcast { input: g.inputs[0], init: g.outputs[0], dimensions: ctx.attr(AttrData::DenseArray { elem: Ty::I64, values: dims.into() }), result: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, b.to_op(ssa.ctx()), g.op);
-    move_body(ssa, g.region, new);
-    replace(ssa, g.op, new);
+    let new = place(rw, b.to_op(rw.ctx()), g.op);
+    move_body(rw, g.region, new);
+    replace(rw, g.op, new);
     true
 }
 
-fn transpose(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G) -> bool {
-    let ctx = cx.ctx();
-    if !unary_parallel(g) || !g.single_yield(ssa) {
+fn transpose(rw: &mut PassRewriter<'_, '_>, g: &G) -> bool {
+    let ctx = rw.ctx();
+    if !unary_parallel(g) || !g.single_yield(rw.ssa()) {
         return false;
     }
     let (src, dst) = (&g.maps[0], &g.maps[1]);
@@ -745,8 +747,8 @@ fn transpose(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, g: &G) -> boo
     }
     let values: Vec<i64> = perm;
     let t = linalg::Transpose { input: g.inputs[0], init: g.outputs[0], permutation: ctx.attr(AttrData::DenseArray { elem: Ty::I64, values: values.into() }), result: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, t.to_op(ssa.ctx()), g.op);
-    move_body(ssa, g.region, new);
-    replace(ssa, g.op, new);
+    let new = place(rw, t.to_op(rw.ctx()), g.op);
+    move_body(rw, g.region, new);
+    replace(rw, g.op, new);
     true
 }

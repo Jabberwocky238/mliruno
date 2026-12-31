@@ -6,16 +6,16 @@
 //! 其余 nvgpu op 暂不转换。
 
 use mlirformat::Shaped;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{FloatKind, Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, llvm, nvgpu, nvvm, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use super::{Build, LlvmTypes};
-use crate::{Pass, PassCx, PassError};
+use super::{LlvmTypes, cast_to};
+use crate::{Pass, PassRewriter, PassError};
 
 /// convert-nvgpu-to-nvvm
 #[derive(Default)]
@@ -34,17 +34,16 @@ impl<E: Executor + Sync> Pass<E> for NvgpuToNvvm {
         "convert-nvgpu-to-nvvm"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| matches!(ssa.op(o).name(), "nvgpu.truncf" | "nvgpu.extf")).collect();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ops: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| matches!(rw.ssa().op(o).name(), "nvgpu.truncf" | "nvgpu.extf")).collect();
         let t = self.types;
         for o in ops {
-            if !b.ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
-            let o = canonical(&mut b, o).unwrap_or(o);
-            let mut e = Em { b: &mut b, t, at: At::Before(o) };
-            if e.b.ssa.op(o).is::<nvgpu::TruncfOp>() {
+            let o = canonical(rw, o).unwrap_or(o);
+            let mut e = Em { rw: &mut *rw, t, at: At::Before(o) };
+            if e.rw.ssa().op(o).is::<nvgpu::TruncfOp>() {
                 let _ = e.truncf(o);
             } else {
                 let _ = e.extf(o);
@@ -90,15 +89,15 @@ fn eff(bw: i64) -> i64 {
 }
 
 /// 标量 / 多维 / 需补齐的输入先变成补齐的一维向量再转换（上游 `NVGPUFPCanonicalizePattern`）；改写了返回新的 nvgpu op
-fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
-    let ctx = &b.ssa.ctx().clone();
-    let (input, out, trunc) = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
+fn canonical(rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<OpId> {
+    let ctx = rw.ctx();
+    let (input, out, trunc) = if let Some(r) = rw.ssa().op(o).get::<nvgpu::TruncfOp>() {
         (r.in_, r.out, true)
     } else {
-        let r = b.ssa.op(o).get::<nvgpu::ExtfOp>()?;
+        let r = rw.ssa().op(o).get::<nvgpu::ExtfOp>()?;
         (r.in_, r.out, false)
     };
-    let in_ty = b.ty(input);
+    let in_ty = rw.ty_of(input);
     let se = ctx.elem(in_ty);
     let de = ctx.elem(out);
     let (sb, db) = (bits(ctx, se), bits(ctx, de));
@@ -121,41 +120,41 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let at = At::Before(o);
     let mut v = input;
     if scalar {
-        v = b.value(&vector::BroadcastOp { source: v, vector: ctx.vector(&[1], se), ..Default::default() }, at);
+        v = rw.new_value(&vector::BroadcastOp { source: v, vector: ctx.vector(&[1], se), ..Default::default() }, at);
     }
     if multi {
-        v = b.value(&vector::ShapeCastOp { source: v, result: ctx.vector(&[n], se), ..Default::default() }, at);
+        v = rw.new_value(&vector::ShapeCastOp { source: v, result: ctx.vector(&[n], se), ..Default::default() }, at);
     }
     if pad {
         let pt = ctx.vector(&[padded], se);
-        let zero = b.value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(pt) }), result: pt, ..Default::default() }, at);
-        v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: ctx.int_array(&[0]), strides: ctx.int_array(&[1]), result: pt, ..Default::default() }, at);
+        let zero = rw.new_value(&arith::Constant { value: ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(pt) }), result: pt, ..Default::default() }, at);
+        v = rw.new_value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: ctx.int_array(&[0]), strides: ctx.int_array(&[1]), result: pt, ..Default::default() }, at);
     }
     let ct = ctx.vector(&[if pad { padded } else { n }], de);
-    let new = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
-        b.op(&nvgpu::TruncfOp { in_: v, out: ct, ..r }, at)
+    let new = if let Some(r) = rw.ssa().op(o).get::<nvgpu::TruncfOp>() {
+        rw.create_at(&nvgpu::TruncfOp { in_: v, out: ct, ..r }, at)
     } else {
-        let r = b.ssa.op(o).get::<nvgpu::ExtfOp>()?;
-        b.op(&nvgpu::ExtfOp { in_: v, out: ct, ..r }, at)
+        let r = rw.ssa().op(o).get::<nvgpu::ExtfOp>()?;
+        rw.create_at(&nvgpu::ExtfOp { in_: v, out: ct, ..r }, at)
     };
-    let mut res = b.ssa.op(new).results()[0];
+    let mut res = rw.ssa().op(new).results()[0];
     let after = At::Before(o);
     if pad {
-        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: ctx.int_array(&[0]), sizes: ctx.int_array(&[n]), strides: ctx.int_array(&[1]), result: ctx.vector(&[n], de), ..Default::default() }, after);
+        res = rw.new_value(&vector::ExtractStridedSliceOp { source: res, offsets: ctx.int_array(&[0]), sizes: ctx.int_array(&[n]), strides: ctx.int_array(&[1]), result: ctx.vector(&[n], de), ..Default::default() }, after);
     }
     if multi {
-        res = b.value(&vector::ShapeCastOp { source: res, result: out, ..Default::default() }, after);
+        res = rw.new_value(&vector::ShapeCastOp { source: res, result: out, ..Default::default() }, after);
     }
     if scalar {
-        res = b.value(&vector::ExtractOp { source: res, static_position: ctx.dense_i64(&[0]), result: de, ..Default::default() }, after);
+        res = rw.new_value(&vector::ExtractOp { source: res, static_position: ctx.dense_i64(&[0]), result: de, ..Default::default() }, after);
     }
-    b.ssa.op_mut(o).replace(&[res]);
+    rw.replace(o, &[res]);
     Some(new)
 }
 
 /// 在固定位置依次建 llvm op 的小工具
 struct Em<'x, 's, 'a> {
-    b: &'x mut Build<'s, 'a>,
+    rw: &'x mut PassRewriter<'s, 'a>,
     t: LlvmTypes,
     at: At,
 }
@@ -165,12 +164,12 @@ impl Em<'_, '_, '_> {
     where
         for<'y> T: mlircontext::Op,
     {
-        self.b.value(op, self.at)
+        self.rw.new_value(op, self.at)
     }
 
     fn c64(&mut self, v: i64) -> ValueId {
-        let ctx = &self.b.ssa.ctx().clone();
-        self.b.llvm_const_bits(ctx, 64, v as u64, self.at)
+        let ctx = &self.rw.ctx().clone();
+        self.rw.llvm_const_bits(ctx, 64, v as u64, self.at)
     }
 
     fn bc(&mut self, v: ValueId, res: Ty) -> ValueId {
@@ -183,20 +182,20 @@ impl Em<'_, '_, '_> {
 
     /// `vec[idx]`（下标常量先建）
     fn get(&mut self, vec: ValueId, idx: i64) -> ValueId {
-        let ctx = &self.b.ssa.ctx().clone();
+        let ctx = &self.rw.ctx().clone();
         let c = self.c64(idx);
-        let res = ctx.elem(self.b.ty(vec));
+        let res = ctx.elem(self.rw.ty_of(vec));
         self.put(&llvm::ExtractElementOp { vector: vec, position: c, res, ..Default::default() })
     }
 
     fn set(&mut self, vec: ValueId, v: ValueId, pos: ValueId) -> ValueId {
-        let res = self.b.ty(vec);
+        let res = self.rw.ty_of(vec);
         self.put(&llvm::InsertElementOp { vector: vec, value: v, position: pos, res, ..Default::default() })
     }
 
     /// 两个相邻 i32 元素当 f32 取出：(lo, hi)
     fn f32_pair(&mut self, src: ValueId, base: i64) -> (ValueId, ValueId) {
-        let ctx = &self.b.ssa.ctx().clone();
+        let ctx = &self.rw.ctx().clone();
         let a = self.get(src, base);
         let c = self.get(src, base + 1);
         let f = TypeData::Float(mlircontext::FloatKind::F32);
@@ -206,7 +205,7 @@ impl Em<'_, '_, '_> {
     /// 截断一组：`src` 为 i32 向量，`base` 起的元素（上游 `createTruncConversion`）
     #[allow(clippy::too_many_arguments)]
     fn trunc_one(&mut self, src: ValueId, base: i64, sk: Kind, dk: Kind, se: Ty, de: Ty, r: &nvgpu::TruncfOp, rnd: nvvm::FPRoundingMode, sat_mode: nvvm::SaturationMode, random: Option<ValueId>) -> ValueId {
-        let ctx = &self.b.ssa.ctx().clone();
+        let ctx = &self.rw.ctx().clone();
         let f16 = TypeData::Float(mlircontext::FloatKind::F16);
         let bf16 = TypeData::Float(mlircontext::FloatKind::BF16);
         let (i8t, i16t, i32t) = (Ty::I8, Ty::I16, Ty::I32);
@@ -243,9 +242,9 @@ impl Em<'_, '_, '_> {
 
     /// nvgpu.truncf（一维向量；上游 `lowerTruncf`）
     fn truncf(&mut self, o: OpId) -> Option<()> {
-        let ctx = &self.b.ssa.ctx().clone();
-        let r = self.b.ssa.op(o).get::<nvgpu::TruncfOp>()?;
-        let in_ty = self.b.ty(r.in_);
+        let ctx = &self.rw.ctx().clone();
+        let r = self.rw.ssa().op(o).get::<nvgpu::TruncfOp>()?;
+        let in_ty = self.rw.ty_of(r.in_);
         let out = r.out;
         if Shaped::dims_of(in_ty, ctx)?.len() != 1 || Shaped::dims_of(out, ctx)?.len() != 1 {
             return None;
@@ -258,12 +257,12 @@ impl Em<'_, '_, '_> {
         let sat_mode = r.sat.unwrap_or(nvvm::SaturationMode::satfinite);
         let conv_out = self.t.convert(ctx, out);
         let conv_in = self.t.convert(ctx, in_ty);
-        let mut input = self.b.cast_to(r.in_, conv_in, self.at);
+        let mut input = cast_to(self.rw, r.in_, conv_in, self.at, &[]);
         if sb == 64 {
             if db >= 16 {
                 let v = self.put(&llvm::FPTruncOp { arg: input, res: conv_out, ..Default::default() });
-                let v = self.b.cast_to(v, out, self.at);
-                self.b.ssa.op_mut(o).replace(&[v]);
+                let v = cast_to(self.rw, v, out, self.at, &[]);
+                self.rw.replace(o, &[v]);
                 return Some(());
             }
             let f32t = TypeData::Float(mlircontext::FloatKind::F32);
@@ -310,14 +309,14 @@ impl Em<'_, '_, '_> {
         } else {
             self.bc(dst, conv_out)
         };
-        let res = self.b.cast_to(res, out, self.at);
-        self.b.ssa.op_mut(o).replace(&[res]);
+        let res = cast_to(self.rw, res, out, self.at, &[]);
+        self.rw.replace(o, &[res]);
         Some(())
     }
 
     /// 扩展一组（上游 `createExtConversion`）
     fn ext_one(&mut self, src: ValueId, sk: Kind, dk: Kind, se: Ty, relu: &Option<Attr>) -> ValueId {
-        let ctx = &self.b.ssa.ctx().clone();
+        let ctx = &self.rw.ctx().clone();
         let f16 = TypeData::Float(mlircontext::FloatKind::F16);
         let bf16 = TypeData::Float(mlircontext::FloatKind::BF16);
         let relu = *relu;
@@ -335,9 +334,9 @@ impl Em<'_, '_, '_> {
 
     /// nvgpu.extf（一维向量；上游 `lowerExtf`）
     fn extf(&mut self, o: OpId) -> Option<()> {
-        let ctx = &self.b.ssa.ctx().clone();
-        let r = self.b.ssa.op(o).get::<nvgpu::ExtfOp>()?;
-        let in_ty = self.b.ty(r.in_);
+        let ctx = &self.rw.ctx().clone();
+        let r = self.rw.ssa().op(o).get::<nvgpu::ExtfOp>()?;
+        let in_ty = self.rw.ty_of(r.in_);
         let out = r.out;
         if Shaped::dims_of(in_ty, ctx)?.len() != 1 || Shaped::dims_of(out, ctx)?.len() != 1 {
             return None;
@@ -349,12 +348,12 @@ impl Em<'_, '_, '_> {
         let conv_out = self.t.convert(ctx, out);
         let conv_in = self.t.convert(ctx, in_ty);
         if sb >= 16 && db >= 32 {
-            let mut v = self.b.cast_to(r.in_, conv_in, self.at);
+            let mut v = cast_to(self.rw, r.in_, conv_in, self.at, &[]);
             if se != de {
                 v = self.put(&llvm::FPExtOp { arg: v, res: conv_out, ..Default::default() });
             }
-            let v = self.b.cast_to(v, out, self.at);
-            self.b.ssa.op_mut(o).replace(&[v]);
+            let v = cast_to(self.rw, v, out, self.at, &[]);
+            self.rw.replace(o, &[v]);
             return Some(());
         }
         let fin = db >= 32;
@@ -371,7 +370,7 @@ impl Em<'_, '_, '_> {
         if !matches!(sk, Kind::F8 | Kind::F6 | Kind::F4) || !matches!(dk, Kind::F16 | Kind::Bf16) {
             return None;
         }
-        let mut input = self.b.cast_to(r.in_, conv_in, self.at);
+        let mut input = cast_to(self.rw, r.in_, conv_in, self.at, &[]);
         if sb == 6 {
             input = self.put(&llvm::ZExtOp { arg: input, res: ctx.vector(&[n], Ty::I8), ..Default::default() });
         }
@@ -408,8 +407,8 @@ impl Em<'_, '_, '_> {
         } else {
             self.bc(dst, conv_out)
         };
-        let res = self.b.cast_to(res, out, self.at);
-        self.b.ssa.op_mut(o).replace(&[res]);
+        let res = cast_to(self.rw, res, out, self.at, &[]);
+        self.rw.replace(o, &[res]);
         Some(())
     }
 }

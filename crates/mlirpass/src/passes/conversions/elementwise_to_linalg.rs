@@ -16,7 +16,7 @@ use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError};
 
 /// 有秩张量上的逐元素 op 换成 `linalg.generic`
 #[derive(Debug, Default, Clone, Copy)]
@@ -42,9 +42,9 @@ fn ranked_tensor(ctx: &Context, t: Ty) -> Option<usize> {
 }
 
 /// 上游 `isElementwiseMappableOpOnRankedTensors`
-fn matches(cx: &PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+fn matches(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
-    let ctx = cx.ctx();
+    let ctx = ssa.ctx();
     if ![Traits::ELEMENTWISE, Traits::SCALARIZABLE, Traits::VECTORIZABLE, Traits::TENSORIZABLE].iter().all(|t| ctx.has_trait(op.data(), t)) {
         return false;
     }
@@ -57,18 +57,17 @@ impl<E: Executor + Sync> Pass<E> for ElementwiseToLinalg {
         "convert-elementwise-to-linalg"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| matches(&cx, ssa, o)).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ops: Vec<OpId> = rw.ssa().op(root).preorder().skip(1).filter(|&o| matches(rw.ssa(), o)).collect();
         for o in ops {
-            convert(&mut rw, o);
+            convert(rw, o);
         }
         Ok(())
     }
 }
 
 /// 上游 `ConvertAnyElementwiseMappableOpOnRankedTensors::matchAndRewrite`
-fn convert(rw: &mut RuleRewriter<'_, '_>, o: OpId) {
+fn convert(rw: &mut PassRewriter<'_, '_>, o: OpId) {
     let ctx = rw.ctx();
     let operands = rw.ssa().op(o).operands().to_vec();
     let results = rw.ssa().op(o).results().to_vec();

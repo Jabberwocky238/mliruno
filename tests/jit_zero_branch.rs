@@ -10,7 +10,7 @@ use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
-use mliruno::pass::{Behaviors, PassCx, PassManager};
+use mliruno::pass::{Behaviors, PassManager};
 use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 
 #[cfg(target_arch = "aarch64")]
@@ -64,7 +64,7 @@ fn a_zero_test_reads_only_the_bits_of_its_type() {
     let exec = one_thread();
     let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Select::new()).add(RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(Select::new()).add(RegAlloc::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     let top = ssa.cfg().top();
     let module = ssa.block(top).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];

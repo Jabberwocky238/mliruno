@@ -7,7 +7,6 @@
 
 mod ptx;
 
-use crate::consts::IrBuild;
 use mlirformat::Cases;
 use mlirformat::dialects::llvm::LlvmPtr;
 use functable::Executor;
@@ -17,11 +16,10 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, Ty, ValueId, TypeTrait};
 use mlirformat::dialects::nvvm;
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use self::ptx::{Mod, Ptx};
-use super::Build;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// convert-nvvm-to-llvm
 #[derive(Default)]
@@ -38,12 +36,11 @@ impl<E: Executor + Sync> Pass<E> for NvvmToLlvm {
         "convert-nvvm-to-llvm"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name().starts_with("nvvm.")).collect();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ops: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).name().starts_with("nvvm.")).collect();
         for o in ops {
-            if b.ssa.op(o).exists() {
-                lower(&mut b, o);
+            if rw.ssa().op(o).exists() {
+                lower(rw, o);
             }
         }
         Ok(())
@@ -65,23 +62,23 @@ struct Spec {
     manual: bool,
 }
 
-fn lower(b: &mut Build<'_, '_>, o: OpId) {
-    let Some(s) = spec(b, o) else { return };
+fn lower(rw: &mut PassRewriter<'_, '_>, o: OpId) {
+    let Some(s) = spec(rw, o) else { return };
     let at = At::Before(o);
     let mut g = Ptx::new();
     for a in s.args {
         let ok = match a {
             Arg::Val(v, m) => {
-                let t = b.ty(v);
-                g.insert(b, Some(v), t, m, at)
+                let t = rw.ty_of(v);
+                g.insert(rw, Some(v), t, m, at)
             }
-            Arg::Out(t) => g.insert(b, None, t, Mod::Write, at),
+            Arg::Out(t) => g.insert(rw, None, t, Mod::Write, at),
         };
         if ok.is_none() {
             return;
         }
     }
-    g.build(b, o, &s.ptx, &s.results, s.predicate, true, s.manual);
+    g.build(rw, o, &s.ptx, &s.results, s.predicate, true, s.manual);
 }
 
 /// 默认的读值（同接口的缺省 `getAsmValues`：操作数依次只读）
@@ -89,30 +86,30 @@ fn reads(vals: impl IntoIterator<Item = ValueId>) -> Vec<Arg> {
     vals.into_iter().map(|v| Arg::Val(v, Mod::Read)).collect()
 }
 
-fn shared(b: &Build<'_, '_>, v: ValueId) -> bool {
-    LlvmPtr::of(b.ty(v), b.ssa.ctx()).map(|p| p.space) == Some(3)
+fn shared(rw: &PassRewriter<'_, '_>, v: ValueId) -> bool {
+    LlvmPtr::of(rw.ty_of(v), rw.ctx()).map(|p| p.space) == Some(3)
 }
 
-fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
+fn spec(rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<Spec> {
     let plain = |ptx: String, args: Vec<Arg>, predicate: bool| Spec { ptx, args, results: Vec::new(), predicate, manual: false };
-    if let Some(r) = b.ssa.op(o).get::<nvvm::MBarrierInitOp>() {
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::MBarrierInitOp>() {
         let p = r.predicate?;
-        let sp = if shared(b, r.addr) { ".shared" } else { "" };
+        let sp = if shared(rw, r.addr) { ".shared" } else { "" };
         return Some(plain(format!("mbarrier.init{sp}.b64 [%0], %1;"), reads([r.addr, r.count, p]), true));
     }
-    if let Some(r) = b.ssa.op(o).get::<nvvm::MBarrierArriveExpectTxOp>() {
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::MBarrierArriveExpectTxOp>() {
         let p = r.predicate?;
-        let sp = if shared(b, r.addr) { ".shared" } else { "" };
+        let sp = if shared(rw, r.addr) { ".shared" } else { "" };
         return Some(plain(format!("mbarrier.arrive.expect_tx{sp}.b64 _, [%0], %1;"), reads([r.addr, r.txcount, p]), true));
     }
-    if let Some(r) = b.ssa.op(o).get::<nvvm::MBarrierTryWaitParityOp>() {
-        let sp = if shared(b, r.addr) { ".shared" } else { "" };
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::MBarrierTryWaitParityOp>() {
+        let sp = if shared(rw, r.addr) { ".shared" } else { "" };
         let ptx = format!(
             "{{\n\t.reg .pred       P1; \n\tLAB_WAIT: \n\tmbarrier.try_wait.parity{sp}.b64 P1, [%0], %1, %2; \n\t@P1 bra.uni DONE; \n\tbra.uni     LAB_WAIT; \n\tDONE: \n\t}}"
         );
         return Some(plain(ptx, reads([r.addr, r.phase, r.ticks]), false));
     }
-    if let Some(r) = b.ssa.op(o).get::<nvvm::CpAsyncBulkTensorGlobalToSharedClusterOp>() {
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::CpAsyncBulkTensorGlobalToSharedClusterOp>() {
         let p = r.predicate?;
         let dim = r.coordinates.len();
         let im2col = r.im2col_offsets.len();
@@ -151,7 +148,7 @@ fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
         vals.push(p);
         return Some(plain(ptx, reads(vals), true));
     }
-    if let Some(r) = b.ssa.op(o).get::<nvvm::CpAsyncBulkTensorSharedCTAToGlobalOp>() {
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::CpAsyncBulkTensorSharedCTAToGlobalOp>() {
         let p = r.predicate?;
         let dim = r.coordinates.len();
         let coords = (2..2 + dim).map(|i| format!("%{i}")).collect::<Vec<_>>().join(", ");
@@ -162,30 +159,30 @@ fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
         vals.push(p);
         return Some(plain(ptx, reads(vals), true));
     }
-    if let Some(r) = b.ssa.op(o).get::<nvvm::PrefetchOp>() {
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::PrefetchOp>() {
         let p = r.predicate.filter(|_| r.tensormap)?;
         return Some(plain(String::from("prefetch.tensormap [%0];"), reads([r.addr, p]), true));
     }
-    if let Some(r) = b.ssa.op(o).get::<nvvm::InlinePtxOp>() {
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::InlinePtxOp>() {
         let mut args: Vec<Arg> = r.read_write_args.iter().map(|&v| Arg::Val(v, Mod::ReadWrite)).collect();
         args.extend(r.write_only_args.iter().map(|&t| Arg::Out(t)));
         args.extend(reads(r.read_only_args.iter().copied()));
         args.extend(reads(r.predicate));
         return Some(Spec { ptx: r.ptx_code.clone(), args, results: r.write_only_args.to_vec(), predicate: r.predicate.is_some(), manual: false });
     }
-    if let Some(r) = b.ssa.op(o).get::<nvvm::WgmmaMmaAsyncOp>() {
-        return Some(wgmma(b, o, &r));
+    if let Some(r) = rw.ssa().op(o).get::<nvvm::WgmmaMmaAsyncOp>() {
+        return Some(wgmma(rw, o, &r));
     }
     None
 }
 
-fn const_i32(b: &mut Build<'_, '_>, o: OpId, v: i64) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    b.llvm_const_bits(ctx, 32, v as u64, At::Before(o))
+fn const_i32(rw: &mut PassRewriter<'_, '_>, o: OpId, v: i64) -> ValueId {
+    let ctx = rw.ctx();
+    rw.llvm_const_bits(ctx, 32, v as u64, At::Before(o))
 }
 
 /// wgmma.mma_async：自己编号占位符（同上游 `WgmmaMmaAsyncOp::getPtx` / `getAsmValues`）
-fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
+fn wgmma(rw: &mut PassRewriter<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
     let nvvm::MMAShape { m, n, k } = r.shape;
     let (ta, tb, td) = (r.type_a.word(), r.type_b.word(), r.type_d.word());
     let f16 = ta == "f16" || ta == "bf16";
@@ -208,19 +205,19 @@ fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
     ptx.push_str(";\n}\n");
     let mut args = alloc::vec![Arg::Out(r.results), Arg::Val(r.inouts, Mod::ReadWrite), Arg::Val(r.descriptor_a, Mod::Read), Arg::Val(r.descriptor_b, Mod::Read)];
     let scale_d = i64::from(r.scale_d == nvvm::WGMMAScaleOut::one);
-    args.push(Arg::Val(const_i32(b, o, scale_d), Mod::Read));
+    args.push(Arg::Val(const_i32(rw, o, scale_d), Mod::Read));
     if td != "s32" {
         for s in [r.scale_a, r.scale_b] {
             let v = if s == nvvm::WGMMAScaleIn::neg { -1 } else { 1 };
-            args.push(Arg::Val(const_i32(b, o, v), Mod::Read));
+            args.push(Arg::Val(const_i32(rw, o, v), Mod::Read));
         }
     }
     if f16 {
         let col = |a: nvvm::MMALayout| i64::from(a == nvvm::MMALayout::col);
         let la = col(r.layout_a);
         let lb = 1 - col(r.layout_b);
-        args.push(Arg::Val(const_i32(b, o, la), Mod::Read));
-        args.push(Arg::Val(const_i32(b, o, lb), Mod::Read));
+        args.push(Arg::Val(const_i32(rw, o, la), Mod::Read));
+        args.push(Arg::Val(const_i32(rw, o, lb), Mod::Read));
     }
     Spec { ptx, args, results: alloc::vec![r.results], predicate: false, manual: true }
 }

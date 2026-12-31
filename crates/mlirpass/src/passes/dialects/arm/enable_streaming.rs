@@ -17,7 +17,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::func;
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 函数级的流模式
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -156,18 +156,18 @@ impl<E: Executor + Sync> Pass<E> for EnableArmStreaming {
         "enable-arm-streaming"
     }
 
-    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         if self.if_required_by_ops && self.if_scalable_and_supported {
             return Err(PassError::new(Pass::<E>::name(self), "`if-required-by-ops` and `if-scalable-and-supported` are mutually exclusive"));
         }
         let Some(streaming) = self.streaming.attr() else { return Ok(()) };
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
+        let funcs: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if !self.wanted(ssa, f) {
+            if !self.wanted(rw.ssa(), f) {
                 continue;
             }
             let za = self.za.attr();
-            ssa.op_mut(f).edit(|o, ctx| {
+            rw.edit_op(f, |o, ctx| {
                 o.insert_attr_sorted(ctx, unit(ctx, &alloc::format!("llvm.{streaming}")).0, unit(ctx, &alloc::format!("llvm.{streaming}")).1);
                 if let Some(za) = za {
                     o.insert_attr_sorted(ctx, unit(ctx, &alloc::format!("llvm.{za}")).0, unit(ctx, &alloc::format!("llvm.{za}")).1);

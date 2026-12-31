@@ -15,10 +15,8 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, func};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::consts::IrBuild;
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
-use crate::passes::conversions::Build;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// `affine-loop-unroll`
 pub struct AffineLoopUnroll {
@@ -71,15 +69,14 @@ impl AffineLoopUnroll {
     }
 
     /// 上游 `runOnAffineForOp`
-    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
-        let u = Unroller { cx };
+    fn unroll_one(&self, rw: &mut PassRewriter<'_, '_>, lp: OpId) -> bool {
         if self.factor == -1 {
-            return u.full(ssa, lp);
+            return full(rw, lp);
         }
         if self.up_to_factor {
-            return u.up_to_factor(ssa, lp, self.factor as u64);
+            return up_to_factor(rw, lp, self.factor as u64);
         }
-        u.by_factor(ssa, lp, self.factor as u64, self.cleanup)
+        by_factor(rw, lp, self.factor as u64, self.cleanup)
     }
 }
 
@@ -88,26 +85,26 @@ impl<E: Executor + Sync> Pass<E> for AffineLoopUnroll {
         "affine-loop-unroll"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
         if !(self.factor > 0 || self.factor == -1) {
             return Err(PassError::new(Pass::<E>::name(self), "Invalid option: 'unroll-factor' should be greater than 0 or equal to -1"));
         }
-        let u = Unroller { cx };
         if let (-1, Some(th)) = (self.factor, self.full_threshold) {
-            let loops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<affine::ForOp>()).filter(|&o| u.trip_count(ssa, o).is_some_and(|t| t <= th)).collect();
+            let ssa = rw.ssa();
+            let loops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<affine::ForOp>()).filter(|&o| trip_count(rw, o).is_some_and(|t| t <= th)).collect();
             for lp in loops {
-                u.full(ssa, lp);
+                full(rw, lp);
             }
             return Ok(());
         }
         for _ in 0..self.reps {
-            let loops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<affine::ForOp>() && innermost(ssa, o)).collect();
+            let loops: Vec<OpId> = rw.ssa().op(root).postorder().into_iter().filter(|&o| rw.ssa().op(o).is::<affine::ForOp>() && innermost(rw.ssa(), o)).collect();
             if loops.is_empty() {
                 break;
             }
             let mut unrolled = false;
             for lp in loops {
-                unrolled |= self.unroll_one(cx, ssa, lp);
+                unrolled |= self.unroll_one(rw, lp);
             }
             if !unrolled {
                 break;
@@ -123,10 +120,10 @@ fn innermost(ssa: &StaticSingleAssignment<'_>, lp: OpId) -> bool {
 }
 
 /// 上游 `promoteIfSingleIteration`：只迭代一次的循环换成循环体
-pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
-    let ctx = cx.ctx();
-    let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
-    let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, cx.behaviors());
+pub(super) fn promote_if_single_iteration(rw: &mut PassRewriter<'_, '_>, lp: OpId) -> bool {
+    let ctx = rw.ctx();
+    let Some(f) = rw.ssa().op(lp).get::<affine::ForOp>() else { return false };
+    let composer = MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors());
     if AffineForLoop::new(composer, f.clone()).static_trip_count(ctx) != Some(1) {
         return false;
     }
@@ -134,228 +131,219 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, ssa: &mut StaticSingle
     if lb.results.len() != 1 {
         return false;
     }
-    let Some(&body) = ssa.region(f.region).blocks().first() else { return false };
-    let args = ssa.block(body).args().to_vec();
+    let Some(&body) = rw.ssa().region(f.region).blocks().first() else { return false };
+    let args = rw.ssa().block(body).args().to_vec();
     let iv = args[0];
-    if ssa.value(iv).has_uses() {
+    if rw.ssa().value(iv).has_uses() {
         let new = if let Some(c) = lb.single_constant() {
             // 常量放到所在函数的开头
-            let func = ssa.op(lp).ancestors().find(|&a| ssa.op(a).is::<func::FuncOp>());
-            let at = match func.and_then(|f| ssa.op(f).regions().first().copied()).and_then(|r| ssa.region(r).blocks().first().copied()) {
+            let func = rw.ssa().op(lp).ancestors().find(|&a| rw.ssa().op(a).is::<func::FuncOp>());
+            let at = match func.and_then(|f| rw.ssa().op(f).regions().first().copied()).and_then(|r| rw.ssa().region(r).blocks().first().copied()) {
                 Some(b) => At::Start(b),
                 None => At::Before(lp),
             };
-            Build::new(ssa, cx.dialects()).index_const(ctx, c, at)
+            rw.index_const(ctx, c, at)
         } else if lb.is_identity() && lb.dims == 1 {
             f.lower_bound_operands[0]
         } else {
             let apply = affine::ApplyOp { map: f.lower_bound_map, map_operands: f.lower_bound_operands.clone(), result: Ty::INDEX, ..Default::default() };
-            Build::new(ssa, cx.dialects()).value(&apply, At::Before(lp))
+            rw.new_value(&apply, At::Before(lp))
         };
-        ssa.value_mut(iv).replace_all_uses(new);
+        rw.replace_all_uses(iv, new);
     }
     // 迭代参数换成初值，结果换成 yield 的值
     for (&a, &init) in args[1..].iter().zip(&f.inits) {
-        ssa.value_mut(a).replace_all_uses(init);
+        rw.replace_all_uses(a, init);
     }
-    let ops: Vec<OpId> = ssa.block(body).ops().collect();
+    let ops: Vec<OpId> = rw.ssa().block(body).ops().collect();
     let (&yield_op, rest) = ops.split_last().expect("循环体有 yield");
-    let yielded = ssa.op(yield_op).operands().to_vec();
-    for (&r, &y) in ssa.op(lp).results().to_vec().iter().zip(&yielded) {
-        ssa.value_mut(r).replace_all_uses(y);
+    let yielded = rw.ssa().op(yield_op).operands().to_vec();
+    for (&r, &y) in rw.ssa().op(lp).results().to_vec().iter().zip(&yielded) {
+        rw.replace_all_uses(r, y);
     }
     for &o in rest {
-        ssa.op_mut(o).move_to(At::Before(lp));
+        rw.move_to(o, At::Before(lp));
     }
-    ssa.op_mut(lp).erase();
+    rw.erase(lp);
     true
 }
 
-/// 展开用到的上下文
-struct Unroller<'c> {
-    cx: PassCx<'c>,
+fn trip_count(rw: &PassRewriter<'_, '_>, lp: OpId) -> Option<u64> {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
+    let f = ssa.op(lp).get::<affine::ForOp>()?;
+    AffineForLoop::new(MapComposer::new(rw.ctx(), rw.dialects(), ssa, rw.behaviors()), f).static_trip_count(ctx)
 }
 
-impl Unroller<'_> {
-    fn trip_count(&self, ssa: &StaticSingleAssignment<'_>, lp: OpId) -> Option<u64> {
-        let ctx = ssa.ctx();
-        let f = ssa.op(lp).get::<affine::ForOp>()?;
-        AffineForLoop::new(MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.cx.behaviors()), f).static_trip_count(ctx)
+/// 上游 `getTripCountMapAndOperands`：迭代次数的映射（上界多结果时每个一项）与操作数
+fn trip_count_map(rw: &PassRewriter<'_, '_>, f: &affine::ForOp) -> Option<(AffineMap, Vec<ValueId>)> {
+    let ctx = rw.ctx();
+    let step = f.step_value(ctx);
+    let lb = AffineMap::of(f.lower_bound_map, ctx)?;
+    let ub = AffineMap::of(f.upper_bound_map, ctx)?;
+    if let (Some(l), Some(u)) = (lb.single_constant(), ub.single_constant()) {
+        let span = (u - l).max(0);
+        return Some((AffineMap::constant((span + step - 1).div_euclid(step)), Vec::new()));
     }
+    let [lb_expr] = &lb.results[..] else { return None };
+    let splat = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
+    let composer = MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors());
+    let (diff, ops) = composer.difference(ctx, (&ub, &f.upper_bound_operands), (&splat, &f.lower_bound_operands));
+    let results = diff.results.iter().map(|r| r.clone().ceil_div(AffineExpr::Const(step))).collect();
+    Some((AffineMap { dims: diff.dims, syms: diff.syms, results }, ops))
+}
 
-    /// 上游 `getTripCountMapAndOperands`：迭代次数的映射（上界多结果时每个一项）与操作数
-    fn trip_count_map(&self, ssa: &StaticSingleAssignment<'_>, f: &affine::ForOp) -> Option<(AffineMap, Vec<ValueId>)> {
-        let ctx = ssa.ctx();
-        let step = f.step_value(ctx);
-        let lb = AffineMap::of(f.lower_bound_map, ctx)?;
-        let ub = AffineMap::of(f.upper_bound_map, ctx)?;
-        if let (Some(l), Some(u)) = (lb.single_constant(), ub.single_constant()) {
-            let span = (u - l).max(0);
-            return Some((AffineMap::constant((span + step - 1).div_euclid(step)), Vec::new()));
-        }
-        let [lb_expr] = &lb.results[..] else { return None };
-        let splat = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
-        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.cx.behaviors());
-        let (diff, ops) = composer.difference(ctx, (&ub, &f.upper_bound_operands), (&splat, &f.lower_bound_operands));
-        let results = diff.results.iter().map(|r| r.clone().ceil_div(AffineExpr::Const(step))).collect();
-        Some((AffineMap { dims: diff.dims, syms: diff.syms, results }, ops))
+/// 上游 `getLargestDivisorOfTripCount`
+fn largest_divisor(rw: &PassRewriter<'_, '_>, f: &affine::ForOp) -> u64 {
+    let Some((map, _)) = trip_count_map(rw, f) else { return 1 };
+    let mut gcd: Option<u64> = None;
+    for r in &map.results {
+        let this = match r {
+            AffineExpr::Const(0) => u64::MAX,
+            AffineExpr::Const(c) => *c as u64,
+            e => e.largest_known_divisor() as u64,
+        };
+        gcd = Some(gcd.map_or(this, |g| AffineExpr::gcd(g, this)));
     }
+    gcd.unwrap_or(1)
+}
 
-    /// 上游 `getLargestDivisorOfTripCount`
-    fn largest_divisor(&self, ssa: &StaticSingleAssignment<'_>, f: &affine::ForOp) -> u64 {
-        let Some((map, _)) = self.trip_count_map(ssa, f) else { return 1 };
-        let mut gcd: Option<u64> = None;
-        for r in &map.results {
-            let this = match r {
-                AffineExpr::Const(0) => u64::MAX,
-                AffineExpr::Const(c) => *c as u64,
-                e => e.largest_known_divisor() as u64,
-            };
-            gcd = Some(gcd.map_or(this, |g| AffineExpr::gcd(g, this)));
-        }
-        gcd.unwrap_or(1)
+/// 上游 `loopUnrollFull`
+fn full(rw: &mut PassRewriter<'_, '_>, lp: OpId) -> bool {
+    match trip_count(rw, lp) {
+        Some(0) => true,
+        Some(1) => promote_if_single_iteration(rw, lp),
+        Some(n) => by_factor(rw, lp, n, false),
+        None => false,
     }
+}
 
-    /// 上游 `loopUnrollFull`
-    fn full(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId) -> bool {
-        match self.trip_count(ssa, lp) {
-            Some(0) => true,
-            Some(1) => promote_if_single_iteration(self.cx, ssa, lp),
-            Some(n) => self.by_factor(ssa, lp, n, false),
-            None => false,
-        }
+/// 上游 `loopUnrollUpToFactor`
+fn up_to_factor(rw: &mut PassRewriter<'_, '_>, lp: OpId, factor: u64) -> bool {
+    match trip_count(rw, lp) {
+        Some(n) if n < factor => by_factor(rw, lp, n, false),
+        _ => by_factor(rw, lp, factor, false),
     }
+}
 
-    /// 上游 `loopUnrollUpToFactor`
-    fn up_to_factor(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64) -> bool {
-        match self.trip_count(ssa, lp) {
-            Some(n) if n < factor => self.by_factor(ssa, lp, n, false),
-            _ => self.by_factor(ssa, lp, factor, false),
+/// 上游 `loopUnrollByFactor`
+fn by_factor(rw: &mut PassRewriter<'_, '_>, lp: OpId, factor: u64, cleanup_unroll: bool) -> bool {
+    let ctx = rw.ctx();
+    let Some(f) = rw.ssa().op(lp).get::<affine::ForOp>() else { return false };
+    let trip = trip_count(rw, lp);
+    if factor == 1 {
+        return trip != Some(1) || promote_if_single_iteration(rw, lp);
+    }
+    let Some(&body) = rw.ssa().region(f.region).blocks().first() else { return false };
+    let ops: Vec<OpId> = rw.ssa().block(body).ops().collect();
+    if ops.len() == 1 {
+        return true;
+    }
+    if let Some(t) = trip {
+        if t < factor {
+            return cleanup_unroll && full(rw, lp);
         }
     }
+    if !largest_divisor(rw, &f).is_multiple_of(factor) {
+        let single = |a: Attr| AffineMap::of(a, ctx).is_some_and(|m| m.results.len() == 1);
+        if !single(f.lower_bound_map) || !single(f.upper_bound_map) {
+            return false;
+        }
+        if cleanup_unroll {
+            return full(rw, lp);
+        }
+        if !cleanup_loop(rw, lp, factor) {
+            return false;
+        }
+    }
+    let Some(mut f) = rw.ssa().op(lp).get::<affine::ForOp>() else { return false };
+    let step = f.step_value(ctx);
+    f.step = ctx.attr(AttrData::int((step * factor as i64) as i128, Some(Ty::INDEX)));
+    assert!(rw.update(lp, &f), "同一个 affine.for");
+    generate(rw, body, factor, step);
+    promote_if_single_iteration(rw, lp);
+    true
+}
 
-    /// 上游 `loopUnrollByFactor`
-    fn by_factor(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64, cleanup_unroll: bool) -> bool {
-        let ctx = self.cx.ctx();
-        let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
-        let trip = self.trip_count(ssa, lp);
-        if factor == 1 {
-            return trip != Some(1) || promote_if_single_iteration(self.cx, ssa, lp);
+/// 上游 `generateUnrolledLoop`：循环体复制 `factor - 1` 份接在 yield 前
+fn generate(rw: &mut PassRewriter<'_, '_>, body: BlockId, factor: u64, step: i64) {
+    let ctx = rw.ctx();
+    let ops: Vec<OpId> = rw.ssa().block(body).ops().collect();
+    let (&yield_op, originals) = ops.split_last().expect("循环体有 yield");
+    let args = rw.ssa().block(body).args().to_vec();
+    let (iv, iter_args) = (args[0], &args[1..]);
+    let yielded = rw.ssa().op(yield_op).operands().to_vec();
+    let mut last = yielded.clone();
+    for i in 1..factor {
+        let mut map = Mapping::new();
+        for (&a, &v) in iter_args.iter().zip(&last) {
+            map.map_value(a, v);
         }
-        let Some(&body) = ssa.region(f.region).blocks().first() else { return false };
-        let ops: Vec<OpId> = ssa.block(body).ops().collect();
-        if ops.len() == 1 {
-            return true;
+        if rw.ssa().value(iv).has_uses() {
+            let bump = AffineMap { dims: 1, syms: 0, results: alloc::vec![AffineExpr::Dim(0).add_const(i as i64 * step)] };
+            let apply = affine::ApplyOp { map: bump.attr(ctx), map_operands: alloc::vec![iv], result: Ty::INDEX, ..Default::default() };
+            let v = rw.new_value(&apply, At::Before(yield_op));
+            map.map_value(iv, v);
         }
-        if let Some(t) = trip {
-            if t < factor {
-                return cleanup_unroll && self.full(ssa, lp);
+        for &o in originals {
+            rw.clone(o, &mut map, At::Before(yield_op));
+        }
+        for (k, &y) in yielded.iter().enumerate() {
+            if rw.ssa().value(y).defining_op().is_some_and(|d| rw.ssa().op(d).parent_block() == Some(body)) {
+                last[k] = map.value(y);
             }
         }
-        if !self.largest_divisor(ssa, &f).is_multiple_of(factor) {
-            let single = |a: Attr| AffineMap::of(a, ctx).is_some_and(|m| m.results.len() == 1);
-            if !single(f.lower_bound_map) || !single(f.upper_bound_map) {
-                return false;
-            }
-            if cleanup_unroll {
-                return self.full(ssa, lp);
-            }
-            if !self.cleanup_loop(ssa, lp, factor) {
-                return false;
-            }
-        }
-        let Some(mut f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
-        let step = f.step_value(ctx);
-        f.step = ctx.attr(AttrData::int((step * factor as i64) as i128, Some(Ty::INDEX)));
-        ssa.op_mut(lp).update(&f).expect("同一个 affine.for");
-        self.generate(ssa, body, factor, step);
-        promote_if_single_iteration(self.cx, ssa, lp);
-        true
     }
+    for (k, &v) in last.iter().enumerate() {
+        rw.set_operand(yield_op, k, v);
+    }
+}
 
-    /// 上游 `generateUnrolledLoop`：循环体复制 `factor - 1` 份接在 yield 前
-    fn generate(&self, ssa: &mut StaticSingleAssignment<'_>, body: BlockId, factor: u64, step: i64) {
-        let ctx = self.cx.ctx();
-        let ops: Vec<OpId> = ssa.block(body).ops().collect();
-        let (&yield_op, originals) = ops.split_last().expect("循环体有 yield");
-        let args = ssa.block(body).args().to_vec();
-        let (iv, iter_args) = (args[0], &args[1..]);
-        let yielded = ssa.op(yield_op).operands().to_vec();
-        let mut last = yielded.clone();
-        for i in 1..factor {
-            let mut map = Mapping::new();
-            for (&a, &v) in iter_args.iter().zip(&last) {
-                map.map_value(a, v);
-            }
-            if ssa.value(iv).has_uses() {
-                let bump = AffineMap { dims: 1, syms: 0, results: alloc::vec![AffineExpr::Dim(0).add_const(i as i64 * step)] };
-                let apply = affine::ApplyOp { map: bump.attr(ctx), map_operands: alloc::vec![iv], result: Ty::INDEX, ..Default::default() };
-                let v = Build::new(ssa, self.cx.dialects()).value(&apply, At::Before(yield_op));
-                map.map_value(iv, v);
-            }
-            for &o in originals {
-                let c = ssa.op_mut(o).clone_op(&mut map);
-                ssa.op_mut(c).insert(At::Before(yield_op));
-            }
-            for (k, &y) in yielded.iter().enumerate() {
-                if ssa.value(y).defining_op().is_some_and(|d| ssa.op(d).parent_block() == Some(body)) {
-                    last[k] = map.value(y);
-                }
-            }
-        }
-        for (k, &v) in last.iter().enumerate() {
-            ssa.op_mut(yield_op).set_operand(k, v);
+/// 上游 `generateCleanupLoopForUnroll`：复制一个接尾的清理循环，主循环上界与它的下界都设成
+/// `lb + tc - tc mod factor`（乘步长）
+fn cleanup_loop(rw: &mut PassRewriter<'_, '_>, lp: OpId, factor: u64) -> bool {
+    let ctx = rw.ctx();
+    let Some(f) = rw.ssa().op(lp).get::<affine::ForOp>() else { return false };
+    let Some((tc, tc_ops)) = trip_count_map(rw, &f) else { return false };
+    let step = f.step_value(ctx);
+    // 上游 `getCleanupLoopLowerBound`：先建 lb 与各项 bump 的 affine.apply，再整体合成、化简
+    let lb = rw.new_value(&affine::ApplyOp { map: f.lower_bound_map, map_operands: f.lower_bound_operands, result: Ty::INDEX, ..Default::default() }, At::Before(lp));
+    let mut operands = alloc::vec![lb];
+    let mut results = Vec::new();
+    for (i, e) in tc.results.iter().enumerate() {
+        let bump = e.clone().sub(e.clone().modulo(AffineExpr::Const(factor as i64))).mul_const(step);
+        let m = AffineMap { dims: tc.dims, syms: tc.syms, results: alloc::vec![bump] };
+        operands.push(rw.new_value(&affine::ApplyOp { map: m.attr(ctx), map_operands: tc_ops.clone(), result: Ty::INDEX, ..Default::default() }, At::Before(lp)));
+        results.push(AffineExpr::Dim(0).add(AffineExpr::Dim(i as u32 + 1)));
+    }
+    let created = operands.clone();
+    let mut map = AffineMap { dims: 1 + tc.results.len() as u32, syms: 0, results };
+    let composer = MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors());
+    composer.fully_compose(ctx, &mut map, &mut operands);
+    map = map.simplified();
+    composer.canonicalize(ctx, &mut map, &mut operands);
+    for v in created {
+        if !rw.ssa().value(v).has_uses() {
+            let d = rw.ssa().value(v).defining_op().expect("apply 的结果");
+            rw.erase(d);
         }
     }
-
-    /// 上游 `generateCleanupLoopForUnroll`：复制一个接尾的清理循环，主循环上界与它的下界都设成
-    /// `lb + tc - tc mod factor`（乘步长）
-    fn cleanup_loop(&self, ssa: &mut StaticSingleAssignment<'_>, lp: OpId, factor: u64) -> bool {
-        let ctx = self.cx.ctx();
-        let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
-        let Some((tc, tc_ops)) = self.trip_count_map(ssa, &f) else { return false };
-        let step = f.step_value(ctx);
-        // 上游 `getCleanupLoopLowerBound`：先建 lb 与各项 bump 的 affine.apply，再整体合成、化简
-        let mut b = Build::new(ssa, self.cx.dialects());
-        let lb = b.value(&affine::ApplyOp { map: f.lower_bound_map, map_operands: f.lower_bound_operands, result: Ty::INDEX, ..Default::default() }, At::Before(lp));
-        let mut operands = alloc::vec![lb];
-        let mut results = Vec::new();
-        for (i, e) in tc.results.iter().enumerate() {
-            let bump = e.clone().sub(e.clone().modulo(AffineExpr::Const(factor as i64))).mul_const(step);
-            let m = AffineMap { dims: tc.dims, syms: tc.syms, results: alloc::vec![bump] };
-            operands.push(b.value(&affine::ApplyOp { map: m.attr(ctx), map_operands: tc_ops.clone(), result: Ty::INDEX, ..Default::default() }, At::Before(lp)));
-            results.push(AffineExpr::Dim(0).add(AffineExpr::Dim(i as u32 + 1)));
-        }
-        let created = operands.clone();
-        let mut map = AffineMap { dims: 1 + tc.results.len() as u32, syms: 0, results };
-        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.cx.behaviors());
-        composer.fully_compose(ctx, &mut map, &mut operands);
-        map = map.simplified();
-        composer.canonicalize(ctx, &mut map, &mut operands);
-        for v in created {
-            if !ssa.value(v).has_uses() {
-                let d = ssa.value(v).defining_op().expect("apply 的结果");
-                ssa.op_mut(d).erase();
-            }
-        }
-        // 清理循环：原循环的克隆，放在后面，接上原循环的结果
-        let c = ssa.op_mut(lp).clone_op(&mut Mapping::new());
-        ssa.op_mut(c).insert(At::After(lp));
-        let results = ssa.op(lp).results().to_vec();
-        let cresults = ssa.op(c).results().to_vec();
-        for (&r, &cr) in results.iter().zip(&cresults) {
-            ssa.value_mut(r).replace_all_uses(cr);
-        }
-        let Some(mut cf) = ssa.op(c).get::<affine::ForOp>() else { return false };
-        cf.inits = results;
-        cf.lower_bound_map = map.attr(ctx);
-        cf.lower_bound_operands = operands.clone();
-        ssa.op_mut(c).update(&cf).expect("同一个 affine.for");
-        promote_if_single_iteration(self.cx, ssa, c);
-        let Some(mut nf) = ssa.op(lp).get::<affine::ForOp>() else { return false };
-        nf.upper_bound_map = map.attr(ctx);
-        nf.upper_bound_operands = operands;
-        ssa.op_mut(lp).update(&nf).expect("同一个 affine.for");
-        true
+    // 清理循环：原循环的克隆，放在后面，接上原循环的结果
+    let c = rw.clone(lp, &mut Mapping::new(), At::After(lp));
+    let results = rw.ssa().op(lp).results().to_vec();
+    let cresults = rw.ssa().op(c).results().to_vec();
+    for (&r, &cr) in results.iter().zip(&cresults) {
+        rw.replace_all_uses(r, cr);
     }
+    let Some(mut cf) = rw.ssa().op(c).get::<affine::ForOp>() else { return false };
+    cf.inits = results;
+    cf.lower_bound_map = map.attr(ctx);
+    cf.lower_bound_operands = operands.clone();
+    assert!(rw.update(c, &cf), "同一个 affine.for");
+    promote_if_single_iteration(rw, c);
+    let Some(mut nf) = rw.ssa().op(lp).get::<affine::ForOp>() else { return false };
+    nf.upper_bound_map = map.attr(ctx);
+    nf.upper_bound_operands = operands;
+    assert!(rw.update(lp, &nf), "同一个 affine.for");
+    true
 }

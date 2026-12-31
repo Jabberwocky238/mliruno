@@ -15,7 +15,7 @@ use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
-use mliruno::pass::{Behaviors, PassCx, PassError, PassManager};
+use mliruno::pass::{Behaviors, PassError, PassManager};
 use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 
 #[cfg(target_arch = "aarch64")]
@@ -52,7 +52,7 @@ fn compile(ir: &str) -> Result<JitEngine, PassError> {
     let behaviors = Behaviors::upstream(&ds);
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(Select::new()).add(RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa)?;
+    PassManager::new().add(Select::new()).add(RegAlloc::new()).run(&exec, &ds, &behaviors, &mut ssa)?;
     let top = ssa.cfg().top();
     let module = ssa.block(top).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(module).regions()[0]).blocks()[0];

@@ -20,12 +20,11 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Def, StaticSingleAssignment};
 
-use crate::passes::conversions::Build;
 use super::vec_build::int_const;
 
 use crate::analysis::Cfg;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 相邻两个块（支配树先序）的基础秩相差多少
 const RANK_STEP: u32 = 1 << 16;
@@ -52,14 +51,14 @@ impl<E: Executor + Sync> Pass<E> for Reassociate {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        if !ctx.has_trait(rw.ssa().op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || rw.ssa().op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
+            let children = isolated_children(rw.ssa(), op);
+            return run_each(exec, self, rw, children);
         }
-        for r in ssa.op(op).regions().to_vec() {
-            reassociate_region(cx, ssa, r);
+        for r in rw.ssa().op(op).regions().to_vec() {
+            reassociate_region(rw, r);
         }
         Ok(())
     }
@@ -107,9 +106,9 @@ fn interior(ssa: &StaticSingleAssignment<'_>, v: ValueId, k: Kind, ty: Ty) -> Op
     (kd == k && ssa.value(v).uses().len() == 1 && ssa.value(v).ty() == ty).then_some(d)
 }
 
-fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
-    let ctx = cx.ctx();
-    let Some(cfg) = Cfg::new(ssa, r) else { return };
+fn reassociate_region(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+    let ctx = rw.ctx();
+    let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
     // 秩（同 LLVM BuildRankMap / getRank）：块按支配树先序给基础秩（每块隔 RANK_STEP），块参数取所在块的基础秩；不可移动的
     // 指令（读、调用、alloca、除法 / 取余、带 region 的 op）取基础秩 + 它们之间的次序；其余指令取操作数秩的最大值（至少是
     // 基础秩）+ 1（依赖的值越晚算出来秩越高：sha1 的 rotl(a) 依赖上一轮刚算出的 a，比依赖 b / c / d 的 f 高）
@@ -119,15 +118,15 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
     let mut base = 2u32;
     for &bi in &order {
         let b = cfg.blocks[bi];
-        for &a in ssa.block(b).args() {
+        for &a in rw.ssa().block(b).args() {
             rank.insert(a, base);
         }
         let mut pos = base;
         // 同 LLVM BuildRankMap：只有不可移动的指令（读、调用、alloca、除法 / 取余、带 region 的 op）按块里的次序依次加一；
         // 其余指令取操作数秩的最大值（至少是块的基础秩）+ 1。不然完全展开的 sha1 里每轮的消息字读按位置排、秩涨得比 a 的
         // 依赖链快，反倒最后加
-        for o in ssa.block(b).ops() {
-            let x = ssa.op(o);
+        for o in rw.ssa().block(b).ops() {
+            let x = rw.ssa().op(o);
             let unmovable = x.is::<llvm::LoadOp>()
                 || x.is::<llvm::CallOp>()
                 || x.is::<llvm::AllocaOp>()
@@ -140,7 +139,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
                 pos += 1;
                 pos
             } else {
-                x.operands().iter().map(|&v| if ssa.const_u64(v).is_some() { 0 } else { rank.get(&v).copied().unwrap_or(1) }).max().unwrap_or(0).max(base) + 1
+                x.operands().iter().map(|&v| if rw.ssa().const_u64(v).is_some() { 0 } else { rank.get(&v).copied().unwrap_or(1) }).max().unwrap_or(0).max(base) + 1
             };
             for &v in x.results() {
                 rank.insert(v, r);
@@ -163,12 +162,12 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
     // 树根
     let mut roots: Vec<OpId> = Vec::new();
     for &bi in &order {
-        for o in ssa.block(cfg.blocks[bi]).ops() {
-            let Some((k, _, _)) = kind_of(ssa, o) else { continue };
-            let res = ssa.op(o).results()[0];
-            let ty = ssa.value(res).ty();
-            let used_by_same = match ssa.value(res).uses() {
-                [u] => kind_of(ssa, u.op).is_some_and(|(ku, _, _)| ku == k) && ssa.value(ssa.op(u.op).results()[0]).ty() == ty,
+        for o in rw.ssa().block(cfg.blocks[bi]).ops() {
+            let Some((k, _, _)) = kind_of(rw.ssa(), o) else { continue };
+            let res = rw.ssa().op(o).results()[0];
+            let ty = rw.ssa().value(res).ty();
+            let used_by_same = match rw.ssa().value(res).uses() {
+                [u] => kind_of(rw.ssa(), u.op).is_some_and(|(ku, _, _)| ku == k) && rw.ssa().value(rw.ssa().op(u.op).results()[0]).ty() == ty,
                 _ => false,
             };
             if !used_by_same {
@@ -177,15 +176,15 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
         }
     }
     for root in roots {
-        if !ssa.op(root).exists() {
+        if !rw.ssa().op(root).exists() {
             continue;
         }
-        let Some((k, a, b)) = kind_of(ssa, root) else { continue };
-        let res = ssa.op(root).results()[0];
-        let ty: Ty = ssa.value(res).ty();
+        let Some((k, a, b)) = kind_of(rw.ssa(), root) else { continue };
+        let res = rw.ssa().op(root).results()[0];
+        let ty: Ty = rw.ssa().value(res).ty();
         let Some(w) = ctx.scalar_int_width(ty) else { continue };
         // 展开叶子（保持原来从左到右的次序；加法链里的叶子带符号：sub 的右边取反）
-        let neg_root = ssa.op(root).is::<llvm::SubOp>();
+        let neg_root = rw.ssa().op(root).is::<llvm::SubOp>();
         let mut leaves: Vec<(ValueId, bool)> = Vec::new();
         let mut inner: Vec<OpId> = Vec::new();
         // 第三项：是不是某个内部结点的右操作数。右边挂着子树（`x + (y - z)`）时树不是左链，叶子次序对也要重建
@@ -193,9 +192,9 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
         let mut too_many = false;
         let mut right_nested = false;
         while let Some((v, neg, right)) = stack.pop() {
-            if let Some(d) = interior(ssa, v, k, ty) {
-                let (_, x, y) = kind_of(ssa, d).expect("interior 查过");
-                let sub = ssa.op(d).is::<llvm::SubOp>();
+            if let Some(d) = interior(rw.ssa(), v, k, ty) {
+                let (_, x, y) = kind_of(rw.ssa(), d).expect("interior 查过");
+                let sub = rw.ssa().op(d).is::<llvm::SubOp>();
                 right_nested |= right;
                 inner.push(d);
                 stack.push((y, neg != sub, true));
@@ -212,8 +211,8 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
             continue;
         }
         // 常量合成一个（加法按符号）
-        let consts: Vec<u64> = leaves.iter().filter_map(|&(v, neg)| ssa.const_u64(v).map(|c| if neg { c.wrapping_neg() } else { c })).collect();
-        let mut rest: Vec<(ValueId, bool)> = leaves.iter().copied().filter(|&(v, _)| ssa.const_u64(v).is_none()).collect();
+        let consts: Vec<u64> = leaves.iter().filter_map(|&(v, neg)| rw.ssa().const_u64(v).map(|c| if neg { c.wrapping_neg() } else { c })).collect();
+        let mut rest: Vec<(ValueId, bool)> = leaves.iter().copied().filter(|&(v, _)| rw.ssa().const_u64(v).is_none()).collect();
         // 没有正的非常数叶子（全是减项）：不动
         if !rest.iter().any(|&(_, neg)| !neg) {
             continue;
@@ -226,7 +225,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
             Kind::Xor => x ^ y,
         });
         let mut sorted = rest.clone();
-        sorted.sort_by_key(|&(v, _)| rank_of(ssa, &rank, v));
+        sorted.sort_by_key(|&(v, _)| rank_of(rw.ssa(), &rank, v));
         // 起头的要是加项：秩最低的加项挪到最前
         if let Some(p) = sorted.iter().position(|&(_, neg)| !neg) {
             let x = sorted.remove(p);
@@ -235,50 +234,48 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
         // 已经是左链、这个次序、常量也不多于一个且在最里层（第二个叶子，instcombine 把 `C + x` 规范成 `x + C`）：不动。
         // 只看叶子次序不够：`acc + (20 - pos)` 的叶子次序同 `(acc + 20) - pos`，但树形不同（itoa_sum）
         // 常量在最里层（第二个叶子）
-        let const_ok = leaves.get(1).is_some_and(|&(v, _)| ssa.const_u64(v).is_some());
+        let const_ok = leaves.get(1).is_some_and(|&(v, _)| rw.ssa().const_u64(v).is_some());
         let already = !right_nested && sorted == rest && consts.len() <= 1 && (consts.is_empty() || const_ok);
         if already {
             continue;
         }
         rest = sorted;
         let at = At::Before(root);
-        let mut bld = Build::new(ssa, cx.dialects());
-        let mk = |bld: &mut Build<'_, '_>, x: ValueId, y: ValueId, neg: bool| -> ValueId {
+        let mk = |rw: &mut PassRewriter<'_, '_>, x: ValueId, y: ValueId, neg: bool| -> ValueId {
             let t = ty;
             match k {
-                Kind::Add if neg => bld.value(&llvm::SubOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Add => bld.value(&llvm::AddOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Mul => bld.value(&llvm::MulOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::And => bld.value(&llvm::AndOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Or => bld.value(&llvm::OrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Xor => bld.value(&llvm::XOrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Add if neg => rw.new_value(&llvm::SubOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Add => rw.new_value(&llvm::AddOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Mul => rw.new_value(&llvm::MulOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::And => rw.new_value(&llvm::AndOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Or => rw.new_value(&llvm::OrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Xor => rw.new_value(&llvm::XOrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
             }
         };
         let mut items: Vec<(ValueId, bool)> = rest;
         if let Some(c) = folded.filter(|&c| !(k == Kind::Add && ApInt::low_bits(c, w) == 0)) {
-            let cv = int_const(&mut bld, ty, ApInt::low_bits(c, w) as i64, at);
+            let cv = int_const(rw, ty, ApInt::low_bits(c, w) as i64, at);
             // 常量秩最低、最先合进来（同 LLVM：秩高的最后加，常量在最里层）——sha1 每轮 K 先和 e + w 加好，
             // 依赖上一轮 a 的 rotl(a, 5) 最后一次加上，不再拖着 + K
             items.insert(items.len().min(1), (cv, false));
         }
         let Some((&(first, _), tail)) = items.split_first() else { continue };
         let mut acc = first;
-        let mut acc_rank = rank_of(bld.ssa, &rank, first);
+        let mut acc_rank = rank_of(rw.ssa(), &rank, first);
         for &(x, neg) in tail {
-            let xr = rank_of(bld.ssa, &rank, x);
-            acc = mk(&mut bld, acc, x, neg);
+            let xr = rank_of(rw.ssa(), &rank, x);
+            acc = mk(rw, acc, x, neg);
             // 新建的值也登记秩（操作数秩的最大值 + 1）：后面的树拿它当叶子时（sha1 的 f = b ^ c ^ d 先被重排过），
             // 不登记就按未知值算成最大、总排到最后
             acc_rank = acc_rank.max(xr).saturating_add(1);
             rank.insert(acc, acc_rank);
         }
-        let ssa = bld.ssa;
-        ssa.value_mut(res).replace_all_uses(acc);
-        ssa.op_mut(root).erase();
+        rw.replace_all_uses(res, acc);
+        rw.erase(root);
         // 内部结点没人用了
         for d in inner {
-            if ssa.op(d).exists() && !ssa.value(ssa.op(d).results()[0]).has_uses() {
-                ssa.op_mut(d).erase();
+            if rw.ssa().op(d).exists() && !rw.ssa().value(rw.ssa().op(d).results()[0]).has_uses() {
+                rw.erase(d);
             }
         }
     }
@@ -300,7 +297,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Reassociate::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Reassociate::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

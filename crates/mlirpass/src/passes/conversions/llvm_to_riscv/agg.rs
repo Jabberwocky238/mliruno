@@ -17,12 +17,12 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::llvm_lower::{Leaf, leaf_value, leaves};
 use crate::layout::LlvmTy;
-use crate::passes::conversions::{Build, Cast};
+use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit};
 use super::float::fbits_value;
 use super::{abi, is_aggregate};
 use crate::behaviors::FpWidth;
-use crate::{RuleRewriter, Rule};
+use crate::{PassRewriter, RuleRewriter, Rule};
 
 /// 聚合类型 `t` 的各叶子；不是聚合为 `None`
 pub(super) fn leaves_of<X: crate::passes::RvXlen>(ctx: &Context, t: Ty) -> Option<Vec<Leaf>> {
@@ -81,24 +81,24 @@ pub(super) fn assemble(rw: &mut RuleRewriter<'_, '_>, before: OpId, ty: Ty, leav
 }
 
 /// 入口块 `entry` 里聚合类型的参数换成各叶子的参数（插在原位置），块开头拼回聚合值顶替原参数
-pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Option<()> {
-    let ctx = &b.ssa.ctx().clone();
-    let first = b.ssa.block(entry).first_op()?;
+pub(super) fn flatten_entry<X: RvXlen>(rw: &mut PassRewriter<'_, '_>, entry: mlircontext::BlockId) -> Option<()> {
+    let ctx = rw.ctx();
+    let first = rw.ssa().block(entry).first_op()?;
     let mut i = 0;
-    while i < b.ssa.block(entry).args().len() {
-        let a = b.ssa.block(entry).args()[i];
-        let ty = b.ty(a);
+    while i < rw.ssa().block(entry).args().len() {
+        let a = rw.ssa().block(entry).args()[i];
+        let ty = rw.ty_of(a);
         let Some(leaves) = leaves_of::<X>(ctx, ty) else {
             i += 1;
             continue;
         };
-        let mut cur = b.value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(first));
+        let mut cur = rw.new_value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
-            let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, lt.ir(ctx)?, None);
-            cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: ctx.dense_i64(path), res: ty, ..Default::default() }, At::Before(first));
+            let x = rw.insert_arg(entry, i + 1 + k, lt.ir(ctx)?);
+            cur = rw.new_value(&llvm::InsertValueOp { container: cur, value: x, position: ctx.dense_i64(path), res: ty, ..Default::default() }, At::Before(first));
         }
-        b.ssa.value_mut(a).replace_uses_if(cur, |_| true);
-        b.ssa.block_mut(entry).erase_arg(i);
+        rw.replace_uses_if(a, cur, |_| true);
+        rw.erase_block_args(entry, &[i]);
         i += leaves.len();
     }
     Some(())

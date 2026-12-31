@@ -18,7 +18,7 @@ use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::SymbolVisibility;
 
 use crate::behaviors::Folded;
-use crate::{Behaviors, Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 单元素张量返回值改成标量
 #[derive(Default)]
@@ -33,19 +33,18 @@ impl<E: Executor + Sync> Pass<E> for ScalarizeSingleElementTensorReturn {
         Some("builtin.module")
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let mut a = Analysis::new(ssa, op);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let mut a = Analysis::new(rw.ssa(), op);
         let funcs = a.funcs.clone();
         for &f in &funcs {
             if a.candidates.contains_key(&f) {
-                a.state(ssa, f);
+                a.state(rw.ssa(), f);
             }
         }
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         for f in a.order.iter().rev() {
             let (ty, returns) = a.candidates[f].clone();
             let calls = a.calls.get(f).cloned().unwrap_or_default();
-            rewrite(&mut rw, cx.behaviors(), *f, ty, &returns, &calls);
+            rewrite(rw, *f, ty, &returns, &calls);
         }
         Ok(())
     }
@@ -158,17 +157,17 @@ fn candidate(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Option<(Ty, Vec<OpId>
 }
 
 /// 建 `tensor.extract` 并试着折叠（上游 `createOrFold`）
-fn extract(rw: &mut RuleRewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, indices: Vec<ValueId>, elem: Ty, before: OpId) -> ValueId {
+fn extract(rw: &mut PassRewriter<'_, '_>, tensor: ValueId, indices: Vec<ValueId>, elem: Ty, before: OpId) -> ValueId {
     let result_ty = elem;
     let e = rw.create(&tensor::ExtractOp { tensor, indices, result: result_ty, ..Default::default() }, before);
     let v = rw.ssa().op(e).results()[0];
-    let consts: Vec<Option<Attr>> = rw.ssa().op(e).operands().iter().map(|&x| behaviors.fold().constant_attr(rw.ctx(), rw.ssa(), x)).collect();
+    let consts: Vec<Option<Attr>> = rw.ssa().op(e).operands().iter().map(|&x| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), x)).collect();
     let refs: Vec<Option<Attr>> = consts;
-    let Some(folded) = behaviors.fold().fold_with(rw.ctx(), rw.ssa(), e, &refs) else { return v };
+    let Some(folded) = rw.behaviors().fold().fold_with(rw.ctx(), rw.ssa(), e, &refs) else { return v };
     let new = match folded.first() {
         Some(Folded::Value(x)) => *x,
         Some(Folded::Attr(a)) => {
-            let Some(st) = behaviors.fold().materialize(rw.ssa(), "tensor", *a, result_ty) else { return v };
+            let Some(st) = rw.behaviors().fold().materialize(rw.ssa(), "tensor", *a, result_ty) else { return v };
             let c = rw.create_state(st, At::Before(before));
             rw.ssa().op(c).results()[0]
         }
@@ -178,7 +177,7 @@ fn extract(rw: &mut RuleRewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId
     new
 }
 
-fn rewrite(rw: &mut RuleRewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty, returns: &[OpId], calls: &[OpId]) {
+fn rewrite(rw: &mut PassRewriter<'_, '_>, f: OpId, ty: Ty, returns: &[OpId], calls: &[OpId]) {
     let ctx = rw.ctx();
     let Some(mut fo) = rw.ssa().op(f).get::<func::FuncOp>() else { return };
     let rank = Shaped::dims_of(ty, ctx).map_or(0, |d| d.len());
@@ -191,7 +190,7 @@ fn rewrite(rw: &mut RuleRewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: Ty
     for &r in returns {
         let Some(ret) = rw.ssa().op(r).get::<func::Return>() else { continue };
         let [t] = ret.operands[..] else { continue };
-        let s = extract(rw, behaviors, t, indices.clone(), elem, r);
+        let s = extract(rw, t, indices.clone(), elem, r);
         rw.update(r, &func::Return { operands: vec![s], ..ret });
     }
     let Some(ft) = Signature::of(ctx, fo.function_type) else { return };

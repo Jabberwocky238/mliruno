@@ -16,21 +16,20 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Context, Dim, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, memref};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use super::{Build, Split};
+use super::Split;
 use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
 use crate::passes::memref_view::{Reassociation, StridedMetadata, SubViewParts};
 use crate::behaviors::ExtractStridedMetadataConstants;
 use crate::behaviors::MemEffects;
-use crate::{Behaviors, Canonicalize, Pass, PassCx, PassError, RuleTable};
+use crate::{Canonicalize, Pass, PassRewriter, PassError, RuleTable};
 
 /// 展开 memref 的跨步元数据
 pub struct ExpandStridedMetadata {
@@ -57,13 +56,13 @@ impl<E: Executor + Sync> Pass<E> for ExpandStridedMetadata {
         "expand-strided-metadata"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let name = Pass::<E>::name(self);
-        Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
-            self.work(cx, ssa, root, skip);
+        Split::run(exec, name, rw, op, &|rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId]| {
+            self.work(rw, root, skip);
             Ok(())
         })?;
-        self.tidy.run((exec, cx), ssa, op)
+        self.tidy.run(exec, rw, op)
     }
 }
 
@@ -77,32 +76,31 @@ struct Strided {
 
 impl ExpandStridedMetadata {
     /// 一个任务：贪心地对 `root` 内部（`skip` 的内部除外）套规则，再删死 op
-    fn work(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) {
-        let ctx = cx.ctx();
-        let mut work: Vec<OpId> = Split::ops_within(ssa, root, skip);
+    fn work(&self, rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId]) {
+        let ctx = rw.ctx();
+        let mut work: Vec<OpId> = Split::ops_within(rw.ssa(), root, skip);
         work.reverse();
-        let mut b = Build::new(ssa, cx.dialects());
         while let Some(o) = work.pop() {
-            if !b.ssa.op(o).exists() || skip.contains(&o) {
+            if !rw.ssa().op(o).exists() || skip.contains(&o) {
                 continue;
             }
-            let mut e = Ex { b: &mut b, ctx: cx.ctx(), dialects: cx.dialects(), behaviors: cx.behaviors(), at: At::Before(o), made: Vec::new() };
+            let mut e = Ex { rw: &mut *rw, at: At::Before(o), made: Vec::new() };
             let replaced = e.rewrite(ctx, o);
             let made = core::mem::take(&mut e.made);
             if let Some(vals) = replaced {
                 for v in vals {
-                    work.extend(b.ssa.value(v).uses().iter().map(|u| u.op));
+                    work.extend(rw.ssa().value(v).uses().iter().map(|u| u.op));
                 }
             }
             work.extend(made);
         }
         // 删死 op（从后往前，删到不再有）
         loop {
-            let ops = Split::ops_within(ssa, root, skip);
+            let ops = Split::ops_within(rw.ssa(), root, skip);
             let mut changed = false;
             for &o in ops.iter().rev() {
-                if ssa.op(o).exists() && !skip.contains(&o) && cx.dialects().trivially_dead(cx.ctx(), ssa, o) {
-                    ssa.op_mut(o).erase();
+                if rw.ssa().op(o).exists() && !skip.contains(&o) && rw.dialects().trivially_dead(rw.ctx(), rw.ssa(), o) {
+                    rw.erase(o);
                     changed = true;
                 }
             }
@@ -115,10 +113,7 @@ impl ExpandStridedMetadata {
 
 /// 在 `at` 处建 op 的小工具；`made` 记下新建的 op（重新入工作表）
 struct Ex<'x, 's, 'a> {
-    b: &'x mut Build<'s, 'a>,
-    ctx: &'x Context,
-    dialects: &'x mlirformat::Dialects,
-    behaviors: &'x Behaviors,
+    rw: &'x mut PassRewriter<'s, 'a>,
     at: At,
     made: Vec<OpId>,
 }
@@ -126,39 +121,39 @@ struct Ex<'x, 's, 'a> {
 impl<'a> Ex<'_, '_, 'a> {
     /// 套一条规则；替换了 `o` 时返回替换上的值
     fn rewrite(&mut self, ctx: &Context, o: OpId) -> Option<Vec<ValueId>> {
-        if let Some(x) = self.b.ssa.op(o).get::<memref::SubViewOp>() {
+        if let Some(x) = self.rw.ssa().op(o).get::<memref::SubViewOp>() {
             let m = self.subview(ctx, &x)?;
             let v = self.reinterpret(ctx, &m, x.result);
             return Some(self.replace(o, &[v]));
         }
-        if let Some(x) = self.b.ssa.op(o).get::<memref::ExpandShapeOp>() {
+        if let Some(x) = self.rw.ssa().op(o).get::<memref::ExpandShapeOp>() {
             let m = self.expand(ctx, &x)?;
             let v = self.reinterpret(ctx, &m, x.result);
             return Some(self.replace(o, &[v]));
         }
-        if let Some(x) = self.b.ssa.op(o).get::<memref::CollapseShapeOp>() {
+        if let Some(x) = self.rw.ssa().op(o).get::<memref::CollapseShapeOp>() {
             let m = self.collapse(ctx, &x)?;
             let v = self.reinterpret(ctx, &m, x.result);
             return Some(self.replace(o, &[v]));
         }
-        if let Some(x) = self.b.ssa.op(o).get::<memref::ExtractStridedMetadataOp>() {
+        if let Some(x) = self.rw.ssa().op(o).get::<memref::ExtractStridedMetadataOp>() {
             let vals = self.fold_extract(ctx, o, &x)?;
             return Some(self.replace(o, &vals));
         }
-        if let Some(x) = self.b.ssa.op(o).get::<memref::ExtractAlignedPointerAsIndexOp>() {
-            let d = self.b.ssa.value(x.source).defining_op()?;
-            let src = if let Some(s) = self.b.ssa.op(d).get::<memref::SubViewOp>() {
+        if let Some(x) = self.rw.ssa().op(o).get::<memref::ExtractAlignedPointerAsIndexOp>() {
+            let d = self.rw.ssa().value(x.source).defining_op()?;
+            let src = if let Some(s) = self.rw.ssa().op(d).get::<memref::SubViewOp>() {
                 s.source
-            } else if let Some(r) = self.b.ssa.op(d).get::<memref::ReinterpretCastOp>() {
+            } else if let Some(r) = self.rw.ssa().op(d).get::<memref::ReinterpretCastOp>() {
                 r.source
             } else {
                 return None;
             };
-            self.b.ssa.op_mut(o).set_operand(0, src);
+            self.rw.set_operand(o, 0, src);
             self.made.push(o);
             return None;
         }
-        if let Some(x) = self.b.ssa.op(o).get::<affine::ApplyOp>() {
+        if let Some(x) = self.rw.ssa().op(o).get::<affine::ApplyOp>() {
             // 贪心驱动对 affine.apply 的折叠（上游 `AffineApplyOp::fold`）
             let map = AffineMap::of(x.map, ctx)?;
             let v = match self.composer().fold(&map, &x.map_operands)? {
@@ -171,13 +166,13 @@ impl<'a> Ex<'_, '_, 'a> {
     }
 
     fn replace(&mut self, o: OpId, with: &[ValueId]) -> Vec<ValueId> {
-        self.b.ssa.op_mut(o).replace(with);
+        self.rw.replace(o, with);
         with.to_vec()
     }
 
     /// `arith.constant <c> : index`
     fn cst(&mut self, ctx: &Context, c: i64) -> ValueId {
-        self.b.index_const(ctx, c, self.at)
+        self.rw.index_const(ctx, c, self.at)
     }
 
     /// 值是常量时取常量（MLIR `getAsOpFoldResult`）
@@ -186,7 +181,7 @@ impl<'a> Ex<'_, '_, 'a> {
     }
 
     fn composer(&self) -> MapComposer<'_, '_, 'a> {
-        MapComposer::new(self.ctx, self.dialects, self.b.ssa, self.behaviors)
+        MapComposer::new(self.rw.ctx(), self.rw.dialects(), self.rw.ssa(), self.rw.behaviors())
     }
 
     /// MLIR `getValueOrCreateConstantIndexOp`
@@ -203,9 +198,9 @@ impl<'a> Ex<'_, '_, 'a> {
             Ok(r) => return r,
             Err(x) => x,
         };
-        let o = self.b.op(&affine::ApplyOp { map: map.attr(ctx), map_operands: syms, result: Ty::INDEX, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&affine::ApplyOp { map: map.attr(ctx), map_operands: syms, result: Ty::INDEX, ..Default::default() }, self.at);
         self.made.push(o);
-        Ofr::V(self.b.ssa.op(o).results()[0])
+        Ofr::V(self.rw.ssa().op(o).results()[0])
     }
 
     fn mul(&mut self, ctx: &Context, a: Ofr, b: Ofr) -> Ofr {
@@ -215,9 +210,9 @@ impl<'a> Ex<'_, '_, 'a> {
 
     /// 新建源的 `extract_strided_metadata`，返回（op，秩）
     fn extract(&mut self, source: ValueId) -> Option<(OpId, usize)> {
-        let ty = self.b.ty(source);
-        let (meta, rank) = StridedMetadata::op(self.b.ssa, source, ty)?;
-        let o = self.b.op(&meta, self.at);
+        let ty = self.rw.ty_of(source);
+        let (meta, rank) = StridedMetadata::op(self.rw.ssa(), source, ty)?;
+        let o = self.rw.create_at(&meta, self.at);
         self.made.push(o);
         Some((o, rank))
     }
@@ -227,7 +222,7 @@ impl<'a> Ex<'_, '_, 'a> {
         let (offsets, static_offsets) = Ofr::split(ctx, &[m.offset]);
         let (sizes, static_sizes) = Ofr::split(ctx, &m.sizes);
         let (strides, static_strides) = Ofr::split(ctx, &m.strides);
-        let o = self.b.op(
+        let o = self.rw.create_at(
             &memref::ReinterpretCastOp {
                 source: m.base,
                 offsets,
@@ -242,15 +237,15 @@ impl<'a> Ex<'_, '_, 'a> {
             self.at,
         );
         self.made.push(o);
-        self.b.ssa.op(o).results()[0]
+        self.rw.ssa().op(o).results()[0]
     }
 
     /// 源类型静态已知的步长 / 偏移，不知道的从新建的 `extract_strided_metadata` 取
     fn source_meta(&mut self, ctx: &Context, source: ValueId) -> Option<(OpId, Vec<Ofr>, Vec<Ofr>, Ofr)> {
-        let ty = self.b.ty(source);
+        let ty = self.rw.ty_of(source);
         let (st, off) = strides_offset(ctx, ty)?;
         let (ex, rank) = self.extract(source)?;
-        let res = self.b.ssa.op(ex).results().to_vec();
+        let res = self.rw.ssa().op(ex).results().to_vec();
         let offset = match off {
             Some(c) => Ofr::C(c),
             None => Ofr::V(res[1]),
@@ -264,7 +259,7 @@ impl<'a> Ex<'_, '_, 'a> {
     fn subview(&mut self, ctx: &Context, x: &memref::SubViewOp) -> Option<Strided> {
         let (ex, _, src_strides, src_offset) = self.source_meta(ctx, x.source)?;
         let rank = src_strides.len();
-        let parts = SubViewParts::of(self.b.ssa, x)?;
+        let parts = SubViewParts::of(self.rw.ssa(), x)?;
         let (sub_offsets, sub_sizes, sub_strides) = (&parts.offsets, &parts.sizes, &parts.strides);
         let mut strides = Vec::with_capacity(rank);
         let mut expr = AffineExpr::Sym(0);
@@ -288,7 +283,7 @@ impl<'a> Ex<'_, '_, 'a> {
             sizes.push(sub_sizes[i]);
             final_strides.push(strides[i]);
         }
-        Some(Strided { base: self.b.ssa.op(ex).results()[0], offset, sizes, strides: final_strides })
+        Some(Strided { base: self.rw.ssa().op(ex).results()[0], offset, sizes, strides: final_strides })
     }
 
     /// MLIR `resolveReshapeStridedMetadata` 的公共部分：源元数据、偏移；源是 0 维时大小、步长全 1
@@ -301,7 +296,7 @@ impl<'a> Ex<'_, '_, 'a> {
     fn expand(&mut self, ctx: &Context, x: &memref::ExpandShapeOp) -> Option<Strided> {
         let out_rank = shape_of(ctx, x.result)?.len();
         let (ex, _, orig_strides, offset, scalar) = self.reshape_meta(ctx, x.src)?;
-        let base = self.b.ssa.op(ex).results()[0];
+        let base = self.rw.ssa().op(ex).results()[0];
         if scalar {
             return Some(Strided { base, offset, sizes: alloc::vec![Ofr::C(1); out_rank], strides: alloc::vec![Ofr::C(1); out_rank] });
         }
@@ -329,12 +324,12 @@ impl<'a> Ex<'_, '_, 'a> {
     fn collapse(&mut self, ctx: &Context, x: &memref::CollapseShapeOp) -> Option<Strided> {
         let out_shape = shape_of(ctx, x.result)?;
         let (ex, orig_sizes, orig_strides, offset, scalar) = self.reshape_meta(ctx, x.src)?;
-        let base = self.b.ssa.op(ex).results()[0];
+        let base = self.rw.ssa().op(ex).results()[0];
         if scalar {
             let n = out_shape.len();
             return Some(Strided { base, offset, sizes: alloc::vec![Ofr::C(1); n], strides: alloc::vec![Ofr::C(1); n] });
         }
-        let src_ty = self.b.ty(x.src);
+        let src_ty = self.rw.ty_of(x.src);
         let src_shape = shape_of(ctx, src_ty)?;
         let (src_static_strides, _) = strides_offset(ctx, src_ty)?;
         let (out_static_strides, _) = strides_offset(ctx, x.result)?;
@@ -382,8 +377,8 @@ impl<'a> Ex<'_, '_, 'a> {
 
     /// `extract_strided_metadata` 按源的定义 op 折叠，返回替换它各结果的值
     fn fold_extract(&mut self, ctx: &Context, o: OpId, x: &memref::ExtractStridedMetadataOp) -> Option<Vec<ValueId>> {
-        let d = self.b.ssa.value(x.source).defining_op()?;
-        let base_used = self.b.ssa.value(self.b.ssa.op(o).results()[0]).has_uses();
+        let d = self.rw.ssa().value(x.source).defining_op()?;
+        let base_used = self.rw.ssa().value(self.rw.ssa().op(o).results()[0]).has_uses();
         let finish = |e: &mut Self, m: Strided| -> Vec<ValueId> {
             let mut out = alloc::vec![m.base, e.val(ctx, m.offset)];
             for s in m.sizes {
@@ -394,23 +389,23 @@ impl<'a> Ex<'_, '_, 'a> {
             }
             out
         };
-        if let Some(s) = self.b.ssa.op(d).get::<memref::SubViewOp>() {
+        if let Some(s) = self.rw.ssa().op(d).get::<memref::SubViewOp>() {
             let m = self.subview(ctx, &s)?;
             return Some(finish(self, m));
         }
-        if let Some(s) = self.b.ssa.op(d).get::<memref::CollapseShapeOp>() {
+        if let Some(s) = self.rw.ssa().op(d).get::<memref::CollapseShapeOp>() {
             let m = self.collapse(ctx, &s)?;
             return Some(finish(self, m));
         }
-        if let Some(s) = self.b.ssa.op(d).get::<memref::ExpandShapeOp>() {
+        if let Some(s) = self.rw.ssa().op(d).get::<memref::ExpandShapeOp>() {
             let m = self.expand(ctx, &s)?;
             return Some(finish(self, m));
         }
         // alloc / alloca：恒等布局，行主序
-        let alloc_like = if let Some(a) = self.b.ssa.op(d).get::<memref::AllocOp>() {
+        let alloc_like = if let Some(a) = self.rw.ssa().op(d).get::<memref::AllocOp>() {
             Some((a.memref, a.dynamic_sizes))
         } else {
-            self.b.ssa.op(d).get::<memref::AllocaOp>().map(|a| (a.memref, a.dynamic_sizes))
+            self.rw.ssa().op(d).get::<memref::AllocaOp>().map(|a| (a.memref, a.dynamic_sizes))
         };
         if let Some((ty, dynamic)) = alloc_like {
             if !identity_layout(ctx, ty) {
@@ -428,12 +423,12 @@ impl<'a> Ex<'_, '_, 'a> {
                 k += 1;
                 strides[i] = self.apply(ctx, &e, &sizes[i + 1..i + 1 + k as usize]);
             }
-            let alloc_v = self.b.ssa.op(d).results()[0];
+            let alloc_v = self.rw.ssa().op(d).results()[0];
             let base = if !base_used {
                 alloc_v
             } else {
-                let bt = self.b.ty(self.b.ssa.op(o).results()[0]);
-                if self.b.ty(alloc_v) == bt { alloc_v } else { self.reinterpret(ctx, &Strided { base: alloc_v, offset: Ofr::C(0), sizes: Vec::new(), strides: Vec::new() }, bt) }
+                let bt = self.rw.ty_of(self.rw.ssa().op(o).results()[0]);
+                if self.rw.ty_of(alloc_v) == bt { alloc_v } else { self.reinterpret(ctx, &Strided { base: alloc_v, offset: Ofr::C(0), sizes: Vec::new(), strides: Vec::new() }, bt) }
             };
             let off = self.cst(ctx, 0);
             let mut out = alloc::vec![base, off];
@@ -442,7 +437,7 @@ impl<'a> Ex<'_, '_, 'a> {
             }
             return Some(out);
         }
-        if let Some(g) = self.b.ssa.op(d).get::<memref::GetGlobalOp>() {
+        if let Some(g) = self.rw.ssa().op(d).get::<memref::GetGlobalOp>() {
             if !identity_layout(ctx, g.result) {
                 return None;
             }
@@ -451,9 +446,9 @@ impl<'a> Ex<'_, '_, 'a> {
             for i in (0..shape.len().saturating_sub(1)).rev() {
                 strides[i] = strides[i + 1] * shape[i + 1];
             }
-            let gv = self.b.ssa.op(d).results()[0];
-            let bt = self.b.ty(self.b.ssa.op(o).results()[0]);
-            let base = if self.b.ty(gv) == bt { gv } else { self.reinterpret(ctx, &Strided { base: gv, offset: Ofr::C(0), sizes: Vec::new(), strides: Vec::new() }, bt) };
+            let gv = self.rw.ssa().op(d).results()[0];
+            let bt = self.rw.ty_of(self.rw.ssa().op(o).results()[0]);
+            let base = if self.rw.ty_of(gv) == bt { gv } else { self.reinterpret(ctx, &Strided { base: gv, offset: Ofr::C(0), sizes: Vec::new(), strides: Vec::new() }, bt) };
             let off = self.cst(ctx, 0);
             let mut out = alloc::vec![base, off];
             for v in shape.into_iter().chain(strides) {
@@ -461,14 +456,14 @@ impl<'a> Ex<'_, '_, 'a> {
             }
             return Some(out);
         }
-        if let Some(a) = self.b.ssa.op(d).get::<memref::AssumeAlignmentOp>() {
+        if let Some(a) = self.rw.ssa().op(d).get::<memref::AssumeAlignmentOp>() {
             let (ex, _) = self.extract(a.memref)?;
-            return Some(self.b.ssa.op(ex).results().to_vec());
+            return Some(self.rw.ssa().op(ex).results().to_vec());
         }
-        if let Some(r) = self.b.ssa.op(d).get::<memref::ReinterpretCastOp>() {
+        if let Some(r) = self.rw.ssa().op(d).get::<memref::ReinterpretCastOp>() {
             let rank = shape_of(ctx, r.result)?.len();
             let (ex, _) = self.extract(r.source)?;
-            let mut out = alloc::vec![self.b.ssa.op(ex).results()[0]];
+            let mut out = alloc::vec![self.rw.ssa().op(ex).results()[0]];
             let off = *Ofr::mixed_attr(ctx, r.static_offsets, &r.offsets).first()?;
             out.push(self.val(ctx, off));
             let sizes = Ofr::mixed_attr(ctx, r.static_sizes, &r.sizes);
@@ -481,20 +476,20 @@ impl<'a> Ex<'_, '_, 'a> {
             }
             return Some(out);
         }
-        if let Some(c) = self.b.ssa.op(d).get::<memref::MemorySpaceCastOp>() {
+        if let Some(c) = self.rw.ssa().op(d).get::<memref::MemorySpaceCastOp>() {
             let (ex, _) = self.extract(c.source)?;
-            let mut out = self.b.ssa.op(ex).results().to_vec();
+            let mut out = self.rw.ssa().op(ex).results().to_vec();
             if base_used {
-                let bt = self.b.ty(self.b.ssa.op(o).results()[0]);
-                let mc = self.b.op(&memref::MemorySpaceCastOp { source: out[0], dest: bt, ..Default::default() }, self.at);
+                let bt = self.rw.ty_of(self.rw.ssa().op(o).results()[0]);
+                let mc = self.rw.create_at(&memref::MemorySpaceCastOp { source: out[0], dest: bt, ..Default::default() }, self.at);
                 self.made.push(mc);
-                out[0] = self.b.ssa.op(mc).results()[0];
+                out[0] = self.rw.ssa().op(mc).results()[0];
             }
             return Some(out);
         }
         // 源是另一个 extract_strided_metadata 的基缓冲（0 维）：基缓冲就是它，偏移 0
-        if self.b.ssa.op(d).is::<memref::ExtractStridedMetadataOp>() {
-            let base = self.b.ssa.op(d).results()[0];
+        if self.rw.ssa().op(d).is::<memref::ExtractStridedMetadataOp>() {
+            let base = self.rw.ssa().op(d).results()[0];
             let zero = self.cst(ctx, 0);
             return Some(alloc::vec![base, zero]);
         }

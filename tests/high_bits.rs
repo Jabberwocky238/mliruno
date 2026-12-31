@@ -11,7 +11,7 @@ use mliruno::context::{Context, StaticSingleAssignment};
 use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::{builtin::BuiltinDialect, func::FuncDialect, llvm::LlvmDialect};
-use mliruno::pass::{Behaviors, PassCx, PassManager};
+use mliruno::pass::{Behaviors, PassManager};
 use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 
 #[cfg(target_arch = "aarch64")]
@@ -192,7 +192,7 @@ fn compile(ds: &Dialects, ctx: &Context, ir: &str) -> Result<JitEngine, String> 
     let mut cfg = ds.parse((&one_thread(), ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let behaviors = Behaviors::upstream(ds);
-    PassManager::new().add(Select::new()).add(Alloc::new()).run((&one_thread(), PassCx::new(ctx, ds, &behaviors)), &mut ssa).map_err(|e| e.to_string())?;
+    PassManager::new().add(Select::new()).add(Alloc::new()).run(&one_thread(), ds, &behaviors, &mut ssa).map_err(|e| e.to_string())?;
     let m = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(m).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();

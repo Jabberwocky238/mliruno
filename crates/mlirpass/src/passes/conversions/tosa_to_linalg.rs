@@ -17,12 +17,12 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, ApInt, Scalar, Shaped};
 use mlirformat::dialects::{arith, linalg, tensor, tosa};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::Lowering;
 use super::arith_expand::B as Body;
 use super::tosa_to_tensor::{const_shape, dim};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// tosa → linalg
 pub struct TosaToLinalg {
@@ -49,8 +49,8 @@ impl<E: Executor + Sync> Pass<E> for TosaToLinalg {
         "tosa-to-linalg"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

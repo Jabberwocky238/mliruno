@@ -10,7 +10,8 @@ use mlirformat::dialects::{arith, builtin, func, llvm, memref};
 use mlirformat::Dialects;
 
 use super::{FuncToLlvm, LlvmTypes, MemRefToLlvm, ReconcileUnrealizedCasts};
-use crate::{Behaviors, Pass, PassCx};
+use crate::analysis::Shared;
+use crate::{Behaviors, Pass, PassRewriter};
 
 fn lower(src: &str) -> String {
     let mut ds = Dialects::new();
@@ -25,11 +26,11 @@ fn lower(src: &str) -> String {
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let b = Behaviors::upstream(&ds);
-    let cx = PassCx::new(&ctx, &ds, &b);
+    let (exec, rw) = (&crate::test_exec(), &mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&b)));
     let t = LlvmTypes::default();
-    MemRefToLlvm::new(t).run((&crate::test_exec(), cx), &mut ssa, top).unwrap();
-    FuncToLlvm::new(t).run((&crate::test_exec(), cx), &mut ssa, top).unwrap();
-    ReconcileUnrealizedCasts::new().run((&crate::test_exec(), cx), &mut ssa, top).unwrap();
+    MemRefToLlvm::new(t).run(exec, rw, top).unwrap();
+    FuncToLlvm::new(t).run(exec, rw, top).unwrap();
+    ReconcileUnrealizedCasts::new().run(exec, rw, top).unwrap();
     ds.print((&crate::test_exec(), &ctx), &ssa, true)
 }
 

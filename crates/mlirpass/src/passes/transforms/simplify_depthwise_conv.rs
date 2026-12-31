@@ -10,11 +10,11 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::{linalg, tensor};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::Canonicalize;
 use crate::behaviors::groups_attr;
-use crate::{BufferAnalysis, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{BufferAnalysis, Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 简化乘数为 1 的逐通道卷积
 pub struct SimplifyDepthwiseConv {
@@ -35,8 +35,8 @@ impl<E: Executor + Sync> Pass<E> for SimplifyDepthwiseConv {
         "simplify-depthwise-conv"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

@@ -28,21 +28,23 @@ mod slp_vectorize;
 mod tail_call_elim;
 mod vec_build;
 
-use mlircontext::{OpId, StaticSingleAssignment};
+use mlircontext::OpId;
+
+use crate::PassRewriter;
 
 /// 去掉 op 的这几个可选字段（没有的不管）：挪动或复制后不再成立的标记
-fn drop_props(ssa: &mut StaticSingleAssignment<'_>, o: OpId, names: &[&str]) {
-    let (d, ctx) = (ssa.op(o).data(), ssa.ctx());
+fn drop_props(rw: &mut PassRewriter<'_, '_>, o: OpId, names: &[&str]) {
+    let (d, ctx) = (rw.ssa().op(o).data(), rw.ctx());
     let ks: alloc::vec::Vec<usize> = names.iter().filter_map(|k| d.prop_index(ctx, k)).filter(|&k| d.props().get(k).is_some_and(|p| p.is_some())).collect();
     if !ks.is_empty() {
-        ssa.op_mut(o).edit(|n, _| ks.iter().for_each(|&k| n.props_mut()[k] = None));
+        rw.edit_op(o, |n, _| ks.iter().for_each(|&k| n.props_mut()[k] = None));
     }
 }
 
 /// 读挪到（或复制到）原本不一定执行的地方：读出来的指针不再保证非空（`dereferenceable`），去掉（同 LLVM 投机执行时的
 /// `dropUBImplyingAttrsAndMetadata`）；留着的话与别处不带标记的读合并后，那边合法的判空会被折掉
-fn speculated_load(ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
-    drop_props(ssa, o, &["dereferenceable"]);
+fn speculated_load(rw: &mut PassRewriter<'_, '_>, o: OpId) {
+    drop_props(rw, o, &["dereferenceable"]);
 }
 
 pub use add_comdats::AddComdats;

@@ -16,11 +16,10 @@ use functable::Executor;
 use mlircontext::{AttrData, Dim, OpId, Ty, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
-use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::groups_attr;
 use crate::passes::affine_apply::minor_identity;
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// arm-sve-legalize-vector-storage
 pub struct ArmSveLegalizeVectorStorage {
@@ -47,8 +46,8 @@ impl<E: Executor + Sync> Pass<E> for ArmSveLegalizeVectorStorage {
         "arm-sve-legalize-vector-storage"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

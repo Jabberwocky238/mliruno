@@ -42,7 +42,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use super::{Behaviors, OpRow, Typed};
+use super::{Behaviors, OpRow, RuleRewriter, Typed};
 use crate::consts::CtxBuild;
 use mlircontext::{Attr, AttrData, Context, Op, Operation, OpId, Traits, Ty, ValueId};
 use mlirformat::{ApInt, Const};
@@ -123,7 +123,7 @@ pub trait FoldHandler: Send + Sync {
     fn fold_alone(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Folded>>;
 
     /// 先 [`Fold::fold`]，折不动再原地改写并写回（op 只转换成结构体一次）；常量操作数的值从 `folds` 取，借自 IR
-    fn fold_or_in_place(&self, folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome;
+    fn fold_or_in_place(&self, folds: Folds<'_>, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> FoldOutcome;
 
     /// 给定各操作数的常量值折叠，不改 IR（不做原地改写）
     fn fold_with<'a>(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>>;
@@ -135,9 +135,10 @@ pub trait MaterializeHandler: Send + Sync {
 }
 
 /// `op`（结构体为 `t`）的常量操作数的值从 `folds` 取，交给 `fold`（折出结果为 `Err`，否则为原地改写后的 op），按结果写回
-fn apply<T: Op>(folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId, t: &T, fold: impl FnOnce(&T, &StaticSingleAssignment<'_>, &[Option<Attr>]) -> Result<Option<T>, Vec<Folded>>) -> FoldOutcome {
+fn apply<T: Op>(folds: Folds<'_>, rw: &mut RuleRewriter<'_, '_>, op: OpId, t: &T, fold: impl FnOnce(&T, &StaticSingleAssignment<'_>, &[Option<Attr>]) -> Result<Option<T>, Vec<Folded>>) -> FoldOutcome {
+    let ctx = rw.ctx();
     let r = {
-        let ssa = &*ssa;
+        let ssa = rw.ssa();
         let operands = ssa.op(op).operands();
         let konst = |v: ValueId| ssa.value(v).defining_op().and_then(|d| folds.constant_ref(ctx, ssa, d));
         // 操作数不多时放在栈上，不分配
@@ -151,7 +152,7 @@ fn apply<T: Op>(folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignmen
     };
     match r {
         Err(r) => FoldOutcome::Replace(r),
-        Ok(Some(new)) if ssa.op_mut(op).update(&new).is_ok() => FoldOutcome::InPlace,
+        Ok(Some(new)) if rw.update(op, &new) => FoldOutcome::InPlace,
         Ok(_) => FoldOutcome::None,
     }
 }
@@ -167,9 +168,9 @@ impl<T: Op, F: Fn(&T, &StaticSingleAssignment<'_>, &[Option<Attr>]) -> Option<Ve
         self.fold_with(ssa, op, &[])
     }
 
-    fn fold_or_in_place(&self, folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
-        let Some(t) = ssa.op(op).get::<T>() else { return FoldOutcome::None };
-        apply(folds, ctx, ssa, op, &t, |t, ssa, c| (self.f)(t, ssa, c).map_or(Ok(None), Err))
+    fn fold_or_in_place(&self, folds: Folds<'_>, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> FoldOutcome {
+        let Some(t) = rw.ssa().op(op).get::<T>() else { return FoldOutcome::None };
+        apply(folds, rw, op, &t, |t, ssa, c| (self.f)(t, ssa, c).map_or(Ok(None), Err))
     }
 
     fn fold_with<'a>(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, consts: &[Option<Attr>]) -> Option<Vec<Folded>> {
@@ -182,14 +183,14 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
         ssa.op(op).get::<T>()?.fold(ssa, op, &[])
     }
 
-    fn fold_or_in_place(&self, folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
-        let may = T::may_fold(ssa, op);
+    fn fold_or_in_place(&self, folds: Folds<'_>, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> FoldOutcome {
+        let may = T::may_fold(rw.ssa(), op);
         // 测试里照旧折一遍，断言确实折不动
         if !may && !cfg!(debug_assertions) {
             return FoldOutcome::None;
         }
-        let Some(t) = ssa.op(op).get::<T>() else { return FoldOutcome::None };
-        apply(folds, ctx, ssa, op, &t, |t, ssa, consts| {
+        let Some(t) = rw.ssa().op(op).get::<T>() else { return FoldOutcome::None };
+        apply(folds, rw, op, &t, |t, ssa, consts| {
             let r = fold_consts(t, ssa, op, consts);
             debug_assert!(may || matches!(r, Ok(None)), "预判折不动，却折动了");
             r
@@ -393,17 +394,17 @@ impl<'b> Folds<'b> {
     }
 
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则
-    pub fn fold(self, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> FoldOutcome {
-        if let Some(h) = self.handler(ssa, op) {
-            match h.fold_or_in_place(self, ctx, ssa, op) {
+    pub fn fold(self, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> FoldOutcome {
+        if let Some(h) = self.handler(rw.ssa(), op) {
+            match h.fold_or_in_place(self, rw, op) {
                 FoldOutcome::None => {}
                 r => return r,
             }
         }
-        if let Some(v) = idempotent(ctx, ssa, op) {
+        if let Some(v) = idempotent(rw.ctx(), rw.ssa(), op) {
             return FoldOutcome::Replace(alloc::vec![Folded::Value(v)]);
         }
-        if commutative(self, ctx, ssa, op) {
+        if commutative(self, rw, op) {
             return FoldOutcome::InPlace;
         }
         FoldOutcome::None
@@ -428,7 +429,9 @@ fn idempotent(ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Opti
 }
 
 /// `IsCommutative`：把常量操作数稳定地挪到最后；有改动返回 `true`
-fn commutative(folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool {
+fn commutative(folds: Folds<'_>, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
+    let ctx = rw.ctx();
+    let ssa = rw.ssa();
     if !ctx.has_trait(ssa.op(op).data(), Traits::IS_COMMUTATIVE) {
         return false;
     }
@@ -476,7 +479,7 @@ fn commutative(folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignment
             return false;
         }
         for (i, &v) in order[..n].iter().enumerate() {
-            ssa.op_mut(op).set_operand(i, v);
+            rw.set_operand(op, i, v);
         }
         return true;
     }
@@ -488,7 +491,7 @@ fn commutative(folds: Folds<'_>, ctx: &Context, ssa: &mut StaticSingleAssignment
         return false;
     }
     for (i, j) in order.into_iter().enumerate() {
-        ssa.op_mut(op).set_operand(i, vs[j]);
+        rw.set_operand(op, i, vs[j]);
     }
     true
 }

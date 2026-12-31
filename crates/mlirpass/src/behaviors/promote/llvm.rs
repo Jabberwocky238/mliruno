@@ -14,12 +14,12 @@ use core::marker::PhantomData;
 
 use crate::consts::ConstQuery;
 use mlircontext::{Attr, AttrData, FloatKind, Op, OpId, Ty, TypeData, ValueId, Context, AttrTrait, TypeTrait};
-use mlirformat::{ApInt, Const, Dialects, Shaped};
+use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::{Access, AccessHandler, Allocation, Behaviors, OpRow, SlotAccess};
+use super::{Access, AccessHandler, Allocation, Behaviors, OpRow, RuleRewriter, SlotAccess};
 
 /// 值 `v` 是常量 1（`llvm.mlir.constant(1 : iN)`）
 fn is_one(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
@@ -43,10 +43,9 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
         Some((ssa.op(op).results()[0], *elem))
     }
 
-    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId> {
+    fn default_value(&self, rw: &mut RuleRewriter<'_, '_>, at: At, elem: Ty) -> Option<ValueId> {
         // 同上游 `LLVM::AllocaOp::getDefaultValue`：没写过就读到 `llvm.mlir.undef`
-        let op = dialects.create_op(ssa, &llvm::UndefOp { res: elem, ..Default::default() }, at);
-        Some(ssa.op(op).results()[0])
+        Some(rw.new_value(&llvm::UndefOp { res: elem, ..Default::default() }, at))
     }
 }
 
@@ -67,10 +66,10 @@ impl<'a> SlotAccess<'a> for llvm::LoadOp {
         (!self.volatile_ && self.addr == slot && ok).then(|| Access::Load(ssa.op(op).results()[0]))
     }
 
-    fn loaded(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
-        let ctx = &ssa.ctx().clone();
+    fn loaded(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> ValueId {
+        let ctx = rw.ctx();
         let res = self.res;
-        Conv { ssa, dialects, before: op }.extract(ctx, reaching, res)
+        Conv { rw, before: op }.extract(ctx, reaching, res)
     }
 }
 
@@ -82,9 +81,9 @@ impl<'a> SlotAccess<'a> for llvm::StoreOp {
         (!self.volatile_ && self.addr == slot && self.value != slot && ok).then_some(Access::Store(self.value))
     }
 
-    fn stored(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let ctx = &ssa.ctx().clone();
-        Some(Conv { ssa, dialects, before: op }.insert(ctx, self.value, reaching))
+    fn stored(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+        let ctx = rw.ctx();
+        Some(Conv { rw, before: op }.insert(ctx, self.value, reaching))
     }
 }
 
@@ -202,36 +201,34 @@ fn big_endian(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
 }
 
 /// 在 `before` 前插转换 op
-struct Conv<'s, 'a> {
-    ssa: &'s mut StaticSingleAssignment<'a>,
-    dialects: &'s Dialects,
+struct Conv<'r, 's, 'a> {
+    rw: &'r mut RuleRewriter<'s, 'a>,
     before: OpId,
 }
 
-impl Conv<'_, '_> {
+impl Conv<'_, '_, '_> {
     /// 类型的位数（按 `before` 外层的数据布局）
     fn bits(&self, t: Ty) -> u32 {
-        bits(self.ssa.ctx(), layout(self.ssa, self.before).flatten(), t).unwrap_or(0)
+        bits(self.rw.ssa().ctx(), layout(self.rw.ssa(), self.before).flatten(), t).unwrap_or(0)
     }
 }
 
-impl<'a> Conv<'_, 'a> {
+impl Conv<'_, '_, '_> {
     fn put<T: Op>(&mut self, t: &T) -> ValueId {
-        let o = self.dialects.create_op(self.ssa, t, At::Before(self.before));
-        self.ssa.op(o).results()[0]
+        self.rw.create_value(t, self.before)
     }
 
     fn ty(&self, v: ValueId) -> Ty {
-        self.ssa.value(v).ty()
+        self.rw.ssa().value(v).ty()
     }
 
     /// `bitcast`，顺带折叠（同 `createOrFold` 走 `foldChainableCast`）：同类型得原值，转回去得最初的值，连转并成一次
     fn bitcast(&mut self, arg: ValueId, res: Ty) -> ValueId {
-        if self.ssa.value(arg).ty() == res {
+        if self.rw.ssa().value(arg).ty() == res {
             return arg;
         }
-        let arg = match self.ssa.value(arg).defining::<llvm::BitcastOp>() {
-            Some(prev) if self.ssa.value(prev.arg).ty() == res => return prev.arg,
+        let arg = match self.rw.ssa().value(arg).defining::<llvm::BitcastOp>() {
+            Some(prev) if self.rw.ssa().value(prev.arg).ty() == res => return prev.arg,
             Some(prev) => prev.arg,
             None => arg,
         };
@@ -258,7 +255,7 @@ impl<'a> Conv<'_, 'a> {
 
     /// 整数换成同宽的 `to`（MLIR `castIntValueToSameSizedType`）
     fn from_int(&mut self, ctx: &Context, v: ValueId, to: Ty) -> ValueId {
-        if self.ssa.value(v).ty() == to {
+        if self.rw.ssa().value(v).ty() == to {
             return v;
         }
         let res = to;
@@ -289,7 +286,7 @@ impl<'a> Conv<'_, 'a> {
             return self.same_size(ctx, v, to);
         }
         let mut x = self.to_int(ctx, v);
-        if big_endian(self.ssa, self.before) {
+        if big_endian(self.rw.ssa(), self.before) {
             let ity = self.ty(x);
             let k = self.int_const(ctx, ity, i128::from(s - t));
             x = self.put(&llvm::LShrOp { lhs: x, rhs: k, res: ity, ..Default::default() });
@@ -310,7 +307,7 @@ impl<'a> Conv<'_, 'a> {
         let ity = self.ty(def);
         let val = self.to_int(ctx, v);
         let mut val = self.put(&llvm::ZExtOp { arg: val, res: ity, ..Default::default() });
-        let big = big_endian(self.ssa, self.before);
+        let big = big_endian(self.rw.ssa(), self.before);
         let diff = s - w;
         if big {
             let k = self.int_const(ctx, ity, i128::from(diff));
@@ -342,13 +339,13 @@ fn memset_ok(ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId, dst: Val
     dst == slot && (ctx.attr_data(volatile).as_bool() == Some(false)) && scalar && whole_slot(ssa, op, slot, len)
 }
 
-impl Conv<'_, '_> {
+impl Conv<'_, '_, '_> {
     /// 字节 `val` 铺满 `ty`（整数或浮点）（MLIR `memsetGetStored`）：常量直接算，否则零扩展后反复左移相或
     fn splat_byte(&mut self, val: ValueId, ty: Ty) -> ValueId {
-        let ctx = &self.ssa.ctx().clone();
+        let ctx = self.rw.ctx();
         let w = self.bits(ty);
         let ity = ctx.int(w);
-        let v = if let Some(byte) = self.ssa.const_int(val).map(|c| c.unsigned() & 0xff) {
+        let v = if let Some(byte) = self.rw.ssa().const_int(val).map(|c| c.unsigned() & 0xff) {
             let mut x = 0u128;
             for k in 0..w / 8 {
                 x |= byte << (8 * k);
@@ -378,7 +375,7 @@ impl Conv<'_, '_> {
 
     /// 把槽里当前的值存到 `dst`（`memcpy` 出槽）
     fn store_to(&mut self, value: ValueId, dst: ValueId) {
-        self.dialects.create_op(self.ssa, &llvm::StoreOp { value, addr: dst, ..Default::default() }, At::Before(self.before));
+        self.rw.create(&llvm::StoreOp { value, addr: dst, ..Default::default() }, self.before);
     }
 }
 
@@ -435,17 +432,17 @@ impl<T: Op, F: Fn(&T, &StaticSingleAssignment<'_>) -> Parts + Send + Sync> Acces
         }
     }
 
-    fn loaded(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
-        if let Some(Parts { dst, src: Source::Copy(_), .. }) = self.parts(ssa, op) {
-            Conv { ssa, dialects, before: op }.store_to(reaching, dst);
+    fn loaded(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> ValueId {
+        if let Some(Parts { dst, src: Source::Copy(_), .. }) = self.parts(rw.ssa(), op) {
+            Conv { rw, before: op }.store_to(reaching, dst);
         }
         reaching
     }
 
-    fn stored(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let src = self.parts(ssa, op)?.src;
-        let ty = ssa.value(reaching).ty();
-        let mut conv = Conv { ssa, dialects, before: op };
+    fn stored(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+        let src = self.parts(rw.ssa(), op)?.src;
+        let ty = rw.ssa().value(reaching).ty();
+        let mut conv = Conv { rw, before: op };
         Some(match src {
             Source::Byte(val) => conv.splat_byte(val, ty),
             Source::Copy(src) => conv.load_from(src, ty),

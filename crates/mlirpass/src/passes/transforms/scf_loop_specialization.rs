@@ -14,8 +14,7 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::passes::conversions::Build;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// `bound` 由 `affine.min` 定义时，它映射里常量结果的最小值
 fn min_constant(ssa: &StaticSingleAssignment<'_>, bound: ValueId) -> Option<i64> {
@@ -26,26 +25,28 @@ fn min_constant(ssa: &StaticSingleAssignment<'_>, bound: ValueId) -> Option<i64>
 }
 
 /// 在 `op` 前建 `scf.if cond`，then 放带 `map` 的克隆、else 放原样的克隆，再删掉 `op`
-fn split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, cond: ValueId, mut map: Mapping) {
-    let if_op = Build::new(ssa, cx.dialects()).op(&scf::If { condition: cond, ..Default::default() }, At::Before(op));
-    let regions: Vec<RegionId> = ssa.op(if_op).regions().to_vec();
+fn split(rw: &mut PassRewriter<'_, '_>, op: OpId, cond: ValueId, mut map: Mapping) {
+    let if_op = rw.create_at(&scf::If { condition: cond, ..Default::default() }, At::Before(op));
+    let regions: Vec<RegionId> = rw.ssa().op(if_op).regions().to_vec();
     for (i, r) in regions.into_iter().enumerate() {
-        let b = ssa.region_mut(r).add_block();
-        let c = if i == 0 { ssa.op_mut(op).clone_op(&mut map) } else { ssa.op_mut(op).clone_op(&mut Mapping::new()) };
-        ssa.op_mut(c).insert(At::End(b));
-        Build::new(ssa, cx.dialects()).op(&scf::YieldOp::default(), At::End(b));
+        let b = rw.add_block(r);
+        if i == 0 {
+            rw.clone(op, &mut map, At::End(b));
+        } else {
+            rw.clone(op, &mut Mapping::new(), At::End(b));
+        }
+        rw.create_at(&scf::YieldOp::default(), At::End(b));
     }
-    ssa.op_mut(op).erase();
+    rw.erase(op);
 }
 
 /// 常量 `c`（类型 `ty`）与 `bound` 相等的比较，放在 `op` 前；返回（比较，常量）
-fn compare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, bound: ValueId, c: i64) -> (ValueId, ValueId) {
-    let ctx = cx.ctx();
-    let ty = ssa.value(bound).ty();
+fn compare(rw: &mut PassRewriter<'_, '_>, op: OpId, bound: ValueId, c: i64) -> (ValueId, ValueId) {
+    let ctx = rw.ctx();
+    let ty = rw.ssa().value(bound).ty();
     let ty: Ty = ty;
-    let mut b = Build::new(ssa, cx.dialects());
-    let k = b.value(&arith::Constant { value: ctx.attr(AttrData::int(c.into(), Some(ty))), result: ty, ..Default::default() }, At::Before(op));
-    let cmp = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Ty::I1, ..Default::default() }, At::Before(op));
+    let k = rw.new_value(&arith::Constant { value: ctx.attr(AttrData::int(c.into(), Some(ty))), result: ty, ..Default::default() }, At::Before(op));
+    let cmp = rw.new_value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Ty::I1, ..Default::default() }, At::Before(op));
     (cmp, k)
 }
 
@@ -64,17 +65,17 @@ impl<E: Executor + Sync> Pass<E> for ForLoopSpecialization {
         "scf-for-loop-specialization"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        for op in ssa.op(root).postorder() {
-            let Some(f) = ssa.op(op).get::<scf::For>() else { continue };
-            if !ssa.op(op).results().is_empty() {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        for op in rw.ssa().op(root).postorder() {
+            let Some(f) = rw.ssa().op(op).get::<scf::For>() else { continue };
+            if !rw.ssa().op(op).results().is_empty() {
                 continue;
             }
-            let Some(c) = min_constant(ssa, f.upper_bound) else { continue };
-            let (cond, k) = compare(cx, ssa, op, f.upper_bound, c);
+            let Some(c) = min_constant(rw.ssa(), f.upper_bound) else { continue };
+            let (cond, k) = compare(rw, op, f.upper_bound, c);
             let mut map = Mapping::new();
             map.map_value(f.upper_bound, k);
-            split(cx, ssa, op, cond, map);
+            split(rw, op, cond, map);
         }
         Ok(())
     }
@@ -95,25 +96,25 @@ impl<E: Executor + Sync> Pass<E> for ParallelLoopSpecialization {
         "scf-parallel-loop-specialization"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        for op in ssa.op(root).postorder() {
-            let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { continue };
-            if !ssa.op(op).results().is_empty() {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        for op in rw.ssa().op(root).postorder() {
+            let Some(p) = rw.ssa().op(op).get::<scf::ParallelOp>() else { continue };
+            if !rw.ssa().op(op).results().is_empty() {
                 continue;
             }
-            let Some(consts) = p.upper_bound.iter().map(|&u| min_constant(ssa, u)).collect::<Option<Vec<i64>>>() else { continue };
+            let Some(consts) = p.upper_bound.iter().map(|&u| min_constant(rw.ssa(), u)).collect::<Option<Vec<i64>>>() else { continue };
             let mut map = Mapping::new();
             let mut cond: Option<ValueId> = None;
             for (&u, &c) in p.upper_bound.iter().zip(&consts) {
-                let (cmp, k) = compare(cx, ssa, op, u, c);
+                let (cmp, k) = compare(rw, op, u, c);
                 cond = Some(match cond {
-                    Some(prev) => Build::new(ssa, cx.dialects()).value(&arith::AndI { lhs: prev, rhs: cmp, result: Ty::I1, ..Default::default() }, At::Before(op)),
+                    Some(prev) => rw.new_value(&arith::AndI { lhs: prev, rhs: cmp, result: Ty::I1, ..Default::default() }, At::Before(op)),
                     None => cmp,
                 });
                 map.map_value(u, k);
             }
             let Some(cond) = cond else { continue };
-            split(cx, ssa, op, cond, map);
+            split(rw, op, cond, map);
         }
         Ok(())
     }
@@ -149,35 +150,34 @@ impl<E: Executor + Sync> Pass<E> for ForLoopRangeFolding {
         "scf-for-loop-range-folding"
     }
 
-    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        for lp in ssa.op(root).postorder() {
-            let Some(f) = ssa.op(lp).get::<scf::For>() else { continue };
-            let Some(&body) = ssa.region(f.region).blocks().first() else { continue };
-            let iv = ssa.block(body).args()[0];
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        for lp in rw.ssa().op(root).postorder() {
+            let Some(f) = rw.ssa().op(lp).get::<scf::For>() else { continue };
+            let Some(&body) = rw.ssa().region(f.region).blocks().first() else { continue };
+            let iv = rw.ssa().block(body).args()[0];
             loop {
-                let Some(f) = ssa.op(lp).get::<scf::For>() else { break };
-                let [u] = ssa.value(iv).uses() else { break };
+                let Some(f) = rw.ssa().op(lp).get::<scf::For>() else { break };
+                let [u] = rw.ssa().value(iv).uses() else { break };
                 let user = u.op;
-                let is_add = ssa.op(user).is::<arith::AddI>();
-                if !is_add && !ssa.op(user).is::<arith::MulI>() {
+                let is_add = rw.ssa().op(user).is::<arith::AddI>();
+                if !is_add && !rw.ssa().op(user).is::<arith::MulI>() {
                     break;
                 }
-                let operands = ssa.op(user).operands().to_vec();
-                if !operands.iter().all(|&v| v == iv || outside(ssa, v, lp)) {
+                let operands = rw.ssa().op(user).operands().to_vec();
+                if !operands.iter().all(|&v| v == iv || outside(rw.ssa(), v, lp)) {
                     break;
                 }
                 if !is_add {
                     let m = if operands[0] == iv { operands[1] } else { operands[0] };
-                    if !positive_const(ssa, m) {
+                    if !positive_const(rw.ssa(), m) {
                         break;
                     }
                 }
                 let mut fold = |to: ValueId| {
                     let mut map = Mapping::new();
                     map.map_value(iv, to);
-                    let c = ssa.op_mut(user).clone_op(&mut map);
-                    ssa.op_mut(c).insert(At::Before(lp));
-                    ssa.op(c).results()[0]
+                    let c = rw.clone(user, &mut map, At::Before(lp));
+                    rw.ssa().op(c).results()[0]
                 };
                 let mut nf = f.clone();
                 nf.lower_bound = fold(f.lower_bound);
@@ -185,10 +185,10 @@ impl<E: Executor + Sync> Pass<E> for ForLoopRangeFolding {
                 if !is_add {
                     nf.step = fold(f.step);
                 }
-                ssa.op_mut(lp).update(&nf).expect("同一个 scf.for");
-                let r = ssa.op(user).results()[0];
-                ssa.value_mut(r).replace_all_uses(iv);
-                ssa.op_mut(user).erase();
+                assert!(rw.update(lp, &nf), "同一个 scf.for");
+                let r = rw.ssa().op(user).results()[0];
+                rw.replace_all_uses(r, iv);
+                rw.erase(user);
             }
         }
         Ok(())

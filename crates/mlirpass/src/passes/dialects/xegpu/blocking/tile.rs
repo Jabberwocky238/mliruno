@@ -8,7 +8,6 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{vector, xegpu};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use crate::PassCx;
 
 /// 值（向量或描述符）的形状
 pub(super) fn shape_of(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
@@ -42,14 +41,14 @@ pub(super) fn result_tile(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayout
 }
 
 /// 逐元素 op（MLIR `hasElementwiseMappableTraits`）
-pub(super) fn elementwise(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
-    let d = ssa.op(op).data();
-    cx.ctx().has_trait(d, Traits::ELEMENTWISE) && cx.ctx().has_trait(d, Traits::VECTORIZABLE) && ssa.op(op).results().len() == 1
+pub(super) fn elementwise(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+    let (ctx, d) = (ssa.ctx(), ssa.op(op).data());
+    ctx.has_trait(d, Traits::ELEMENTWISE) && ctx.has_trait(d, Traits::VECTORIZABLE) && ssa.op(op).results().len() == 1
 }
 
 /// op 的目标块形状（`dpas` 为 `[批.., M, K, N]`）
-pub(super) fn op_tile(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, op: OpId) -> Option<Vec<i64>> {
-    let ctx = cx.ctx();
+pub(super) fn op_tile(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, op: OpId) -> Option<Vec<i64>> {
+    let ctx = ssa.ctx();
     let r = ssa.op(op);
     if r.is::<xegpu::CreateNdDescOp>() {
         return result_tile(ssa, ls, r.results()[0]);
@@ -134,7 +133,7 @@ pub(super) fn op_tile(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ls: &mut
         t.extend([a[batch], a[batch + 1], b[batch + 1], s]);
         return Some(t);
     }
-    if elementwise(cx, ssa, op) {
+    if elementwise(ssa, op) {
         return result_tile(ssa, ls, r.results()[0]);
     }
     if r.is::<vector::MultiDimReductionOp>() {

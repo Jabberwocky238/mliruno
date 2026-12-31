@@ -7,6 +7,7 @@ use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12};
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
+use crate::PassRewriter;
 use crate::analysis::RegionDom;
 use crate::Branches;
 
@@ -14,35 +15,35 @@ use crate::Branches;
 /// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
 /// 与 `a` 放同一个寄存器（`MachineOp::tied_def`）。只给这两条用，所以中间没有别的读 `a`
 #[inline(never)]
-pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
-    let ctx = &ssa.ctx().clone();
+pub(super) fn post_index(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+    let ctx = rw.ctx();
     use mlirformat::dialects::aarch64 as a64;
     // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
     // rust-analyzer hir-ty 两千块的函数一个就 300 秒
-    let dom = RegionDom::new(ssa, region);
-    for b in ssa.region(region).blocks().to_vec() {
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+    let dom = RegionDom::new(rw.ssa(), region);
+    for b in rw.ssa().region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
         for (i, &o) in ops.iter().enumerate() {
-            if !ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
             // （基址, 种类：0 ldr 1 ldrb 2 ldrh 3 str）
-            let (base, kind) = if let Some(l) = ssa.op(o).get::<a64::Ldr>() {
+            let (base, kind) = if let Some(l) = rw.ssa().op(o).get::<a64::Ldr>() {
                 if l.unscaled || l.offset != Lo12::Imm(0) {
                     continue;
                 }
                 (l.rn, 0)
-            } else if let Some(l) = ssa.op(o).get::<a64::Ldrb>() {
+            } else if let Some(l) = rw.ssa().op(o).get::<a64::Ldrb>() {
                 if l.unscaled || l.offset != Lo12::Imm(0) {
                     continue;
                 }
                 (l.rn, 1)
-            } else if let Some(l) = ssa.op(o).get::<a64::Ldrh>() {
+            } else if let Some(l) = rw.ssa().op(o).get::<a64::Ldrh>() {
                 if l.unscaled || l.offset != Lo12::Imm(0) {
                     continue;
                 }
                 (l.rn, 2)
-            } else if let Some(s) = ssa.op(o).get::<a64::Str>() {
+            } else if let Some(s) = rw.ssa().op(o).get::<a64::Str>() {
                 if s.unscaled || s.offset != Lo12::Imm(0) {
                     continue;
                 }
@@ -50,7 +51,7 @@ pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
             } else {
                 continue;
             };
-            let uses: Vec<OpId> = ssa.value(base).uses().iter().map(|u| u.op).collect();
+            let uses: Vec<OpId> = rw.ssa().value(base).uses().iter().map(|u| u.op).collect();
             if uses.iter().filter(|&&u| u == o).count() != 1 {
                 continue;
             }
@@ -59,11 +60,11 @@ pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
             let after = ops[i + 1..].iter().find(|&&x| uses.contains(&x)).copied();
             // 按块当前的顺序看（前几轮删掉的 op 不在了，新插的后变址在里面）：加的结果在本块里只有读之后的 op 用
             let pre = || {
-                let cur: Vec<OpId> = ssa.block(b).ops().collect();
+                let cur: Vec<OpId> = rw.ssa().block(b).ops().collect();
                 let at = cur.iter().position(|&x| x == o)?;
-                let x = cur[..at].iter().rev().copied().find(|x| uses.contains(x) && (ssa.op(*x).is::<AddImm>() || ssa.op(*x).is::<a64::SubImm>()))?;
-                let r = ssa.op(x).results()[0];
-                ssa.value(r).uses().iter().all(|u| cur.iter().position(|&y| y == u.op).is_none_or(|p| p > at)).then_some(x)
+                let x = cur[..at].iter().rev().copied().find(|x| uses.contains(x) && (rw.ssa().op(*x).is::<AddImm>() || rw.ssa().op(*x).is::<a64::SubImm>()))?;
+                let r = rw.ssa().op(x).results()[0];
+                rw.ssa().value(r).uses().iter().all(|u| cur.iter().position(|&y| y == u.op).is_none_or(|p| p > at)).then_some(x)
             };
             let a = match after {
                 Some(a) => a,
@@ -75,57 +76,57 @@ pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
             // 除了读和加，基址的别的使用者都支配这次读（同块在前，或在支配它的块里，如循环头的 `cmp p, end`）：它们读的是
             // 旧值，读之后旧值只有加用（同 LLVM 的 `ldrb w, [x0], #1` 配 `cmp x0, x1`）。回写与基址 tied，万一旧值之后还活着
             // 寄存器分配会先拷贝，不会错，只是不划算
-            let before = |u: &OpId| dom.op_properly_dominates(ssa, *u, o);
+            let before = |u: &OpId| dom.op_properly_dominates(rw.ssa(), *u, o);
             let ok = uses.iter().all(|u| *u == o || *u == a || before(u));
             if !ok || uses.iter().filter(|&&u| u == a).count() != 1 {
                 continue;
             }
-            let k = if let Some(x) = ssa.op(a).get::<AddImm>() {
+            let k = if let Some(x) = rw.ssa().op(a).get::<AddImm>() {
                 match (x.rn == base, x.imm, x.lsl12, x.rd.num) {
                     (true, Lo12::Imm(k), false, None) => Some((k, x.rd)),
                     _ => None,
                 }
-            } else if let Some(x) = ssa.op(a).get::<a64::SubImm>() {
+            } else if let Some(x) = rw.ssa().op(a).get::<a64::SubImm>() {
                 (x.rn == base && !x.lsl12 && x.rd.num.is_none()).then(|| (-i64::from(x.imm12), x.rd))
             } else {
                 None
             };
             let Some((k, wb)) = k else { continue };
             // 基址是虚拟的通用寄存器（不是 sp / 固定寄存器）
-            if !(-256..=255).contains(&k) || Gpr::from_type(ctx, ssa.value(base).ty()).ok().is_none_or(|g| g.num.is_some() || !g.wide) {
+            if !(-256..=255).contains(&k) || Gpr::from_type(ctx, rw.ssa().value(base).ty()).ok().is_none_or(|g| g.num.is_some() || !g.wide) {
                 continue;
             }
-            let upd = ssa.op(a).results()[0];
+            let upd = rw.ssa().op(a).results()[0];
             let p = match kind {
                 0 => {
-                    let l = ssa.op(o).get::<a64::Ldr>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlircontext::At::Before(o))
+                    let l = rw.ssa().op(o).get::<a64::Ldr>().unwrap_or_default();
+                    rw.create(&a64::LdrPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, o)
                 }
                 1 => {
-                    let Some(a64::DataReg::Gpr(rt)) = ssa.op(o).get::<a64::Ldrb>().map(|l| l.rt) else { continue };
-                    dialects.create_op(ssa, &a64::LdrbPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlircontext::At::Before(o))
+                    let Some(a64::DataReg::Gpr(rt)) = rw.ssa().op(o).get::<a64::Ldrb>().map(|l| l.rt) else { continue };
+                    rw.create(&a64::LdrbPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, o)
                 }
                 2 => {
-                    let Some(a64::DataReg::Gpr(rt)) = ssa.op(o).get::<a64::Ldrh>().map(|l| l.rt) else { continue };
-                    dialects.create_op(ssa, &a64::LdrhPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, mlircontext::At::Before(o))
+                    let Some(a64::DataReg::Gpr(rt)) = rw.ssa().op(o).get::<a64::Ldrh>().map(|l| l.rt) else { continue };
+                    rw.create(&a64::LdrhPost { rt: rt.into(), rn: base, wb: wb.into(), offset: mlirformat::ImmIn(k), ..Default::default() }, o)
                 }
                 _ => {
-                    let s = ssa.op(o).get::<a64::Str>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k, ..Default::default() }, mlircontext::At::Before(o))
+                    let s = rw.ssa().op(o).get::<a64::Str>().unwrap_or_default();
+                    rw.create(&a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k, ..Default::default() }, o)
                 }
             };
             // 取数：结果依次是读出的值、回写的基址；存数只有回写的基址
-            let news: Vec<ValueId> = ssa.op(p).results().to_vec();
-            let olds: Vec<ValueId> = ssa.op(o).results().iter().copied().chain(core::iter::once(upd)).collect();
+            let news: Vec<ValueId> = rw.ssa().op(p).results().to_vec();
+            let olds: Vec<ValueId> = rw.ssa().op(o).results().iter().copied().chain(core::iter::once(upd)).collect();
             if news.len() != olds.len() {
-                ssa.op_mut(p).erase();
+                rw.erase(p);
                 continue;
             }
             for (x, y) in olds.into_iter().zip(news) {
-                ssa.value_mut(x).replace_all_uses(y);
+                rw.replace_all_uses(x, y);
             }
-            ssa.op_mut(o).erase();
-            ssa.op_mut(a).erase();
+            rw.erase(o);
+            rw.erase(a);
         }
     }
 }
@@ -133,29 +134,29 @@ pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
 /// 每条入边都传同一个值、且那个值定义在入口块（支配全函数）的块参数：使用改读那个值（帧对象的地址经块参数传进循环时，
 /// 循环里的读写才认得出基址是 `sub v, sp_in, #off`，见 [`frame_base_fold`]；kern::map 的 HashMap 槽）。参数本身留着、没人用
 #[inline(never)]
-pub(super) fn uniform_entry_args(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, branches: Branches<'_>) {
-    let blocks = ssa.region(region).blocks().to_vec();
+pub(super) fn uniform_entry_args(rw: &mut PassRewriter<'_, '_>, region: RegionId, branches: Branches<'_>) {
+    let blocks = rw.ssa().region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
-    let mut in_entry: Vec<ValueId> = ssa.block(entry).args().to_vec();
-    for o in ssa.block(entry).ops() {
-        in_entry.extend(ssa.op(o).results().iter().copied());
+    let mut in_entry: Vec<ValueId> = rw.ssa().block(entry).args().to_vec();
+    for o in rw.ssa().block(entry).ops() {
+        in_entry.extend(rw.ssa().op(o).results().iter().copied());
     }
     for &b in &blocks[1..] {
-        let args = ssa.block(b).args().to_vec();
+        let args = rw.ssa().block(b).args().to_vec();
         if args.is_empty() {
             continue;
         }
         // 各入边传给本块的实参
         let mut incoming: Vec<Vec<ValueId>> = Vec::new();
         let mut ok = true;
-        let preds: Vec<OpId> = ssa.block(b).preds().iter().map(|u| u.op).collect();
+        let preds: Vec<OpId> = rw.ssa().block(b).preds().iter().map(|u| u.op).collect();
         for t in preds {
-            let succs = ssa.op(t).successors().to_vec();
+            let succs = rw.ssa().op(t).successors().to_vec();
             for (i, &s) in succs.iter().enumerate() {
                 if s != b {
                     continue;
                 }
-                match branches.operands(ssa, t, i) {
+                match branches.operands(rw.ssa(), t, i) {
                     Some(vs) if vs.len() == args.len() => incoming.push(vs),
                     _ => ok = false,
                 }
@@ -167,8 +168,8 @@ pub(super) fn uniform_entry_args(ssa: &mut StaticSingleAssignment<'_>, region: R
         for (k, &a) in args.iter().enumerate() {
             let mut vals = incoming.iter().map(|vs| vs[k]).filter(|&v| v != a);
             let Some(x) = vals.next() else { continue };
-            if vals.all(|v| v == x) && in_entry.contains(&x) && ssa.value(a).ty() == ssa.value(x).ty() {
-                ssa.value_mut(a).replace_all_uses(x);
+            if vals.all(|v| v == x) && in_entry.contains(&x) && rw.ssa().value(a).ty() == rw.ssa().value(x).ty() {
+                rw.replace_all_uses(a, x);
             }
         }
     }
@@ -179,8 +180,8 @@ pub(super) fn uniform_entry_args(ssa: &mut StaticSingleAssignment<'_>, region: R
 /// 16 字节的读等直接以帧对象为基址，留下 `sub xN, x29, #0x48; ldr / ldp [xN]`（kern::map）。分配后的配对再把相邻的配成
 /// `ldp` / `stp [x29, …]`；这里不出 `sp` 基址的 `ldp`（分配器只认 `ldr` / `str` 那样用 `sp`）
 #[inline(never)]
-pub(super) fn frame_base_fold(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
-    let ctx = &ssa.ctx().clone();
+pub(super) fn frame_base_fold(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+    let ctx = rw.ctx();
     use mlirformat::dialects::aarch64::{DataKind, DataReg, FpSize, Ldr, Str, SubImm};
     let bytes = |k: DataKind| -> i64 {
         match k {
@@ -210,24 +211,24 @@ pub(super) fn frame_base_fold(ssa: &mut StaticSingleAssignment<'_>, region: Regi
         let Lo12::Imm(k) = a.imm else { return None };
         (!a.lsl12 && a.rd.num.is_none() && is_sp(a.rn)).then_some((a.rn, k))
     };
-    for b in ssa.region(region).blocks().to_vec() {
-        for o in ssa.block(b).ops().collect::<Vec<_>>() {
-            if let Some(l) = ssa.op(o).get::<Ldr>()
+    for b in rw.ssa().region(region).blocks().to_vec() {
+        for o in rw.ssa().block(b).ops().collect::<Vec<_>>() {
+            if let Some(l) = rw.ssa().op(o).get::<Ldr>()
                 && let Lo12::Imm(k) = l.offset
-                && let Some((sp, d)) = frame(ssa, l.rn)
+                && let Some((sp, d)) = frame(rw.ssa(), l.rn)
                 && fits(d + k, bytes(kind_of(l.rt)))
             {
-                let n = dialects.create_op(ssa, &Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, mlircontext::At::Before(o));
-                let (old, new) = (ssa.op(o).results()[0], ssa.op(n).results()[0]);
-                ssa.value_mut(old).replace_all_uses(new);
-                ssa.op_mut(o).erase();
-            } else if let Some(s) = ssa.op(o).get::<Str>()
+                let n = rw.create(&Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, o);
+                let (old, new) = (rw.ssa().op(o).results()[0], rw.ssa().op(n).results()[0]);
+                rw.replace_all_uses(old, new);
+                rw.erase(o);
+            } else if let Some(s) = rw.ssa().op(o).get::<Str>()
                 && let Lo12::Imm(k) = s.offset
-                && let Some((sp, d)) = frame(ssa, s.rn)
+                && let Some((sp, d)) = frame(rw.ssa(), s.rn)
                 && fits(d + k, bytes(s.kind))
             {
-                dialects.create_op(ssa, &Str { rn: sp, offset: Lo12::Imm(d + k), ..s }, mlircontext::At::Before(o));
-                ssa.op_mut(o).erase();
+                rw.create(&Str { rn: sp, offset: Lo12::Imm(d + k), ..s }, o);
+                rw.erase(o);
             }
         }
     }
@@ -238,7 +239,8 @@ pub(super) fn frame_base_fold(ssa: &mut StaticSingleAssignment<'_>, region: Regi
 /// 读拉开、中间的寄存器又被占用后就配不上了（sha1 process 读消息块 16 条 `ldr w`，LLVM 是 8 条 `ldp w`，它分配前就让
 /// 相邻的读成簇）
 #[inline(never)]
-pub(super) fn pair_loads(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
+pub(super) fn pair_loads(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+    let (ctx, dialects) = (rw.ctx(), rw.dialects());
     use mlirformat::dialects::aarch64 as a64;
     use mlirformat::AccessKind;
     // 往后最多看这么多条找另一半
@@ -262,14 +264,14 @@ pub(super) fn pair_loads(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
         Some(acc) => acc.iter().any(|a| a.ordered || a.kind != AccessKind::Read),
         None => true,
     };
-    for b in ssa.region(region).blocks().to_vec() {
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+    for b in rw.ssa().region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
         let mut used = alloc::vec![false; ops.len()];
         for i in 0..ops.len() {
             if used[i] {
                 continue;
             }
-            let Some((base, k1, wide)) = cand(ssa, ops[i]) else { continue };
+            let Some((base, k1, wide)) = cand(rw.ssa(), ops[i]) else { continue };
             let sz: i64 = if wide { 8 } else { 4 };
             let mut found = None;
             for j in i + 1..ops.len().min(i + 1 + WINDOW) {
@@ -277,13 +279,13 @@ pub(super) fn pair_loads(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
                 if used[j] {
                     continue;
                 }
-                if let Some((b2, k2, w2)) = cand(ssa, ops[j])
+                if let Some((b2, k2, w2)) = cand(rw.ssa(), ops[j])
                     && b2 == base && w2 == wide && (k2 == k1 + sz || k1 == k2 + sz)
                 {
                     found = Some((j, k2));
                     break;
                 }
-                if barrier(ssa, ops[j]) {
+                if barrier(rw.ssa(), ops[j]) {
                     break;
                 }
             }
@@ -293,20 +295,20 @@ pub(super) fn pair_loads(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
                 continue;
             }
             let (o1, o2) = (ops[i], ops[j]);
-            let rn = ssa.op(o1).get::<a64::Ldr>().map(|l| l.rn).unwrap_or_default();
+            let rn = rw.ssa().op(o1).get::<a64::Ldr>().map(|l| l.rn).unwrap_or_default();
             let at = mlircontext::At::Before(o1);
             let p = if wide {
-                dialects.create_op(ssa, &a64::LdpX { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
+                rw.create_at(&a64::LdpX { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
             } else {
-                dialects.create_op(ssa, &a64::LdpW { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
+                rw.create_at(&a64::LdpW { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
             };
             let (lo, hi) = if k1 < k2 { (o1, o2) } else { (o2, o1) };
-            let (r0, r1) = (ssa.op(p).results()[0], ssa.op(p).results()[1]);
-            let (a, c) = (ssa.op(lo).results()[0], ssa.op(hi).results()[0]);
-            ssa.value_mut(a).replace_all_uses(r0);
-            ssa.value_mut(c).replace_all_uses(r1);
-            ssa.op_mut(o1).erase();
-            ssa.op_mut(o2).erase();
+            let (r0, r1) = (rw.ssa().op(p).results()[0], rw.ssa().op(p).results()[1]);
+            let (a, c) = (rw.ssa().op(lo).results()[0], rw.ssa().op(hi).results()[0]);
+            rw.replace_all_uses(a, r0);
+            rw.replace_all_uses(c, r1);
+            rw.erase(o1);
+            rw.erase(o2);
             used[i] = true;
             used[j] = true;
         }

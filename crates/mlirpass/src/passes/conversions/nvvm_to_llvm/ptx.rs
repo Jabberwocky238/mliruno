@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 use mlircontext::{OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{self, LlvmStruct, LlvmPtr};
+use crate::PassRewriter;
 
-use crate::passes::conversions::Build;
 
 /// 值在 PTX 里的读写方式（上游 `PTXRegisterMod`）
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,8 +75,8 @@ impl Ptx {
     }
 
     /// 加入一个值（同上游 `PtxBuilder::insertValue`）；`ty` 为写出值的类型（写的值还不存在）
-    pub(super) fn insert(&mut self, b: &mut Build<'_, '_>, v: Option<ValueId>, ty: Ty, m: Mod, at: At) -> Option<()> {
-        let ctx = &b.ssa.ctx().clone();
+    pub(super) fn insert(&mut self, rw: &mut PassRewriter<'_, '_>, v: Option<ValueId>, ty: Ty, m: Mod, at: At) -> Option<()> {
+        let ctx = rw.ctx();
         self.mods.push(m);
         let prefix = match m {
             Mod::Read => "",
@@ -89,7 +89,7 @@ impl Ptx {
             }
             for (i, t) in fields.iter().enumerate() {
                 if m != Mod::Write {
-                    let x = b.value(&llvm::ExtractValueOp { container: v?, position: ctx.dense_array(64, &[i as i64]), res: *t, ..Default::default() }, at);
+                    let x = rw.new_value(&llvm::ExtractValueOp { container: v?, position: ctx.dense_array(64, &[i as i64]), res: *t, ..Default::default() }, at);
                     self.add(x, m);
                 }
                 if m == Mod::ReadWrite {
@@ -101,7 +101,7 @@ impl Ptx {
             return Some(());
         }
         let reg = match v {
-            Some(v) if b.ssa.value(v).defining_op().is_some_and(|d| b.ssa.op(d).is::<llvm::ConstantOp>()) => 'n',
+            Some(v) if rw.ssa().value(v).defining_op().is_some_and(|d| rw.ssa().op(d).is::<llvm::ConstantOp>()) => 'n',
             _ => reg_of_type(ctx, ty)?,
         };
         match (m, v) {
@@ -125,8 +125,8 @@ impl Ptx {
     }
 
     /// 生成并替换 `o`：`results` 为 `o` 的结果类型；`predicate` 有谓词；`side` 有副作用；`manual` 占位符由 op 自己编号
-    pub(super) fn build(mut self, b: &mut Build<'_, '_>, o: OpId, ptx: &str, results: &[Ty], predicate: bool, side: bool, manual: bool) {
-        let ctx = &b.ssa.ctx().clone();
+    pub(super) fn build(mut self, rw: &mut PassRewriter<'_, '_>, o: OpId, ptx: &str, results: &[Ty], predicate: bool, side: bool, manual: bool) {
+        let ctx = rw.ctx();
         let at = At::Before(o);
         let rw_mods: Vec<usize> = (0..self.operands.len()).filter(|&i| self.mods.get(i) == Some(&Mod::ReadWrite)).collect();
         let rw_count = self.mods.iter().filter(|&&m| m == Mod::ReadWrite).count();
@@ -138,12 +138,12 @@ impl Ptx {
             if results.len() == 1 {
                 alloc::vec![results[0]]
             } else if let Some(&v) = rw_vals.first() {
-                alloc::vec![b.ty(v)]
+                alloc::vec![rw.ty_of(v)]
             } else {
                 Vec::new()
             }
         } else {
-            let mut packed: Vec<Ty> = rw_vals.iter().map(|&v| b.ty(v)).collect();
+            let mut packed: Vec<Ty> = rw_vals.iter().map(|&v| rw.ty_of(v)).collect();
             packed.extend(results.iter().copied());
             alloc::vec![ctx.ty(LlvmStruct { name: None, packed: false, opaque: false, fields: Some(packed) }.to_type(ctx))]
         };
@@ -175,35 +175,35 @@ impl Ptx {
             res: res_ty.clone(),
             ..Default::default()
         };
-        let n = b.op(&asm, at);
+        let n = rw.create_at(&asm, at);
         if !self.has_result {
-            b.ssa.op_mut(o).erase();
+            rw.erase(o);
             return;
         }
-        let outs = b.ssa.op(n).results().to_vec();
+        let outs = rw.ssa().op(n).results().to_vec();
         if manual || !pack {
             if !results.is_empty() {
-                b.ssa.op_mut(o).replace(&outs);
+                rw.replace(o, &outs);
             } else {
                 if let (Some(&post), Some(&v)) = (outs.first(), rw_vals.first()) {
-                    replace_other_uses(b, v, post, n);
+                    replace_other_uses(rw, v, post, n);
                 }
-                b.ssa.op_mut(o).erase();
+                rw.erase(o);
             }
             return;
         }
-        let st = b.ty(outs[0]);
+        let st = rw.ty_of(outs[0]);
         let fields = literal_fields(ctx, st).unwrap_or_default();
         let unpacked: Vec<ValueId> = fields.into_iter().enumerate().map(|(i, t)| {
-            b.value(&llvm::ExtractValueOp { container: outs[0], position: ctx.dense_array(64, &[i as i64]), res: t, ..Default::default() }, at)
+            rw.new_value(&llvm::ExtractValueOp { container: outs[0], position: ctx.dense_array(64, &[i as i64]), res: t, ..Default::default() }, at)
         }).collect();
         for (k, &v) in rw_vals.iter().enumerate() {
-            replace_other_uses(b, v, unpacked[k], n);
+            replace_other_uses(rw, v, unpacked[k], n);
         }
         if results.is_empty() {
-            b.ssa.op_mut(o).erase();
+            rw.erase(o);
         } else {
-            b.ssa.op_mut(o).replace(&unpacked[rw_vals.len()..]);
+            rw.replace(o, &unpacked[rw_vals.len()..]);
         }
     }
 
@@ -229,13 +229,13 @@ impl Ptx {
 }
 
 /// `v` 除 `asm` 与原 op 以外的使用改用 `new`
-fn replace_other_uses(b: &mut Build<'_, '_>, v: ValueId, new: ValueId, asm: OpId) {
-    let uses: Vec<_> = b.ssa.value(v).uses().to_vec();
+fn replace_other_uses(rw: &mut PassRewriter<'_, '_>, v: ValueId, new: ValueId, asm: OpId) {
+    let uses: Vec<_> = rw.ssa().value(v).uses().to_vec();
     for u in uses {
         if u.op == asm {
             continue;
         }
-        b.ssa.op_mut(u.op).set_operand(u.index as usize, new);
+        rw.set_operand(u.op, u.index as usize, new);
     }
 }
 

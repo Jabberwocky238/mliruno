@@ -15,10 +15,10 @@ use functable::Executor;
 use crate::consts::CtxBuild;
 use mlircontext::{AttrData, Op, OpId, ValueId, AttrTrait};
 use mlirformat::dialects::linalg;
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleTable};
+use crate::{Pass, PassError, PassRewriter, RuleTable};
 
 /// linalg 命名 op → `linalg.generic`
 pub struct LinalgGeneralize {
@@ -44,20 +44,21 @@ impl<E: Executor + Sync> Pass<E> for LinalgGeneralize {
         "linalg-generalize-named-ops"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && cx.behaviors().generalize().contains(ssa, o)).collect();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let (ssa, named) = (rw.ssa(), rw.behaviors().generalize());
+        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && named.contains(ssa, o)).collect();
         for op in work {
-            generalize(cx, ssa, op);
+            generalize(rw, op);
         }
-        self.driver.run((exec, cx), ssa, root)
+        self.driver.run(exec, rw, root)
     }
 }
 
 /// 把登记过的命名 op `op` 换成 `linalg.generic`；没登记的不动
-pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-    let ctx = cx.ctx();
-    let Some(p) = cx.behaviors().generalize().parts(ssa, op) else { return };
-    let maps = p.maps_of(ssa);
+pub(super) fn generalize(rw: &mut PassRewriter<'_, '_>, op: OpId) {
+    let ctx = rw.ctx();
+    let Some(p) = rw.behaviors().generalize().parts(rw.ssa(), op) else { return };
+    let maps = p.maps_of(rw.ssa());
     let dims = maps.first().map_or(0, |m| m.dims);
     let outs = &maps[p.inputs.len().min(maps.len())..];
     let iterators = (0..dims).map(|d| if outs.iter().any(|m| m.uses_dim(d)) { linalg::IteratorType::parallel } else { linalg::IteratorType::reduction }.attr(ctx)).collect();
@@ -69,25 +70,25 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o
         result_tensors: p.result_tensors,
         ..Default::default()
     };
-    let mut st = g.to_op(ssa.ctx());
+    let mut st = g.to_op(ctx);
     // 同 MLIR：属性字典按名字有序
-    *st.attrs_mut() = ssa.op(op).data().attrs().to_vec();
-    st.sort_attrs(ssa.ctx());
-    st.set_loc(ssa.op(op).data().loc());
-    let new = cx.dialects().create_state(ssa, st, At::Before(op));
-    let body = ssa.op(new).regions()[0];
-    ssa.region_mut(p.region).splice(body, 0);
+    *st.attrs_mut() = rw.ssa().op(op).data().attrs().to_vec();
+    st.sort_attrs(ctx);
+    st.set_loc(rw.ssa().op(op).data().loc());
+    let new = rw.create_state(st, At::Before(op));
+    let body = rw.ssa().op(new).regions()[0];
+    rw.splice_region(p.region, body, 0);
     // 函数体少了输出的入口参数（`linalg.map`）：按输出的元素类型补在后面
-    if let Some(&entry) = ssa.region(body).blocks().first() {
-        let operands: Vec<ValueId> = ssa.op(new).operands().to_vec();
-        for &v in &operands[ssa.block(entry).args().len().min(operands.len())..] {
-            let ty = ctx.elem(ssa.value(v).ty());
-            ssa.block_mut(entry).add_arg(ty, None);
+    if let Some(&entry) = rw.ssa().region(body).blocks().first() {
+        let operands: Vec<ValueId> = rw.ssa().op(new).operands().to_vec();
+        for &v in &operands[rw.ssa().block(entry).args().len().min(operands.len())..] {
+            let ty = ctx.elem(rw.ssa().value(v).ty());
+            rw.add_arg(entry, ty);
         }
     }
-    let (old, made) = (ssa.op(op).results().to_vec(), ssa.op(new).results().to_vec());
+    let (old, made) = (rw.ssa().op(op).results().to_vec(), rw.ssa().op(new).results().to_vec());
     for (o, n) in old.into_iter().zip(made) {
-        ssa.value_mut(o).replace_all_uses(n);
+        rw.replace_all_uses(o, n);
     }
-    ssa.op_mut(op).erase();
+    rw.erase(op);
 }

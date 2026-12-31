@@ -26,10 +26,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Dim, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::behaviors::ViewTypes;
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// `memref.realloc` → `scf.if` + 分配 / 拷贝
 pub struct ExpandRealloc {
@@ -54,12 +54,11 @@ impl<E: Executor + Sync> Pass<E> for ExpandRealloc {
         "expand-realloc"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<memref::ReallocOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let work: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).is::<memref::ReallocOp>()).collect();
         for op in work {
-            let Some(r) = ssa.op(op).get::<memref::ReallocOp>() else { continue };
-            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-            Expansion { rw: &mut rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
+            let Some(r) = rw.ssa().op(op).get::<memref::ReallocOp>() else { continue };
+            Expansion { rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
         }
         Ok(())
     }
@@ -67,7 +66,7 @@ impl<E: Executor + Sync> Pass<E> for ExpandRealloc {
 
 /// 展开一个 `realloc`
 struct Expansion<'r, 's, 'a> {
-    rw: &'r mut RuleRewriter<'s, 'a>,
+    rw: &'r mut PassRewriter<'s, 'a>,
     op: OpId,
     emit_deallocs: bool,
 }

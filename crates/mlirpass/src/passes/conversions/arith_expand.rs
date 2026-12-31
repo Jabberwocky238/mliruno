@@ -15,7 +15,7 @@ use mlircontext::StaticSingleAssignment;
 
 use super::Lowering;
 use crate::behaviors::op_rule;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arith 的展开
 pub struct ArithExpand {
@@ -94,11 +94,11 @@ impl<E: Executor + Sync> Pass<E> for ArithExpand {
         "arith-expand"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)?;
-        for o in ssa.op(op).postorder() {
-            if o != op && self.illegal(ssa, o) {
-                let msg = alloc::format!("failed to legalize operation '{}' that was explicitly marked illegal", ssa.op(o).name());
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)?;
+        for o in rw.ssa().op(op).postorder() {
+            if o != op && self.illegal(rw.ssa(), o) {
+                let msg = alloc::format!("failed to legalize operation '{}' that was explicitly marked illegal", rw.ssa().op(o).name());
                 return Err(PassError::new(Pass::<E>::name(self), msg).at(o));
             }
         }

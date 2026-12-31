@@ -15,7 +15,7 @@ use mlirformat::dialects::x86::{Gpr, Size};
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{Context, OpId, Ty, ValueId};
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// x86 的多余扩展消除
 #[derive(Clone, Copy, Default)]
@@ -36,8 +36,8 @@ impl<E: Executor + Sync> Pass<E> for X86ExtElim {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        cx.behaviors().bits().eliminate_funcs(ssa, op, written_width, true, replaceable);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        rw.behaviors().bits().eliminate_funcs(rw, op, written_width, true, replaceable);
         Ok(())
     }
 }

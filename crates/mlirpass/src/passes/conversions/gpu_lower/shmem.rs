@@ -11,30 +11,30 @@ use alloc::vec::Vec;
 
 use mlircontext::{AttrData, OpId, Ty, TypeTrait};
 use mlirformat::dialects::{builtin, gpu, llvm};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 use mlirformat::{Cursor, Printer};
 
-use crate::passes::conversions::{Build, FuncToLlvm, LlvmTypes};
+use crate::passes::conversions::{FuncToLlvm, LlvmTypes};
 use super::Vendor;
-use crate::PassCx;
+use crate::PassRewriter;
 
 /// nvvm 共享内存的对齐（位）
 const NVVM_SHARED_ALIGN_BITS: i64 = 128;
 
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, v: Vendor) {
-    let ctx = cx.ctx();
-    let ops: Vec<OpId> = ssa.op(m).preorder().filter(|&o| ssa.op(o).is::<gpu::DynamicSharedMemoryOp>()).collect();
+pub(super) fn lower(rw: &mut PassRewriter<'_, '_>, m: OpId, t: &LlvmTypes, v: Vendor) {
+    let ctx = rw.ctx();
+    let ops: Vec<OpId> = rw.ssa().op(m).preorder().filter(|&o| rw.ssa().op(o).is::<gpu::DynamicSharedMemoryOp>()).collect();
     if ops.is_empty() {
         return;
     }
-    let Some(&r) = ssa.op(m).regions().first() else { return };
-    let Some(&top) = ssa.region(r).blocks().first() else { return };
+    let Some(&r) = rw.ssa().op(m).regions().first() else { return };
+    let Some(&top) = rw.ssa().region(r).blocks().first() else { return };
     // 已有的零长数组全局：（名字，地址空间，类型，对齐）
     let mut globals: Vec<(String, u32, Ty, i64)> = Vec::new();
-    let mut names: Vec<String> = ssa
+    let mut names: Vec<String> = rw.ssa()
         .block(top)
         .ops()
-        .filter_map(|o| ssa.op(o).get::<llvm::GlobalOp>())
+        .filter_map(|o| rw.ssa().op(o).get::<llvm::GlobalOp>())
         .map(|g| {
             let space = g.addr_space.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).map_or(0, |v| v as u32);
             if LlvmArray::of(g.global_type, ctx).map(|a| a.len) == Some(0) {
@@ -45,9 +45,8 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         })
         .collect();
     let desc = FuncToLlvm::new(*t);
-    let mut b = Build::new(ssa, cx.dialects());
     for o in ops {
-        let ty = b.ty(b.ssa.op(o).results()[0]);
+        let ty = rw.ty_of(rw.ssa().op(o).results()[0]);
         let Some(space) = t.memref_space(ctx, ty) else { continue };
         let elem = t.convert(ctx, ctx.elem(ty));
         let arr = Cursor::fixed_type(ctx, &format!("!llvm.array<0 x {elem}>", elem = Printer::type_text(ctx, elem)));
@@ -68,7 +67,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     i += 1;
                 };
                 let linkage = mlirformat::Linkage::Internal;
-                b.op(
+                rw.create_at(
                     &llvm::GlobalOp {
                         global_type: arr,
                         sym_name: n.clone(),
@@ -86,12 +85,12 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         };
         let at = At::Before(o);
         let pty = t.ptr_in(ctx, space);
-        let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: pty, ..Default::default() }, at);
+        let addr = rw.new_value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: pty, ..Default::default() }, at);
         let zero = ctx.dense_array(32, &[0]);
-        let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(elem)), res: pty, ..Default::default() }, at);
+        let p = rw.new_value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(elem)), res: pty, ..Default::default() }, at);
         let ty0 = Cursor::fixed_type(ctx, &Printer::type_text(ctx, ty).replacen("?x", "0x", 1));
-        let d = desc.from_static_shape(&mut b, ty0, p, at);
-        let v = b.value(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: alloc::vec![ty], ..Default::default() }, at);
-        b.ssa.op_mut(o).replace(&[v]);
+        let d = desc.from_static_shape(rw, ty0, p, at);
+        let v = rw.new_value(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: alloc::vec![ty], ..Default::default() }, at);
+        rw.replace(o, &[v]);
     }
 }

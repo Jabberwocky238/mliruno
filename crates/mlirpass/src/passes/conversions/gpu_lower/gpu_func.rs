@@ -9,7 +9,7 @@
 //!   `nvvm.kernel`、`nvvm.maxntid`（= known_block_size）与 `nvvm.cluster_dim`（= known_cluster_size）；
 //! - 参数属性：func-to-llvm 之后由 [`fix_arg_attrs`] 把展开成多项的 memref 参数上的指针类属性抄到各个指针项上。
 
-use crate::consts::{CtxBuild, IrBuild, Signature};
+use crate::consts::{CtxBuild, Signature};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -18,12 +18,12 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, Dim, Sym, OpId, Ty, ValueId, Context};
 use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::{builtin, func, gpu, llvm};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 use mlirformat::Cursor;
 
-use crate::passes::conversions::{Build, FuncToLlvm, LlvmTypes};
+use crate::passes::conversions::{FuncToLlvm, LlvmTypes};
 use super::Vendor;
-use crate::PassCx;
+use crate::PassRewriter;
 
 /// rocdl 的 private 地址空间（nvvm 为 0）
 const ROCDL_PRIVATE_SPACE: u32 = 5;
@@ -65,36 +65,35 @@ fn named(ctx: &Context, name: &str, v: Attr) -> (Sym, Attr) {
 }
 
 /// 模块 `m` 顶层的 gpu.func 全部换成 func.func
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, v: Vendor) -> Vec<Lowered> {
-    let ctx = cx.ctx();
+pub(super) fn lower(rw: &mut PassRewriter<'_, '_>, m: OpId, t: &LlvmTypes, v: Vendor) -> Vec<Lowered> {
+    let ctx = rw.ctx();
     let private_space = match v {
         Vendor::Rocdl(_) => ROCDL_PRIVATE_SPACE,
         Vendor::Nvvm => 0,
     };
-    let Some(&r) = ssa.op(m).regions().first() else { return Vec::new() };
-    let Some(&top) = ssa.region(r).blocks().first() else { return Vec::new() };
-    let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<gpu::Func>()).collect();
+    let Some(&r) = rw.ssa().op(m).regions().first() else { return Vec::new() };
+    let Some(&top) = rw.ssa().region(r).blocks().first() else { return Vec::new() };
+    let funcs: Vec<OpId> = rw.ssa().block(top).ops().filter(|&o| rw.ssa().op(o).is::<gpu::Func>()).collect();
     let mut out = Vec::new();
     let desc = FuncToLlvm::new(*t);
     for o in funcs {
-        let g = ssa.op(o).get::<gpu::Func>().expect("上面筛过");
+        let g = rw.ssa().op(o).get::<gpu::Func>().expect("上面筛过");
         let name = g.attrs.iter().find(|a| a.0 == ctx.sym("sym_name")).and_then(|a| match ctx.attr_data(a.1) {
             AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
             _ => None,
         });
         let Some(name) = name else { continue };
         let Some(sig) = Signature::of(ctx, g.function_type) else { continue };
-        let mut b = Build::new(ssa, cx.dialects());
-        if let Some(&entry) = b.ssa.region(g.body).blocks().first() {
-            let args: Vec<ValueId> = b.ssa.block(entry).args().to_vec();
+        if let Some(&entry) = rw.ssa().region(g.body).blocks().first() {
+            let args: Vec<ValueId> = rw.ssa().block(entry).args().to_vec();
             let n_in = sig.inputs.len();
             let n_wg = g.workgroup_attributions.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).map_or(0, |v| v as usize);
-            let at = match b.ssa.block(entry).ops().next() {
+            let at = match rw.ssa().block(entry).ops().next() {
                 Some(first) => At::Before(first),
                 None => At::End(entry),
             };
             for (i, &a) in args.iter().enumerate().skip(n_in) {
-                let ty = b.ty(a);
+                let ty = rw.ty_of(a);
                 if Shaped::memref(ty, ctx).is_none() {
                     continue;
                 }
@@ -106,7 +105,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     let arr = Cursor::fixed_type(ctx, &format!("!llvm.array<{n} x {elem}>", elem = Printer::type_text(ctx, elem)));
                     let gname = format!("__wg_{name}_{idx}");
                     let align = attribution_align(ctx, &g.workgroup_attrib_attrs, idx);
-                    b.op(
+                    rw.create_at(
                         &llvm::GlobalOp {
                             global_type: arr,
                             sym_name: gname.clone(),
@@ -118,29 +117,29 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                         At::Before(o),
                     );
                     let pty = t.ptr_in(ctx, WORKGROUP_SPACE);
-                    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&gname), res: pty, ..Default::default() }, at);
+                    let addr = rw.new_value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&gname), res: pty, ..Default::default() }, at);
                     let zero = ctx.dense_array(32, &[0, 0]);
-                    b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(arr)), res: pty, ..Default::default() }, at)
+                    rw.new_value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: ctx.attr(AttrData::Type(arr)), res: pty, ..Default::default() }, at)
                 } else {
                     let idx = i - n_in - n_wg;
-                    let count = b.llvm_const_bits(ctx, 64, n as u64, at);
+                    let count = rw.llvm_const_bits(ctx, 64, n as u64, at);
                     let align = attribution_align(ctx, &g.private_attrib_attrs, idx);
-                    b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: ctx.attr(AttrData::Type(elem)), res: t.ptr_in(ctx, private_space), ..Default::default() }, at)
+                    rw.new_value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: ctx.attr(AttrData::Type(elem)), res: t.ptr_in(ctx, private_space), ..Default::default() }, at)
                 };
-                let d = desc.from_static_shape(&mut b, ty, ptr, at);
-                let v = b.value(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: alloc::vec![ty], ..Default::default() }, at);
-                b.ssa.value_mut(a).replace_all_uses(v);
+                let d = desc.from_static_shape(rw, ty, ptr, at);
+                let v = rw.new_value(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: alloc::vec![ty], ..Default::default() }, at);
+                rw.replace_all_uses(a, v);
             }
             for i in (n_in..args.len()).rev() {
-                b.ssa.block_mut(entry).erase_arg(i);
+                rw.erase_block_args(entry, &[i]);
             }
         }
         // gpu.return → func.return
-        let rets: Vec<OpId> = b.ssa.op(o).preorder().filter(|&x| b.ssa.op(x).is::<gpu::ReturnOp>()).collect();
+        let rets: Vec<OpId> = rw.ssa().op(o).preorder().filter(|&x| rw.ssa().op(x).is::<gpu::ReturnOp>()).collect();
         for x in rets {
-            let operands = b.ssa.op(x).operands().to_vec();
-            b.op(&func::Return { operands, ..Default::default() }, At::Before(x));
-            b.ssa.op_mut(x).erase();
+            let operands = rw.ssa().op(x).operands().to_vec();
+            rw.create_at(&func::Return { operands, ..Default::default() }, At::Before(x));
+            rw.erase(x);
         }
         let mut attrs: Vec<(Sym, Attr)> = g.attrs.iter().filter(|a| a.0 != ctx.sym("sym_name")).copied().collect();
         let block = g.known_block_size;
@@ -183,10 +182,10 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
             attrs,
             ..Default::default()
         };
-        let n = b.op(&f, At::Before(o));
-        let body = b.ssa.op(n).regions()[0];
-        b.ssa.region_mut(g.body).splice(body, 0);
-        b.ssa.op_mut(o).erase();
+        let n = rw.create_at(&f, At::Before(o));
+        let body = rw.ssa().op(n).regions()[0];
+        rw.splice_region(g.body, body, 0);
+        rw.erase(o);
         out.push(Lowered { name, inputs: sig.inputs, arg_attrs: g.arg_attrs });
     }
     out
@@ -210,18 +209,18 @@ fn expanded(ctx: &Context, t: &LlvmTypes, ty: Ty) -> usize {
 }
 
 /// func-to-llvm 之后：展开成多项的参数，把原属性里指针类的抄到指针项上、`returned` / `noundef` / `inreg` 抄到每一项
-pub(super) fn fix_arg_attrs(ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, lowered: &[Lowered]) {
-    let ctx = &ssa.ctx().clone();
-    let Some(&r) = ssa.op(m).regions().first() else { return };
-    let Some(&top) = ssa.region(r).blocks().first() else { return };
-    let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
+pub(super) fn fix_arg_attrs(rw: &mut PassRewriter<'_, '_>, m: OpId, t: &LlvmTypes, lowered: &[Lowered]) {
+    let ctx = rw.ctx();
+    let Some(&r) = rw.ssa().op(m).regions().first() else { return };
+    let Some(&top) = rw.ssa().region(r).blocks().first() else { return };
+    let funcs: Vec<OpId> = rw.ssa().block(top).ops().filter(|&o| rw.ssa().op(o).is::<llvm::LLVMFuncOp>()).collect();
     for l in lowered {
         let Some(AttrData::Array(dicts)) = l.arg_attrs.map(|x| ctx.attr_data(x)) else { continue };
         if l.inputs.iter().all(|ty| expanded(ctx, t, *ty) == 1) {
             continue;
         }
-        let Some(&o) = funcs.iter().find(|&&o| matches!(ctx.attr_data(ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == l.name)) else { continue };
-        let f = ssa.op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过");
+        let Some(&o) = funcs.iter().find(|&&o| matches!(ctx.attr_data(rw.ssa().op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过").sym_name), AttrData::Str { text: lit, .. } if ctx.sym_str(*lit) == l.name)) else { continue };
+        let f = rw.ssa().op(o).get::<llvm::LLVMFuncOp>().expect("上面筛过");
         let mut out: Vec<Attr> = Vec::new();
         let mut pos = 0;
         for (ty, d) in l.inputs.iter().zip(dicts) {
@@ -244,6 +243,6 @@ pub(super) fn fix_arg_attrs(ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &L
         }
         let mut nf = f;
         nf.arg_attrs = Some(ctx.attr(AttrData::Array(out.into())));
-        let _ = ssa.op_mut(o).update(&nf);
+        rw.update(o, &nf);
     }
 }

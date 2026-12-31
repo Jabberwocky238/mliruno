@@ -24,7 +24,7 @@ use mlirformat::dialects::{affine, arith, linalg, tensor};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 use crate::behaviors::{concat_maps, inverse_permutation};
 
 pub struct LinalgFuseElementwise {
@@ -60,8 +60,8 @@ impl<E: Executor + Sync> Pass<E> for LinalgFuseElementwise {
         "linalg-fuse-elementwise-ops"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, root)
     }
 }
 

@@ -15,7 +15,7 @@
 //!   挪到调用者入口块开头，其余位置的 `llvm.alloca` 不内联（上游会加 stacksave/stackrestore）；`llvm.return` 改成 `llvm.br`。
 
 use mlirformat::dialects::llvm::LlvmFunc;
-use crate::consts::{ConstQuery, CtxBuild, IrBuild};
+use crate::consts::{ConstQuery, CtxBuild};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -28,9 +28,8 @@ use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 use mlirformat::{Linkage, SymbolVisibility, Const, Printer, ApInt};
 
 use crate::analysis::{Captures, eval_op, callable_body, callee_name, is_node, own_refs, refs_in, BlockSccs, CallGraph};
-use crate::passes::conversions::Build;
 use crate::layout::{size_align, MlirDefaultLayout};
-use crate::{Canonicalize, Pass, PassCx, PassError};
+use crate::{Canonicalize, Pass, PassError, PassRewriter};
 
 /// 方言里的 op 能内联到哪里（MLIR 各方言 `DialectInlinerInterface::isLegalToInline(Operation*, Region*)`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,8 +199,9 @@ impl<E: Executor + Sync> Pass<E> for Inline {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ssa = rw.ssa();
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(Pass::<E>::name(self), alloc::format!("{} 不是符号表，不能跑 inline", ssa.ctx().sym_str(ssa.op(op).data().name()))).at(op));
         }
@@ -214,7 +214,7 @@ impl<E: Executor + Sync> Pass<E> for Inline {
         }
         for scc in all {
             for _ in 0..self.max_iterations.max(1) {
-                self.optimize((exec, cx), ssa, &scc, &st)?;
+                self.optimize(exec, rw, &scc, &st)?;
                 if self.canonicalize {
                     // 规范化会删改 op，引用计数下次重建
                     st.refs = None;
@@ -223,15 +223,15 @@ impl<E: Executor + Sync> Pass<E> for Inline {
                 for &f in &scc {
                     st.changed(f);
                 }
-                if !self.inline_scc(cx, ssa, &scc, &mut st) {
+                if !self.inline_scc(rw, &scc, &mut st) {
                     break;
                 }
             }
         }
         // 最后删掉死了的函数
         for f in st.dead {
-            if ssa.op(f).exists() {
-                ssa.op_mut(f).erase();
+            if rw.ssa().op(f).exists() {
+                rw.erase(f);
             }
         }
         Ok(())
@@ -384,13 +384,14 @@ impl State {
     }
 
     /// 把函数 `f` 里内联进来的块排到位（见 [`State::layout`]）
-    fn settle(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
+    fn settle(&mut self, rw: &mut PassRewriter<'_, '_>, f: OpId) {
         let mut regions: IdMap<RegionId, IdMap<BlockId, Vec<BlockId>>> = IdMap::default();
         for p in self.layout.remove(&f).unwrap_or_default() {
             // 倒着放：栈顶是紧跟着的那个
             regions.entry(p.region).or_default().entry(p.after).or_default().extend(p.blocks.into_iter().rev());
         }
         for (r, mut next) in regions {
+            let ssa = rw.ssa();
             let placed: IdSet<BlockId> = next.values().flatten().copied().collect();
             let mut order = Vec::with_capacity(ssa.region(r).blocks().len());
             let mut work: Vec<BlockId> = ssa.region(r).blocks().iter().rev().copied().filter(|b| !placed.contains(b)).collect();
@@ -398,7 +399,7 @@ impl State {
                 order.push(b);
                 work.extend(next.remove(&b).unwrap_or_default());
             }
-            ssa.region_mut(r).reorder(&order);
+            rw.reorder_blocks(r, &order);
         }
     }
 
@@ -588,23 +589,25 @@ fn count_ops_at(ssa: &StaticSingleAssignment<'_>, call: OpId, target: OpId, stop
 
 impl Inline {
     /// 整理分量里的函数（MLIR `optimizeSCC`）：跳过已死的、含嵌套函数的
-    fn optimize(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, scc: &[OpId], st: &State) -> Result<(), PassError> {
+    fn optimize(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, scc: &[OpId], st: &State) -> Result<(), PassError> {
         if !self.canonicalize {
             return Ok(());
         }
         let canon = Canonicalize::new();
         for &f in scc {
+            let ssa = rw.ssa();
             if st.dead.contains(&f) || !ssa.op(f).exists() || ssa.op(f).preorder().skip(1).any(|o| is_node(ssa, o)) {
                 continue;
             }
-            canon.run((exec, cx), ssa, f)?;
+            canon.run(exec, rw, f)?;
         }
         Ok(())
     }
 
     /// 内联分量里的调用（MLIR `inlineCallsInSCC`）；内联了任何调用时返回真
-    fn inline_scc<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, scc: &[OpId], st: &mut State) -> bool {
-        let ctx = cx.ctx();
+    fn inline_scc(&self, rw: &mut PassRewriter<'_, '_>, scc: &[OpId], st: &mut State) -> bool {
+        let ctx = rw.ctx();
+        let ssa = rw.ssa();
         // （调用，所在节点，被调节点，内联历史，在环里）；历史：`history` 中的下标链。在环里的定一次就不变：内联只切开所在的块、
         // 插进被调者的块，不增减调用者自己的环
         let mut calls: Vec<(OpId, OpId, OpId, Option<usize>, bool)> = Vec::new();
@@ -624,6 +627,7 @@ impl Inline {
         let mut any = false;
         let mut i = 0;
         while i < calls.len() {
+            let ssa = rw.ssa();
             let (call, source, target, hist, hot) = calls[i];
             i += 1;
             if st.dead.contains(&source) || !ssa.op(call).exists() {
@@ -680,8 +684,8 @@ impl Inline {
             let call_refs = own_refs(ssa, call);
             let head = ssa.op(call).parent_block();
             // 复制之前被调者的块要排好（同一分量里它自己也内联过别的）
-            st.settle(ssa, target);
-            let Some(Inlined { ops: new_ops, blocks, placed }) = self.inline_call(cx, ssa, (call, target, hot), &mut st.distinct_next) else { continue };
+            st.settle(rw, target);
+            let Some(Inlined { ops: new_ops, blocks, placed }) = self.inline_call(rw, (call, target, hot), &mut st.distinct_next) else { continue };
             if let Some(p) = placed {
                 st.layout.entry(source).or_default().push(p);
             }
@@ -689,16 +693,16 @@ impl Inline {
             let new_loops: IdSet<BlockId> = if hot {
                 IdSet::default()
             } else {
-                let from = callable_body(ssa, target).map(|r| ssa.region(r).blocks()).unwrap_or_default();
-                let looped = st.looped(ssa, target);
+                let from = callable_body(rw.ssa(), target).map(|r| rw.ssa().region(r).blocks()).unwrap_or_default();
+                let looped = st.looped(rw.ssa(), target);
                 blocks.iter().zip(from).filter(|(_, b)| looped.contains(b)).map(|(&b, _)| b).collect()
             };
             st.inlined(source, new_ops.len());
             // 被调者带 personality（里面有落地块 / resume）、调用者没有：调用者取被调者的（同 LLVM 内联的要求）
-            if let (Some(mut f), Some(p)) = (ssa.op(source).get::<llvm::LLVMFuncOp>(), llvm::LLVMFuncOp::personality_of(ssa, target)) {
+            if let (Some(mut f), Some(p)) = (rw.ssa().op(source).get::<llvm::LLVMFuncOp>(), llvm::LLVMFuncOp::personality_of(rw.ssa(), target)) {
                 if f.personality.is_none() {
                     f.personality = Some(p);
-                    ssa.op_mut(source).update(&f).expect("同名 op 写回");
+                    assert!(rw.update(source, &f), "同名 op 写回");
                 }
             }
             // 调用没了、内联进来的 op 加入活代码
@@ -711,7 +715,7 @@ impl Inline {
                     }
                 }
             }
-            st.count_refs(ssa, &new_ops, true);
+            st.count_refs(rw.ssa(), &new_ops, true);
             if let Some(g) = st.growth.get_mut(&source) {
                 g.1 = g.1.saturating_add(new_ops.len());
             }
@@ -720,6 +724,7 @@ impl Inline {
             let id = history.len() - 1;
             // 内联进来的 op 里的调用接着处理（记下来自 target）
             for o in new_ops {
+                let ssa = rw.ssa();
                 if let Some(n) = callee_name(ssa, o) {
                     if let Some(t) = st.graph.resolve(ctx, ssa, o, &n) {
                         if is_node(ssa, t) {
@@ -730,11 +735,11 @@ impl Inline {
                 }
             }
             if last_use {
-                st.mark_dead(ssa, target);
+                st.mark_dead(rw.ssa(), target);
             }
         }
         for &f in scc {
-            st.settle(ssa, f);
+            st.settle(rw, f);
         }
         any
     }
@@ -848,8 +853,9 @@ impl Inline {
 
     /// 把 `call` 换成 `target` 的函数体（MLIR `inlineCall` / `inlineRegionImpl`）；切开的块由调用者按 [`Inlined::placed`]
     /// 排好。不合法时不动 IR、返回 `None`
-    fn inline_call<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, target, hot): (OpId, OpId, bool), distinct_next: &mut Option<i64>) -> Option<Inlined> {
-        let ctx = cx.ctx();
+    fn inline_call(&self, rw: &mut PassRewriter<'_, '_>, (call, target, hot): (OpId, OpId, bool), distinct_next: &mut Option<i64>) -> Option<Inlined> {
+        let ctx = rw.ctx();
+        let ssa = rw.ssa();
         let is_llvm = ssa.op(target).is::<llvm::LLVMFuncOp>();
         let body = if is_llvm {
             let c = ssa.op(call).get::<llvm::CallOp>()?;
@@ -924,23 +930,23 @@ impl Inline {
         if let Some(ce) = caller_entry {
             for b in byval {
                 byval_args.push(b.arg);
-                operands[b.arg] = handle_byval(cx, ssa, call, ce, operands[b.arg], &b);
+                operands[b.arg] = handle_byval(rw, call, ce, operands[b.arg], &b);
             }
         }
         // 上游 `handleArgument`：其余实参先过一个 `llvm.intr.ssa.copy`（noalias 参数的带 `noalias`），内联后用来认出
         // 指针源自哪个参数，处理完删掉
         let mut copies: Vec<(OpId, bool)> = Vec::new();
         if is_llvm {
-            let f = ssa.op(target).get::<llvm::LLVMFuncOp>()?;
+            let f = rw.ssa().op(target).get::<llvm::LLVMFuncOp>()?;
             let noalias: Vec<bool> = (0..operands.len()).map(|i| crate::analysis::arg_has(ctx, f.arg_attrs, i, "llvm.noalias")).collect();
             if noalias.iter().any(|&n| n) {
                 for (i, o) in operands.iter_mut().enumerate() {
                     if byval_args.contains(&i) {
                         continue;
                     }
-                    let ty = ssa.value(*o).ty();
-                    let c = Build::new(ssa, cx.dialects()).op(&llvm::SSACopyOp { operand: *o, res: ty, ..Default::default() }, At::Before(call));
-                    *o = ssa.op(c).results()[0];
+                    let ty = rw.ssa().value(*o).ty();
+                    let c = rw.create_at(&llvm::SSACopyOp { operand: *o, res: ty, ..Default::default() }, At::Before(call));
+                    *o = rw.ssa().op(c).results()[0];
                     copies.push((c, noalias[i]));
                 }
             }
@@ -949,96 +955,95 @@ impl Inline {
         // 复制整个函数，在它自己的 region 里改好再挪到调用处：调用所在块从调用处切开，函数体的块放在两半之间。只有一个块、
         // 以返回结束的不切，最后把块里的 op 直接接到调用之前（切开再接回要把调用之后的 op 搬两遍，一个块里许多调用时是平方的）
         let mut map = Mapping::new();
-        let copy = ssa.op_mut(target).clone_op(&mut map);
-        let body = ssa.op(copy).regions()[0];
-        let blocks = ssa.region(body).blocks().to_vec();
-        let head = ssa.op(call).parent_block()?;
+        let copy = rw.clone_detached(target, &mut map);
+        let body = rw.ssa().op(copy).regions()[0];
+        let blocks = rw.ssa().region(body).blocks().to_vec();
+        let head = rw.ssa().op(call).parent_block()?;
         let new_entry = blocks[0];
-        let straight = blocks.len() == 1 && ssa.block(new_entry).last_op().is_some_and(|t| is_return(ssa, t));
+        let straight = blocks.len() == 1 && rw.ssa().block(new_entry).last_op().is_some_and(|t| is_return(rw.ssa(), t));
         let post = if straight {
             None
         } else {
-            let end = ssa.region(dest).blocks().len();
-            let post = ssa.region_mut(dest).insert_block(end);
-            let mut next = ssa.op(call).next();
+            let end = rw.ssa().region(dest).blocks().len();
+            let post = rw.insert_block(dest, end);
+            let mut next = rw.ssa().op(call).next();
             while let Some(o) = next {
-                next = ssa.op(o).next();
-                ssa.op_mut(o).move_to(At::End(post));
+                next = rw.ssa().op(o).next();
+                rw.move_to(o, At::End(post));
             }
             Some(post)
         };
-        for (a, o) in ssa.block(new_entry).args().to_vec().into_iter().zip(operands) {
-            ssa.value_mut(a).replace_all_uses(o);
+        for (a, o) in rw.ssa().block(new_entry).args().to_vec().into_iter().zip(operands) {
+            rw.replace_all_uses(a, o);
         }
         // 上游 `handleInlinedAllocas`：常量大小的 alloca 挪到调用者入口块开头（各配一个新的大小常量），原处补
         // `lifetime.start`、各个返回前补 `lifetime.end`（大小不为 0、本来没有 lifetime 标记的）；有动态分配时入口
         // `stacksave`、各个返回前 `stackrestore`
         if let Some(ce) = caller_entry.filter(|&ce| ce != new_entry) {
-            let ops: Vec<OpId> = ssa.block(new_entry).ops().collect();
+            let ops: Vec<OpId> = rw.ssa().block(new_entry).ops().collect();
             let moved: Vec<OpId> = allocas.iter().map(|&k| ops[k]).collect();
             let h2 = llvm::LlvmPtr::default().ty(ctx);
-            let stack = dynamic.then(|| Build::new(ssa, cx.dialects()).value(&llvm::StackSaveOp { res: h2, ..Default::default() }, At::Start(new_entry)));
+            let stack = dynamic.then(|| rw.new_value(&llvm::StackSaveOp { res: h2, ..Default::default() }, At::Start(new_entry)));
             let mut lifetimes: Vec<OpId> = Vec::new();
             let mut at = At::Start(ce);
             for &a in &moved {
-                let Some(ao) = ssa.op(a).get::<llvm::AllocaOp>() else { continue };
-                let Some(c) = ssa.value(ao.array_size).defining::<llvm::ConstantOp>() else { continue };
+                let Some(ao) = rw.ssa().op(a).get::<llvm::AllocaOp>() else { continue };
+                let Some(c) = rw.ssa().value(ao.array_size).defining::<llvm::ConstantOp>() else { continue };
                 let size = ctx.attr_data(c.value).as_i64().unwrap_or(0);
-                let k = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: c.value, res: c.res, ..Default::default() }, at);
-                if size != 0 && !has_lifetime_markers(ssa, a) {
-                    let r = ssa.op(a).results()[0];
-                    Build::new(ssa, cx.dialects()).op(&llvm::LifetimeStartOp { ptr: r, ..Default::default() }, At::Before(a));
+                let k = rw.new_value(&llvm::ConstantOp { value: c.value, res: c.res, ..Default::default() }, at);
+                if size != 0 && !has_lifetime_markers(rw.ssa(), a) {
+                    let r = rw.ssa().op(a).results()[0];
+                    rw.create_at(&llvm::LifetimeStartOp { ptr: r, ..Default::default() }, At::Before(a));
                     lifetimes.push(a);
                 }
-                let kop = ssa.value(k).defining_op().expect("常量");
-                ssa.op_mut(a).move_to(At::After(kop));
-                ssa.op_mut(a).set_operand(0, k);
+                let kop = rw.ssa().value(k).defining_op().expect("常量");
+                rw.move_to(a, At::After(kop));
+                rw.set_operand(a, 0, k);
                 at = At::After(a);
             }
             if stack.is_some() || !lifetimes.is_empty() {
                 for &b in &blocks {
-                    let Some(term) = ssa.block(b).last_op().filter(|&t| is_return(ssa, t)) else { continue };
-                    let mut bld = Build::new(ssa, cx.dialects());
+                    let Some(term) = rw.ssa().block(b).last_op().filter(|&t| is_return(rw.ssa(), t)) else { continue };
                     if let Some(sp) = stack {
-                        bld.op(&llvm::StackRestoreOp { ptr: sp, ..Default::default() }, At::Before(term));
+                        rw.create_at(&llvm::StackRestoreOp { ptr: sp, ..Default::default() }, At::Before(term));
                     }
                     for &a in &lifetimes {
-                        let r = bld.ssa.op(a).results()[0];
-                        bld.op(&llvm::LifetimeEndOp { ptr: r, ..Default::default() }, At::Before(term));
+                        let r = rw.ssa().op(a).results()[0];
+                        rw.create_at(&llvm::LifetimeEndOp { ptr: r, ..Default::default() }, At::Before(term));
                     }
                 }
             }
         }
         // 上游 `handleAliasScopes`
         if is_llvm {
-            alias_scopes(cx, ssa, (call, hot), &blocks, &copies, distinct_next);
+            alias_scopes(rw, (call, hot), &blocks, &copies, distinct_next);
         }
         // 上游 `handleAccessGroups`：调用带 `access_groups` 时，追加到内联进来的块里直接的访存 op 上
-        if let Some(AttrData::Array(extra)) = llvm::CallOp::access_groups_of(ssa, call).map(|x| ctx.attr_data(x)) {
+        if let Some(AttrData::Array(extra)) = llvm::CallOp::access_groups_of(rw.ssa(), call).map(|x| ctx.attr_data(x)) {
             for &b in &blocks {
-                for o in ssa.block(b).ops().collect::<Vec<_>>() {
-                    append_access_groups(ssa, o, extra);
+                for o in rw.ssa().block(b).ops().collect::<Vec<_>>() {
+                    append_access_groups(rw, o, extra);
                 }
             }
         }
-        let new_ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
+        let new_ops: Vec<OpId> = blocks.iter().flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>()).flat_map(|o| rw.ssa().op(o).preorder().collect::<Vec<_>>()).collect();
         let Some(post) = post else {
             // 一个块、以返回结束：返回值直接替换调用的结果，op 接到调用之前（以 unreachable 等结束的走下面多块的路）
-            let term = ssa.block(new_entry).last_op()?;
-            let vals = ssa.op(term).operands().to_vec();
+            let term = rw.ssa().block(new_entry).last_op()?;
+            let vals = rw.ssa().op(term).operands().to_vec();
             for (r, v) in results.iter().zip(vals) {
-                ssa.value_mut(*r).replace_all_uses(v);
+                rw.replace_all_uses(*r, v);
             }
-            ssa.op_mut(term).erase();
-            ssa.block_mut(new_entry).splice(At::Before(call));
-            ssa.op_mut(call).erase();
-            ssa.op_mut(copy).erase();
-            return Some(Inlined { ops: new_ops.into_iter().filter(|&o| ssa.op(o).exists()).collect(), blocks, placed: None });
+            rw.erase(term);
+            rw.splice_block(new_entry, At::Before(call));
+            rw.erase(call);
+            rw.erase(copy);
+            return Some(Inlined { ops: new_ops.into_iter().filter(|&o| rw.ssa().op(o).exists()).collect(), blocks, placed: None });
         };
         // 多个块：后一半带上结果作参数，各个返回改成跳到后一半。llvm 的字面结构体结果（Rust 的标量对返回）按字段拆成
         // 几个块参数：结构体块参数选指令放不进寄存器（async-std 的 futures_lite Unfold::poll_next）；后一半开头再拼回
         // 结构体（undef + insertvalue），之后 instcombine 把 extractvalue(insertvalue) 折掉
-        let tys: Vec<Ty> = results.iter().map(|r| ssa.value(*r).ty()).collect();
+        let tys: Vec<Ty> = results.iter().map(|r| rw.ssa().value(*r).ty()).collect();
         let split: Vec<Option<Vec<Ty>>> = tys
             .iter()
             .map(|t| match crate::layout::agg(ctx, *t) {
@@ -1046,37 +1051,28 @@ impl Inline {
                 _ => None,
             })
             .collect();
-        let mut k = 0;
         for ((r, ty), fields) in results.iter().zip(tys).zip(&split) {
-            let loc = value_loc(ssa, *r);
+            let loc = value_loc(rw.ssa(), *r);
             match fields {
                 None => {
-                    let a = ssa.block_mut(post).insert_arg(k, ty, loc);
-                    ssa.value_mut(*r).replace_all_uses(a);
-                    k += 1;
+                    let a = rw.add_arg_at_loc(post, ty, loc);
+                    rw.replace_all_uses(*r, a);
                 }
                 Some(fields) => {
-                    let args: Vec<ValueId> = fields
-                        .iter()
-                        .map(|f| {
-                            let a = ssa.block_mut(post).insert_arg(k, *f, loc);
-                            k += 1;
-                            a
-                        })
-                        .collect();
-                    let at = ssa.block(post).first_op().map_or(At::End(post), At::Before);
+                    let args: Vec<ValueId> = fields.iter().map(|f| rw.add_arg_at_loc(post, *f, loc)).collect();
+                    let at = rw.ssa().block(post).first_op().map_or(At::End(post), At::Before);
                     let sty = ty;
-                    let mut b = Build::new(ssa, cx.dialects());
-                    let mut acc = b.value(&llvm::UndefOp { res: sty, ..Default::default() }, at);
+                    let mut acc = rw.new_value(&llvm::UndefOp { res: sty, ..Default::default() }, at);
                     for (i, &a) in args.iter().enumerate() {
                         let position = ctx.dense_array(64, &[i]);
-                        acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position, res: sty, ..Default::default() }, at);
+                        acc = rw.new_value(&llvm::InsertValueOp { container: acc, value: a, position, res: sty, ..Default::default() }, at);
                     }
-                    ssa.value_mut(*r).replace_all_uses(acc);
+                    rw.replace_all_uses(*r, acc);
                 }
             }
         }
         for &b in &blocks {
+            let ssa = rw.ssa();
             let Some(term) = ssa.block(b).last_op().filter(|&t| is_return(ssa, t)) else { continue };
             let raw: Vec<ValueId> = ssa.op(term).operands().to_vec();
             let mut vals: Vec<ValueId> = Vec::with_capacity(raw.len());
@@ -1084,10 +1080,9 @@ impl Inline {
                 match fields {
                     None => vals.push(v),
                     Some(fields) => {
-                        let mut bb = Build::new(ssa, cx.dialects());
                         for (i, f) in fields.iter().enumerate() {
                             let position = ctx.dense_array(64, &[i]);
-                            vals.push(bb.value(&llvm::ExtractValueOp { container: v, position, res: *f, ..Default::default() }, At::Before(term)));
+                            vals.push(rw.new_value(&llvm::ExtractValueOp { container: v, position, res: *f, ..Default::default() }, At::Before(term)));
                         }
                     }
                 }
@@ -1099,19 +1094,19 @@ impl Inline {
                 let br = cf::Br { dest: post, dest_operands: vals, ..Default::default() };
                 mlircontext::Op::to_op(&br, ctx)
             };
-            cx.dialects().create_state(ssa, state, At::Before(term));
-            ssa.op_mut(term).erase();
+            rw.create_state(state, At::Before(term));
+            rw.erase(term);
         }
-        ssa.op_mut(call).erase();
-        ssa.block_mut(new_entry).splice(At::End(head));
-        ssa.erase_blocks(&[new_entry]);
+        rw.erase(call);
+        rw.splice_block(new_entry, At::End(head));
+        rw.erase_blocks(&[new_entry]);
         // 整段挪（逐块 move_to 是平方的）
-        let end = ssa.region(dest).blocks().len();
-        ssa.region_mut(body).splice(dest, end);
+        let end = rw.ssa().region(dest).blocks().len();
+        rw.splice_region(body, dest, end);
         let placed = blocks[1..].iter().copied().chain([post]).collect();
         // 复制出来的空函数壳
-        ssa.op_mut(copy).erase();
-        Some(Inlined { ops: new_ops.into_iter().filter(|&o| ssa.op(o).exists()).collect(), blocks, placed: Some(Placed { region: dest, after: head, blocks: placed }) })
+        rw.erase(copy);
+        Some(Inlined { ops: new_ops.into_iter().filter(|&o| rw.ssa().op(o).exists()).collect(), blocks, placed: Some(Placed { region: dest, after: head, blocks: placed }) })
     }
 }
 
@@ -1289,13 +1284,13 @@ fn is_ptr(ctx: &Context, t: Ty) -> bool {
 }
 
 /// 改写别名分析 op 的 alias_scopes / noalias_scopes
-fn set_alias_info(ssa: &mut StaticSingleAssignment<'_>, o: OpId, scopes: Option<Attr>, noalias: Option<Attr>) {
-    let op = ssa.op(o);
+fn set_alias_info(rw: &mut PassRewriter<'_, '_>, o: OpId, scopes: Option<Attr>, noalias: Option<Attr>) {
+    let op = rw.ssa().op(o);
     // 最常见的读 / 写：两个别名域都是 property 时按槽位直接改这两项，不 get 出整个结构体再 update 写回（结果相同）。
     // 统筹采样（rel-prof-1216i，CYCLIC1 转默认后 regex_lite 单线程 inline 132 → 447）：inline_call 里 alias_scopes 75%，
     // 其中 set_alias_info 七成，几乎全在 LoadOp / StoreOp 的 from_op 与 update
     if op.is::<llvm::LoadOp>() || op.is::<llvm::StoreOp>() {
-        let done = ssa.op_mut(o).edit(|n, ctx| {
+        let done = rw.edit_op(o, |n, ctx| {
             let (Some(ks), Some(kn)) = (n.prop_index(ctx, "alias_scopes"), n.prop_index(ctx, "noalias_scopes")) else { return false };
             let props = n.props_mut();
             if ks >= props.len() || kn >= props.len() {
@@ -1309,41 +1304,41 @@ fn set_alias_info(ssa: &mut StaticSingleAssignment<'_>, o: OpId, scopes: Option<
             return;
         }
     }
-    let op = ssa.op(o);
-    let r = if let Some(mut x) = op.get::<llvm::LoadOp>() {
+    let op = rw.ssa().op(o);
+    let ok = if let Some(mut x) = op.get::<llvm::LoadOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::StoreOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::CallOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::AtomicRMWOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::AtomicCmpXchgOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemcpyOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemcpyInlineOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemmoveOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemsetOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemsetInlineOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else {
-        Ok(())
+        true
     };
-    r.expect("同名同形的 op");
+    assert!(ok, "同名同形的 op");
 }
 
 /// 别名分析 op 的两个别名域的驻留句柄（槽位序号、句柄）；读 / 写另给访问的地址。[`alias_scopes`] 用它按句柄记住算过的结果。
@@ -1388,8 +1383,8 @@ struct ScopeHandles {
 }
 
 /// 按槽位直接写两个别名域的句柄（同 [`set_alias_info`] 对读 / 写的快路径，省掉再驻留一次）
-fn set_scope_handles(ssa: &mut StaticSingleAssignment<'_>, o: OpId, h: &ScopeHandles, scopes: Option<Attr>, noalias: Option<Attr>) {
-    ssa.op_mut(o).edit(|n, _| {
+fn set_scope_handles(rw: &mut PassRewriter<'_, '_>, o: OpId, h: &ScopeHandles, scopes: Option<Attr>, noalias: Option<Attr>) {
+    rw.edit_op(o, |n, _| {
         let props = n.props_mut();
         props[h.ks] = scopes;
         props[h.kn] = noalias;
@@ -1451,8 +1446,9 @@ fn remap_attr(ctx: &Context, a: Attr, map: &mut BTreeMap<i64, i64>, next: &mut i
 /// 比上游多一条限制（同 LLVM `AddAliasScopeMetadata`）：不只访问实参所指内存的调用，参数在它之前已经被捕获时不标不重叠——
 /// 被调函数可以经捕获的地址改到它。
 /// `hot`：调用在调用者的环里——上一圈捕获的地址这一圈开头就拿得到，有捕获点就当处处已捕获
-fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, hot): (OpId, bool), blocks: &[BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
-    let ctx = cx.ctx();
+fn alias_scopes(rw: &mut PassRewriter<'_, '_>, (call, hot): (OpId, bool), blocks: &[BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
+    let ctx = rw.ctx();
+    let ssa = rw.ssa();
     let inlined: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
     // 没有要拷的别名域、没有 noalias 参数、调用自己也没带范围时什么都不用做
     let call_has = ssa.op(call).is::<llvm::CallOp>() && (llvm::CallOp::alias_scopes_of(ssa, call).is_some() || llvm::CallOp::noalias_scopes_of(ssa, call).is_some());
@@ -1486,7 +1482,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, hot
     // （采样：syn release，inline 单线程 9.2 s 里 alias_scopes 6.5 s，几乎全在 `legacy_attr_id`）
     let mut cloned: IdMap<Attr, Option<Attr>> = IdMap::default();
     for &o in &inlined {
-        if let Some(h) = scope_handles(ssa, o) {
+        if let Some(h) = scope_handles(rw.ssa(), o) {
             if h.scopes.is_some() || h.noalias.is_some() {
                 let mut deep = |a: Option<Attr>, map: &mut BTreeMap<i64, i64>, next: &mut i64| -> Option<Attr> {
                     let a = a?;
@@ -1499,45 +1495,46 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, hot
                 };
                 let sc = deep(h.scopes, &mut map, &mut next);
                 let na = deep(h.noalias, &mut map, &mut next);
-                set_scope_handles(ssa, o, &h, sc, na);
+                set_scope_handles(rw, o, &h, sc, na);
             }
             continue;
         }
-        if let Some((sc, na, _)) = alias_info(ssa, o) {
+        if let Some((sc, na, _)) = alias_info(rw.ssa(), o) {
             if sc.is_some() || na.is_some() {
                 let (sc, na) = (clone_list(&sc, &mut map, &mut next), clone_list(&na, &mut map, &mut next));
-                set_alias_info(ssa, o, sc, na);
+                set_alias_info(rw, o, sc, na);
             }
-        } else if let Some(mut d) = ssa.op(o).get::<llvm::NoAliasScopeDeclOp>() {
+        } else if let Some(mut d) = rw.ssa().op(o).get::<llvm::NoAliasScopeDeclOp>() {
             d.scope = llvm::AliasScope::of(remap_attr(ctx, d.scope.attr(ctx), &mut map, &mut next), ctx).expect("重编号不改种类");
-            ssa.op_mut(o).update(&d).expect("同一个 op");
+            assert!(rw.update(o, &d), "同一个 op");
         }
     }
     // 2. noalias 参数（上游 `createNewAliasScopesFromNoAliasParameter`）
-    let noalias: Vec<ValueId> = copies.iter().filter(|c| c.1).map(|c| ssa.op(c.0).results()[0]).collect();
-    let all: Vec<ValueId> = copies.iter().map(|c| ssa.op(c.0).results()[0]).collect();
+    let noalias: Vec<ValueId> = copies.iter().filter(|c| c.1).map(|c| rw.ssa().op(c.0).results()[0]).collect();
+    let all: Vec<ValueId> = copies.iter().map(|c| rw.ssa().op(c.0).results()[0]).collect();
     if !noalias.is_empty() {
-        let name = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.callee).map(|a| Printer::attr_text(ctx, a)).unwrap_or_default();
+        let name = rw.ssa().op(call).get::<llvm::CallOp>().and_then(|c| c.callee).map(|a| Printer::attr_text(ctx, a)).unwrap_or_default();
         let name = name.trim_start_matches('@').trim_matches('"').to_string();
         next += 1;
         let domain = llvm::AliasScopeDomain { id: distinct(ctx, next, "<>"), description: Some(name) };
         let mut scopes: Vec<(ValueId, Attr)> = Vec::new();
         let body: IdSet<BlockId> = blocks.iter().copied().collect();
-        let captures: Vec<Option<Captures>> = noalias.iter().map(|&c| Captures::of(ssa, &body, c).filter(|c| !hot || c.is_empty())).collect();
+        let captures: Vec<Option<Captures>> = noalias.iter().map(|&c| Captures::of(rw.ssa(), &body, c).filter(|c| !hot || c.is_empty())).collect();
         let captured = |ssa: &StaticSingleAssignment<'_>, k: usize, at: OpId| captures[k].as_ref().is_none_or(|c| c.before(ssa, &body, at));
         // 声明放在内联进来的代码之前（上游插在调用前，那时调用还在内联进来的块之前）
-        let first = blocks.first().and_then(|&b| ssa.block(b).first_op());
+        let first = blocks.first().and_then(|&b| rw.ssa().block(b).first_op());
         let mut at = first.map_or(At::Before(call), At::Before);
         for &c in &noalias {
             next += 1;
             let scope = llvm::AliasScope { id: distinct(ctx, next, "<>"), domain: domain.clone(), description: None };
-            let d = Build::new(ssa, cx.dialects()).op(&llvm::NoAliasScopeDeclOp { scope: scope.clone(), ..Default::default() }, at);
+            let d = rw.create_at(&llvm::NoAliasScopeDeclOp { scope: scope.clone(), ..Default::default() }, at);
             at = At::After(d);
             scopes.push((c, scope.attr(ctx)));
         }
         // （原列表的句柄，接上的是 `scopes` 里哪几项）→ 接好的列表的句柄
         let mut joined: IdMap<(Option<Attr>, Vec<u32>), Option<Attr>> = IdMap::default();
         for &o in &inlined {
+            let ssa = rw.ssa();
             // 读 / 写：地址按位置取，不物化列表；别的种类指针要从结构体里取，仍走 `alias_info`
             let fast = scope_handles(ssa, o).filter(|h| h.addr.is_some());
             let (sc, na, ptrs) = match &fast {
@@ -1596,7 +1593,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, hot
                 let na = join(h.noalias, apart);
                 // 读 / 写不是调用：只看 other_known
                 let sc = if other_known { h.scopes } else { join(h.scopes, (0..scopes.len()).filter(|&k| based.contains(&scopes[k].0)).map(|k| k as u32).collect()) };
-                set_scope_handles(ssa, o, &h, sc, na);
+                set_scope_handles(rw, o, &h, sc, na);
                 continue;
             }
             let no: Vec<Attr> = apart.iter().map(|&k| scopes[k as usize].1).collect();
@@ -1607,17 +1604,18 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, hot
                 let yes: Vec<Attr> = scopes.iter().filter(|(c, _)| based.contains(c)).map(|(_, s)| *s).collect();
                 if yes.is_empty() { sc } else { concat_groups(ctx, &sc, &yes) }
             };
-            set_alias_info(ssa, o, sc, na);
+            set_alias_info(rw, o, sc, na);
         }
     }
     for &(c, _) in copies {
+        let ssa = rw.ssa();
         let src = ssa.op(c).operands()[0];
         let r = ssa.op(c).results()[0];
-        ssa.value_mut(r).replace_all_uses(src);
-        ssa.op_mut(c).erase();
+        rw.replace_all_uses(r, src);
+        rw.erase(c);
     }
     // 3. 调用自己的范围（上游 `appendCallOpAliasScopes`）
-    if let Some((sc, na, _)) = alias_info(ssa, call) {
+    if let Some((sc, na, _)) = alias_info(rw.ssa(), call) {
         if sc.is_some() || na.is_some() {
             let extra = |a: &Option<Attr>| match a.map(|x| ctx.attr_data(x)) {
                 Some(AttrData::Array(xs)) => xs.clone(),
@@ -1626,16 +1624,16 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, (call, hot
             let (es, en) = (extra(&sc), extra(&na));
             let (mut with_es, mut with_en): (IdMap<Option<Attr>, Option<Attr>>, IdMap<Option<Attr>, Option<Attr>>) = (IdMap::default(), IdMap::default());
             for &o in &inlined {
-                if let Some(h) = scope_handles(ssa, o) {
-                    let s1 = if es.is_empty() { h.scopes } else { *with_es.entry(h.scopes).or_insert_with(|| concat_handles(ssa, h.scopes, &es)) };
-                    let n1 = if en.is_empty() { h.noalias } else { *with_en.entry(h.noalias).or_insert_with(|| concat_handles(ssa, h.noalias, &en)) };
-                    set_scope_handles(ssa, o, &h, s1, n1);
+                if let Some(h) = scope_handles(rw.ssa(), o) {
+                    let s1 = if es.is_empty() { h.scopes } else { *with_es.entry(h.scopes).or_insert_with(|| concat_handles(rw.ssa(), h.scopes, &es)) };
+                    let n1 = if en.is_empty() { h.noalias } else { *with_en.entry(h.noalias).or_insert_with(|| concat_handles(rw.ssa(), h.noalias, &en)) };
+                    set_scope_handles(rw, o, &h, s1, n1);
                     continue;
                 }
-                if let Some((s0, n0, _)) = alias_info(ssa, o) {
+                if let Some((s0, n0, _)) = alias_info(rw.ssa(), o) {
                     let s1 = if es.is_empty() { s0 } else { concat_groups(ctx, &s0, &es) };
                     let n1 = if en.is_empty() { n0 } else { concat_groups(ctx, &n0, &en) };
-                    set_alias_info(ssa, o, s1, n1);
+                    set_alias_info(rw, o, s1, n1);
                 }
             }
         }
@@ -1654,43 +1652,43 @@ fn concat_groups(ctx: &Context, old: &Option<Attr>, extra: &[Attr]) -> Option<At
 }
 
 /// 访存 op（上游实现了 `AccessGroupOpInterface` 的）的 `access_groups` 后面接上 `extra`
-fn append_access_groups(ssa: &mut StaticSingleAssignment<'_>, o: OpId, extra: &[Attr]) {
-    let ctx = ssa.ctx();
-    let op = ssa.op(o);
+fn append_access_groups(rw: &mut PassRewriter<'_, '_>, o: OpId, extra: &[Attr]) {
+    let ctx = rw.ctx();
+    let op = rw.ssa().op(o);
     let ok = if let Some(mut x) = op.get::<llvm::LoadOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::StoreOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::CallOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::AtomicRMWOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::AtomicCmpXchgOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemcpyOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemcpyInlineOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemmoveOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemsetOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else if let Some(mut x) = op.get::<llvm::MemsetInlineOp>() {
         x.access_groups = concat_groups(ctx, &x.access_groups, extra);
-        ssa.op_mut(o).update(&x)
+        rw.update(o, &x)
     } else {
-        Ok(())
+        true
     };
-    ok.expect("同名同形的 op");
+    assert!(ok, "同名同形的 op");
 }
 
 /// `op` 及其祖先上最近的 `dlti.dl_spec` 里的自然栈对齐（位，`dlti.stack_alignment`）；没写为 0
@@ -1714,40 +1712,40 @@ fn has_lifetime_markers(ssa: &StaticSingleAssignment<'_>, alloca: OpId) -> bool 
 
 /// 指针 `v` 已知的对齐；不够 `want` 时尽量提高（原 `llvm.alloca` 改对齐；缺省数据布局没有栈对齐上限）。
 /// 返回之后的对齐（上游 `tryToEnforceAlignment`）
-fn enforce_alignment(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, v: ValueId, want: u64) -> u64 {
-    let ctx = cx.ctx();
-    match ssa.value(v).def() {
+fn enforce_alignment(rw: &mut PassRewriter<'_, '_>, v: ValueId, want: u64) -> u64 {
+    let ctx = rw.ctx();
+    match rw.ssa().value(v).def() {
         Def::Result(o, _) => {
-            if let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() {
+            if let Some(a) = rw.ssa().op(o).get::<llvm::AllocaOp>() {
                 let have = a.alignment.as_ref().and_then(|a| int_of(ctx, *a)).unwrap_or(1);
                 if want <= have {
                     return have;
                 }
                 // 超过自然栈对齐会触发动态栈重对齐：宁可复制一份（除非原 alloca 已经超过了）
-                let natural = stack_alignment_bits(ssa, o);
+                let natural = stack_alignment_bits(rw.ssa(), o);
                 if natural != 0 && 8 * want > natural && 8 * have <= natural {
                     return have;
                 }
-                let loc = ssa.op(o).data().loc();
-                let new = Build::new(ssa, cx.dialects()).value(&llvm::AllocaOp { alignment: Some(i64_attr(ctx, want)), ..a }, At::Before(o));
-                if let Def::Result(n, _) = ssa.value(new).def() {
-                    ssa.op_mut(n).edit(|o, _| o.set_loc(loc));
+                let loc = rw.ssa().op(o).data().loc();
+                let new = rw.new_value(&llvm::AllocaOp { alignment: Some(i64_attr(ctx, want)), ..a }, At::Before(o));
+                if let Def::Result(n, _) = rw.ssa().value(new).def() {
+                    rw.edit_op(n, |o, _| o.set_loc(loc));
                 }
-                ssa.value_mut(v).replace_all_uses(new);
-                ssa.op_mut(o).erase();
+                rw.replace_all_uses(v, new);
+                rw.erase(o);
                 return want;
             }
-            if let Some(a) = ssa.op(o).get::<llvm::AddressOfOp>() {
+            if let Some(a) = rw.ssa().op(o).get::<llvm::AddressOfOp>() {
                 let AttrData::SymbolRef(path) = ctx.attr_data(a.global_name) else { return 1 };
                 let Some(name) = path.last() else { return 1 };
-                let top = ssa.op(o).ancestors().last().unwrap_or(o);
-                return ssa.op(top).preorder().find_map(|g| ssa.op(g).get::<llvm::GlobalOp>().filter(|g| g.sym_name == ctx.sym_str(*name))).and_then(|g| g.alignment.as_ref().and_then(|a| int_of(ctx, *a))).unwrap_or(1);
+                let top = rw.ssa().op(o).ancestors().last().unwrap_or(o);
+                return rw.ssa().op(top).preorder().find_map(|g| rw.ssa().op(g).get::<llvm::GlobalOp>().filter(|g| g.sym_name == ctx.sym_str(*name))).and_then(|g| g.alignment.as_ref().and_then(|a| int_of(ctx, *a))).unwrap_or(1);
             }
             1
         }
         Def::Arg(b, i) => {
-            let Some(f) = ssa.block(b).parent().and_then(|r| ssa.region(r).parent()).and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>()) else { return 1 };
-            if ssa.region(f.body).blocks().first() != Some(&b) {
+            let Some(f) = rw.ssa().block(b).parent().and_then(|r| rw.ssa().region(r).parent()).and_then(|f| rw.ssa().op(f).get::<llvm::LLVMFuncOp>()) else { return 1 };
+            if rw.ssa().region(f.body).blocks().first() != Some(&b) {
                 return 1;
             }
             arg_attr(ctx, &f.arg_attrs, i as usize, "llvm.align").and_then(|a| int_of(ctx, a)).unwrap_or(1)
@@ -1757,26 +1755,26 @@ fn enforce_alignment(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, v: Va
 }
 
 /// `byval` 实参：需要时在调用者入口块建副本并在调用前 `memcpy`，返回内联后代替形参的指针（上游 `handleByValArgument`）
-fn handle_byval(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, call: OpId, entry: BlockId, arg: ValueId, b: &ByVal) -> ValueId {
-    let ctx = cx.ctx();
-    if b.read_only && (b.align <= b.abi || enforce_alignment(cx, ssa, arg, b.align) >= b.align) {
+fn handle_byval(rw: &mut PassRewriter<'_, '_>, call: OpId, entry: BlockId, arg: ValueId, b: &ByVal) -> ValueId {
+    let ctx = rw.ctx();
+    if b.read_only && (b.align <= b.abi || enforce_alignment(rw, arg, b.align) >= b.align) {
         // 提高对齐时原 alloca 换了新的：从调用上重新取实参
-        return ssa.op(call).operands()[b.arg];
+        return rw.ssa().op(call).operands()[b.arg];
     }
-    let arg = ssa.op(call).operands()[b.arg];
+    let arg = rw.ssa().op(call).operands()[b.arg];
     let align = b.align.max(b.abi);
-    let loc = value_loc(ssa, arg);
-    let ptr = ssa.value(arg).ty();
-    let one = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 64, 1, At::Start(entry));
+    let loc = value_loc(rw.ssa(), arg);
+    let ptr = rw.ssa().value(arg).ty();
+    let one = rw.llvm_const_bits(ctx, 64, 1, At::Start(entry));
     let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(ctx, align)), elem_type: ctx.attr(AttrData::Type(b.elem)), res: ptr, ..Default::default() };
-    let one_op = ssa.value(one).defining_op().expect("constant");
-    let copy = Build::new(ssa, cx.dialects()).value(&alloca, At::After(one_op));
-    let size = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 64, b.size, At::Before(call));
+    let one_op = rw.ssa().value(one).defining_op().expect("constant");
+    let copy = rw.new_value(&alloca, At::After(one_op));
+    let size = rw.llvm_const_bits(ctx, 64, b.size, At::Before(call));
     let attrs = AttrData::Array((alloc::vec![ctx.attr(AttrData::Dict((alloc::vec![(ctx.sym("llvm.align"), i64_attr(ctx, align))]).into()))]).into());
     let memcpy = llvm::MemcpyOp { dst: copy, src: arg, len: size, is_volatile: ctx.attr(AttrData::Bool(false)), arg_attrs: Some(ctx.attr(attrs)), ..Default::default() };
-    let m = Build::new(ssa, cx.dialects()).op(&memcpy, At::Before(call));
-    for o in [ssa.value(one).defining_op(), ssa.value(copy).defining_op(), ssa.value(size).defining_op(), Some(m)].into_iter().flatten() {
-        ssa.op_mut(o).edit(|o, _| o.set_loc(loc));
+    let m = rw.create_at(&memcpy, At::Before(call));
+    for o in [rw.ssa().value(one).defining_op(), rw.ssa().value(copy).defining_op(), rw.ssa().value(size).defining_op(), Some(m)].into_iter().flatten() {
+        rw.edit_op(o, |o, _| o.set_loc(loc));
     }
     copy
 }
@@ -1822,7 +1820,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -2133,7 +2131,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..];
         assert!(f.contains("llvm.call @slow"), "{got}");
@@ -2174,7 +2172,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(30))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(30))).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..got.find("llvm.func @g").expect("g")];
         assert!(f.contains("llvm.call @name"), "{got}");
@@ -2205,7 +2203,7 @@ func.func @caller() -> i32 {
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         // 估价 30 − 7 = 23，一个块的上限放宽一半：环外 12 → 18 装不下，环里 24 → 36 装得下
-        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(12))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(12))).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let func = |name: &str| {
             let at = got.find(&alloc::format!("llvm.func @{name}(")).expect(name);
@@ -2236,7 +2234,7 @@ func.func @caller() -> i32 {
             ds.declare(&mut ctx);
             let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(55))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+            PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(55))).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
             let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
             let marked = |what: &str| got.lines().rfind(|l| l.contains(what)).expect(what).contains("noalias_scopes");
             marked("llvm.call @other")
@@ -2266,7 +2264,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(20))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().canonicalize(false).callee_limit(Some(20))).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let calls = |name: &str| got[got.find(&alloc::format!("@{name}(")).expect(name)..].split("\n  }").next().unwrap_or_default().matches("llvm.call @g").count();
         assert_eq!((calls("fixed"), calls("open")), (0, 2), "{got}");
@@ -2375,7 +2373,7 @@ func.func @caller() -> i32 {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Inline::new().callee_limit(Some(200))).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let f = &got[got.find("llvm.func @f").expect("f")..];
         assert_eq!(f.matches("llvm.call @big").count(), 1, "冷路径上的那次留着、热路径上的内联：{got}");

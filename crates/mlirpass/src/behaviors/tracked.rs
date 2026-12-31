@@ -4,11 +4,10 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, StaticSingleAssignment, ValueId};
-use mlirformat::Dialects;
+use mlircontext::{OpId, ValueId};
 
 use super::rewrite::{BranchMap, DomMemo};
-use super::{Behaviors, Branches};
+use super::Behaviors;
 use crate::rewriter::{Change, Listen, Rewriter};
 
 /// 带着行为表的监听者
@@ -74,19 +73,22 @@ impl<'s, 'a, L: WithBehaviors<'s>> Rewriter<'s, 'a, L> {
         self.listener().behaviors()
     }
 
+    /// 借出给规则用的改写器：记改动，改的是同一份 IR
+    pub(crate) fn tracked(&mut self) -> RuleRewriter<'_, 'a> {
+        let behaviors = self.behaviors();
+        self.relisten(Tracked::new(behaviors))
+    }
+
     /// 把分支 op `op` 传给第 `k` 个后继的操作数换成 `vs`；改不了返回 `false`
     pub(crate) fn set_branch_operands(&mut self, op: OpId, k: usize, vs: Vec<ValueId>) -> bool {
-        let branches: Branches<'s> = self.behaviors().branch();
-        self.modify(op, |ssa| branches.set_operands(ssa, op, k, vs))
+        let branches = self.behaviors().branch();
+        let ok = branches.set_operands(&mut self.tracked(), op, k, vs);
+        self.note(Change::Modified(op));
+        ok
     }
 }
 
 impl<'s, 'a> RuleRewriter<'s, 'a> {
-    /// 按 `behaviors` 给规则用的改写器
-    pub(crate) fn for_rules(ssa: &'s mut StaticSingleAssignment<'a>, dialects: &'s Dialects, ctx: &'s mlircontext::Context, behaviors: &'s Behaviors) -> Self {
-        Self::new(ssa, ctx, dialects, Tracked::new(behaviors))
-    }
-
     /// 规则导出：记下生效的规则与值的顶替
     pub(crate) fn with_trace(mut self) -> Self {
         self.listener_mut().trace = Some(Trace::default());

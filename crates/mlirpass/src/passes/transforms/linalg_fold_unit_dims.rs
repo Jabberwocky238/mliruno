@@ -9,11 +9,10 @@ use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::OpId;
-use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::Reifier;
-use crate::{Pass, PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{Pass, PassError, PassRewriter, RuleTable};
 
 pub struct LinalgFoldUnitExtentDims {
     drop: RuleTable,
@@ -45,15 +44,14 @@ impl<E: Executor + Sync> Pass<E> for LinalgFoldUnitExtentDims {
         "linalg-fold-unit-extent-dims"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.op(root).postorder();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ops: Vec<OpId> = rw.ssa().op(root).postorder();
         for o in ops {
-            if o == root || !ssa.op(o).exists() {
+            if o == root || !rw.ssa().op(o).exists() {
                 continue;
             }
-            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-            self.drop.apply(o, &mut rw);
+            self.drop.apply(o, &mut rw.tracked());
         }
-        self.driver.run((exec, cx), ssa, root)
+        self.driver.run(exec, rw, root)
     }
 }

@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Behaviors, LlvmToAarch64, PassCx, PassManager};
+use mlirpass::{Behaviors, LlvmToAarch64, PassManager};
 
 /// 只用调用线程的执行器
 fn one_thread() -> MultiThreadExecutor {
@@ -26,7 +26,7 @@ fn select(ir: &str) -> String {
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(LlvmToAarch64::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     ds.print((&exec, &ctx), &ssa, false)
 }
 
@@ -332,7 +332,7 @@ fn select_peephole(ir: &str) -> String {
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::new()).add(mlirpass::Aarch64Peephole::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(LlvmToAarch64::new()).add(mlirpass::Aarch64Peephole::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     ds.print((&exec, &ctx), &ssa, false)
 }
 
@@ -503,7 +503,7 @@ fn select_on_a_small_stack(ir: &str) -> String {
     let behaviors = Behaviors::upstream(&ds);
     let mut cfg = ds.parse((&one_thread(), &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    let go = || PassManager::new().add(LlvmToAarch64::new()).run((&one_thread(), PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    let go = || PassManager::new().add(LlvmToAarch64::new()).run(&one_thread(), &ds, &behaviors, &mut ssa).unwrap();
     std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
     ds.print((&one_thread(), &ctx), &ssa, false)
 }

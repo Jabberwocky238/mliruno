@@ -4,7 +4,7 @@
 use mlircontext::{Context, StaticSingleAssignment};
 use mlirformat::dialects::{func::FuncOp, x86::X86};
 use mlirformat::{Dialects, dialect};
-use mlirpass::{Behaviors, LlvmToX86, PassCx, PassManager, X86ExtElim, X86RegAlloc};
+use mlirpass::{Behaviors, LlvmToX86, PassManager, X86ExtElim, X86RegAlloc};
 
 /// 经 `target` 调用、展开时原样续抛的函数；`attrs` 为函数属性。成功时为汇编
 fn lower(target: &str, sig: &str, attrs: &str) -> Result<String, String> {
@@ -22,7 +22,7 @@ fn lower(target: &str, sig: &str, attrs: &str) -> Result<String, String> {
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), &ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86RegAlloc::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).map_err(|e| e.to_string())?;
+    PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86RegAlloc::new()).run(&exec, &ds, &behaviors, &mut ssa).map_err(|e| e.to_string())?;
     let f = ssa.block(ssa.cfg().top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).get::<FuncOp>().is_some_and(|f| f.sym_name == "f")).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).map_err(|e| e.to_string())
 }

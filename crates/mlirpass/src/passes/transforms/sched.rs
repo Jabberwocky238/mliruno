@@ -35,7 +35,7 @@ use crate::analysis::{AliasResult, FuncAlias, MemLoc};
 use crate::behaviors::MemEffects;
 use crate::layout::P64;
 use crate::behaviors::{Branches, Roles};
-use crate::PassCx;
+use crate::PassRewriter;
 
 /// op 的类别
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,22 +183,22 @@ fn vclass(ctx: &Context, t: &dyn Target, ty: Ty) -> Option<usize> {
 }
 
 /// 调度 `root` 里每个 `func.func` 的每个块
-pub(super) fn run(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
-    let ctx = cx.ctx();
-    let (branches, roles) = (cx.behaviors().branch(), cx.behaviors().roles());
-    let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
+pub(super) fn run(rw: &mut PassRewriter<'_, '_>, root: OpId, t: &dyn Target) -> Result<(), String> {
+    let ctx = rw.ctx();
+    let (branches, roles) = (rw.behaviors().branch(), rw.behaviors().roles());
+    let funcs: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
-        let Some(&region) = ssa.op(f).regions().first() else { continue };
-        let through = live_through(ssa, region, |ty| vclass(ctx, t, ty));
-        let fa = FuncAlias::<P64>::new(ssa, f, region);
-        for b in ssa.region(region).blocks().to_vec() {
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
-            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, &loop_carried(ssa, branches, b), roles)?;
+        let Some(&region) = rw.ssa().op(f).regions().first() else { continue };
+        let through = live_through(rw.ssa(), region, |ty| vclass(ctx, t, ty));
+        let fa = FuncAlias::<P64>::new(rw.ssa(), f, region);
+        for b in rw.ssa().region(region).blocks().to_vec() {
+            let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
+            let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| rw.dialects().effects(rw.ctx(), rw.ssa(), o).filter(|a| !a.is_empty())).collect();
+            let order = schedule(rw.ssa(), t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, &loop_carried(rw.ssa(), branches, b), roles)?;
             if order != ops {
                 let term = *ops.last().expect("块非空");
                 for &o in &order[..order.len() - 1] {
-                    ssa.op_mut(o).move_to(At::Before(term));
+                    rw.move_to(o, At::Before(term));
                 }
             }
         }
@@ -528,7 +528,7 @@ mod tests {
 
     use super::*;
     use crate::passes::transforms::Aarch64Sched;
-    use crate::{Behaviors, PassCx, PassManager};
+    use crate::{Behaviors, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64 的调度（Aarch64Sched，经 sched::run），再打印回汇编
     fn run(asm: &str) -> String {
@@ -544,7 +544,7 @@ mod tests {
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).regions()[0];
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
-        PassManager::new().add(Aarch64Sched::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Aarch64Sched::new()).run(&crate::test_exec(), &ds, &Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
 

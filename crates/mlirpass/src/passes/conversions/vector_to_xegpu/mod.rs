@@ -24,14 +24,14 @@ use functable::Executor;
 use mlircontext::{OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref, xegpu};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::behaviors::{ExtractStridedMetadataConstants, ViewTypes};
 use crate::passes::affine_apply::Ofr;
 use crate::passes::memref_view::StridedMetadata;
 use crate::passes::Canonicalize;
 use crate::passes::dialects::{xegpu_block_io as block_io, xegpu_chip as chip};
-use crate::{Pass, PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, RuleTable};
 
 /// vector → xegpu
 pub struct VectorToXeGPU {
@@ -70,9 +70,9 @@ impl<E: Executor + Sync> Pass<E> for VectorToXeGPU {
         "convert-vector-to-xegpu"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        slm::promote_allocas(cx, ssa, op);
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        slm::promote_allocas(rw, op);
+        self.driver.run(exec, rw, op)
     }
 }
 

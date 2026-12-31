@@ -15,10 +15,9 @@ use mlircontext::{Dim, FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{math, tensor};
-use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct MathExpandOps {
     driver: Canonicalize,
@@ -96,8 +95,8 @@ impl<E: Executor + Sync> Pass<E> for MathExpandOps {
         "math-expand-ops"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, root)
     }
 }
 

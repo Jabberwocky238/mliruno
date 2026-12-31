@@ -331,7 +331,7 @@ fn deinterleave(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 fn elementwise(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let r = c.rw.ssa().op(op);
     let d = r.data();
-    if !matches!(r.name().split('.').next(), Some("arith" | "math")) || r.results().len() != 1 || !c.pass.ctx().has_trait(d, Traits::ELEMENTWISE) {
+    if !matches!(r.name().split('.').next(), Some("arith" | "math")) || r.results().len() != 1 || !ctx.has_trait(d, Traits::ELEMENTWISE) {
         return false;
     }
     let res = r.results()[0];
@@ -343,8 +343,8 @@ fn elementwise(ctx: &Context, c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some((_, _, nt, _)) = result_split(ctx, c, op) else { return false };
     let mut lists: Vec<Vec<ValueId>> = operands.iter().map(|&v| c.st.pieces(v)).collect();
     // 方言转换先试着折叠非法 op：可交换 op 的常量操作数换到右边（MLIR `foldCommutative`）
-    let konst = |c: &Cx<'_, '_, '_>, v: ValueId| c.rw.ssa().value(v).defining_op().is_some_and(|d| c.pass.ctx().has_trait(c.rw.ssa().op(d).data(), Traits::CONSTANT_LIKE));
-    if operands.len() == 2 && c.pass.ctx().has_trait(d, Traits::IS_COMMUTATIVE) && konst(c, operands[0]) && !konst(c, operands[1]) {
+    let konst = |c: &Cx<'_, '_, '_>, v: ValueId| c.rw.ssa().value(v).defining_op().is_some_and(|d| ctx.has_trait(c.rw.ssa().op(d).data(), Traits::CONSTANT_LIKE));
+    if operands.len() == 2 && ctx.has_trait(d, Traits::IS_COMMUTATIVE) && konst(c, operands[0]) && !konst(c, operands[1]) {
         lists.swap(0, 1);
     }
     let n = lists.first().map_or(0, |d| d.len());

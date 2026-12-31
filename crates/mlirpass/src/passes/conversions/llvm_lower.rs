@@ -17,7 +17,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::RegionDom;
 use crate::layout::LlvmTy;
-use crate::PassCx;
+use crate::PassRewriter;
 
 /// 窄整数过调用边界时由产生它的一方（实参是调用方，返回值是被调方）做的扩展：参数属性 `llvm.zeroext` / `llvm.signext`。
 /// LLVM 在每个目标上都按它扩展，它编的另一方也就当成已扩展的来用
@@ -85,14 +85,14 @@ fn parse_int(lit: &str) -> Option<i64> {
 
 /// 选指令前的准备：删掉代码生成时什么也不做的 op（`llvm.intr.experimental.noalias.scope.decl`，只给别名分析用，
 /// 同 LLVM 选指令时丢掉），再排块（[`layout_blocks`]）
-pub(super) fn prepare(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
-    let blocks = ssa.region(region).blocks().to_vec();
-    let dead: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::NoAliasScopeDeclOp>()).collect();
+pub(super) fn prepare(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+    let ssa = rw.ssa();
+    let dead: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).filter(|&o| ssa.op(o).is::<llvm::NoAliasScopeDeclOp>()).collect();
     for o in dead {
-        ssa.op_mut(o).erase();
+        rw.erase(o);
     }
-    sink_cmps(ssa, region);
-    layout_blocks(ssa, region);
+    sink_cmps(rw, region);
+    layout_blocks(rw, region);
 }
 
 /// 比较下沉到使用它的块（同 LLVM CodeGenPrepare::sinkCmpExpression）：选指令逐块进行，比较和用它的条件跳转 / 与或链不在同一块时
@@ -100,15 +100,16 @@ pub(super) fn prepare(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
 /// 出 csinc + csinc + and + cbz）。每个别的块里的使用者在该块第一个使用者之前复制一份比较、改用它；原来的没人用了就删。
 /// 只下沉给能直接吃标志的使用者（条件跳转 / select 的条件、i1 的与 / 或），其余的不下沉（见函数内说明）。
 /// 用处所在的块被定义块支配，比较的操作数在那里一定可用
-fn sink_cmps(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
-    let blocks = ssa.region(region).blocks().to_vec();
-    let cmps: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect();
+fn sink_cmps(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+    let ssa = rw.ssa();
+    let cmps: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect();
     for c in cmps {
+        let ssa = rw.ssa();
         let Some(home) = ssa.op(c).parent_block() else { continue };
         let res = ssa.op(c).results()[0];
         // （块，该块里的使用：op、操作数下标）
         let mut by_block: Vec<(BlockId, Vec<(OpId, usize)>)> = Vec::new();
-        for u in ssa.value(res).uses().to_vec() {
+        for u in ssa.value(res).uses() {
             let Some(ub) = ssa.op(u.op).parent_block() else { continue };
             if ub == home {
                 continue;
@@ -130,17 +131,16 @@ fn sink_cmps(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
             }
         }
         for (b, us) in by_block {
-            let Some(first) = ssa.block(b).ops().find(|o| us.iter().any(|&(x, _)| x == *o)) else { continue };
+            let Some(first) = rw.ssa().block(b).ops().find(|o| us.iter().any(|&(x, _)| x == *o)) else { continue };
             let mut map = mlircontext::Mapping::new();
-            let n = ssa.op_mut(c).clone_op(&mut map);
-            ssa.op_mut(n).insert(At::Before(first));
-            let nv = ssa.op(n).results()[0];
+            let n = rw.clone(c, &mut map, At::Before(first));
+            let nv = rw.ssa().op(n).results()[0];
             for (o, i) in us {
-                ssa.op_mut(o).set_operand(i, nv);
+                rw.set_operand(o, i, nv);
             }
         }
-        if !ssa.value(res).has_uses() {
-            ssa.op_mut(c).erase();
+        if !rw.ssa().value(res).has_uses() {
+            rw.erase(c);
         }
     }
 }
@@ -148,7 +148,8 @@ fn sink_cmps(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
 /// 选指令前排块（选指令按"下一块"决定落空，见各目标的 `branch` / `jump`）：从入口起贪心地把一个后继接在后面——
 /// 优先当前块为头的循环里的（循环体，让循环出口去跳；按支配树判断），其次原来的次序；以 `llvm.unreachable` 结尾的冷块（panic 等）放到最后。
 /// 链断了就接原来次序里下一个还没排的块
-pub(super) fn layout_blocks(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
+pub(super) fn layout_blocks(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+    let ssa = rw.ssa();
     let blocks = ssa.region(region).blocks().to_vec();
     let n = blocks.len();
     if n < 3 {
@@ -205,7 +206,7 @@ pub(super) fn layout_blocks(ssa: &mut StaticSingleAssignment<'_>, region: Region
                 })
             });
     }
-    ssa.region_mut(region).reorder(&order.iter().map(|&k| blocks[k]).collect::<Vec<_>>());
+    rw.reorder_blocks(region, &order.iter().map(|&k| blocks[k]).collect::<Vec<_>>());
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`；元素多时常量层写成 `dense<"0x..">`，各元素的小端字节）里的整数
@@ -292,22 +293,21 @@ pub(super) fn leaf_value(ssa: &StaticSingleAssignment<'_>, mut v: ValueId, mut p
 }
 
 /// 函数头：有函数体的 `llvm.func` → `func.func`（签名取入口块参数），声明删掉
-pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-    let ctx = cx.ctx();
-    let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return };
-    let Some(&entry) = ssa.region(f.body).blocks().first() else {
-        ssa.op_mut(op).erase();
+pub(super) fn header(rw: &mut PassRewriter<'_, '_>, op: OpId) {
+    let ctx = rw.ctx();
+    let Some(f) = rw.ssa().op(op).get::<llvm::LLVMFuncOp>() else { return };
+    let Some(&entry) = rw.ssa().region(f.body).blocks().first() else {
+        rw.erase(op);
         return;
     };
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
+    let inputs: Vec<Ty> = rw.ssa().block(entry).args().iter().map(|&a| rw.ssa().value(a).ty()).collect();
     let sym_name = match ctx.attr_data(f.sym_name) {
         AttrData::Str { text: lit, .. } => String::from(ctx.sym_str(*lit)),
         _ => return,
     };
     // 模块内部的（`internal` / `private` 链接）记成 private
     let local = matches!(f.linkage, Some(mlirformat::Linkage::Internal | mlirformat::Linkage::Private));
-    let mut b = super::Build::new(ssa, cx.dialects());
-    let n = b.op(
+    let n = rw.create_at(
         &func::FuncOp {
             sym_name,
             function_type: ctx.ty(TypeData::Function { inputs: inputs.into(), results: Vec::new().into() }),
@@ -316,9 +316,9 @@ pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: O
         },
         At::Before(op),
     );
-    let r = b.ssa.op(n).regions()[0];
-    b.ssa.region_mut(f.body).splice(r, 0);
-    b.ssa.op_mut(op).erase();
+    let r = rw.ssa().op(n).regions()[0];
+    rw.splice_region(f.body, r, 0);
+    rw.erase(op);
 }
 
 /// 变参函数类型 `t` 固定参数的个数；不是变参的为 `None`

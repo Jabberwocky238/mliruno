@@ -23,15 +23,14 @@ use mlircontext::{AttrData, OpId, RegionId, Traits, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::analysis::InductionRanges;
-use crate::passes::conversions::Build;
 use super::vec_build::{byte_gep, int_const};
 
 use crate::analysis::{edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 归纳变量范围折比较
 #[derive(Default)]
@@ -62,16 +61,17 @@ impl<E: Executor + Sync> Pass<E> for IndVarSimplify {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+            let children = isolated_children(ssa, op);
+            return run_each(exec, self, rw, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             // 同步步进的归纳变量合并成一个：改一处就重算 CFG
             for _ in 0..16 {
-                if !self.merge_ivs(cx, ssa, r) {
+                if !self.merge_ivs(rw, r) {
                     break;
                 }
             }
@@ -80,18 +80,18 @@ impl<E: Executor + Sync> Pass<E> for IndVarSimplify {
             }
             // 出口改成比整数计数器（LFTR）：改一处就重算 CFG，次数有上限
             for _ in 0..16 {
-                if !self.lftr(cx, ssa, r) {
+                if !self.lftr(rw, r) {
                     break;
                 }
             }
-            let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let decided = InductionRanges::new(ssa, &cfg, r, cx.behaviors().branch()).decide(ctx);
+            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
+            let decided = InductionRanges::new(rw.ssa(), &cfg, r, rw.behaviors().branch()).decide(ctx);
             for (o, k) in decided {
-                let res = ssa.op(o).results()[0];
-                let ty = ssa.value(res).ty();
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(k)), res: ty, ..Default::default() }, At::Before(o));
-                ssa.value_mut(res).replace_all_uses(c);
-                ssa.op_mut(o).erase();
+                let res = rw.ssa().op(o).results()[0];
+                let ty = rw.ssa().value(res).ty();
+                let c = rw.new_value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(k)), res: ty, ..Default::default() }, At::Before(o));
+                rw.replace_all_uses(res, c);
+                rw.erase(o);
             }
         }
         Ok(())
@@ -102,15 +102,16 @@ impl IndVarSimplify {
     /// 同步步进的整数归纳变量合并（同 LLVM IndVarSimplify 删冗余的归纳变量）：同一循环头的块参数 a、b，回边上各传自己加同一个
     /// 常数 C、进入值都是常量（相差 d）或是同一个值（d = 0）时，b 恒等于 a + d（模 2^w 精确，回绕也成立）：b 的用处换成
     /// a + d，之后 b 没人用、由区域化简删掉。bench 的 input()（Range 的下标与 Vec 的写入位置每圈都加 1）：每圈少一次 add、一个寄存器
-    fn merge_ivs(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
-        let ctx = cx.ctx();
+    fn merge_ivs(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             let [latch] = l.latches[..] else { continue };
             let Some(entering) = l.entering(&cfg) else { continue };
             let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-            let Some((_, _, init)) = edge_operands(ssa, cx.behaviors().branch(), pb, hb) else { continue };
-            let Some((_, _, next)) = edge_operands(ssa, cx.behaviors().branch(), lb, hb) else { continue };
+            let Some((_, _, init)) = edge_operands(ssa, rw.behaviors().branch(), pb, hb) else { continue };
+            let Some((_, _, next)) = edge_operands(ssa, rw.behaviors().branch(), lb, hb) else { continue };
             let args = ssa.block(hb).args().to_vec();
             if init.len() != args.len() || next.len() != args.len() {
                 continue;
@@ -155,12 +156,11 @@ impl IndVarSimplify {
                     let repl = if d == 0 {
                         args[i]
                     } else {
-                        let mut bld = Build::new(ssa, cx.dialects());
-                        let dc = int_const(&mut bld, ty, d as i64, at);
-                        bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty, ..Default::default() }, at)
+                        let dc = int_const(rw, ty, d as i64, at);
+                        rw.new_value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty, ..Default::default() }, at)
                     };
                     // repl 只用到 a，不用 b：b 的用处全部换掉
-                    ssa.value_mut(b).replace_all_uses(repl);
+                    rw.replace_all_uses(b, repl);
                     return true;
                 }
             }
@@ -182,7 +182,7 @@ impl IndVarSimplify {
                             let mlircontext::Def::Arg(blk, n) = ssa.value(v).def() else { break };
                             let [pu] = ssa.block(blk).preds() else { break };
                             let Some(pb) = ssa.op(pu.op).parent_block() else { break };
-                            let Some((_, _, ins)) = edge_operands(ssa, cx.behaviors().branch(), pb, blk) else { break };
+                            let Some((_, _, ins)) = edge_operands(ssa, rw.behaviors().branch(), pb, blk) else { break };
                             let Some(&w) = ins.get(n as usize) else { break };
                             v = w;
                         }
@@ -207,8 +207,8 @@ impl IndVarSimplify {
                     }
                     let b = args[j];
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
-                    let repl = byte_gep(&mut Build::new(ssa, cx.dialects()), args[i], d, at);
-                    ssa.value_mut(b).replace_all_uses(repl);
+                    let repl = byte_gep(rw, args[i], d, at);
+                    rw.replace_all_uses(b, repl);
                     return true;
                 }
             }
@@ -244,23 +244,22 @@ impl IndVarSimplify {
                     } else {
                         let Some(pt) = ssa.block(pb).last_op() else { continue };
                         let ty = ssa.value(args[j]).ty();
-                        D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
+                        D::Value(rw.new_value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
                     };
-                    let ty = ssa.value(b).ty();
-                    let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
+                    let ty = rw.ssa().value(b).ty();
+                    let at = rw.ssa().block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = match d {
                         D::Const(0) => a,
                         D::Const(d) => {
-                            let mut bld = Build::new(ssa, cx.dialects());
-                            let dc = int_const(&mut bld, ty, d as i64, at);
-                            bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty, ..Default::default() }, at)
+                            let dc = int_const(rw, ty, d as i64, at);
+                            rw.new_value(&llvm::AddOp { lhs: a, rhs: dc, res: ty, ..Default::default() }, at)
                         }
                         D::Value(dv) => {
-                            Build::new(ssa, cx.dialects()).value(&llvm::AddOp { lhs: a, rhs: dv, res: ty, ..Default::default() }, at)
+                            rw.new_value(&llvm::AddOp { lhs: a, rhs: dv, res: ty, ..Default::default() }, at)
                         }
                     };
                     for u in uses {
-                        ssa.op_mut(u.op).set_operand(u.index as usize, repl);
+                        rw.set_operand(u.op, u.index as usize, repl);
                     }
                     return true;
                 }
@@ -274,15 +273,16 @@ impl IndVarSimplify {
     /// 出口条件换成 `icmp uge / ult i, c0 + N / s`。两者同步，i 不超过 `c0 + N / s`，所以等价；之后约束消除与本 pass 的
     /// 范围分析能从出口分支的另一侧得到 `i < c0 + N / s`（切片迭代器 `chunks_exact` + `enumerate` 里的下标越界检查）。
     /// 改了返回真（CFG 要重算）
-    fn lftr(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
-        let ctx = cx.ctx();
+    fn lftr(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             let [latch] = l.latches[..] else { continue };
             let Some(entering) = l.entering(&cfg) else { continue };
             let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-            let Some((_, _, init)) = edge_operands(ssa, cx.behaviors().branch(), pb, hb) else { continue };
-            let Some((_, _, next)) = edge_operands(ssa, cx.behaviors().branch(), lb, hb) else { continue };
+            let Some((_, _, init)) = edge_operands(ssa, rw.behaviors().branch(), pb, hb) else { continue };
+            let Some((_, _, next)) = edge_operands(ssa, rw.behaviors().branch(), lb, hb) else { continue };
             let args = ssa.block(hb).args().to_vec();
             if init.len() != args.len() || next.len() != args.len() {
                 continue;
@@ -315,11 +315,10 @@ impl IndVarSimplify {
                 let Some((i, end)) = counter else { continue };
                 let ty = ssa.value(i).ty();
                 let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
-                let mut b = Build::new(ssa, cx.dialects());
-                let k = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(end as i128, Some(ty))), res: ty, ..Default::default() }, At::Before(term));
-                let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: mlircontext::Ty::I1, ..Default::default() }, At::Before(term));
+                let k = rw.new_value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(end as i128, Some(ty))), res: ty, ..Default::default() }, At::Before(term));
+                let new = rw.new_value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: mlircontext::Ty::I1, ..Default::default() }, At::Before(term));
                 let old = br.condition;
-                ssa.value_mut(old).replace_uses_if(new, |u| u.op == term);
+                rw.replace_uses_if(old, new, |u| u.op == term);
                 return true;
             }
         }
@@ -329,7 +328,7 @@ impl IndVarSimplify {
 
 #[cfg(test)]
 mod tests {
-    use mlircontext::Context;
+    use mlircontext::{Context, StaticSingleAssignment};
     use mlirformat::{dialect, Dialects};
 
     use super::*;
@@ -343,7 +342,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

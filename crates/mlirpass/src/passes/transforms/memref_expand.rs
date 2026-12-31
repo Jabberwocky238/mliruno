@@ -1,7 +1,7 @@
 //! `MemRefExpand`：`memref.reshape`（形状操作数是静态长度的 memref）展开成逐维 `memref.load` 取大小、
 //! 再 `memref.reinterpret_cast`（MLIR 的 `-memref-expand`，`ExpandOps.cpp`）。同上游是部分转换：新建的常量不合并、不折叠。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -9,10 +9,9 @@ use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use crate::passes::conversions::Build;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 展开 `memref.reshape`
 #[derive(Default)]
@@ -23,26 +22,26 @@ impl<E: Executor + Sync> Pass<E> for MemRefExpand {
         "memref-expand"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
         let reshapes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::ReshapeOp>()).collect();
-        let mut b = Build::new(ssa, cx.dialects());
         for r in reshapes {
-            expand(&mut b, r);
+            expand(rw, r);
         }
         Ok(())
     }
 }
 
-fn expand(b: &mut Build<'_, '_>, op: OpId) {
-    let ctx = &b.ssa.ctx().clone();
-    let Some(r) = b.ssa.op(op).get::<memref::ReshapeOp>() else { return };
-    let Some(&[rank]) = Shaped::dims_of(b.ssa.value(r.shape).ty(), ctx).as_deref() else { return };
+fn expand(rw: &mut PassRewriter<'_, '_>, op: OpId) {
+    let ctx = rw.ctx();
+    let Some(r) = rw.ssa().op(op).get::<memref::ReshapeOp>() else { return };
+    let Some(&[rank]) = Shaped::dims_of(rw.ssa().value(r.shape).ty(), ctx).as_deref() else { return };
     if rank < 0 {
         return;
     }
     let Some(dims) = Shaped::dims_of(r.result, ctx) else { return };
     let rank = rank as usize;
-    let shape_elem = ctx.elem(b.ssa.value(r.shape).ty());
+    let shape_elem = ctx.elem(rw.ssa().value(r.shape).ty());
     let at = At::Before(op);
     // 每一维：（大小的动态值或静态值, 步长的动态值或静态值）
     let mut sizes: Vec<Result<ValueId, i64>> = vec![Err(0); rank];
@@ -52,25 +51,25 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
     for i in (0..rank).rev() {
         let dynamic = dims[i] == i64::MIN;
         let size = if dynamic {
-            let c = b.index_const(ctx, i as i64, at);
+            let c = rw.index_const(ctx, i as i64, at);
             let result_ty = shape_elem;
-            let mut s = b.value(&memref::LoadOp { memref: r.shape, indices: vec![c], result: result_ty, ..Default::default() }, at);
+            let mut s = rw.new_value(&memref::LoadOp { memref: r.shape, indices: vec![c], result: result_ty, ..Default::default() }, at);
             if shape_elem != Ty::INDEX {
-                s = b.value(&arith::IndexCast { input: s, out: Ty::INDEX, ..Default::default() }, at);
+                s = rw.new_value(&arith::IndexCast { input: s, out: Ty::INDEX, ..Default::default() }, at);
             }
             sizes[i] = Ok(s);
             s
         } else {
             sizes[i] = Err(dims[i]);
-            b.index_const(ctx, dims[i], at)
+            rw.index_const(ctx, dims[i], at)
         };
         strides[i] = stride.ok_or(static_stride);
         if i > 0 {
             if let Some(s) = stride {
-                stride = Some(b.value(&arith::MulI { lhs: s, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
+                stride = Some(rw.new_value(&arith::MulI { lhs: s, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
             } else if dynamic {
-                let c = b.index_const(ctx, static_stride, at);
-                stride = Some(b.value(&arith::MulI { lhs: c, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
+                let c = rw.index_const(ctx, static_stride, at);
+                stride = Some(rw.new_value(&arith::MulI { lhs: c, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
             } else {
                 static_stride *= dims[i];
             }
@@ -94,8 +93,8 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
         result: r.result,
         ..Default::default()
     };
-    let v = b.value(&cast, at);
-    let old = b.ssa.op(op).results()[0];
-    b.ssa.value_mut(old).replace_all_uses(v);
-    b.ssa.op_mut(op).erase();
+    let v = rw.new_value(&cast, at);
+    let old = rw.ssa().op(op).results()[0];
+    rw.replace_all_uses(old, v);
+    rw.erase(op);
 }

@@ -7,7 +7,7 @@
 use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Behaviors, LoopHoist, PassCx, PassManager, P64};
+use mlirpass::{Behaviors, LoopHoist, PassManager, P64};
 
 fn run(ir: &str) -> String {
     let mut ds = Dialects::new();
@@ -20,7 +20,7 @@ fn run(ir: &str) -> String {
     let exec = functable::MultiThreadExecutor::default();
     let mut cfg = ds.parse((&exec, &ctx), ir).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LoopHoist::<P64>::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(LoopHoist::<P64>::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     ds.print((&exec, &ctx), &ssa, false)
 }
 

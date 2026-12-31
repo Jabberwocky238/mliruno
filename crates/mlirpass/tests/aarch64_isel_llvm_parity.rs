@@ -4,7 +4,7 @@
 use mlircontext::StaticSingleAssignment;
 use mlircontext::{Context, OpId};
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Aarch64PostRa, Aarch64RegAlloc, Behaviors, LlvmToAarch64, PassCx, PassManager};
+use mlirpass::{Aarch64PostRa, Aarch64RegAlloc, Behaviors, LlvmToAarch64, PassManager};
 
 /// 函数体 `body` 选指令、分配、收尾，打印成汇编
 fn asm(sig: &str, body: &str) -> String {
@@ -20,7 +20,7 @@ fn asm(sig: &str, body: &str) -> String {
     let src = format!("module {{\n  llvm.func @f{sig} {{\n{body}  }}\n}}\n");
     let mut cfg = ds.parse((&exec, &ctx), &src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+    PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
     let tops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
     let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
     ds.print_asm(&ctx, &ssa, ssa.op(f).regions()[0]).unwrap()

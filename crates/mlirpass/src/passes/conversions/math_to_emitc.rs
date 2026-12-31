@@ -9,7 +9,7 @@ use mlircontext::{FloatKind, OpId, Ty, TypeData};
 use mlirformat::dialects::{emitc, math};
 use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError};
 
 /// 被调函数的语言标准
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,27 +34,25 @@ impl<E: Executor + Sync> Pass<E> for MathToEmitC {
         "convert-math-to-emitc"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         for o in ops {
             let Some(name) = callee(rw.ssa(), o) else { continue };
-            let ssa = rw.ssa();
             let f32_or_f64 = |t: Ty| matches!(ctx.ty_data(t), TypeData::Float(FloatKind::F32 | FloatKind::F64));
-            let operands = ssa.op(o).operands().to_vec();
-            let results: Vec<Ty> = ssa.op(o).results().iter().map(|&r| ssa.value(r).ty()).collect();
-            if !operands.iter().all(|&v| f32_or_f64(ssa.value(v).ty())) || !results.iter().all(|t| f32_or_f64(*t)) {
+            let operands = rw.ssa().op(o).operands().to_vec();
+            let results: Vec<Ty> = rw.ssa().op(o).results().iter().map(|&r| rw.ssa().value(r).ty()).collect();
+            if !operands.iter().all(|&v| f32_or_f64(rw.ssa().value(v).ty())) || !results.iter().all(|t| f32_or_f64(*t)) {
                 // 同上游：除 `roundeven` / `sqrt` 外都标成了非法，转不了就报错
                 if name != "roundeven" && name != "sqrt" {
-                    let op_name = String::from(ssa.op(o).name());
+                    let op_name = String::from(rw.ssa().op(o).name());
                     return Err(PassError::new(Pass::<E>::name(self), alloc::format!("failed to legalize operation '{op_name}' that was explicitly marked illegal")).at(o));
                 }
                 continue;
             }
             let callee = match self.target {
                 LanguageTarget::Cpp11 => alloc::format!("std::{name}"),
-                LanguageTarget::C99 if matches!(ssa.value(operands[0]).ty(), Ty::F32) => alloc::format!("{name}f"),
+                LanguageTarget::C99 if matches!(rw.ssa().value(operands[0]).ty(), Ty::F32) => alloc::format!("{name}f"),
                 LanguageTarget::C99 => String::from(name),
             };
             rw.replace_with(o, &emitc::CallOpaqueOp { callee, arg_operands: operands, result: results.clone(), ..Default::default() });

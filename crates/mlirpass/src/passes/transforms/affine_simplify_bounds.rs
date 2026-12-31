@@ -23,11 +23,10 @@ use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap};
 use mlircontext::Def;
 use mlirformat::dialects::{affine, arith};
-use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 用基数乘积相等化简 delinearize / linearize 对
 pub struct AffineSimplifyWithBounds {
@@ -54,8 +53,8 @@ impl<E: Executor + Sync> Pass<E> for AffineSimplifyWithBounds {
         "affine-simplify-with-bounds"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, root)
     }
 }
 

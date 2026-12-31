@@ -17,12 +17,12 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{AttrData, BlockId, IdMap, OpId, Ty, ValueId};
 use mlirformat::dialects::llvm;
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 use mlirformat::ConstQuery;
 
 use crate::analysis::{slot_lifetimes, LiveSpan};
 use crate::layout::{is_llvm_ptr, LlvmLayout, PtrWidth, P64};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 栈槽着色
 /// 指针宽度是类型参数（[`P64`] / [`P32`]）
@@ -49,11 +49,11 @@ impl<P: PtrWidth, E: Executor + Sync> Pass<E> for StackColoring<P> {
         true
     }
 
-    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let funcs: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<llvm::LLVMFuncOp>()).collect();
         let layout = LlvmLayout::<P>::new();
         for f in funcs {
-            color(ssa, f, &layout);
+            color(rw, f, &layout);
         }
         Ok(())
     }
@@ -69,15 +69,15 @@ struct Slot {
     live: Vec<LiveSpan>,
 }
 
-fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &LlvmLayout<P>) {
-    let ctx = &ssa.ctx().clone();
-    let Some(&region) = ssa.op(f).regions().first() else { return };
-    let blocks: Vec<BlockId> = ssa.region(region).blocks().to_vec();
+fn color<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, f: OpId, layout: &LlvmLayout<P>) {
+    let ctx = rw.ctx();
+    let Some(&region) = rw.ssa().op(f).regions().first() else { return };
+    let blocks: Vec<BlockId> = rw.ssa().region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
     let markers: Vec<OpId> = blocks
         .iter()
-        .flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>())
-        .filter(|&o| ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>())
+        .flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>())
+        .filter(|&o| rw.ssa().op(o).is::<llvm::LifetimeStartOp>() || rw.ssa().op(o).is::<llvm::LifetimeEndOp>())
         .collect();
     if markers.is_empty() {
         return;
@@ -85,14 +85,14 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
     // 候选
     let mut slots: Vec<Slot> = Vec::new();
     let mut index: IdMap<ValueId, usize> = IdMap::default();
-    for o in ssa.block(entry).ops().collect::<Vec<_>>() {
-        let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
+    for o in rw.ssa().block(entry).ops().collect::<Vec<_>>() {
+        let Some(a) = rw.ssa().op(o).get::<llvm::AllocaOp>() else { continue };
         let AttrData::Type(elem) = ctx.attr_data(a.elem_type) else { continue };
-        let (Some(n), Some((esize, ealign))) = (ssa.const_int(a.array_size), crate::layout::size_align(ctx, layout, *elem)) else { continue };
+        let (Some(n), Some((esize, ealign))) = (rw.ssa().const_int(a.array_size), crate::layout::size_align(ctx, layout, *elem)) else { continue };
         let Some(n) = n.as_i64().and_then(|n| u64::try_from(n).ok()) else { continue };
         let align = a.alignment.and_then(|a| ctx.attr_data(a).as_i64()).map_or(ealign, |x| (x as u64).max(1));
-        let ptr = ssa.op(o).results()[0];
-        let marked = ssa.value(ptr).uses().iter().any(|u| ssa.op(u.op).is::<llvm::LifetimeStartOp>());
+        let ptr = rw.ssa().op(o).results()[0];
+        let marked = rw.ssa().value(ptr).uses().iter().any(|u| rw.ssa().op(u.op).is::<llvm::LifetimeStartOp>());
         if !marked || n == 0 || esize == 0 {
             continue;
         }
@@ -100,14 +100,14 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
         slots.push(Slot { alloca: o, ptr, size: esize * n, align, live: Vec::new() });
     }
     if slots.len() < 2 {
-        erase_markers(ssa, &markers);
+        erase_markers(rw, &markers);
         return;
     }
     let k = slots.len();
     // 标记：op → （对象，开始？）
     let mut mark: IdMap<OpId, (usize, bool)> = IdMap::default();
     for &o in &markers {
-        let (p, start) = match (ssa.op(o).get::<llvm::LifetimeStartOp>(), ssa.op(o).get::<llvm::LifetimeEndOp>()) {
+        let (p, start) = match (rw.ssa().op(o).get::<llvm::LifetimeStartOp>(), rw.ssa().op(o).get::<llvm::LifetimeEndOp>()) {
             (Some(s), _) => (s.ptr, true),
             (_, Some(e)) => (e.ptr, false),
             _ => continue,
@@ -116,8 +116,8 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
             mark.insert(o, (i, start));
         }
     }
-    let ops: Vec<Vec<OpId>> = blocks.iter().map(|&b| ssa.block(b).ops().collect()).collect();
-    for (s, live) in slots.iter_mut().zip(slot_lifetimes(ssa, &blocks, &ops, &mark, k)) {
+    let ops: Vec<Vec<OpId>> = blocks.iter().map(|&b| rw.ssa().block(b).ops().collect()).collect();
+    for (s, live) in slots.iter_mut().zip(slot_lifetimes(rw.ssa(), &blocks, &ops, &mark, k)) {
         s.live = live;
     }
     // 每个对象的使用者都在它活着的位置上，地址只经 gep 派生
@@ -126,7 +126,7 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
     for (i, s) in slots.iter().enumerate() {
         let mut work = vec![s.ptr];
         while let Some(p) = work.pop() {
-            for u in ssa.value(p).uses() {
+            for u in rw.ssa().value(p).uses() {
                 if mark.contains_key(&u.op) {
                     continue;
                 }
@@ -137,11 +137,11 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
                 if !s.live.iter().any(|&(lb, from, to)| lb == b && from <= j && j <= to) {
                     ok[i] = false;
                 }
-                if let Some(g) = ssa.op(u.op).get::<llvm::GEPOp>()
+                if let Some(g) = rw.ssa().op(u.op).get::<llvm::GEPOp>()
                     && g.base == p
                 {
-                    work.push(ssa.op(u.op).results()[0]);
-                } else if !ssa.op(u.op).is::<llvm::LoadOp>() && !ssa.op(u.op).is::<llvm::CallOp>() && ssa.op(u.op).results().iter().any(|&r| is_llvm_ptr(ctx, ssa.value(r).ty())) {
+                    work.push(rw.ssa().op(u.op).results()[0]);
+                } else if !rw.ssa().op(u.op).is::<llvm::LoadOp>() && !rw.ssa().op(u.op).is::<llvm::CallOp>() && rw.ssa().op(u.op).results().iter().any(|&r| is_llvm_ptr(ctx, rw.ssa().value(r).ty())) {
                     // 结果可能还是这块内存的地址（select 等）：不追，不合
                     ok[i] = false;
                 }
@@ -163,13 +163,13 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
         }
     }
     // 入口块里各 op 的次序（挪组长用）
-    let entry_pos: IdMap<OpId, usize> = ssa.block(entry).ops().enumerate().map(|(i, o)| (o, i)).collect();
+    let entry_pos: IdMap<OpId, usize> = rw.ssa().block(entry).ops().enumerate().map(|(i, o)| (o, i)).collect();
     for g in groups.iter().filter(|g| g.len() > 1) {
         let leader = g[0];
         let align = g.iter().map(|&i| slots[i].align).max().unwrap_or(1);
-        if let Some(mut a) = ssa.op(slots[leader].alloca).get::<llvm::AllocaOp>() {
+        if let Some(mut a) = rw.ssa().op(slots[leader].alloca).get::<llvm::AllocaOp>() {
             a.alignment = Some(ctx.attr(AttrData::int(align as i128, Some(Ty::I64))));
-            let _ = ssa.op_mut(slots[leader].alloca).update(&a);
+            rw.update(slots[leader].alloca, &a);
         }
         // 组长（最大的）挪到组里最早的那个 alloca 处：成员可能在入口块里、组长定义之前就被用到，替换后不能先用后定义
         let first = g.iter().map(|&i| slots[i].alloca).min_by_key(|&o| entry_pos.get(&o).copied().unwrap_or(usize::MAX));
@@ -177,42 +177,42 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
             && first != slots[leader].alloca
         {
             // 组长的个数操作数也要在那之前定义：入口块里排在后面的常量一起挪；不是常量就不合这一组
-            let Some(n) = ssa.op(slots[leader].alloca).get::<llvm::AllocaOp>().map(|a| a.array_size) else { continue };
-            match ssa.value(n).defining_op() {
+            let Some(n) = rw.ssa().op(slots[leader].alloca).get::<llvm::AllocaOp>().map(|a| a.array_size) else { continue };
+            match rw.ssa().value(n).defining_op() {
                 Some(d) if entry_pos.get(&d).is_some_and(|&p| p > entry_pos.get(&first).copied().unwrap_or(0)) => {
-                    if !ssa.op(d).is::<llvm::ConstantOp>() {
+                    if !rw.ssa().op(d).is::<llvm::ConstantOp>() {
                         continue;
                     }
-                    ssa.op_mut(d).move_to(At::Before(first));
+                    rw.move_to(d, At::Before(first));
                 }
                 _ => {}
             }
-            ssa.op_mut(slots[leader].alloca).move_to(At::Before(first));
+            rw.move_to(slots[leader].alloca, At::Before(first));
         }
         let to = slots[leader].ptr;
         for &i in &g[1..] {
-            ssa.value_mut(slots[i].ptr).replace_all_uses(to);
-            ssa.op_mut(slots[i].alloca).erase();
+            rw.replace_all_uses(slots[i].ptr, to);
+            rw.erase(slots[i].alloca);
         }
     }
-    erase_markers(ssa, &markers);
+    erase_markers(rw, &markers);
 }
 
-fn erase_markers(ssa: &mut StaticSingleAssignment<'_>, markers: &[OpId]) {
+fn erase_markers(rw: &mut PassRewriter<'_, '_>, markers: &[OpId]) {
     for &o in markers {
-        if ssa.op(o).exists() {
-            ssa.op_mut(o).erase();
+        if rw.ssa().op(o).exists() {
+            rw.erase(o);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use mlircontext::Context;
+    use mlircontext::{Context, StaticSingleAssignment};
     use mlirformat::{dialect, Dialects};
 
     use super::*;
-    use crate::{PassCx, PassManager};
+    use crate::PassManager;
 
     fn run(src: &str) -> String {
         let mut ds = Dialects::new();
@@ -222,7 +222,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(StackColoring::<P64>::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(StackColoring::<P64>::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

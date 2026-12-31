@@ -7,7 +7,6 @@
 
 use super::cache::Levels;
 use mlirformat::Shaped;
-use crate::consts::IrBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -17,9 +16,9 @@ use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::{llvm, xevm};
 
-use crate::passes::conversions::Build;
 use super::cache::Annotator;
 use super::{FuncAttrs, device_call, type_mangling};
+use crate::PassRewriter;
 
 fn int(ctx: &Context, a: Attr) -> i64 {
     ctx.attr_data(a).as_i64().unwrap_or(0)
@@ -55,15 +54,15 @@ fn i32t() -> Ty {
 }
 
 /// 换掉了就返回 `true`
-pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    let (blk, kind) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoad2dOp>() {
+pub(super) fn lower(rw: &mut PassRewriter<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
+    let ctx = rw.ctx();
+    let (blk, kind) = if let Some(r) = rw.ssa().op(o).get::<xevm::BlockLoad2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: int(ctx, r.v_blocks), cc: r.cache_control.map_or_else(Levels::default, Levels::load) };
         (blk, Kind::Load(r.res, flag(ctx, r.pack_register), flag(ctx, r.transpose)))
-    } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStore2dOp>() {
+    } else if let Some(r) = rw.ssa().op(o).get::<xevm::BlockStore2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: 1, cc: r.cache_control.map_or_else(Levels::default, Levels::store) };
         (blk, Kind::Store(r.stored_val))
-    } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockPrefetch2dOp>() {
+    } else if let Some(r) = rw.ssa().op(o).get::<xevm::BlockPrefetch2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(ctx, r.elem_size_in_bits), width: int(ctx, r.tile_width), height: int(ctx, r.tile_height), v_blocks: int(ctx, r.v_blocks), cc: r.cache_control.map_or_else(Levels::default, Levels::load) };
         (blk, Kind::Prefetch)
     } else {
@@ -71,12 +70,12 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     };
     let at = At::Before(o);
     let v2 = ctx.vector(&[2], i32t());
-    let mut coord = b.value(&llvm::UndefOp { res: v2, ..Default::default() }, at);
-    let zero = b.llvm_const_bits(ctx, 32, 0_u64, at);
-    let one = b.llvm_const_bits(ctx, 32, 1_u64, at);
-    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: v2, ..Default::default() }, at);
-    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: v2, ..Default::default() }, at);
-    let ptr = ann.annotate(b, o, blk.ptr, blk.cc, !matches!(kind, Kind::Store(_)), at);
+    let mut coord = rw.new_value(&llvm::UndefOp { res: v2, ..Default::default() }, at);
+    let zero = rw.llvm_const_bits(ctx, 32, 0_u64, at);
+    let one = rw.llvm_const_bits(ctx, 32, 1_u64, at);
+    coord = rw.new_value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: v2, ..Default::default() }, at);
+    coord = rw.new_value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: v2, ..Default::default() }, at);
+    let ptr = ann.annotate(rw, o, blk.ptr, blk.cc, !matches!(kind, Kind::Store(_)), at);
     let mut args = vec![ptr, blk.base[0], blk.base[1], blk.base[2], coord];
     let mut name = String::from("intel_sub_group_2d_block_");
     let mut elem_id = String::new();
@@ -85,7 +84,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let params: Vec<(usize, &str)>;
     let vec_ty = match &kind {
         Kind::Load(t, _, _) => Some(*t),
-        Kind::Store(v) => Some(b.ty(*v)),
+        Kind::Store(v) => Some(rw.ty_of(*v)),
         Kind::Prefetch => None,
     };
     if let Some(vt) = &vec_ty {
@@ -97,8 +96,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
             elem = Ty::I16;
             n /= 2;
         }
-        let num = b.llvm_const_bits(ctx, 32, (n) as u64, at);
-        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: ctx.attr(AttrData::Type(elem)), res: crate::passes::conversions::LlvmTypes::new(0).ptr(ctx), ..Default::default() }, at);
+        let num = rw.llvm_const_bits(ctx, 32, (n) as u64, at);
+        let buf = rw.new_value(&llvm::AllocaOp { array_size: num, elem_type: ctx.attr(AttrData::Type(elem)), res: crate::passes::conversions::LlvmTypes::new(0).ptr(ctx), ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);
         match &kind {
@@ -119,7 +118,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
                     16 => "t",
                     _ => "h",
                 });
-                b.op(&llvm::StoreOp { value: *v, addr: buf, ..Default::default() }, at);
+                rw.create_at(&llvm::StoreOp { value: *v, addr: buf, ..Default::default() }, at);
                 params = vec![(0, "llvm.nonnull"), (0, "llvm.writeonly"), (5, "llvm.nonnull"), (5, "llvm.readonly")];
             }
             Kind::Prefetch => unreachable!(),
@@ -132,16 +131,16 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let name = format!("{name}_{}b_{}r{}x{}c", blk.elem_bits, blk.height, blk.width, blk.v_blocks);
     let p = if dst.is_some() { "P" } else { "" };
     let name = format!("_Z{}{name}PU3AS1viiiDv2_i{p}{elem_id}", name.len());
-    let arg_tys: Vec<Ty> = args.iter().map(|&a| b.ty(a)).collect();
-    if device_call(b, o, &name, None, &arg_tys, args, &params, fa, false).is_none() {
+    let arg_tys: Vec<Ty> = args.iter().map(|&a| rw.ty_of(a)).collect();
+    if device_call(rw, o, &name, None, &arg_tys, args, &params, fa, false).is_none() {
         return false;
     }
     match (kind, dst) {
         (Kind::Load(t, _, _), Some(buf)) => {
-            let v = b.value(&llvm::LoadOp { addr: buf, res: t, ..Default::default() }, at);
-            b.ssa.op_mut(o).replace(&[v]);
+            let v = rw.new_value(&llvm::LoadOp { addr: buf, res: t, ..Default::default() }, at);
+            rw.replace(o, &[v]);
         }
-        _ => b.ssa.op_mut(o).erase(),
+        _ => rw.erase(o),
     }
     true
 }

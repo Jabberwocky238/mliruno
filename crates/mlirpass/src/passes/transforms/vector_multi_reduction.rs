@@ -9,11 +9,11 @@ use functable::Executor;
 use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{Const, Scalar};
 use mlirformat::dialects::{arith, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::Canonicalize;
 use crate::behaviors::{vector_combine, vector_masking};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 归约维放在哪一头（选项 `lowering-strategy`）
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,8 +61,8 @@ impl<E: Executor + Sync> Pass<E> for LowerVectorMultiReduction {
         "lower-vector-multi-reduction"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.stages.iter().try_for_each(|s| s.run((exec, cx), ssa, op))
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.stages.iter().try_for_each(|s| s.run(exec, rw, op))
     }
 }
 

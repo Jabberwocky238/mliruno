@@ -18,7 +18,7 @@ use mlircontext::BlockId;
 use mlircontext::{Mapping, StaticSingleAssignment};
 
 use crate::behaviors::{Partitioner, Sharding};
-use crate::{Pass, PassCx, PassError};
+use crate::{Behaviors, Pass, PassError, PassRewriter};
 
 /// 按分片标注改写成 SPMD 形式
 #[derive(Default)]
@@ -71,9 +71,9 @@ fn check_block(ssa: &StaticSingleAssignment<'_>, b: BlockId, index: usize, func:
 }
 
 /// 上游 `checkFullyAnnotated(Operation *)`
-fn check_op(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-    let ctx = cx.ctx();
-    if cx.ctx().has_trait(ssa.op(op).data(), Traits::CONSTANT_LIKE) {
+fn check_op(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    let ctx = ssa.ctx();
+    if ctx.has_trait(ssa.op(op).data(), Traits::CONSTANT_LIKE) {
         return Ok(());
     }
     for (i, &v) in ssa.op(op).operands().iter().enumerate() {
@@ -146,8 +146,7 @@ fn result_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding>
 }
 
 /// 分区一个 op（上游 `partitionOperation(Operation &, IRMapping &, ..)`）
-fn partition_op(cx: PassCx<'_>, p: &mut Partitioner<'_, '_>, op: OpId) -> Result<(), PassError> {
-    let ctx = cx.ctx();
+fn partition_op(ctx: &Context, behaviors: &Behaviors, p: &mut Partitioner<'_, '_>, op: OpId) -> Result<(), PassError> {
     let ssa = p.ssa();
     if ssa.op(op).is::<shard::ShardingOp>() {
         return Ok(());
@@ -177,11 +176,11 @@ fn partition_op(cx: PassCx<'_>, p: &mut Partitioner<'_, '_>, op: OpId) -> Result
         p.map_value(r, target);
         return Ok(());
     }
-    check_op(cx, ssa, op)?;
+    check_op(ssa, op)?;
     let operands: Vec<ValueId> = ssa.op(op).operands().iter().map(|&v| p.mapped(v)).collect();
     let (os, rs) = (operand_shardings(ssa, op), result_shardings(ssa, op));
     let results = ssa.op(op).results().to_vec();
-    let new = match cx.behaviors().partition().partition(ctx, p, op, &operands, &os, &rs) {
+    let new = match behaviors.partition().partition(ctx, p, op, &operands, &os, &rs) {
         Some(r) => r.map_err(|m| fail(op, m))?,
         // 没有分区实现：全复制（上游 partitionFullyReplicatedOperation）
         None => {
@@ -209,55 +208,57 @@ impl<E: Executor + Sync> Pass<E> for ShardPartition {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let Some(mut f) = ssa.op(op).get::<func::FuncOp>() else { return Ok(()) };
-        let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>());
-        let all = ssa.region(f.body).blocks().to_vec();
-        let blocks: Vec<BlockId> = all.iter().copied().filter(|&b| ssa.block(b).ops().any(|o| ssa.op(o).is::<shard::ShardOp>())).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let (ctx, behaviors) = (rw.ctx(), rw.behaviors());
+        let Some(mut f) = rw.ssa().op(op).get::<func::FuncOp>() else { return Ok(()) };
+        let module = rw.ssa().op(op).ancestors().find(|&a| rw.ssa().op(a).is::<mlirformat::dialects::builtin::ModuleOp>());
+        let all = rw.ssa().region(f.body).blocks().to_vec();
+        let blocks: Vec<BlockId> = all.iter().copied().filter(|&b| rw.ssa().block(b).ops().any(|o| rw.ssa().op(o).is::<shard::ShardOp>())).collect();
         if blocks.is_empty() {
             return Ok(());
         }
         let mut map = Mapping::new();
         for &b in &blocks {
             let index = all.iter().position(|&x| x == b).unwrap_or(0);
-            check_block(ssa, b, index, op)?;
+            check_block(rw.ssa(), b, index, op)?;
             // 块参数换成分片后的类型（上游 shardedBlockArgumentTypes）
-            let args = ssa.block(b).args().to_vec();
+            let args = rw.ssa().block(b).args().to_vec();
             let mut tys = Vec::with_capacity(args.len());
             for &a in &args {
-                let ty = ssa.value(a).ty();
-                let uses = ssa.value(a).uses();
-                let shard = uses.first().and_then(|u| ssa.op(u.op).get::<shard::ShardOp>());
+                let ty = rw.ssa().value(a).ty();
+                let uses = rw.ssa().value(a).uses();
+                let shard = uses.first().and_then(|u| rw.ssa().op(u.op).get::<shard::ShardOp>());
                 tys.push(match shard {
                     Some(s) if ranked_nonzero(ctx, ty) => {
-                        let sh = Sharding::of(ssa, s.sharding).unwrap_or_default();
-                        let grid = sh.grid().and_then(|g| Partitioner::grid_in(ssa, module, g)).unwrap_or_default();
+                        let sh = Sharding::of(rw.ssa(), s.sharding).unwrap_or_default();
+                        let grid = sh.grid().and_then(|g| Partitioner::grid_in(rw.ssa(), module, g)).unwrap_or_default();
                         sh.shard_type(ctx, ty, &grid)
                     }
                     _ => ty,
                 });
             }
-            let nb = ssa.region_mut(f.body).add_block();
+            let nb = rw.add_block(f.body);
             for (&a, ty) in args.iter().zip(tys) {
-                let na = ssa.block_mut(nb).add_arg(ty, None);
+                let na = rw.add_arg(nb, ty);
                 map.map_value(a, na);
             }
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            let mut p = Partitioner::new(ssa, cx.dialects(), cx.behaviors().combine(), &mut map, nb, module);
+            let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
+            let mut p = Partitioner::new(rw.tracked(), &mut map, nb, module);
             for o in ops {
-                partition_op(cx, &mut p, o)?;
+                partition_op(ctx, behaviors, &mut p, o)?;
             }
         }
-        ssa.erase_blocks(&blocks);
+        rw.erase_blocks(&blocks);
         // 函数类型：入口块参数与 return 操作数的类型
-        let body = ssa.region(f.body).blocks().to_vec();
-        let ret = body.iter().filter_map(|&b| ssa.block(b).last_op()).find(|&o| cx.ctx().has_trait(ssa.op(o).data(), Traits::RETURN_LIKE));
+        let body = rw.ssa().region(f.body).blocks().to_vec();
+        let ret = body.iter().filter_map(|&b| rw.ssa().block(b).last_op()).find(|&o| ctx.has_trait(rw.ssa().op(o).data(), Traits::RETURN_LIKE));
         if let (Some(r), Some(&entry)) = (ret, body.first()) {
-            let inputs = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
-            let results = ssa.op(r).operands().iter().map(|&v| ssa.value(v).ty()).collect();
+            let inputs = rw.ssa().block(entry).args().iter().map(|&a| rw.ssa().value(a).ty()).collect();
+            let results = rw.ssa().op(r).operands().iter().map(|&v| rw.ssa().value(v).ty()).collect();
             f.function_type = ctx.ty(TypeData::Function { inputs, results });
-            ssa.op_mut(op).update(&f).map_err(|e| fail(op, format!("{e:?}")))?;
+            if !rw.update(op, &f) {
+                return Err(fail(op, String::from("函数类型写不回 func.func")));
+            }
         }
         Ok(())
     }

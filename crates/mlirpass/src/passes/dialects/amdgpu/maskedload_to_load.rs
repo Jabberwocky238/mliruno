@@ -15,12 +15,12 @@ use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::behaviors::strides_and_offset;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::passes::memref_view::StridedMetadata;
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// 已改写过、必须保留掩码的 maskedload 上的标记
 const NEEDS_MASK: &str = "amdgpu.buffer_maskedload_needs_mask";
@@ -50,8 +50,8 @@ impl<E: Executor + Sync> Pass<E> for AmdgpuMaskedloadToLoad {
         "amdgpu-maskedload-to-load"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

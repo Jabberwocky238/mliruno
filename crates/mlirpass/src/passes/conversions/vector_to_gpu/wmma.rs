@@ -9,7 +9,7 @@ use mlirformat::dialects::{arith, gpu, vector};
 
 use super::slice::row_stride;
 use super::{Mapping, fixed_dims, perm_map};
-use crate::{PassCx, RuleRewriter};
+use crate::PassRewriter;
 
 /// 能映射成 `gpu.subgroup_mma_elementwise` 的 op 与其种类名（MLIR `convertElementwiseOpToMMA`）
 pub(super) fn elementwise_kind(name: &str) -> Option<gpu::MMAElementwiseOp> {
@@ -38,12 +38,12 @@ fn mma_type(ctx: &Context, shape: &[i64], elem: Ty, frag: &str) -> Ty {
 }
 
 /// 片段种类（MLIR `inferFragType`）：唯一使用者是逐元素 op 时看它；是 contract 的左 / 右操作数为 A / B，否则 C
-fn frag_type(cx: PassCx<'_>, rw: &RuleRewriter<'_, '_>, op: OpId) -> &'static str {
+fn frag_type(rw: &PassRewriter<'_, '_>, op: OpId) -> &'static str {
     let ssa = rw.ssa();
     let r = ssa.op(op);
     let users: alloc::vec::Vec<OpId> = r.results().iter().flat_map(|&v| ssa.value(v).uses().iter().map(|u| u.op).collect::<alloc::vec::Vec<_>>()).collect();
-    if users.len() == 1 && cx.ctx().has_trait(ssa.op(users[0]).data(), Traits::ELEMENTWISE) {
-        return frag_type(cx, rw, users[0]);
+    if users.len() == 1 && rw.ctx().has_trait(ssa.op(users[0]).data(), Traits::ELEMENTWISE) {
+        return frag_type(rw, users[0]);
     }
     let res = r.results().first().copied();
     for &u in &users {
@@ -58,7 +58,7 @@ fn frag_type(cx: PassCx<'_>, rw: &RuleRewriter<'_, '_>, op: OpId) -> &'static st
     "COp"
 }
 
-pub(super) fn convert(cx: PassCx<'_>, rw: &mut RuleRewriter<'_, '_>, map: &mut Mapping, op: OpId) {
+pub(super) fn convert(rw: &mut PassRewriter<'_, '_>, map: &mut Mapping, op: OpId) {
     let ctx = rw.ctx();
     let r = rw.ssa().op(op);
     if let Some(t) = r.get::<vector::TransferReadOp>() {
@@ -68,7 +68,7 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut RuleRewriter<'_, '_>, map: &mut M
         let res = r.results()[0];
         let mut mapped = res;
         let mut elem = ctx.elem(t.vector);
-        let frag = frag_type(cx, rw, op);
+        let frag = frag_type(rw, op);
         let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
         if users.len() == 1 {
             let u = rw.ssa().op(users[0]);
@@ -115,12 +115,12 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut RuleRewriter<'_, '_>, map: &mut M
         let elem = ctx.elem(k.result);
         let scalar = Const { ty: elem, values: alloc::vec![cv.values[0]], elements: false }.into_attr(ctx);
         let s = rw.create_value(&arith::Constant { value: scalar, result: elem, ..Default::default() }, op);
-        let frag = frag_type(cx, rw, op);
+        let frag = frag_type(rw, op);
         let shape = fixed_dims(ctx, k.result).unwrap_or_default();
         let v = rw.create_value(&gpu::SubgroupMmaConstantMatrixOp { value: s, res: mma_type(ctx, &shape, elem, frag), ..Default::default() }, op);
         map.set(rw.ssa().op(op).results()[0], v);
     } else if let Some(b) = r.get::<vector::BroadcastOp>() {
-        let frag = frag_type(cx, rw, op);
+        let frag = frag_type(rw, op);
         let shape = fixed_dims(ctx, b.vector).unwrap_or_default();
         let ty = mma_type(ctx, &shape, ctx.elem(b.vector), frag);
         let old = r.results()[0];

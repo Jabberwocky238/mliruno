@@ -12,10 +12,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty};
 use mlirformat::dialects::{arith, shape};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use crate::passes::conversions::Build;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// `shape-to-shape-lowering`
 #[derive(Default)]
@@ -32,35 +31,34 @@ impl<E: Executor + Sync> Pass<E> for ShapeToShapeLowering {
         "shape-to-shape-lowering"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ssa = rw.ssa();
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<shape::NumElementsOp>()).collect();
         for op in ops {
-            let Some(n) = ssa.op(op).get::<shape::NumElementsOp>() else { continue };
+            let Some(n) = rw.ssa().op(op).get::<shape::NumElementsOp>() else { continue };
             let ty: Ty = n.result;
-            let shape_ty = ssa.value(n.shape).ty();
+            let shape_ty = rw.ssa().value(n.shape).ty();
             let extent = if Shaped::of(shape_ty, ctx).is_some() { Ty::INDEX } else { ty };
             let one = ctx.attr(AttrData::int(1.into(), Some(Ty::INDEX)));
-            let mut b = Build::new(ssa, cx.dialects());
             let init = if ty == Ty::INDEX {
-                b.value(&arith::Constant { value: one, result: Ty::INDEX, ..Default::default() }, At::Before(op))
+                rw.new_value(&arith::Constant { value: one, result: Ty::INDEX, ..Default::default() }, At::Before(op))
             } else {
                 let result = ty;
-                b.value(&shape::ConstSizeOp { value: one, result, ..Default::default() }, At::Before(op))
+                rw.new_value(&shape::ConstSizeOp { value: one, result, ..Default::default() }, At::Before(op))
             };
             let result = alloc::vec![ty];
-            let reduce = b.op(&shape::ReduceOp { shape: n.shape, init_vals: alloc::vec![init], result, ..Default::default() }, At::Before(op));
-            let region = ssa.op(reduce).regions()[0];
-            let body = ssa.region_mut(region).add_block();
-            ssa.block_mut(body).add_arg(mlircontext::Ty::INDEX, None);
-            let dim = ssa.block_mut(body).add_arg(extent, None);
-            let acc = ssa.block_mut(body).add_arg(ty, None);
-            let mut b = Build::new(ssa, cx.dialects());
+            let reduce = rw.create_at(&shape::ReduceOp { shape: n.shape, init_vals: alloc::vec![init], result, ..Default::default() }, At::Before(op));
+            let region = rw.ssa().op(reduce).regions()[0];
+            let body = rw.add_block(region);
+            rw.add_arg(body, mlircontext::Ty::INDEX);
+            let dim = rw.add_arg(body, extent);
+            let acc = rw.add_arg(body, ty);
             let result = ty;
-            let product = b.value(&shape::MulOp { lhs: dim, rhs: acc, result, ..Default::default() }, At::End(body));
-            b.op(&shape::YieldOp { operands: alloc::vec![product], ..Default::default() }, At::End(body));
-            let r = ssa.op(reduce).results()[0];
-            ssa.op_mut(op).replace(&[r]);
+            let product = rw.new_value(&shape::MulOp { lhs: dim, rhs: acc, result, ..Default::default() }, At::End(body));
+            rw.create_at(&shape::YieldOp { operands: alloc::vec![product], ..Default::default() }, At::End(body));
+            let r = rw.ssa().op(reduce).results()[0];
+            rw.replace(op, &[r]);
         }
         Ok(())
     }

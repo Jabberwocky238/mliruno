@@ -15,9 +15,8 @@ use functable::Executor;
 use mlircontext::{AttrData, OpId, ShapedKind, Ty, Context, AttrTrait};
 use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::func;
-use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// memref 布局规范化
 #[derive(Default)]
@@ -34,20 +33,19 @@ impl<E: Executor + Sync> Pass<E> for NormalizeMemRefs {
         "normalize-memrefs"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let all: Vec<OpId> = ssa.op(op).preorder().collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let all: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         // 被调用到的函数名
         let used: Vec<String> = all
             .iter()
-            .filter_map(|&o| ssa.op(o).get::<func::Call>())
+            .filter_map(|&o| rw.ssa().op(o).get::<func::Call>())
             .filter_map(|c| match ctx.attr_data(c.callee) {
                 AttrData::SymbolRef(p) => p.first().map(|s| String::from(ctx.sym_str(*s))),
                 _ => None,
             })
             .collect();
-        let funcs: Vec<OpId> = all.into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let funcs: Vec<OpId> = all.into_iter().filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             let Some(mut x) = rw.ssa().op(f).get::<func::FuncOp>() else { continue };
             let external = rw.ssa().region(x.body).blocks().is_empty();

@@ -26,8 +26,8 @@ use mlircontext::StaticSingleAssignment;
 use super::positions;
 use super::memref_to_llvm::Layout;
 use super::vector_lower::{LlvmIntr, TransferReadToLoad, TransferWriteToStore, prelowering};
-use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath};
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath, cast_to};
+use crate::{Canonicalize, Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `convert-vector-to-llvm` 的选项
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,12 +112,12 @@ impl<E: Executor + Sync> Pass<E> for VectorToLlvm {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         if let Some(pre) = &self.pre {
-            pre.run((exec, cx), ssa, op)?;
+            pre.run(exec, rw, op)?;
         }
-        lower_prints(cx, ssa, op, &self.types);
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+        lower_prints(rw, op, &self.types);
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 
@@ -126,21 +126,20 @@ impl<E: Executor + Sync> Pass<E> for VectorToLlvm {
 /// 模块里所有 `vector.print`（同 MLIR `VectorPrintOpConversion`）：标量按类型调 `printI64` / `printU64` / `printF32` /
 /// `printF64` / `printF16` / `printBF16`，再按标点调 `printNewline` 等；`str` 建私有常量全局量后调 `printString`。
 /// 用到的函数声明（与全局量）插在模块最前面，后建的在前（同 MLIR `lookupOrCreateFn`）。转不了的（向量、其它类型）原样留下
-fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: OpId, t: &LlvmTypes) {
-    let ctx = cx.ctx();
+fn lower_prints(rw: &mut PassRewriter<'_, '_>, module: OpId, t: &LlvmTypes) {
+    let ctx = rw.ctx();
     use mlircontext::At;
-    let Some(&r) = ssa.op(module).regions().first() else { return };
-    let Some(&top) = ssa.region(r).blocks().first() else { return };
-    let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.op(o).is::<vector::PrintOp>()).collect();
+    let Some(&r) = rw.ssa().op(module).regions().first() else { return };
+    let Some(&top) = rw.ssa().region(r).blocks().first() else { return };
+    let prints: Vec<OpId> = super::Split::ops_within(rw.ssa(), module, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<vector::PrintOp>()).collect();
     if prints.is_empty() {
         return;
     }
-    let mut b = super::Build::new(ssa, cx.dialects());
     for p in prints {
-        let Some(x) = b.ssa.op(p).get::<vector::PrintOp>() else { continue };
+        let Some(x) = rw.ssa().op(p).get::<vector::PrintOp>() else { continue };
         let at = At::Before(p);
         if let Some(&src) = x.source.first() {
-            let ty = b.ssa.value(src).ty();
+            let ty = rw.ssa().value(src).ty();
             if rank(ctx, ty).is_some() {
                 continue;
             }
@@ -160,28 +159,28 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
                 (_, "printF32" | "printF64") => ty,
                 _ => Ty::I64,
             };
-            declare(&mut b, t, top, name, &[arg_ty]);
+            declare(rw, t, top, name, &[arg_ty]);
             let conv_ty = t.convert(ctx, ty);
-            let mut v = b.cast_to(src, conv_ty, at);
+            let mut v = cast_to(rw, src, conv_ty, at, &[]);
             v = match conv {
-                1 => b.value(&mlirformat::dialects::arith::ExtUI { input: v, out: mlircontext::Ty::I64, ..Default::default() }, at),
-                2 => b.value(&mlirformat::dialects::arith::ExtSI { input: v, out: mlircontext::Ty::I64, ..Default::default() }, at),
-                3 => b.value(&llvm::BitcastOp { arg: v, res: mlircontext::Ty::I16, ..Default::default() }, at),
+                1 => rw.new_value(&mlirformat::dialects::arith::ExtUI { input: v, out: mlircontext::Ty::I64, ..Default::default() }, at),
+                2 => rw.new_value(&mlirformat::dialects::arith::ExtSI { input: v, out: mlircontext::Ty::I64, ..Default::default() }, at),
+                3 => rw.new_value(&llvm::BitcastOp { arg: v, res: mlircontext::Ty::I16, ..Default::default() }, at),
                 _ => v,
             };
-            call(&mut b, name, &[v], at);
+            call(rw, name, &[v], at);
         }
         if let Some(AttrData::Str { text: lit, .. }) = x.string_literal.map(|x| ctx.attr_data(x)) {
             // 经转义写法取字节：不是合法 UTF-8 的字节在属性里另有存法
             let quoted = Printer::quoted(ctx.sym_str(*lit));
             let mut bytes = unescape(&quoted[1..quoted.len() - 1]);
             bytes.push(0);
-            let gname = unique_symbol(b.ssa, top, "vector_print_str");
+            let gname = unique_symbol(rw.ssa(), top, "vector_print_str");
             let arr = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{} x i8>", bytes.len()));
             let body: Vec<String> = bytes.iter().map(|c| alloc::format!("{c}")).collect();
             let tensor = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("tensor<{}xi8>", bytes.len()));
             let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<[{}]>", body.join(", "))), ty: Some(tensor) };
-            b.op(
+            rw.create_at(
                 &llvm::GlobalOp {
                     global_type: arr,
                     constant: true,
@@ -193,8 +192,8 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
                 },
                 At::Start(top),
             );
-            let addr = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&gname), res: t.ptr(ctx), ..Default::default() }, at);
-            let g = b.value(
+            let addr = rw.new_value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&gname), res: t.ptr(ctx), ..Default::default() }, at);
+            let g = rw.new_value(
                 &llvm::GEPOp {
                     base: addr,
                     dynamic_indices: Vec::new(),
@@ -205,8 +204,8 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
                 },
                 at,
             );
-            declare(&mut b, t, top, "printString", &[t.ptr(ctx)]);
-            call(&mut b, "printString", &[g], at);
+            declare(rw, t, top, "printString", &[t.ptr(ctx)]);
+            call(rw, "printString", &[g], at);
         } else {
             let name = match x.punctuation.unwrap_or(vector::PrintPunctuation::newline) {
                 vector::PrintPunctuation::close => Some("printClose"),
@@ -216,11 +215,11 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, module: Op
                 vector::PrintPunctuation::no_punctuation => None,
             };
             if let Some(name) = name {
-                declare(&mut b, t, top, name, &[]);
-                call(&mut b, name, &[], at);
+                declare(rw, t, top, name, &[]);
+                call(rw, name, &[], at);
             }
         }
-        b.ssa.op_mut(p).erase();
+        rw.erase(p);
     }
 }
 
@@ -251,18 +250,18 @@ fn unique_symbol(ssa: &StaticSingleAssignment<'_>, top: mlircontext::BlockId, ba
 }
 
 /// 没有就在模块最前面加 `llvm.func @name(args)`（无返回值）
-fn declare(b: &mut super::Build<'_, '_>, t: &LlvmTypes, top: mlircontext::BlockId, name: &str, args: &[Ty]) {
-    let ctx = &b.ssa.ctx().clone();
-    if symbol_names(b.ssa, top).iter().any(|n| n == name) {
+fn declare(rw: &mut PassRewriter<'_, '_>, t: &LlvmTypes, top: mlircontext::BlockId, name: &str, args: &[Ty]) {
+    let ctx = rw.ctx();
+    if symbol_names(rw.ssa(), top).iter().any(|n| n == name) {
         return;
     }
     let ty = t.func_type(ctx, args, &[]);
-    b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, mlircontext::At::Start(top));
+    rw.create_at(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, mlircontext::At::Start(top));
 }
 
-fn call(b: &mut super::Build<'_, '_>, name: &str, args: &[ValueId], at: mlircontext::At) {
-    let ctx = &b.ssa.ctx().clone();
-    b.op(
+fn call(rw: &mut PassRewriter<'_, '_>, name: &str, args: &[ValueId], at: mlircontext::At) {
+    let ctx = rw.ctx();
+    rw.create_at(
         &llvm::CallOp {
             callee_operands: args.to_vec(),
             callee: Some(ctx.symbol_ref(name)),

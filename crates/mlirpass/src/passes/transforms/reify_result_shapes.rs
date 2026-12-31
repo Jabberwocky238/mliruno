@@ -8,10 +8,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::tensor;
-use mlircontext::{At, Mapping, StaticSingleAssignment};
+use mlircontext::{At, Mapping};
 
 use crate::passes::{Ofr, Reifier};
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 按推出的形状细化结果类型
 #[derive(Default)]
@@ -22,16 +22,15 @@ impl<E: Executor + Sync> Pass<E> for ReifyResultShapes {
         "reify-result-shapes"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>() || ssa.op(o).is::<tensor::ConcatOp>()).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<tensor::PadOp>() || rw.ssa().op(o).is::<tensor::ConcatOp>()).collect();
         for o in ops {
             let r = rw.ssa().op(o).results()[0];
             let old_id = rw.ssa().value(r).ty();
             let old = rw.ty_of(r);
             let Some(dims) = Shaped::dims_of(old, ctx) else { continue };
-            let Some(shape) = Reifier::new(&mut rw, o).shape(ctx, r) else { continue };
+            let Some(shape) = Reifier::new(&mut rw.tracked(), o).shape(ctx, r) else { continue };
             let new_dims: Vec<i64> = shape.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect();
             if new_dims == dims {
                 continue;

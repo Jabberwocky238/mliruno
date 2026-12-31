@@ -22,9 +22,9 @@ use unoalloc::{Bits, RegClass};
 
 use crate::behaviors::Roles;
 use super::pre_regalloc::PreRegAllocStep;
-use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile, Tuple, TupleOp};
+use super::regalloc::{ClassRegs, Config, Cursor, Isa, RegFile, Tuple, TupleOp};
 use super::target_pass::{DeadSlotElimStep, Step};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// aarch64 的寄存器分配与栈帧，连同分配前的优化与删死的写栈槽；拆开的见 [`RegAllocOnly`](crate::RegAllocOnly)
 pub struct Aarch64RegAlloc {
@@ -85,12 +85,12 @@ impl<E: Executor + Sync> Pass<E> for Aarch64RegAlloc {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         // 死写在这里先删一次：跨调用的（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 再删它前面几步新产生的，
         // 记在函数上的出参区也由它用完后删
-        PreRegAllocStep::run((exec, cx), ssa, op, self)
-            .and_then(|()| self.allocate((exec, cx), ssa, op))
-            .and_then(|()| DeadSlotElimStep::run((exec, cx), ssa, op, self))
+        PreRegAllocStep::run(exec, rw, op, self)
+            .and_then(|()| self.allocate(exec, rw, op))
+            .and_then(|()| DeadSlotElimStep::run(exec, rw, op, self))
             .map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
@@ -111,14 +111,14 @@ pub(super) fn reg_of(ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
 const ADDR: u8 = 14;
 
 /// 寄存器 `rd` 放常量 `v`（`movz` + `movk`）
-fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64, rd: u8) -> ValueId {
+fn li(rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: i64, rd: u8) -> ValueId {
     let u = v as u64;
     let rd = Gpr::x(rd);
-    let mut r = cx.val(c, &aarch64::Movz { rd, imm16: u as u16, hw: 0, ..Default::default() });
+    let mut r = c.val(rw, &aarch64::Movz { rd, imm16: u as u16, hw: 0, ..Default::default() });
     for hw in 1..4u8 {
         let h = (u >> (16 * hw)) as u16;
         if h != 0 {
-            r = cx.val(c, &aarch64::Movk { rd_in: r, rd, imm16: h, hw, ..Default::default() });
+            r = c.val(rw, &aarch64::Movk { rd_in: r, rd, imm16: h, hw, ..Default::default() });
         }
     }
     r
@@ -161,11 +161,11 @@ impl Aarch64 {
     }
 
     /// 访问 `size` 字节、偏移 `off` 的（基址, 偏移）：放不进缩放的 12 位时用 `x14` 现算
-    fn addr(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, off: i64, size: i64) -> (ValueId, i64) {
+    fn addr(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, base: ValueId, off: i64, size: i64) -> (ValueId, i64) {
         if off >= 0 && off % size == 0 && off / size < 4096 {
             return (base, off);
         }
-        (self.add_const(cx, c, base, off, ADDR), 0)
+        (self.add_const(rw, c, base, off, ADDR), 0)
     }
 }
 
@@ -178,25 +178,25 @@ impl Isa for Aarch64 {
         self.unwind
     }
 
-    fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
+    fn frame_info(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
         if !self.unwind {
             return;
         }
-        cx.put(c, &aarch64::Cfi { kind: aarch64::Cfi::DEF_CFA_OFFSET, reg: 31, offset: cfa, ..Default::default() });
+        c.put(rw, &aarch64::Cfi { kind: aarch64::Cfi::DEF_CFA_OFFSET, reg: 31, offset: cfa, ..Default::default() });
         for &(class, r, offset) in saves {
             let reg = match class {
                 RegClass::Int => u16::from(r),
                 _ => 64 + u16::from(r),
             };
-            cx.put(c, &aarch64::Cfi { kind: aarch64::Cfi::OFFSET, reg, offset, ..Default::default() });
+            c.put(rw, &aarch64::Cfi { kind: aarch64::Cfi::OFFSET, reg, offset, ..Default::default() });
         }
     }
 
 
     /// `ldr` / `str`（含 `ldur` / `stur`）的基址与 `add` / `sub` 立即数的源：新偏移须放得进缩放的 12 位或 9 位有符号偏移
-    fn rebase(&self, cx: &mut Cx<'_, '_>, op: OpId, base: ValueId, to: ValueId, delta: i64, apply: bool) -> bool {
+    fn rebase(&self, rw: &mut PassRewriter<'_, '_>, op: OpId, base: ValueId, to: ValueId, delta: i64, apply: bool) -> bool {
         let fits = |off: i64, size: i64| (off >= 0 && off % size == 0 && off / size < 4096) || (-256..=255).contains(&off);
-        let ssa = &*cx.ssa;
+        let ssa = rw.ssa();
         if let Some(mut l) = ssa.op(op).get::<aarch64::Ldr>() {
             let Lo12::Imm(off) = l.offset else { return false };
             let size = match l.rt {
@@ -210,7 +210,7 @@ impl Isa for Aarch64 {
                 l.rn = to;
                 l.offset = Lo12::Imm(off + delta);
                 l.unscaled = false;
-                return cx.ssa.op_mut(op).update(&l).is_ok();
+                return rw.update(op, &l);
             }
             return true;
         }
@@ -231,7 +231,7 @@ impl Isa for Aarch64 {
                 st.rn = to;
                 st.offset = Lo12::Imm(off + delta);
                 st.unscaled = false;
-                return cx.ssa.op_mut(op).update(&st).is_ok();
+                return rw.update(op, &st);
             }
             return true;
         }
@@ -243,7 +243,7 @@ impl Isa for Aarch64 {
             if apply {
                 a.rn = to;
                 a.imm = Lo12::Imm(k + delta);
-                return cx.ssa.op_mut(op).update(&a).is_ok();
+                return rw.update(op, &a);
             }
             return true;
         }
@@ -257,15 +257,15 @@ impl Isa for Aarch64 {
                 if v >= 0 {
                     let a = aarch64::AddImm { rn: to, rd: sb.rd, imm: Lo12::Imm(v), lsl12: false, ..Default::default() };
                     let mut c = Cursor { at: mlircontext::At::Before(op) };
-                    let new = cx.val(&mut c, &a);
-                    let old = cx.ssa.op(op).results()[0];
-                    cx.ssa.value_mut(old).replace_all_uses(new);
-                    cx.ssa.op_mut(op).erase();
+                    let new = c.val(rw, &a);
+                    let old = rw.ssa().op(op).results()[0];
+                    rw.replace_all_uses(old, new);
+                    rw.erase(op);
                 } else {
                     let mut sb = sb;
                     sb.rn = to;
                     sb.imm12 = (-v) as u16;
-                    return cx.ssa.op_mut(op).update(&sb).is_ok();
+                    return rw.update(op, &sb);
                 }
             }
             return true;
@@ -289,9 +289,9 @@ impl Isa for Aarch64 {
 
     /// `sxtw x, w; cmp x, #k` → `cmp w, #k`：符号扩展保持相等、有符号与（k 小于 2^31 时）无符号大小关系；N / V（mi / pl / vs / vc）
     /// 在 32 位溢出时会不同，标志有这类使用者（或 ccmp 一类接着改标志的）就不改
-    fn narrow_ext_cmp(&self, cx: &mut Cx<'_, '_>, op: OpId) -> bool {
-        let ctx = &cx.ssa.ctx().clone();
-        let ssa = &*cx.ssa;
+    fn narrow_ext_cmp(&self, rw: &mut PassRewriter<'_, '_>, op: OpId) -> bool {
+        let ctx = rw.ctx();
+        let ssa = rw.ssa();
         let Some(mut s) = ssa.op(op).get::<aarch64::SubsImm>() else { return false };
         let [r, flags] = ssa.op(op).results()[..] else { return false };
         if ssa.value(r).has_uses() || s.lsl12 {
@@ -329,13 +329,13 @@ impl Isa for Aarch64 {
         }
         s.rn = src;
         s.rd = Gpr::w(31);
-        if cx.ssa.op_mut(op).update(&s).is_err() {
+        if !rw.update(op, &s) {
             return false;
         }
-        cx.ssa.value_mut(r).set_ty(Gpr::w(31).ty(ctx));
-        let ext = cx.ssa.op(d).results()[0];
-        if !cx.ssa.value(ext).has_uses() {
-            cx.ssa.op_mut(d).erase();
+        rw.set_type(r, Gpr::w(31).ty(ctx));
+        let ext = rw.ssa().op(d).results()[0];
+        if !rw.ssa().value(ext).has_uses() {
+            rw.erase(d);
         }
         true
     }
@@ -471,17 +471,17 @@ impl Isa for Aarch64 {
         ssa.op(op).get::<aarch64::VTupleGet>().map(|g| TupleOp::Get(g.index))
     }
 
-    fn tuple_get(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, tuple: ValueId, i: u8) -> ValueId {
-        let ctx = cx.ssa.ctx();
-        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, cx.ssa.value(tuple).ty()).expect("元组类型");
+    fn tuple_get(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, tuple: ValueId, i: u8) -> ValueId {
+        let ctx = rw.ctx();
+        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, rw.ssa().value(tuple).ty()).expect("元组类型");
         let rd = aarch64::VReg { q: l.q, size: l.size, num: l.num.map(|n| (n + i) % 32) };
-        cx.val(c, &aarch64::VTupleGet { tuple, index: i, rd, ..Default::default() })
+        c.val(rw, &aarch64::VTupleGet { tuple, index: i, rd, ..Default::default() })
     }
 
-    fn tuple_make(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, parts: &[ValueId], ty: Ty) -> ValueId {
-        let ctx = cx.ssa.ctx();
+    fn tuple_make(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, parts: &[ValueId], ty: Ty) -> ValueId {
+        let ctx = rw.ctx();
         let rd = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, ty).expect("元组类型");
-        cx.val(c, &aarch64::VTuple { parts: parts.to_vec(), rd, ..Default::default() })
+        c.val(rw, &aarch64::VTuple { parts: parts.to_vec(), rd, ..Default::default() })
     }
 
     fn tuple_part_ty(&self, ctx: &Context, t: Ty, n: u8) -> Ty {
@@ -499,24 +499,24 @@ impl Isa for Aarch64 {
         ssa.op(call).get::<aarch64::Blr>().is_some_and(|blr| matches!(reg_of(ctx, ssa.value(blr.rn).ty()), Some((RegClass::Int, Some(n))) if n <= 17))
     }
 
-    fn tail_call(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, call: OpId, ra: Option<ValueId>) -> bool {
-        let ctx = cx.ssa.ctx();
+    fn tail_call(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, call: OpId, ra: Option<ValueId>) -> bool {
+        let ctx = rw.ctx();
         // 间接调用：`br` 经 x16 / x17 跳（同 LLVM TCRETURNri，兼容 BTI），地址不在这两个里先拷进 x16
-        if let Some(blr) = cx.ssa.op(call).get::<aarch64::Blr>() {
-            let Some((RegClass::Int, Some(n))) = reg_of(ctx, cx.ssa.value(blr.rn).ty()) else { return false };
+        if let Some(blr) = rw.ssa().op(call).get::<aarch64::Blr>() {
+            let Some((RegClass::Int, Some(n))) = reg_of(ctx, rw.ssa().value(blr.rn).ty()) else { return false };
             if n > 17 {
                 return false;
             }
-            let rn = if n >= 16 { blr.rn } else { self.mv(cx, c, blr.rn, 16) };
+            let rn = if n >= 16 { blr.rn } else { self.mv(rw, c, blr.rn, 16) };
             let mut implicit_uses = blr.implicit_uses;
             implicit_uses.extend(ra);
-            cx.put(c, &aarch64::TailBr { rn, implicit_uses, ..Default::default() });
+            c.put(rw, &aarch64::TailBr { rn, implicit_uses, ..Default::default() });
             return true;
         }
-        let Some(bl) = cx.ssa.op(call).get::<aarch64::Bl>() else { return false };
+        let Some(bl) = rw.ssa().op(call).get::<aarch64::Bl>() else { return false };
         let mut implicit_uses = bl.implicit_uses.clone();
         implicit_uses.extend(ra);
-        cx.put(c, &aarch64::TailB { callee: bl.callee, implicit_uses, ..Default::default() });
+        c.put(rw, &aarch64::TailB { callee: bl.callee, implicit_uses, ..Default::default() });
         true
     }
 
@@ -539,21 +539,21 @@ impl Isa for Aarch64 {
         }
     }
 
-    fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let ctx = cx.ssa.ctx();
-        let t = cx.ssa.value(src).ty();
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
+        let ctx = rw.ctx();
+        let t = rw.ssa().value(src).ty();
         if let Ok(f) = Fpr::from_type(ctx, t) {
             if f.size == FpSize::Q {
-                return cx.val(c, &aarch64::OrrV { rn: src, rm: src, rd: aarch64::VBytes { q: true, num: Some(dst) }, ..Default::default() });
+                return c.val(rw, &aarch64::OrrV { rn: src, rm: src, rd: aarch64::VBytes { q: true, num: Some(dst) }, ..Default::default() });
             }
-            return cx.val(c, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: Some(dst) }, ..Default::default() });
+            return c.val(rw, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: Some(dst) }, ..Default::default() });
         }
         let wide = Gpr::from_type(ctx, t).map_or(true, |g| g.wide);
-        cx.val(c, &aarch64::AddImm { rn: src, rd: Gpr { wide, num: Some(dst) }, imm: Lo12::Imm(0), lsl12: false, ..Default::default() })
+        c.val(rw, &aarch64::AddImm { rn: src, rd: Gpr { wide, num: Some(dst) }, imm: Lo12::Imm(0), lsl12: false, ..Default::default() })
     }
 
-    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
-        let ctx = cx.ssa.ctx();
+    fn load(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
+        let ctx = rw.ctx();
         let rd = Some(rd);
         let rt = match (Gpr::from_type(ctx, ty), Fpr::from_type(ctx, ty)) {
             (Ok(g), _) => DataReg::Gpr(Gpr { num: rd, ..g }),
@@ -566,31 +566,31 @@ impl Isa for Aarch64 {
             DataReg::Fpr(f) if f.size == FpSize::Q => 16,
             _ => 8,
         };
-        let (base, off) = self.addr(cx, c, base, off, size);
-        cx.val(c, &aarch64::Ldr { rt, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() })
+        let (base, off) = self.addr(rw, c, base, off, size);
+        c.val(rw, &aarch64::Ldr { rt, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() })
     }
 
-    fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let ctx = cx.ssa.ctx();
-        let kind = kind_of(ctx, cx.ssa.value(v).ty());
+    fn store(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        let ctx = rw.ctx();
+        let kind = kind_of(ctx, rw.ssa().value(v).ty());
         let size = match kind {
             DataKind::W | DataKind::Fp(FpSize::S) => 4,
             DataKind::Fp(FpSize::Q) => 16,
             _ => 8,
         };
-        let (base, off) = self.addr(cx, c, base, off, size);
-        cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
+        let (base, off) = self.addr(rw, c, base, off, size);
+        c.put(rw, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
     }
 
     /// 溢出一律写满槽：浮点 / SIMD 按 128 位写 16 字节，通用寄存器按 64 位写 8 字节。写 `w` / `b` / `h` / `s` / `d` 的
     /// 指令都把寄存器其余位清零，写满不改值；共用这个槽的值可能更宽，按宽的读回（op_add64 的向量累加器：初值 `d`、块参数 `q`；
     /// BTreeMap::insert 的搜索下标：块参数 64 位，"没找到"那条边传的是 `ldrh` 出来的 32 位节点长度，只写 4 字节时
     /// `ldr x` 读回的高半截是栈上的旧值，当下标写到野地址）
-    fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let ctx = cx.ssa.ctx();
-        let (kind, size) = if Fpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok() { (DataKind::Fp(FpSize::Q), 16) } else { (DataKind::X, 8) };
-        let (base, off) = self.addr(cx, c, base, off, size);
-        cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
+    fn spill(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        let ctx = rw.ctx();
+        let (kind, size) = if Fpr::from_type(ctx, rw.ssa().value(v).ty()).is_ok() { (DataKind::Fp(FpSize::Q), 16) } else { (DataKind::X, 8) };
+        let (base, off) = self.addr(rw, c, base, off, size);
+        c.put(rw, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
     }
 
     /// 浮点 / SIMD 按位宽（[`Isa::spill`] 写满 128 位，按最宽的读回安全）；通用寄存器都当 8
@@ -609,32 +609,32 @@ impl Isa for Aarch64 {
         }
     }
 
-    fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
-        let ctx = cx.ssa.ctx();
-        let x = |v: ValueId| Gpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok_and(|g| g.wide);
+    fn store_pair(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
+        let ctx = rw.ctx();
+        let x = |v: ValueId| Gpr::from_type(ctx, rw.ssa().value(v).ty()).is_ok_and(|g| g.wide);
         // `stp` 的偏移：imm7 × 8，即 [-512, 504] 里 8 的倍数
         // d 寄存器（被调用者保存的 v8–v15 只保存低 64 位）：SIMD 与浮点的 `stp d`（同 LLVM 序言 `stp d8, d9`）
-        let d = |v: ValueId| Fpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok_and(|f| f.size == FpSize::D);
+        let d = |v: ValueId| Fpr::from_type(ctx, rw.ssa().value(v).ty()).is_ok_and(|f| f.size == FpSize::D);
         if x(a) && x(b) && off % 8 == 0 && (-512..=504).contains(&off) {
-            cx.put(c, &aarch64::StpX { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff(off), ..Default::default() });
+            c.put(rw, &aarch64::StpX { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff(off), ..Default::default() });
         } else if d(a) && d(b) && off % 8 == 0 && (-512..=504).contains(&off) {
-            cx.put(c, &aarch64::StpD { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff::<8>(off), ..Default::default() });
+            c.put(rw, &aarch64::StpD { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff::<8>(off), ..Default::default() });
         } else {
-            self.store(cx, c, a, base, off);
-            self.store(cx, c, b, base, off + 8);
+            self.store(rw, c, a, base, off);
+            self.store(rw, c, b, base, off + 8);
         }
     }
 
-    fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, ra: u8, rb: u8) {
-        let ctx = cx.ssa.ctx();
+    fn load_pair(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, ra: u8, rb: u8) {
+        let ctx = rw.ctx();
         if Gpr::from_type(ctx, ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
-            cx.put(c, &aarch64::LdpX { rn: base, rt: Gpr::x(ra).into(), rt2: Gpr::x(rb).into(), offset: mlirformat::PairOff(off), ..Default::default() });
+            c.put(rw, &aarch64::LdpX { rn: base, rt: Gpr::x(ra).into(), rt2: Gpr::x(rb).into(), offset: mlirformat::PairOff(off), ..Default::default() });
         } else if Fpr::from_type(ctx, ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {
             let r = |n: u8| aarch64::FprD { num: Some(n), ..Default::default() };
-            cx.put(c, &aarch64::LdpD { rn: base, rt: r(ra), rt2: r(rb), offset: mlirformat::PairOff::<8>(off), ..Default::default() });
+            c.put(rw, &aarch64::LdpD { rn: base, rt: r(ra), rt2: r(rb), offset: mlirformat::PairOff::<8>(off), ..Default::default() });
         } else {
-            self.load(cx, c, ty, base, off, ra);
-            self.load(cx, c, ty, base, off + 8, rb);
+            self.load(rw, c, ty, base, off, ra);
+            self.load(rw, c, ty, base, off + 8, rb);
         }
     }
 
@@ -646,8 +646,8 @@ impl Isa for Aarch64 {
         o.get::<aarch64::LdrPost>().map(|l| l.offset)
     }
 
-    fn readd(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, op: OpId, to: ValueId, delta: i64) -> Option<ValueId> {
-        let o = cx.ssa.op(op);
+    fn readd(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, op: OpId, to: ValueId, delta: i64) -> Option<ValueId> {
+        let o = rw.ssa().op(op);
         let (k, rd) = if let Some(a) = o.get::<aarch64::AddImm>().filter(|a| !a.lsl12) {
             let Lo12::Imm(k) = a.imm else { return None };
             (k, a.rd)
@@ -661,9 +661,9 @@ impl Isa for Aarch64 {
             return None;
         }
         Some(if n >= 0 {
-            cx.val(c, &aarch64::AddImm { rn: to, rd, imm: Lo12::Imm(n), lsl12: false, ..Default::default() })
+            c.val(rw, &aarch64::AddImm { rn: to, rd, imm: Lo12::Imm(n), lsl12: false, ..Default::default() })
         } else {
-            cx.val(c, &aarch64::SubImm { rn: to, rd, imm12: n.unsigned_abs() as u16, lsl12: false, ..Default::default() })
+            c.val(rw, &aarch64::SubImm { rn: to, rd, imm12: n.unsigned_abs() as u16, lsl12: false, ..Default::default() })
         })
     }
 
@@ -699,41 +699,41 @@ impl Isa for Aarch64 {
         ssa.op(op).is::<aarch64::FmovImm>() || ssa.op(op).is::<aarch64::MoviB>() || ssa.op(op).is::<aarch64::MoviS>()
     }
 
-    fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
+    fn add_const(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
         let rd_g = Gpr::x(rd);
         let m = v.unsigned_abs();
         if m < 4096 {
             return if v >= 0 {
-                cx.val(c, &aarch64::AddImm { rn: base, rd: rd_g, imm: Lo12::Imm(v), lsl12: false, ..Default::default() })
+                c.val(rw, &aarch64::AddImm { rn: base, rd: rd_g, imm: Lo12::Imm(v), lsl12: false, ..Default::default() })
             } else {
-                cx.val(c, &aarch64::SubImm { rn: base, rd: rd_g, imm12: m as u16, lsl12: false, ..Default::default() })
+                c.val(rw, &aarch64::SubImm { rn: base, rd: rd_g, imm12: m as u16, lsl12: false, ..Default::default() })
             };
         }
         if m < 1 << 24 {
             let (hi, lo) = ((m >> 12) as u16, (m & 0xFFF) as u16);
             let mut r = base;
             if v >= 0 {
-                r = cx.val(c, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(hi)), lsl12: true, ..Default::default() });
+                r = c.val(rw, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(hi)), lsl12: true, ..Default::default() });
                 if lo != 0 {
-                    r = cx.val(c, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(lo)), lsl12: false, ..Default::default() });
+                    r = c.val(rw, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(lo)), lsl12: false, ..Default::default() });
                 }
             } else {
-                r = cx.val(c, &aarch64::SubImm { rn: r, rd: rd_g, imm12: hi, lsl12: true, ..Default::default() });
+                r = c.val(rw, &aarch64::SubImm { rn: r, rd: rd_g, imm12: hi, lsl12: true, ..Default::default() });
                 if lo != 0 {
-                    r = cx.val(c, &aarch64::SubImm { rn: r, rd: rd_g, imm12: lo, lsl12: false, ..Default::default() });
+                    r = c.val(rw, &aarch64::SubImm { rn: r, rd: rd_g, imm12: lo, lsl12: false, ..Default::default() });
                 }
             }
             return r;
         }
-        let k = li(cx, c, v, ADDR);
-        cx.val(c, &aarch64::AddExt { rn: base, rm: k, rd: rd_g, option: 3, amount: 0, ..Default::default() })
+        let k = li(rw, c, v, ADDR);
+        c.val(rw, &aarch64::AddExt { rn: base, rm: k, rd: rd_g, option: 3, amount: 0, ..Default::default() })
     }
 
-    fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
+    fn jump(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
         if fall {
-            cx.put(c, &aarch64::Fallthrough { dest, ..Default::default() });
+            c.put(rw, &aarch64::Fallthrough { dest, ..Default::default() });
         } else {
-            cx.put(c, &aarch64::B { dest, dest_args: Vec::new(), ..Default::default() });
+            c.put(rw, &aarch64::B { dest, dest_args: Vec::new(), ..Default::default() });
         }
     }
 }

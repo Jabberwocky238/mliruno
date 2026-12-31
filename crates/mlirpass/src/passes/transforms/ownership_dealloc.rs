@@ -33,7 +33,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::{BufferDeallocationSimplification, Canonicalize, CommonSubexpressionElimination, ExpandRealloc, LowerDeallocations};
 use crate::behaviors::MemEffects;
-use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, RuleRewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassError, PassRewriter};
 use mlirformat::{AccessKind, AccessResource};
 
 /// 按所有权插入释放
@@ -54,16 +54,15 @@ impl<E: Executor + Sync> Pass<E> for OwnershipBasedBufferDeallocation {
         "ownership-based-buffer-deallocation"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let funcs: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             let body = rw.ssa().op(f).regions()[0];
             if rw.ssa().region(body).blocks().is_empty() {
                 continue;
             }
             let state = State::new(rw.ssa(), f);
-            let mut d = Dealloc { rw: &mut rw, st: state, private_dynamic: self.private_dynamic, name: Pass::<E>::name(self) };
+            let mut d = Dealloc { rw, st: state, private_dynamic: self.private_dynamic, name: Pass::<E>::name(self) };
             d.function(f)?;
         }
         Ok(())
@@ -97,15 +96,15 @@ impl<E: Executor + Sync> Pass<E> for BufferDeallocationPipeline {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        ExpandRealloc::new(false).run((exec, cx), ssa, op)?;
-        Canonicalize::new().run((exec, cx), ssa, op)?;
-        OwnershipBasedBufferDeallocation::new(self.private_dynamic).run((exec, cx), ssa, op)?;
-        Canonicalize::new().run((exec, cx), ssa, op)?;
-        BufferDeallocationSimplification::new().run((exec, cx), ssa, op)?;
-        LowerDeallocations::new().run((exec, cx), ssa, op)?;
-        CommonSubexpressionElimination::new().run((exec, cx), ssa, op)?;
-        Canonicalize::new().run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        ExpandRealloc::new(false).run(exec, rw, op)?;
+        Canonicalize::new().run(exec, rw, op)?;
+        OwnershipBasedBufferDeallocation::new(self.private_dynamic).run(exec, rw, op)?;
+        Canonicalize::new().run(exec, rw, op)?;
+        BufferDeallocationSimplification::new().run(exec, rw, op)?;
+        LowerDeallocations::new().run(exec, rw, op)?;
+        CommonSubexpressionElimination::new().run(exec, rw, op)?;
+        Canonicalize::new().run(exec, rw, op)
     }
 }
 
@@ -264,7 +263,7 @@ impl State {
 
 /// 处理一个函数
 struct Dealloc<'r, 's, 'a> {
-    rw: &'r mut RuleRewriter<'s, 'a>,
+    rw: &'r mut PassRewriter<'s, 'a>,
     st: State,
     private_dynamic: bool,
     name: &'r str,

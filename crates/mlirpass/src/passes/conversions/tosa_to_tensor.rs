@@ -14,11 +14,11 @@ use mlircontext::{OpId, Signedness, Ty, TypeData, ValueId, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{arith, tensor, tosa};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::Lowering;
 use crate::passes::Ofr;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// tosa 的形状类 op → tensor
 pub struct TosaToTensor {
@@ -44,8 +44,8 @@ impl<E: Executor + Sync> Pass<E> for TosaToTensor {
         "tosa-to-tensor"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

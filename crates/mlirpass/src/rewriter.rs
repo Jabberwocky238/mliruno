@@ -5,7 +5,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{At, Attr, BlockId, Context, Mapping, Op, OpId, Operation, RegionId, Slot, StaticSingleAssignment, Sym, Ty, Use, ValueId};
+use functable::Executor;
+use mlircontext::{At, Attr, BlockId, Context, ControlFlowGraph, Lend, Loan, Mapping, Op, OpId, Operation, RegionId, Slot, StaticSingleAssignment, Sym, Ty, Use, ValueId};
 use mlirformat::Dialects;
 
 /// 一处改动：规则驱动据此决定哪些 op 要再看一遍
@@ -95,7 +96,7 @@ impl<'s, 'a, L> Rewriter<'s, 'a, L> {
 /// 建 op、改 op
 impl<L: Listen> Rewriter<'_, '_, L> {
     /// 告诉监听者
-    fn note(&mut self, c: Change) {
+    pub(crate) fn note(&mut self, c: Change) {
         if L::ACTIVE {
             self.listen.change(c);
         }
@@ -187,13 +188,6 @@ impl<L: Listen> Rewriter<'_, '_, L> {
     pub fn move_to(&mut self, op: OpId, at: At) {
         self.edit().op_mut(op).move_to(at);
         self.note(Change::Modified(op));
-    }
-
-    /// 由 `f` 改 `op` 自己（行为按 op 类型写回字段用）；`f` 给出改了没有
-    pub(crate) fn modify(&mut self, op: OpId, f: impl FnOnce(&mut StaticSingleAssignment<'_>) -> bool) -> bool {
-        let ok = f(self.edit());
-        self.note(Change::Modified(op));
-        ok
     }
 
     /// 把 op `t`（与 `op` 同名、分组不变）原地写回 `op`；写不回时不动、返回 `false`
@@ -356,6 +350,17 @@ impl<L: Listen> Rewriter<'_, '_, L> {
         }
     }
 
+    /// 新建一个类型为 `ty` 的占位值：先用着，定义有了再用 [`Self::define`] 换掉
+    pub(crate) fn forward(&mut self, ty: Ty) -> ValueId {
+        self.edit().forward(ty)
+    }
+
+    /// 占位值 `v` 换成真的 `value`，占位值去掉；每个使用者算作修改
+    pub(crate) fn define(&mut self, v: ValueId, value: ValueId) {
+        self.replace_all_uses(v, value);
+        self.edit().value_mut(v).define(value);
+    }
+
     /// 把 `op` 的结果 `v` 的类型原地改成 `ty`
     pub(crate) fn set_result_type(&mut self, op: OpId, v: ValueId, ty: Ty) {
         self.edit().value_mut(v).set_ty(ty);
@@ -389,6 +394,21 @@ impl<L: Listen> Rewriter<'_, '_, L> {
     /// 在 region `r` 的第 `index` 个位置新建一个没有参数的空块
     pub fn insert_block(&mut self, r: RegionId, index: usize) -> BlockId {
         self.edit().region_mut(r).insert_block(index)
+    }
+
+    /// 新建一个不在任何 region 里的空块（再用 [`Self::move_block`] 放进 region）
+    pub fn create_block(&mut self) -> BlockId {
+        self.edit().create_block()
+    }
+
+    /// 新建一个不属于任何 op 的空 region
+    pub fn create_region(&mut self) -> RegionId {
+        self.edit().create_region()
+    }
+
+    /// 删掉不属于任何 op 的空 region `r`
+    pub fn erase_region(&mut self, r: RegionId) {
+        self.edit().region_mut(r).erase();
     }
 
     /// 给块 `b` 末尾加一个类型为 `ty` 的参数
@@ -549,6 +569,19 @@ impl<L: Listen> Rewriter<'_, '_, L> {
         for c in gone {
             self.note(c);
         }
+    }
+}
+
+/// 借出子 op 并行处理
+impl<L> Rewriter<'_, '_, L> {
+    /// 各自借出 `ops`，见 [`mlircontext::Lend::lend`]；处理完用 [`Self::unlend`] 归还
+    pub(crate) fn lend(&mut self, ops: &[OpId]) -> Vec<Loan<'_>> {
+        self.edit().lend(ops)
+    }
+
+    /// 归还 [`Self::lend`] 借出的
+    pub(crate) fn unlend(&mut self, exec: &impl Executor, children: Vec<ControlFlowGraph>) {
+        self.edit().unlend(exec, children).expect("归还借出的 op");
     }
 }
 

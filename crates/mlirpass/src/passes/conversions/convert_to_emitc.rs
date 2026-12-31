@@ -8,12 +8,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::StaticSingleAssignment;
 use mlircontext::OpId;
 
 use super::emitc_lower::EmitcTypes;
 use super::{FuncToEmitC, Lowering, arith_to_emitc, memref_to_emitc};
-use crate::{Pass, PassCx, PassError, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleTable};
 
 /// 有转到 emitc 规则的方言
 const DIALECTS: [&str; 3] = ["arith", "func", "memref"];
@@ -68,10 +67,10 @@ impl<E: Executor + Sync> Pass<E> for ConvertToEmitC {
         self.func.is_some()
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         if let Some(f) = &self.func {
-            f.run((exec, cx), ssa, op)?;
+            f.run(exec, rw, op)?;
         }
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }

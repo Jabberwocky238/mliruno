@@ -22,7 +22,7 @@ use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::context::StaticSingleAssignment;
 use mliruno::format::{Dialects, SymbolOp, Table};
 use functable::Executor;
-use mliruno::pass::{Behaviors, P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{Behaviors, P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 与环里的调用点放宽一倍、`#[inline(always)]` 不受限，见内联 pass）。
@@ -328,11 +328,10 @@ impl Machine {
     /// （`llvm-sroa`，跳过它的每一次）或带序号的 `<序号>-<pass 名>`（`19-llvm-sroa`，序号同 dump 的文件名，只跳这一次）。
     /// 都没设时整条管线一起跑（按函数的 pass 成组并行）
     fn run_passes(&self, (exec, ctx): (&(impl Executor + Sync + 'static), &Context), (dialects, behaviors): (&Dialects, &Behaviors), ssa: &mut StaticSingleAssignment<'_>, path: &Path, optimize: bool) -> Result<(), mliruno::pass::PassError> {
-        let cx = PassCx::new(ctx, dialects, behaviors);
         let dir = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from);
         let skip: Vec<String> = std::env::var("MLIRUNO_SKIP_PASS").map(|s| s.split(',').map(|x| String::from(x.trim())).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
         if dir.is_none() && skip.is_empty() {
-            return self.passes(optimize).run((exec, cx), ssa);
+            return self.passes(optimize).run(exec, dialects, behaviors, ssa);
         }
         let filter = std::env::var("MLIRUNO_DUMP_FILTER").ok();
         let only: Option<Vec<usize>> = std::env::var("MLIRUNO_DUMP_PASSES").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect());
@@ -358,7 +357,7 @@ impl Machine {
             if skip.iter().any(|x| *x == name || *x == numbered) {
                 continue;
             }
-            let r = pm.run((exec, cx), ssa);
+            let r = pm.run(exec, dialects, behaviors, ssa);
             dump(ssa, i + 1, &name);
             r?;
         }

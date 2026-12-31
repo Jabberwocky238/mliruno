@@ -47,8 +47,8 @@ use mlircontext::{At, StaticSingleAssignment};
 use self::emit::{Class, R31, XV};
 use super::call_shape::{param_classes, retype_block_args};
 use super::instruction_select::{InstructionSelect, SelectTarget};
-use super::{Build, Split};
-use crate::{PassCx, PassError, RuleRewriter, RuleTable};
+use super::Split;
+use crate::{PassError, PassRewriter, RuleTable};
 
 /// llvm → aarch64 选指令（公共遍历见 [`InstructionSelect`]）
 pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<Aapcs64>>;
@@ -115,19 +115,17 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
         "convert-llvm-to-aarch64"
     }
 
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError> {
-        let ctx = cx.ctx();
-        let region = ssa.op(f).regions()[0];
-        super::overflow_idiom::recognize(ssa, cx.dialects(), region, false);
-        super::llvm_lower::prepare(ssa, region);
-        let blocks = ssa.region(region).blocks().to_vec();
+    fn prologue(&self, pass: &str, rw: &mut PassRewriter<'_, '_>, f: OpId) -> Result<bool, PassError> {
+        let ctx = rw.ctx();
+        let region = rw.ssa().op(f).regions()[0];
+        super::overflow_idiom::recognize(rw, region, false);
+        super::llvm_lower::prepare(rw, region);
+        let blocks = rw.ssa().region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };
-        let mut b = Build::new(ssa, cx.dialects());
-        let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
-        entry_args::<A>(pass, &mut b, entry, attrs)?;
-        retype_block_args(pass, ctx, &mut b, rest, emit::virt)?;
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-        mem::frame_objects(&mut rw, f);
+        let attrs = rw.ssa().op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
+        entry_args::<A>(pass, rw, entry, attrs)?;
+        retype_block_args(pass, ctx, rw, rest, emit::virt)?;
+        mem::frame_objects(&mut rw.tracked(), f);
         Ok(true)
     }
 
@@ -148,8 +146,8 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
         matches!(name, "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison" | "llvm.shufflevector")
     }
 
-    fn join(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-        join_vectors(ssa, root);
+    fn join(&self, rw: &mut PassRewriter<'_, '_>, root: OpId) {
+        join_vectors(rw, root);
     }
 
     fn removable(&self, name: &str) -> bool {
@@ -188,34 +186,34 @@ fn has_effects(name: &str) -> bool {
 /// 向量的成对转换 `!aarch64.v<排列>` → llvm 值 → `!aarch64.q` / `s` / `d`（结果的排列与使用者要的虚拟寄存器类型不同名；
 /// 标量浮点是第 0 道）：
 /// 都是同一个 128 位寄存器，直接接上；虚拟的 `w` → `x` 同样直接接上；余下的交给 [`ReconcileUnrealizedCasts`]
-fn join_vectors(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-    let ctx = &ssa.ctx().clone();
+fn join_vectors(rw: &mut PassRewriter<'_, '_>, root: OpId) {
+    let ctx = rw.ctx();
     let q = |t: Ty| aarch64::Fpr::from_type(ctx, t).is_ok_and(|f| f.size == FpSize::Q);
-    for o in Split::ops_within(ssa, root, &[]) {
-        let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { continue };
-        let ([x], [out]) = (&c.inputs[..], ssa.op(o).results()) else { continue };
+    for o in Split::ops_within(rw.ssa(), root, &[]) {
+        let Some(c) = rw.ssa().op(o).get::<UnrealizedConversionCast>() else { continue };
+        let ([x], [out]) = (&c.inputs[..], rw.ssa().op(o).results()) else { continue };
         let (x, out) = (*x, *out);
-        let Some(first) = ssa.value(x).defining::<UnrealizedConversionCast>() else { continue };
+        let Some(first) = rw.ssa().value(x).defining::<UnrealizedConversionCast>() else { continue };
         let [src] = first.inputs[..] else { continue };
         // 向量 ⇄ 标量浮点也是同一个寄存器：取出的第 0 道按读它的 op 的宽度读；写 `s` / `d` 的指令把高位清零，就是只有第 0 道的向量
         let fp = |t: Ty| aarch64::Fpr::from_type(ctx, t).is_ok();
-        let (a, b) = (ssa.value(src).ty(), ssa.value(out).ty());
+        let (a, b) = (rw.ssa().value(src).ty(), rw.ssa().value(out).ty());
         // 虚拟的 w → x（零扩展的取数 `ldrb` / `ldrh` / `ldr w` 的结果在定义转换前就被当 x 取用了）：写 w 清零高 32 位，同一个寄存器
         let virt_gpr = |t: Ty, wide: bool| Gpr::from_type(ctx, t).is_ok_and(|g| g.wide == wide && g.num.is_none());
         if (fp(a) && fp(b) && (q(a) || q(b))) || (virt_gpr(a, false) && virt_gpr(b, true)) {
-            ssa.value_mut(out).replace_all_uses(src);
+            rw.replace_all_uses(out, src);
         }
     }
 }
 
 /// 入口块参数按调用约定（[`ctrl::Conv::assign`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
 /// 使用者）；`i128` 的高半添一个参数；放在栈上的从进入时的 `sp` 起读出，参数删掉。`attrs`：函数的 `arg_attrs`
-fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, attrs: Option<Attr>) -> Result<(), PassError> {
-    let ctx = &b.ssa.ctx().clone();
-    let args = b.ssa.block(entry).args().to_vec();
-    let classes = param_classes(pass, ctx, b, &args)?;
+fn entry_args<A: ABI + 'static>(pass: &str, rw: &mut PassRewriter<'_, '_>, entry: mlircontext::BlockId, attrs: Option<Attr>) -> Result<(), PassError> {
+    let ctx = rw.ctx();
+    let args = rw.ssa().block(entry).args().to_vec();
+    let classes = param_classes(pass, ctx, rw.ssa(), &args)?;
     let locs = ctrl::Conv::<A>::of_attrs(ctx, attrs, args.len()).assign(&classes);
-    let first = b.ssa.block(entry).first_op();
+    let first = rw.ssa().block(entry).first_op();
     let at = move || match first {
         Some(o) => At::Before(o),
         None => At::End(entry),
@@ -224,7 +222,7 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
     let mut sp = None;
     let mut gone = Vec::new();
     for (i, ((&a, cs), ls)) in args.iter().zip(&classes).zip(&locs).enumerate() {
-        let old = b.ty(a);
+        let old = rw.ty_of(a);
         let mut vals = Vec::with_capacity(ls.len());
         let mut copies = Vec::with_capacity(ls.len());
         for (p, (&c, &l)) in cs.iter().zip(ls).enumerate() {
@@ -233,19 +231,19 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     let phys = ctrl::reg(c, n);
                     // 第一部分用原参数，其余的添新参数
                     let x = if p == 0 {
-                        b.ssa.value_mut(a).set_ty(phys.ty(ctx));
+                        rw.set_type(a, phys.ty(ctx));
                         a
                     } else {
-                        b.ssa.block_mut(entry).add_arg(phys.ty(ctx), None)
+                        rw.add_arg(entry, phys.ty(ctx))
                     };
                     // AAPCS64 不保证窄整数的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
                     let v = match (phys, c) {
-                        (DataReg::Gpr(_), Class::X(1)) => b.value(&aarch64::AndImm { rn: x, rd: XV, imm: 1, ..Default::default() }, at()),
-                        (DataReg::Gpr(_), _) => b.value(&aarch64::AddImm { rn: x, rd: XV, imm: Lo12::Imm(0), lsl12: false, ..Default::default() }, at()),
-                        (DataReg::Fpr(f), _) if f.size == FpSize::Q => b.value(&aarch64::OrrV { rn: x, rm: x, rd: aarch64::VBytes::Q, ..Default::default() }, at()),
-                        (DataReg::Fpr(f), _) => b.value(&aarch64::Fmov { rn: x, rd: emit::fv(f.size), ..Default::default() }, at()),
+                        (DataReg::Gpr(_), Class::X(1)) => rw.new_value(&aarch64::AndImm { rn: x, rd: XV, imm: 1, ..Default::default() }, at()),
+                        (DataReg::Gpr(_), _) => rw.new_value(&aarch64::AddImm { rn: x, rd: XV, imm: Lo12::Imm(0), lsl12: false, ..Default::default() }, at()),
+                        (DataReg::Fpr(f), _) if f.size == FpSize::Q => rw.new_value(&aarch64::OrrV { rn: x, rm: x, rd: aarch64::VBytes::Q, ..Default::default() }, at()),
+                        (DataReg::Fpr(f), _) => rw.new_value(&aarch64::Fmov { rn: x, rd: emit::fv(f.size), ..Default::default() }, at()),
                     };
-                    copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
+                    copies.push(rw.ssa().value(v).defining_op().expect("刚建的拷贝"));
                     v
                 }
                 AbiLoc::Stack(off) => {
@@ -254,7 +252,7 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     }
                     let sp = *sp.get_or_insert_with(|| {
                         let sp_ty: Ty = Gpr::x(R31).ty(ctx);
-                        b.ssa.block_mut(entry).add_arg(sp_ty, None)
+                        rw.add_arg(entry, sp_ty)
                     });
                     let offset = Lo12::Imm(off);
                     let rt = DataReg::Gpr(XV);
@@ -263,30 +261,28 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     match c {
                         // `i1` 取最低位（同寄存器里的）：调用方不保证其余各位
                         Class::X(1) => {
-                            let x = b.value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at());
-                            b.value(&aarch64::AndImm { rn: x, rd: XV, imm: 1, ..Default::default() }, at())
+                            let x = rw.new_value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at());
+                            rw.new_value(&aarch64::AndImm { rn: x, rd: XV, imm: 1, ..Default::default() }, at())
                         }
                         // 高位不定义的约定：零扩展取数（同 LLVM）
-                        Class::X(w) if w <= 8 => b.value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
-                        Class::X(w) if w <= 16 => b.value(&aarch64::Ldrh { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
-                        Class::X(w) if w <= 32 => b.value(&aarch64::Ldr { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
-                        Class::X(_) => b.value(&aarch64::Ldr { rt, rn: sp, offset, unscaled, ..Default::default() }, at()),
+                        Class::X(w) if w <= 8 => rw.new_value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
+                        Class::X(w) if w <= 16 => rw.new_value(&aarch64::Ldrh { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
+                        Class::X(w) if w <= 32 => rw.new_value(&aarch64::Ldr { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
+                        Class::X(_) => rw.new_value(&aarch64::Ldr { rt, rn: sp, offset, unscaled, ..Default::default() }, at()),
                         Class::F32 | Class::F64 | Class::V { .. } => {
                             let size = c.fp_reg().expect("浮点");
-                            b.value(&aarch64::Ldr { rt: DataReg::Fpr(aarch64::Fpr { size, num: None }), rn: sp, offset, unscaled, ..Default::default() }, at())
+                            rw.new_value(&aarch64::Ldr { rt: DataReg::Fpr(aarch64::Fpr { size, num: None }), rn: sp, offset, unscaled, ..Default::default() }, at())
                         }
                     }
                 }
             };
             vals.push(v);
         }
-        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, at());
-        let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
-        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
+        let back = rw.new_value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, at());
+        let cast = rw.ssa().value(back).defining_op().expect("刚建的转换");
+        rw.replace_uses_if(a, back, |u| u.op != cast && !copies.contains(&u.op));
     }
-    for &i in gone.iter().rev() {
-        b.ssa.block_mut(entry).erase_arg(i);
-    }
+    rw.erase_block_args(entry, &gone);
     Ok(())
 }
 

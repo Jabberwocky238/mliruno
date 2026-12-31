@@ -33,7 +33,7 @@ use crate::passes::conversions::instruction_select::{InstructionSelect, SelectTa
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 
 use super::{block_args, const_pool, removable};
-use crate::{PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{PassError, PassRewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`；公共遍历见 [`InstructionSelect`]）
 pub type ArithToRiscv<X = riscv::Rv64> = InstructionSelect<ArithRiscvSelect<X>>;
@@ -94,14 +94,13 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     }
 
     /// 块参数按调用约定换成寄存器；帧对象（入口块里静态大小的 `memref.alloca`）先放好，见 [`memref::frame_objects`]
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError> {
+    fn prologue(&self, pass: &str, rw: &mut PassRewriter<'_, '_>, f: OpId) -> Result<bool, PassError> {
         // 声明（没有函数体）
-        if ssa.region(ssa.op(f).regions()[0]).blocks().is_empty() {
+        if rw.ssa().region(rw.ssa().op(f).regions()[0]).blocks().is_empty() {
             return Ok(false);
         }
-        block_args(pass, cx, ssa, f, self.cc)?;
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-        memref::frame_objects::<X>(&mut rw, f);
+        block_args(pass, rw, f, self.cc)?;
+        memref::frame_objects::<X>(&mut rw.tracked(), f);
         Ok(true)
     }
 
@@ -129,13 +128,13 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     }
 
     /// 函数头：签名换成入口块参数的类型、常量池；整个模块一起做时没有函数体的声明删掉（调用按符号名），只跑在单个函数上时不删
-    fn header(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, single: bool) {
-        if !single && ssa.region(ssa.op(f).regions()[0]).blocks().is_empty() {
-            ssa.op_mut(f).erase();
+    fn header(&self, rw: &mut PassRewriter<'_, '_>, f: OpId, single: bool) {
+        if !single && rw.ssa().region(rw.ssa().op(f).regions()[0]).blocks().is_empty() {
+            rw.erase(f);
             return;
         }
-        signature(ssa, f);
-        const_pool(cx, ssa, f);
+        signature(rw, f);
+        const_pool(rw, f);
     }
 
     /// 整个模块一起做（声明要在函数头里删）
@@ -150,14 +149,14 @@ fn is_source(name: &str) -> bool {
 }
 
 /// 函数头：签名换成入口块参数的类型、没有结果
-fn signature(ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
-    let ctx = &ssa.ctx().clone();
-    let Some(&entry) = ssa.region(ssa.op(f).regions()[0]).blocks().first() else { return };
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
-    let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
+fn signature(rw: &mut PassRewriter<'_, '_>, f: OpId) {
+    let ctx = rw.ctx();
+    let Some(&entry) = rw.ssa().region(rw.ssa().op(f).regions()[0]).blocks().first() else { return };
+    let inputs: Vec<Ty> = rw.ssa().block(entry).args().iter().map(|&a| rw.ssa().value(a).ty()).collect();
+    let Some(mut fo) = rw.ssa().op(f).get::<func::FuncOp>() else { return };
     fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: Vec::new().into() });
     // 同一个 op 换属性，不会失败
-    let _ = ssa.op_mut(f).update(&fo);
+    let _ = rw.update(f, &fo);
 }
 
 #[cfg(test)]

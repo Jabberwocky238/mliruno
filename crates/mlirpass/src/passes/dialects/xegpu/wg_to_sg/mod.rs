@@ -15,10 +15,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{BlockId, OpId, Ty, ValueId, Context, Attr, TypeTrait};
 use mlirformat::dialects::{builtin, scf};
-use mlircontext::{At, Def, StaticSingleAssignment};
+use mlircontext::{At, Def};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, RuleRewriter, PassRewriter};
 
 /// xegpu 工作组到子组分发
 #[derive(Default)]
@@ -62,7 +62,6 @@ impl St {
 
 /// 改写时用到的上下文
 pub(super) struct Cx<'c, 'r, 'a> {
-    pub(super) pass: PassCx<'c>,
     pub(super) rw: &'c mut RuleRewriter<'r, 'a>,
     pub(super) st: &'c mut St,
     pub(super) info: &'c LayoutSnapshot,
@@ -299,14 +298,14 @@ impl<E: Executor + Sync> Pass<E> for XeGPUWgToSgDistribute {
         "xegpu-wg-to-sg-distribute"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
-        let info = LayoutSnapshot::collect(ssa, &ops);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().skip(1).collect();
+        let info = LayoutSnapshot::collect(rw.ssa(), &ops);
         let mut st = St::default();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let mut rules = rw.tracked();
         {
-            let mut c = Cx { pass: cx, rw: &mut rw, st: &mut st, info: &info };
+            let mut c = Cx { rw: &mut rules, st: &mut st, info: &info };
             for &o in &ops {
                 if !c.rw.ssa().op(o).exists() {
                     continue;
@@ -325,22 +324,22 @@ impl<E: Executor + Sync> Pass<E> for XeGPUWgToSgDistribute {
                 }
             }
         }
-        finish(&mut rw, &st);
-        drop(rw);
+        finish(&mut rules, &st);
+        drop(rules);
         for (new, keep) in core::mem::take(&mut st.attrs) {
-            if ssa.op(new).exists() {
-                ssa.op_mut(new).edit(|o, _| o.attrs_mut().extend(keep));
+            if rw.ssa().op(new).exists() {
+                rw.edit_op(new, |o, _| o.attrs_mut().extend(keep));
             }
         }
         for &o in &st.strip {
-            if ssa.op(o).exists() {
-                ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|_, v| !is_layout(ctx, v)));
+            if rw.ssa().op(o).exists() {
+                rw.edit_op(o, |op, ctx| op.retain_attrs(|_, v| !is_layout(ctx, v)));
             }
         }
         // 去掉临时布局属性（MLIR `removeTemporaryLayoutAttrs`）
-        let all: Vec<OpId> = ssa.op(op).preorder().collect();
+        let all: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         for o in all {
-            ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|n, v| !(is_layout(ctx, v) && (ctx.sym_str(n).starts_with("layout_operand_") || ctx.sym_str(n).starts_with("layout_result_")))));
+            rw.edit_op(o, |op, ctx| op.retain_attrs(|n, v| !(is_layout(ctx, v) && (ctx.sym_str(n).starts_with("layout_operand_") || ctx.sym_str(n).starts_with("layout_result_")))));
         }
         Ok(())
     }

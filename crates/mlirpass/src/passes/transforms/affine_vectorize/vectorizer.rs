@@ -11,11 +11,10 @@ use mlirformat::dialects::{affine, arith, ub, vector};
 use mlircontext::{Def, Mapping, StaticSingleAssignment};
 
 use super::{AffineLoops, Cursor, Kind, Reduction};
-use crate::{PassCx, RuleRewriter};
+use crate::RuleRewriter;
 
 pub(super) struct Vectorizer<'v, 's, 'a> {
     rw: RuleRewriter<'s, 'a>,
-    pub(super) cx: PassCx<'v>,
     pub(super) sizes: &'v [i64],
     loop_dim: &'v BTreeMap<OpId, usize>,
     pub(super) reductions: &'v BTreeMap<OpId, Vec<Reduction>>,
@@ -32,14 +31,10 @@ pub(super) struct Vectorizer<'v, 's, 'a> {
 }
 
 impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
-    pub(super) fn new(cx: PassCx<'v>, ssa: &'s mut StaticSingleAssignment<'a>, sizes: &'v [i64], loop_dim: &'v BTreeMap<OpId, usize>, reductions: &'v BTreeMap<OpId, Vec<Reduction>>) -> Self
-    where
-        'v: 's,
-    {
-        let top = ssa.cfg().top();
+    pub(super) fn new(rw: RuleRewriter<'s, 'a>, sizes: &'v [i64], loop_dim: &'v BTreeMap<OpId, usize>, reductions: &'v BTreeMap<OpId, Vec<Reduction>>) -> Self {
+        let top = rw.ssa().cfg().top();
         Self {
-            rw: RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors()),
-            cx,
+            rw,
             sizes,
             loop_dim,
             reductions,
@@ -58,8 +53,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         self.rw.ssa()
     }
 
-    pub(super) fn an(&self) -> AffineLoops<'v, '_, 'a> {
-        AffineLoops { cx: self.cx, ssa: self.rw.ssa(), combine: self.rw.behaviors().combine() }
+    pub(super) fn an(&self) -> AffineLoops<'s, '_, 'a> {
+        AffineLoops { dialects: self.rw.dialects(), ssa: self.rw.ssa(), combine: self.rw.behaviors().combine() }
     }
 
     fn vec_type(&self, ctx: &Context, elem: Ty) -> Ty {

@@ -14,7 +14,7 @@ use mlircontext::OpId;
 use mlircontext::StaticSingleAssignment;
 
 use super::{ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, FuncToLlvm, IndexToLlvm, LlvmTypes, MathToLlvm, MemRefToLlvm, NvvmToLlvm, UbToLlvm, VectorToLlvm, VectorToLlvmOptions};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// 支持的方言，按转换先后
 const DIALECTS: [&str; 10] = ["func", "arith", "cf", "complex", "index", "math", "memref", "nvvm", "ub", "vector"];
@@ -86,10 +86,10 @@ impl<E: Executor + Sync> Pass<E> for ConvertToLlvm {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        for d in self.dialects(ssa, op) {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        for d in self.dialects(rw.ssa(), op) {
             if let Some(p) = self.lowering(d) {
-                p.run((exec, cx), ssa, op)?;
+                p.run(exec, rw, op)?;
             }
         }
         Ok(())

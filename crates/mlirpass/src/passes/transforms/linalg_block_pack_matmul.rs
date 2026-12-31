@@ -20,7 +20,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::{ComposedApply, Ofr};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `-linalg-block-pack-matmul` 的选项
 #[derive(Clone, Debug)]
@@ -74,8 +74,8 @@ impl<E: Executor + Sync> Pass<E> for LinalgBlockPackMatmul {
         "linalg-block-pack-matmul"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

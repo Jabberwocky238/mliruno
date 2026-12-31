@@ -4,10 +4,9 @@
 use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::{bufferization, tensor};
-use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 /// `tensor.empty` → `bufferization.alloc_tensor`
 pub struct EmptyTensorToAllocTensor {
@@ -34,8 +33,8 @@ impl<E: Executor + Sync> Pass<E> for EmptyTensorToAllocTensor {
         "empty-tensor-to-alloc-tensor"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

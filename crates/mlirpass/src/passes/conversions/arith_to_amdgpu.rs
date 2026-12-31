@@ -18,9 +18,8 @@ use functable::Executor;
 use mlircontext::{FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApFloat, Const, Scalar, Shaped};
 use mlirformat::dialects::{amdgpu, arith, llvm, rocdl, vector};
-use mlircontext::StaticSingleAssignment;
 
-use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Chipset, Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX950: Chipset = Chipset::new(9, 5, 0);
@@ -52,8 +51,8 @@ impl<E: Executor + Sync> Pass<E> for ArithToAmdgpu {
         "convert-arith-to-amdgpu"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

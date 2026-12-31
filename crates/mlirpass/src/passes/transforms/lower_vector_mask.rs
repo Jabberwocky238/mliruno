@@ -9,10 +9,9 @@ use alloc::vec;
 use functable::Executor;
 use mlircontext::{AttrData, OpId, TypeData};
 use mlirformat::dialects::{arith, vector};
-use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::register_mask_folds;
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// lower-vector-mask
 pub struct LowerVectorMask {
@@ -40,8 +39,8 @@ impl<E: Executor + Sync> Pass<E> for LowerVectorMask {
         "lower-vector-mask"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

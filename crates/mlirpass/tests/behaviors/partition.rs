@@ -4,7 +4,7 @@
 use mlircontext::{Context, OpId, ValueId};
 use mlirformat::AffineMap;
 use mlircontext::StaticSingleAssignment;
-use mlirpass::{Behaviors, IteratorType, Partition, Partitioner, ShardPartition, Shared, Sharding, trivially_shardable};
+use mlirpass::{Behaviors, IteratorType, Partition, Partitioner, ShardPartition, SharedPartition, Sharding, trivially_shardable};
 
 use crate::run_with;
 use crate::test_dialect::{Clamp, Copy};
@@ -54,7 +54,7 @@ fn unregistered_op_fully_replicated() {
 #[test]
 fn shared_trivial_shards_result() {
     let out = partition("test.copy", |b| {
-        b.op::<Copy>().partition_shared(Shared::Trivial);
+        b.op::<Copy>().partition_shared(SharedPartition::Trivial);
     });
     assert!(out.contains("test.copy %arg0 : tensor<1xi32>"), "{out}");
 }
@@ -62,7 +62,7 @@ fn shared_trivial_shards_result() {
 #[test]
 fn shared_replicated_keeps_full_result() {
     let out = partition("test.copy", |b| {
-        b.op::<Copy>().partition_shared(Shared::Replicated);
+        b.op::<Copy>().partition_shared(SharedPartition::Replicated);
     });
     assert!(!out.contains("test.copy %arg0 : tensor<1xi32>"), "{out}");
 }

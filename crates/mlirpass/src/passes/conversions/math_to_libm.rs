@@ -16,10 +16,10 @@ use functable::Executor;
 use mlircontext::{AttrData, Dim, FloatKind, TypeData, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use super::{Build, Split};
-use crate::{Pass, PassCx, PassError};
+use super::Split;
+use crate::{Pass, PassRewriter, PassError};
 
 /// math → libm 调用
 #[derive(Debug, Default, Clone, Copy)]
@@ -81,18 +81,18 @@ impl<E: Executor + Sync> Pass<E> for MathToLibm {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let name = Pass::<E>::name(self);
-        let needed = Split::run_with((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
-            let mut need = Self::work(cx, ssa, root, skip);
+        let needed = Split::run_with(exec, name, rw, op, &|rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
+            let mut need = Self::work(rw, root, skip);
             // 子任务（各函数，按出现先后）在前，本层的在后
             let mut all: Needed = kids.into_iter().flatten().collect();
             all.append(&mut need);
             Ok(all)
         })?;
-        Self::declare(cx, ssa, op, needed);
-        if let Some(o) = Split::ops_within(ssa, op, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("math.")) {
-            return Err(PassError::new(name, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
+        Self::declare(rw, op, needed);
+        if let Some(o) = Split::ops_within(rw.ssa(), op, &[]).into_iter().find(|&o| rw.ssa().op(o).name().starts_with("math.")) {
+            return Err(PassError::new(name, alloc::format!("`{}` 没能转换", rw.ssa().op(o).name())).at(o));
         }
         Ok(())
     }
@@ -100,17 +100,16 @@ impl<E: Executor + Sync> Pass<E> for MathToLibm {
 
 impl MathToLibm {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的 math op 换成调用，交回用到的函数
-    fn work(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) -> Needed {
-        let ctx = cx.ctx();
+    fn work(rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId]) -> Needed {
+        let ctx = rw.ctx();
         let mut need = Needed::new();
-        let ops = Split::ops_within(ssa, root, skip);
-        let mut b = Build::new(ssa, cx.dialects());
+        let ops = Split::ops_within(rw.ssa(), root, skip);
         for o in ops {
-            let Some(&(_, base)) = TABLE.iter().find(|(n, _)| b.ssa.op(o).name() == *n) else { continue };
-            let [res] = b.ssa.op(o).results() else { continue };
-            let ty = b.ty(*res);
-            let operands = b.ssa.op(o).operands().to_vec();
-            if operands.iter().any(|&v| b.ssa.value(v).ty() != ty) {
+            let Some(&(_, base)) = TABLE.iter().find(|(n, _)| rw.ssa().op(o).name() == *n) else { continue };
+            let [res] = rw.ssa().op(o).results() else { continue };
+            let ty = rw.ty_of(*res);
+            let operands = rw.ssa().op(o).operands().to_vec();
+            if operands.iter().any(|&v| rw.ssa().value(v).ty() != ty) {
                 continue;
             }
             let at = At::Before(o);
@@ -123,7 +122,7 @@ impl MathToLibm {
                         continue;
                     }
                     let zero = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym("<0.000000e+00>"), ty: Some(ty) };
-                    let mut acc = b.value(&arith::Constant { value: ctx.attr(zero), result: ty, ..Default::default() }, at);
+                    let mut acc = rw.new_value(&arith::Constant { value: ctx.attr(zero), result: ty, ..Default::default() }, at);
                     let n: i64 = shape.iter().product();
                     for lin in 0..n {
                         let mut pos = alloc::vec![0i64; shape.len()];
@@ -135,36 +134,35 @@ impl MathToLibm {
                         let static_position = ctx.dense_array(64, &pos[..]);
                         let scalars: Vec<ValueId> = operands
                             .iter()
-                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position, result: elem, ..Default::default() }, at))
+                            .map(|&v| rw.new_value(&vector::ExtractOp { source: v, static_position, result: elem, ..Default::default() }, at))
                             .collect();
-                        let Some(x) = scalar(&mut b, base, elem, &scalars, at, &mut need) else { break };
-                        acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: ty, ..Default::default() }, at);
+                        let Some(x) = scalar(rw, base, elem, &scalars, at, &mut need) else { break };
+                        acc = rw.new_value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: ty, ..Default::default() }, at);
                     }
                     acc
                 }
-                _ => match scalar(&mut b, base, ty, &operands, at, &mut need) {
+                _ => match scalar(rw, base, ty, &operands, at, &mut need) {
                     Some(v) => v,
                     None => continue,
                 },
             };
-            b.ssa.op_mut(o).replace(&[v]);
+            rw.replace(o, &[v]);
         }
         need
     }
 
     /// 在模块（`root`）开头补上还没有的声明：按第一次用到的先后逐个插在开头（同 MLIR，结果是倒序）
-    fn declare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, needed: Needed) {
-        let ctx = cx.ctx();
-        let Some(&r) = ssa.op(root).regions().first() else { return };
-        let Some(&top) = ssa.region(r).blocks().first() else { return };
-        let mut existing: Vec<String> = ssa.block(top).ops().filter_map(|o| ssa.op(o).get::<func::FuncOp>()).map(|f| f.sym_name).collect();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn declare(rw: &mut PassRewriter<'_, '_>, root: OpId, needed: Needed) {
+        let ctx = rw.ctx();
+        let Some(&r) = rw.ssa().op(root).regions().first() else { return };
+        let Some(&top) = rw.ssa().region(r).blocks().first() else { return };
+        let mut existing: Vec<String> = rw.ssa().block(top).ops().filter_map(|o| rw.ssa().op(o).get::<func::FuncOp>()).map(|f| f.sym_name).collect();
         for (name, sig) in needed {
             if existing.contains(&name) {
                 continue;
             }
             existing.push(name.clone());
-            b.op(
+            rw.create_at(
                 &func::FuncOp {
                     sym_name: name,
                     function_type: sig.ty(ctx),
@@ -179,24 +177,24 @@ impl MathToLibm {
 }
 
 /// 标量调用（ScalarOpToLibmCall）；`f16` / `bf16` 先提升到 `f32`（PromoteOpToF32）；其他类型为 `None`
-fn scalar(b: &mut Build<'_, '_>, base: &str, ty: Ty, operands: &[ValueId], at: At, need: &mut Needed) -> Option<ValueId> {
-    let ctx = &b.ssa.ctx().clone();
+fn scalar(rw: &mut PassRewriter<'_, '_>, base: &str, ty: Ty, operands: &[ValueId], at: At, need: &mut Needed) -> Option<ValueId> {
+    let ctx = rw.ctx();
     match ctx.ty_data(ty) {
-        &TypeData::Float(mlircontext::FloatKind::F64) => Some(call(b, String::from(base), ty, operands, at, need)),
-        &TypeData::Float(mlircontext::FloatKind::F32) => Some(call(b, alloc::format!("{base}f"), ty, operands, at, need)),
+        &TypeData::Float(mlircontext::FloatKind::F64) => Some(call(rw, String::from(base), ty, operands, at, need)),
+        &TypeData::Float(mlircontext::FloatKind::F32) => Some(call(rw, alloc::format!("{base}f"), ty, operands, at, need)),
         TypeData::Float(FloatKind::F16 | FloatKind::BF16) => {
             let f32 = Ty::F32;
-            let ext: Vec<ValueId> = operands.iter().map(|&v| b.value(&arith::ExtF { input: v, out: f32, ..Default::default() }, at)).collect();
-            let r = call(b, alloc::format!("{base}f"), f32, &ext, at, need);
-            Some(b.value(&arith::TruncF { input: r, out: ty, ..Default::default() }, at))
+            let ext: Vec<ValueId> = operands.iter().map(|&v| rw.new_value(&arith::ExtF { input: v, out: f32, ..Default::default() }, at)).collect();
+            let r = call(rw, alloc::format!("{base}f"), f32, &ext, at, need);
+            Some(rw.new_value(&arith::TruncF { input: r, out: ty, ..Default::default() }, at))
         }
         _ => None,
     }
 }
 
-fn call(b: &mut Build<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: At, need: &mut Needed) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    let v = b.value(
+fn call(rw: &mut PassRewriter<'_, '_>, name: String, ty: Ty, operands: &[ValueId], at: At, need: &mut Needed) -> ValueId {
+    let ctx = rw.ctx();
+    let v = rw.new_value(
         &func::Call {
             callee: ctx.symbol_ref(&name),
             operands: operands.to_vec(),

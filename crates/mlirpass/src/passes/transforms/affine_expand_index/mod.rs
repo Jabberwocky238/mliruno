@@ -22,10 +22,9 @@ use linearize::LowerLinearize;
 use unroll::VectorUnroll;
 
 use mlircontext::OpId;
-use mlircontext::StaticSingleAssignment;
 
 use super::{Canonicalize, LoopInvariantCodeMotion};
-use crate::{Pass, PassCx, PassError, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleTable};
 
 pub struct AffineExpandIndexOps {
     driver: Canonicalize,
@@ -63,7 +62,7 @@ impl<E: Executor + Sync> Pass<E> for AffineExpandIndexOps {
         if self.as_affine { "affine-expand-index-ops-as-affine" } else { "affine-expand-index-ops" }
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, root)
     }
 }

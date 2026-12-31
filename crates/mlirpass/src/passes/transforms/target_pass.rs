@@ -12,13 +12,13 @@ use mlircontext::StaticSingleAssignment;
 use crate::analysis::Accesses;
 use super::machine::{copy_prop, dead_slot_stores, drop_outgoing_args, redundant_slot_loads, redundant_slot_stores};
 use super::regalloc::{Config, Isa, bodies, sp_class};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 对 `op` 里的函数做什么；只问 [`Config`]，不认具体目标
 pub(super) trait Step: 'static {
     const NAME: &str;
 
-    fn run(exec: (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config) -> Result<(), String>;
+    fn run(exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId, target: &impl Config) -> Result<(), String>;
 }
 
 /// 步骤 `K` 用在目标 `C` 上
@@ -42,8 +42,8 @@ impl<K: Step, C: Config + Send + Sync, E: Executor + Sync> Pass<E> for TargetPas
         true
     }
 
-    fn run(&self, exec: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        K::run(exec, ssa, op, &self.target).map_err(|e| PassError::new(K::NAME, e))
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        K::run(exec, rw, op, &self.target).map_err(|e| PassError::new(K::NAME, e))
     }
 }
 
@@ -56,15 +56,15 @@ pub struct RegAllocStep;
 impl Step for RegAllocStep {
     const NAME: &str = "regalloc-only";
 
-    fn run((exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config) -> Result<(), String> {
-        target.allocate((exec, cx), ssa, op)
+    fn run(exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId, target: &impl Config) -> Result<(), String> {
+        target.allocate(exec, rw, op)
     }
 }
 
 /// 看栈槽的几步都跑完：删掉分配器记在函数上给它们用的出参区
-pub(super) fn finish(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-    for r in bodies(ssa, op) {
-        drop_outgoing_args(ssa, r);
+pub(super) fn finish(rw: &mut PassRewriter<'_, '_>, op: OpId) {
+    for r in bodies(rw.ssa(), op) {
+        drop_outgoing_args(rw, r);
     }
 }
 
@@ -77,12 +77,12 @@ pub struct DeadSlotElimStep;
 impl Step for DeadSlotElimStep {
     const NAME: &str = "dead-slot-elim";
 
-    fn run((_, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config) -> Result<(), String> {
-        let ctx = cx.ctx();
+    fn run(_: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId, target: &impl Config) -> Result<(), String> {
+        let ctx = rw.ctx();
         let isa = &target.isa();
-        for region in bodies(ssa, op) {
-            let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
-            dead_slot_stores(ssa, region, cx.behaviors().roles(), &accesses);
+        for region in bodies(rw.ssa(), op) {
+            let accesses = Accesses::new(rw.ssa(), region, rw.dialects(), |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
+            dead_slot_stores(rw, region, rw.behaviors().roles(), &accesses);
         }
         Ok(())
     }
@@ -97,19 +97,19 @@ pub struct PostRaForwardStep;
 impl Step for PostRaForwardStep {
     const NAME: &str = "post-ra-forward";
 
-    fn run((_, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId, target: &impl Config) -> Result<(), String> {
-        let ctx = cx.ctx();
+    fn run(_: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId, target: &impl Config) -> Result<(), String> {
+        let ctx = rw.ctx();
         let isa = &target.isa();
-        let (roles, regs) = (cx.behaviors().roles(), isa.regs(ctx, true));
+        let (roles, regs) = (rw.behaviors().roles(), isa.regs(ctx, true));
         let phys = |t: Ty| isa.reg_of(ctx, t).and_then(|(c, n)| Some((c, n?)));
-        for region in bodies(ssa, op) {
+        for region in bodies(rw.ssa(), op) {
             let plain = |ssa: &StaticSingleAssignment<'_>, o| roles.plain_operands(ssa, o);
             let saved = |(c, n)| regs.is_callee(c, n);
-            copy_prop(ssa, region, roles, phys, plain, regs.sp, saved);
+            copy_prop(rw, region, roles, phys, plain, regs.sp, saved);
             // 复制传播可能换掉访存的基址，之后再查；删多余的写不影响其余 op 的
-            let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
-            redundant_slot_stores(ssa, region, roles, &accesses, |t| isa.narrow(ctx, t));
-            redundant_slot_loads(ssa, region, roles, &accesses, phys, isa.branch_scratch(), plain, saved);
+            let accesses = Accesses::new(rw.ssa(), region, rw.dialects(), |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
+            redundant_slot_stores(rw, region, roles, &accesses, |t| isa.narrow(ctx, t));
+            redundant_slot_loads(rw, region, roles, &accesses, phys, isa.branch_scratch(), plain, saved);
         }
         Ok(())
     }

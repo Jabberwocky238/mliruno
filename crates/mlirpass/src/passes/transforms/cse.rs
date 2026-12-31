@@ -18,7 +18,7 @@ use mlirformat::{AccessKind, Dialects};
 use crate::analysis::RegionDom;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::behaviors::MemEffects;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 公共子表达式消除
 #[derive(Default)]
@@ -39,33 +39,33 @@ impl<E: Executor + Sync> Pass<E> for CommonSubexpressionElimination {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出并行处理：进入隔离的 op 本来就换新表，互不影响；
         // 之后这里的遍历仍按原顺序判断它们是否 trivially dead，但不再进入
         // 单线程也同样先逐个借出处理（不看线程数），任何线程数产物逐字节相同
         let mut skip = IdSet::default();
-        let children = isolated_children(cx.ctx(), ssa, op);
+        let children = isolated_children(rw.ssa(), op);
         if children.len() > 1 {
-            run_each((exec, cx), self, ssa, children.clone())?;
+            run_each(exec, self, rw, children.clone())?;
             skip.extend(children);
         }
-        eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
+        eliminate(rw, op, &skip);
         Ok(())
     }
 
     /// 成组按函数跑完各函数之后：模块顶层再消除一遍，不进入各函数（顶层没人用的常量等）
-    fn run_top(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let skip: IdSet<OpId> = isolated_children(cx.ctx(), ssa, op).into_iter().collect();
-        eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
+    fn run_top(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let skip: IdSet<OpId> = isolated_children(rw.ssa(), op).into_iter().collect();
+        eliminate(rw, op, &skip);
         Ok(())
     }
 }
 
 /// 在 `op` 之下消除一遍（单线程，不进入 `skip` 里的 op）；有改动返回 `true`。规范化的 `cse-between-iterations` 也用它
-pub(super) fn eliminate(effects: &Dialects, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
-    let mut w = Walk { effects, ctx, skip, dead: Vec::new(), graph: false, changed: false, runs: 0 };
-    w.regions(ssa, op, &mut Table::default());
-    ssa.erase_ops(&w.dead);
+pub(super) fn eliminate(rw: &mut PassRewriter<'_, '_>, op: OpId, skip: &IdSet<OpId>) -> bool {
+    let mut w = Walk { effects: rw.dialects(), ctx: rw.ctx(), skip, dead: Vec::new(), graph: false, changed: false, runs: 0 };
+    w.regions(rw, op, &mut Table::default());
+    rw.erase_ops(&w.dead);
     w.changed || !w.dead.is_empty()
 }
 
@@ -120,39 +120,39 @@ struct Walk<'t> {
 
 impl Walk<'_> {
     /// `op` 的各个 region
-    fn regions(&mut self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, t: &mut Table) {
+    fn regions(&mut self, rw: &mut PassRewriter<'_, '_>, op: OpId, t: &mut Table) {
         let outer = self.graph;
-        let has = |t| self.ctx.has_trait(ssa.op(op).data(), t);
+        let has = |t| self.ctx.has_trait(rw.ssa().op(op).data(), t);
         self.graph = has(Traits::HAS_ONLY_GRAPH_REGION) || outer && !has(Traits::IS_ISOLATED_FROM_ABOVE);
-        for r in ssa.op(op).regions().to_vec() {
-            self.region(ssa, r, t);
+        for r in rw.ssa().op(op).regions().to_vec() {
+            self.region(rw, r, t);
         }
         self.graph = outer;
     }
 
     /// 删 `o`（见 [`Self::dead`]）
-    fn erase(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
+    fn erase(&mut self, rw: &mut PassRewriter<'_, '_>, o: OpId) {
         if self.graph {
-            ssa.op_mut(o).erase();
+            rw.erase(o);
             self.changed = true;
         } else {
             self.dead.push(o);
         }
     }
 
-    fn region(&mut self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, t: &mut Table) {
-        let blocks = ssa.region(r).blocks().to_vec();
+    fn region(&mut self, rw: &mut PassRewriter<'_, '_>, r: RegionId, t: &mut Table) {
+        let blocks = rw.ssa().region(r).blocks().to_vec();
         if blocks.is_empty() {
             return;
         }
         if blocks.len() == 1 {
             let m = t.mark();
-            self.block(ssa, blocks[0], t);
+            self.block(rw, blocks[0], t);
             t.undo(m);
             return;
         }
         // 多块：沿支配树先序走，每个块一个作用域，继承支配者的表；不可达的块不处理
-        let RegionDom { tree, .. } = RegionDom::new(ssa, r);
+        let RegionDom { tree, .. } = RegionDom::new(rw.ssa(), r);
         // 树可以很深（一长串块就是一长串父子），待走的块放在堆上；`marks[d]` 是当前路径上深度 `d` 的块进入前的记号，
         // 走到深度 `d` 的块时，先退掉上一个走完的同深度的块（连同它下面的）登记的
         let mut marks = Vec::new();
@@ -164,7 +164,7 @@ impl Walk<'_> {
                 marks.truncate(d);
             }
             marks.push(t.mark());
-            self.block(ssa, blocks[i], t);
+            self.block(rw, blocks[i], t);
             todo.extend(tree.children(i).iter().rev());
         }
         t.undo(marks[0]);
@@ -176,27 +176,27 @@ impl Walk<'_> {
         self.runs
     }
 
-    fn block(&mut self, ssa: &mut StaticSingleAssignment<'_>, b: mlircontext::BlockId, t: &mut Table) {
+    fn block(&mut self, rw: &mut PassRewriter<'_, '_>, b: mlircontext::BlockId, t: &mut Table) {
         // 当前的无写段：本块里从上一个可能写内存的 op 之后算起。进内层 region 另开，出来仍接着这一段
         let mut run = self.new_run();
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
         for o in ops {
-            if !ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
-            if self.effects.trivially_dead(self.ctx, ssa, o) {
-                self.erase(ssa, o);
+            if self.effects.trivially_dead(self.ctx, rw.ssa(), o) {
+                self.erase(rw, o);
                 continue;
             }
-            let nested = !ssa.op(o).regions().is_empty();
+            let nested = !rw.ssa().op(o).regions().is_empty();
             if nested && !self.skip.contains(&o) {
-                if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
-                    self.regions(ssa, o, &mut Table::default());
+                if self.ctx.has_trait(rw.ssa().op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
+                    self.regions(rw, o, &mut Table::default());
                 } else {
-                    self.regions(ssa, o, t);
+                    self.regions(rw, o, t);
                 }
             }
-            let effects = self.effects.effects(self.ctx, ssa, o);
+            let effects = self.effects.effects(self.ctx, rw.ssa(), o);
             if !effects.as_ref().is_some_and(|es| es.iter().all(|e| matches!(e.kind, AccessKind::Read | AccessKind::Alloc))) {
                 run = self.new_run();
             }
@@ -205,24 +205,24 @@ impl Walk<'_> {
                 && !nested
                 && es.iter().all(|e| e.is_memory_read())
             {
-                self.simplify(ssa, o, t, if es.is_empty() { 0 } else { run });
+                self.simplify(rw, o, t, if es.is_empty() { 0 } else { run });
             }
         }
     }
 
     /// 与表里相同的 op 合并，否则登记。`run` 为只读 op 所在的无写段，没有副作用的为 0
-    fn simplify(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, t: &mut Table, run: u32) {
-        let op = ssa.op(o).data();
+    fn simplify(&mut self, rw: &mut PassRewriter<'_, '_>, o: OpId, t: &mut Table, run: u32) {
+        let op = rw.ssa().op(o).data();
         let Some(kind) = op.kind() else { return };
-        if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
+        if rw.ssa().op(o).results().is_empty() || !rw.ssa().op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
             return;
         }
         // 结果在定死的寄存器里（条件标志、物理寄存器）：之间可能被别的 op 改写，不能合并
-        if ssa.op(o).results().iter().any(|&r| crate::behaviors::fixed_register(self.ctx, ssa.value(r).ty())) {
+        if rw.ssa().op(o).results().iter().any(|&r| crate::behaviors::fixed_register(self.ctx, rw.ssa().value(r).ty())) {
             return;
         }
         // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）
-        let mut operands: SmallVec<[ValueId; 4]> = SmallVec::from_slice(ssa.op(o).operands());
+        let mut operands: SmallVec<[ValueId; 4]> = SmallVec::from_slice(rw.ssa().op(o).operands());
         if self.ctx.has_trait(op, Traits::IS_COMMUTATIVE) {
             operands.sort_unstable();
         }
@@ -230,14 +230,14 @@ impl Walk<'_> {
         let found = t
             .map
             .get(&key)
-            .and_then(|cs| cs.iter().rev().copied().find(|&c| same(ssa, c, o)));
+            .and_then(|cs| cs.iter().rev().copied().find(|&c| same(rw.ssa(), c, o)));
         match found {
             Some(c) => {
-                let (old, new): (SmallVec<[ValueId; 2]>, SmallVec<[ValueId; 2]>) = (SmallVec::from_slice(ssa.op(o).results()), SmallVec::from_slice(ssa.op(c).results()));
+                let (old, new): (SmallVec<[ValueId; 2]>, SmallVec<[ValueId; 2]>) = (SmallVec::from_slice(rw.ssa().op(o).results()), SmallVec::from_slice(rw.ssa().op(c).results()));
                 for (a, b) in old.into_iter().zip(new) {
-                    ssa.value_mut(a).replace_all_uses(b);
+                    rw.replace_all_uses(a, b);
                 }
-                self.erase(ssa, o);
+                self.erase(rw, o);
             }
             None => t.push(key, o),
         }
@@ -291,7 +291,7 @@ mod tests {
         let (ctx, ds) = setup();
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        pm.run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -403,7 +403,8 @@ func.func @f() -> i32 {
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
-        let cse = || eliminate(&ds, &ctx, &mut ssa, f, &IdSet::default());
+        let behaviors = crate::Behaviors::upstream(&ds);
+        let cse = || eliminate(&mut PassRewriter::new(&mut ssa, &ctx, &ds, crate::Shared::new(&behaviors)), f, &IdSet::default());
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, cse).unwrap().join().unwrap());
         assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false).matches("arith.addi").count(), 1);
     }

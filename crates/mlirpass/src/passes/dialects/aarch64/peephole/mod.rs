@@ -15,10 +15,9 @@ mod mem;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::StaticSingleAssignment;
 use mlircontext::OpId;
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 use consts::{merge_consts, zero_operands};
 use flags::{and_into_cmp, csel_inc_to_csinc, cset_add_to_cinc, cset_branch, cset_retest, merge_flags, merge_flags_across, sink_sub_into_cmp, sub_with_cmp};
@@ -43,28 +42,28 @@ impl<E: Executor + Sync> Pass<E> for Aarch64Peephole {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let funcs: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         // 各步是 #[inline(never)] 的独立函数：每步只在这里调一次，全内联进 run 时单个函数 97 KB，拖慢 mliruno 自身的 release 编译
-        let (bits, branches) = (cx.behaviors().bits(), cx.behaviors().branch());
+        let (bits, branches) = (rw.behaviors().bits(), rw.behaviors().branch());
         for f in funcs {
-            let Some(&region) = ssa.op(f).regions().first() else { continue };
-            merge_consts(ssa, region, bits);
-            zero_operands(ssa, region);
-            and_into_cmp(ssa, region, cx.dialects());
-            sink_sub_into_cmp(ssa, region, cx.dialects());
-            sub_with_cmp(ssa, region, cx.dialects());
-            post_index(ssa, region, cx.dialects());
+            let Some(&region) = rw.ssa().op(f).regions().first() else { continue };
+            merge_consts(rw, region, bits);
+            zero_operands(rw, region);
+            and_into_cmp(rw, region);
+            sink_sub_into_cmp(rw, region);
+            sub_with_cmp(rw, region);
+            post_index(rw, region);
             // 帧对象上的整块读写（成块存储、16 字节的读）不经选指令的地址折叠：基址折回 sp_in（FRAMEOFF 的一部分）
-            uniform_entry_args(ssa, region, branches);
-            frame_base_fold(ssa, region, cx.dialects());
-            pair_loads(ssa, region, cx.dialects(), cx.ctx());
-            merge_flags(ssa, region);
-            merge_flags_across(ssa, region, cx.dialects(), cx.ctx());
-            cset_add_to_cinc(ssa, region, cx.dialects());
-            cset_branch(ssa, region, cx.dialects());
-            cset_retest(ssa, region, cx.dialects());
-            csel_inc_to_csinc(ssa, region, cx.dialects());
+            uniform_entry_args(rw, region, branches);
+            frame_base_fold(rw, region);
+            pair_loads(rw, region);
+            merge_flags(rw, region);
+            merge_flags_across(rw, region);
+            cset_add_to_cinc(rw, region);
+            cset_branch(rw, region);
+            cset_retest(rw, region);
+            csel_inc_to_csinc(rw, region);
         }
         Ok(())
     }

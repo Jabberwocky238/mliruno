@@ -26,9 +26,9 @@ use mlirformat::{Shaped, Printer, AffineMap};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::{Build, LlvmTypes, Split, llvm_struct, positions};
+use super::{LlvmTypes, Split, cast_to, llvm_struct, positions, retype_arg};
 use crate::layout::is_llvm_ptr;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// func → llvm
 #[derive(Debug, Default, Clone, Copy)]
@@ -67,17 +67,18 @@ impl<E: Executor + Sync> Pass<E> for FuncToLlvm {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
         // 指针位宽取模块上的 `llvm.data_layout`（同 MLIR `ConvertFuncToLLVMPass`）
-        let me = Self { types: self.types.llvm_data_layout(ssa, op), ..*self };
+        let me = Self { types: self.types.llvm_data_layout(rw.ssa(), op), ..*self };
         let this = &me;
-        if ssa.op(op).is::<func::FuncOp>() {
+        if rw.ssa().op(op).is::<func::FuncOp>() {
             return Err(PassError::new(Pass::<E>::name(this), "须跑在模块上（要把 func.func 换成 llvm.func）").at(op));
         }
         let name = Pass::<E>::name(this);
         // 调用处要知道被调函数是否 bare-ptr：先记下模块里带 `llvm.bareptr` 的函数（任务里只看得到自己的函数）
         let mut bare_fns: Vec<String> = Vec::new();
+        let ssa = rw.ssa();
         for &r in ssa.op(op).regions() {
             for &b in ssa.region(r).blocks() {
                 for o in ssa.block(b).ops() {
@@ -91,15 +92,16 @@ impl<E: Executor + Sync> Pass<E> for FuncToLlvm {
         }
         // 转换前已有的 `unrealized_conversion_cast`（转换后没人用的只删本 pass 建的，同上游的物化清理）
         let old_casts: mlircontext::IdSet<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>()).collect();
-        let needed = Split::run_with((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
-            let mut need = this.work(name, cx, ssa, root, skip, &bare_fns)?;
+        let needed = Split::run_with(exec, name, rw, op, &|rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
+            let mut need = this.work(name, rw, root, skip, &bare_fns)?;
             for k in kids {
                 need.extend(k);
             }
             Ok(need)
         })?;
-        super::declare_runtime(cx, ssa, op, &this.types, &needed);
+        super::declare_runtime(rw, op, &this.types, &needed);
         loop {
+            let ssa = rw.ssa();
             let dead: Vec<OpId> = ssa
                 .op(op)
                 .preorder()
@@ -109,7 +111,7 @@ impl<E: Executor + Sync> Pass<E> for FuncToLlvm {
                 break;
             }
             for o in dead {
-                ssa.op_mut(o).erase();
+                rw.erase(o);
             }
         }
         Ok(())
@@ -178,81 +180,80 @@ fn is_struct(ctx: &Context, ty: Ty) -> bool {
 impl FuncToLlvm {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的 return / call / constant 与函数体入口；`root` 本身是函数时
     /// 只做它的函数体（函数头留给外层），否则遇到的函数连头一起换
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], bare_fns: &[String]) -> Result<Needed, PassError> {
-        let ctx = cx.ctx();
+    fn work(&self, pass: &str, rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId], bare_fns: &[String]) -> Result<Needed, PassError> {
+        let ctx = rw.ctx();
         let mut need = Needed::new();
-        let ops = Split::ops_within(ssa, root, skip);
-        let before = super::casts_before(ssa, root, skip);
+        let ops = Split::ops_within(rw.ssa(), root, skip);
+        let before = super::casts_before(rw.ssa(), root, skip);
         // 模块里已有的具名结构体定义（上游在 Context 里按名字唯一，转换出的同名不同体的结构体算转不了）
         let mut defs = BTreeMap::new();
         for &o in core::iter::once(&root).chain(&ops) {
-            if let Some(f) = ssa.op(o).get::<func::FuncOp>() {
+            if let Some(f) = rw.ssa().op(o).get::<func::FuncOp>() {
                 llvm_struct::identified_defs(ctx, f.function_type, &mut defs);
             }
         }
-        let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
-        if let Some(f) = b.ssa.op(root).get::<func::FuncOp>()
+        if let Some(f) = rw.ssa().op(root).get::<func::FuncOp>()
             && !self.unconvertible(ctx, &f, &defs)
         {
-            self.entry(pass, &mut b, &f).map_err(|e| e.or_at(root))?;
+            self.entry(pass, rw, &f, &before).map_err(|e| e.or_at(root))?;
         }
         for o in ops {
-            if !b.ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
             let at = At::Before(o);
-            if let Some(f) = b.ssa.op(o).get::<func::FuncOp>() {
+            if let Some(f) = rw.ssa().op(o).get::<func::FuncOp>() {
                 // 同 MLIR：签名里有转不了的类型（如 tf32）的函数原样留下（部分转换）
                 if self.unconvertible(ctx, &f, &defs) {
                     continue;
                 }
                 if !skip.contains(&o) {
-                    self.entry(pass, &mut b, &f).map_err(|e| e.or_at(o))?;
+                    self.entry(pass, rw, &f, &before).map_err(|e| e.or_at(o))?;
                 }
-                self.header(pass, &mut b, o, &f).map_err(|e| e.or_at(o))?;
-            } else if let Some(r) = b.ssa.op(o).get::<func::Return>() {
-                let bare = self.bare_ptr || self.enclosing_bare(b.ssa, o);
-                if bare && !r.operands.iter().all(|&v| bare_ok(ctx, &self.types, b.ty(v))) {
+                self.header(pass, rw, o, &f).map_err(|e| e.or_at(o))?;
+            } else if let Some(r) = rw.ssa().op(o).get::<func::Return>() {
+                let bare = self.bare_ptr || self.enclosing_bare(rw.ssa(), o);
+                if bare && !r.operands.iter().all(|&v| bare_ok(ctx, &self.types, rw.ty_of(v))) {
                     continue;
                 }
                 let mut vals = Vec::with_capacity(r.operands.len());
                 for &v in &r.operands {
-                    let ty = b.ty(v);
+                    let ty = rw.ty_of(v);
                     if self.types.is_unranked_memref(ctx, ty) {
                         if bare {
                             return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref").at(o));
                         }
                         let space = self.types.memref_space(ctx, ty).unwrap_or(0);
-                        let u = self.arg(&mut b, v, at);
-                        vals.push(self.copy_unranked(&mut b, u, space, true, at, &mut need));
+                        let u = self.arg(rw, v, at, &before);
+                        vals.push(self.copy_unranked(rw, u, space, true, at, &mut need));
                     } else if bare && self.types.memref_rank(ctx, ty).is_some() && static_layout(ctx, ty).is_some() {
                         // 同 MLIR：bare-ptr 返回分配的指针
-                        let d = self.arg(&mut b, v, at);
+                        let d = self.arg(rw, v, at, &before);
                         let ptr = self.types.ptr_in(ctx, self.types.memref_space(ctx, ty).unwrap_or(0));
-                        vals.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &[0]), res: ptr, ..Default::default() }, at));
+                        vals.push(rw.new_value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &[0]), res: ptr, ..Default::default() }, at));
                     } else {
-                        vals.push(self.arg(&mut b, v, at));
+                        vals.push(self.arg(rw, v, at, &before));
                     }
                 }
-                let arg = self.pack(&mut b, &vals, at).into_iter().collect();
-                b.op(&llvm::ReturnOp { arg, ..Default::default() }, at);
-                b.ssa.op_mut(o).erase();
-            } else if let Some(c) = b.ssa.op(o).get::<func::Call>() {
+                let arg = self.pack(rw, &vals, at).into_iter().collect();
+                rw.create_at(&llvm::ReturnOp { arg, ..Default::default() }, at);
+                rw.erase(o);
+            } else if let Some(c) = rw.ssa().op(o).get::<func::Call>() {
                 let callee_name = match ctx.attr_data(c.callee) {
                     AttrData::SymbolRef(path) => path.last().map(|s| String::from(ctx.sym_str(*s))),
                     _ => None,
                 };
                 let bare = self.bare_ptr || callee_name.is_some_and(|n| bare_fns.contains(&n));
                 let callee = Some(c.callee);
-                self.call(pass, &mut b, o, callee, None, &c.operands, bare, &mut need)?;
-            } else if let Some(c) = b.ssa.op(o).get::<func::CallIndirect>() {
-                self.call(pass, &mut b, o, None, Some(c.callee), &c.callee_operands, self.bare_ptr, &mut need)?;
-            } else if let Some(c) = b.ssa.op(o).get::<func::Constant>() {
+                self.call(pass, rw, o, callee, None, &c.operands, bare, &before, &mut need)?;
+            } else if let Some(c) = rw.ssa().op(o).get::<func::CallIndirect>() {
+                self.call(pass, rw, o, None, Some(c.callee), &c.callee_operands, self.bare_ptr, &before, &mut need)?;
+            } else if let Some(c) = rw.ssa().op(o).get::<func::Constant>() {
                 let res = self.types.ptr(ctx);
-                let v = b.value(&llvm::AddressOfOp { global_name: c.value, res, ..Default::default() }, at);
-                let old = b.ty(b.ssa.op(o).results()[0]);
-                let v = b.cast_to(v, old, at);
-                b.ssa.op_mut(o).replace(&[v]);
+                let v = rw.new_value(&llvm::AddressOfOp { global_name: c.value, res, ..Default::default() }, at);
+                let old = rw.ty_of(rw.ssa().op(o).results()[0]);
+                let v = cast_to(rw, v, old, at, &before);
+                rw.replace(o, &[v]);
             }
         }
         // 同 MLIR applyPartialConversion：转不了的 func op 原样留下
@@ -285,16 +286,16 @@ impl FuncToLlvm {
         false
     }
 
-    /// 值转成转换后的类型（插转换）
-    fn arg(&self, b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
-        let to = self.types.convert(b.ssa.ctx(), b.ssa.value(v).ty());
-        b.cast_to(v, to, at)
+    /// 值转成转换后的类型（插转换）；`old_casts`：转换开始前就有的转换，不复用（见 [`cast_to`]）
+    fn arg(&self, rw: &mut PassRewriter<'_, '_>, v: ValueId, at: At, old_casts: &[OpId]) -> ValueId {
+        let to = self.types.convert(rw.ctx(), rw.ssa().value(v).ty());
+        cast_to(rw, v, to, at, old_casts)
     }
 
-    fn int(&self, b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
+    fn int(&self, rw: &mut PassRewriter<'_, '_>, v: i64, at: At) -> ValueId {
+        let ctx = rw.ctx();
         let res = self.types.index(ctx);
-        b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX))), res, ..Default::default() }, at)
+        rw.new_value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX))), res, ..Default::default() }, at)
     }
 
     /// 签名里的一个参数类型：有秩 memref 展开成描述符各项（bare-ptr 时为一个指针），无秩 memref 为（秩、指针）
@@ -330,84 +331,84 @@ impl FuncToLlvm {
     }
 
     /// 多个值打包成结构体（`poison` + 逐个 `insertvalue`）；一个原样，没有为 `None`
-    fn pack(&self, b: &mut Build<'_, '_>, vals: &[ValueId], at: At) -> Option<ValueId> {
-        let ctx = &b.ssa.ctx().clone();
-        let tys: Vec<Ty> = vals.iter().map(|&v| b.ty(v)).collect();
+    fn pack(&self, rw: &mut PassRewriter<'_, '_>, vals: &[ValueId], at: At) -> Option<ValueId> {
+        let ctx = rw.ctx();
+        let tys: Vec<Ty> = vals.iter().map(|&v| rw.ty_of(v)).collect();
         let res = self.types.packed(ctx, &tys)?;
         if let [v] = vals {
             return Some(*v);
         }
-        Some(self.insert_all(b, res, vals.iter().enumerate().map(|(i, &v)| (alloc::vec![i as i64], v)), at))
+        Some(self.insert_all(rw, res, vals.iter().enumerate().map(|(i, &v)| (alloc::vec![i as i64], v)), at))
     }
 
     /// `poison` 后依次 `insertvalue`
-    fn insert_all(&self, b: &mut Build<'_, '_>, ty: Ty, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
-        let acc = b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, at);
-        self.insert_all_into(b, acc, items, at)
+    fn insert_all(&self, rw: &mut PassRewriter<'_, '_>, ty: Ty, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
+        let acc = rw.new_value(&llvm::PoisonOp { res: ty, ..Default::default() }, at);
+        self.insert_all_into(rw, acc, items, at)
     }
 
     /// 往 `acc` 里依次 `insertvalue`
-    fn insert_all_into(&self, b: &mut Build<'_, '_>, mut acc: ValueId, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
-        let ty = b.ty(acc);
+    fn insert_all_into(&self, rw: &mut PassRewriter<'_, '_>, mut acc: ValueId, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
+        let ctx = rw.ctx();
+        let ty = rw.ty_of(acc);
         for (pos, v) in items {
-            acc = b.value(&llvm::InsertValueOp { container: acc, value: v, position: positions(ctx, &pos), res: ty, ..Default::default() }, at);
+            acc = rw.new_value(&llvm::InsertValueOp { container: acc, value: v, position: positions(ctx, &pos), res: ty, ..Default::default() }, at);
         }
         acc
     }
 
     /// 同 MLIR `MemRefDescriptor::fromStaticShape`：分配 = 对齐 = `p`，偏移、大小、步长取类型里的常量
-    pub(super) fn from_static_shape(&self, b: &mut Build<'_, '_>, ty: Ty, p: ValueId, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
+    pub(super) fn from_static_shape(&self, rw: &mut PassRewriter<'_, '_>, ty: Ty, p: ValueId, at: At) -> ValueId {
+        let ctx = rw.ctx();
         let (sizes, strides, offset) = static_layout(ctx, ty).expect("调用前已检查是静态布局");
         let rank = sizes.len();
         let desc_ty = self.types.descriptor_in(ctx, rank, self.types.memref_space(ctx, ty).unwrap_or(0));
-        let mut d = self.insert_all(b, desc_ty, [(alloc::vec![0], p), (alloc::vec![1], p)], at);
-        let set = |b: &mut Build<'_, '_>, d: ValueId, pos: Vec<i64>, n: i64| {
-            let v = self.int(b, n, at);
-            b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(ctx, &pos), res: desc_ty, ..Default::default() }, at)
+        let mut d = self.insert_all(rw, desc_ty, [(alloc::vec![0], p), (alloc::vec![1], p)], at);
+        let set = |rw: &mut PassRewriter<'_, '_>, d: ValueId, pos: Vec<i64>, n: i64| {
+            let v = self.int(rw, n, at);
+            rw.new_value(&llvm::InsertValueOp { container: d, value: v, position: positions(ctx, &pos), res: desc_ty, ..Default::default() }, at)
         };
-        d = set(b, d, alloc::vec![2], offset);
+        d = set(rw, d, alloc::vec![2], offset);
         for (i, &n) in sizes.iter().enumerate() {
-            d = set(b, d, alloc::vec![3, i as i64], n);
-            d = set(b, d, alloc::vec![4, i as i64], strides[i]);
+            d = set(rw, d, alloc::vec![3, i as i64], n);
+            d = set(rw, d, alloc::vec![4, i as i64], strides[i]);
         }
         d
     }
 
     /// 同 MLIR `copyUnrankedDescriptor`：无秩描述符 `u` 指向的有秩描述符复制一份（`to_dynamic` 为真复制到 `malloc`
     /// 的内存里，否则复制到栈上并 `free` 原来那份），返回指向新副本的无秩描述符
-    fn copy_unranked(&self, b: &mut Build<'_, '_>, u: ValueId, _space: u32, to_dynamic: bool, at: At, need: &mut Needed) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
+    fn copy_unranked(&self, rw: &mut PassRewriter<'_, '_>, u: ValueId, _space: u32, to_dynamic: bool, at: At, need: &mut Needed) -> ValueId {
+        let ctx = rw.ctx();
         let t = self.types;
         // 字节数 = 2 × 指针字节 + (1 + 2 × 秩) × index 字节（同 MLIR `UnrankedMemRefDescriptor::computeSize`）
-        let one = self.int(b, 1, at);
-        let two = self.int(b, 2, at);
-        let index_size = self.int(b, t.index_bytes(), at);
-        let pointer_size = self.int(b, t.pointer_bytes(), at);
-        let mul = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::MulOp { lhs, rhs, res: t.index(ctx), ..Default::default() }, at);
-        let add = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::AddOp { lhs, rhs, res: t.index(ctx), ..Default::default() }, at);
-        let double_ptr = mul(b, two, pointer_size);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at);
-        let double_rank = mul(b, two, rank);
-        let inc = add(b, double_rank, one);
-        let rank_bytes = mul(b, inc, index_size);
-        let size = add(b, double_ptr, rank_bytes);
+        let one = self.int(rw, 1, at);
+        let two = self.int(rw, 2, at);
+        let index_size = self.int(rw, t.index_bytes(), at);
+        let pointer_size = self.int(rw, t.pointer_bytes(), at);
+        let mul = |rw: &mut PassRewriter<'_, '_>, lhs, rhs| rw.new_value(&llvm::MulOp { lhs, rhs, res: t.index(ctx), ..Default::default() }, at);
+        let add = |rw: &mut PassRewriter<'_, '_>, lhs, rhs| rw.new_value(&llvm::AddOp { lhs, rhs, res: t.index(ctx), ..Default::default() }, at);
+        let double_ptr = mul(rw, two, pointer_size);
+        let rank = rw.new_value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at);
+        let double_rank = mul(rw, two, rank);
+        let inc = add(rw, double_rank, one);
+        let rank_bytes = mul(rw, inc, index_size);
+        let size = add(rw, double_ptr, rank_bytes);
         let memory = if to_dynamic {
             need.insert("malloc");
-            b.value(&self.call_op(b.ssa.ctx(), "malloc", alloc::vec![size], Some(t.ptr(ctx))), at)
+            rw.new_value(&self.call_op(rw.ctx(), "malloc", alloc::vec![size], Some(t.ptr(ctx))), at)
         } else {
-            b.value(&llvm::AllocaOp { array_size: size, elem_type: ctx.attr(AttrData::Type(Ty::I8)), res: t.ptr(ctx), ..Default::default() }, at)
+            rw.new_value(&llvm::AllocaOp { array_size: size, elem_type: ctx.attr(AttrData::Type(Ty::I8)), res: t.ptr(ctx), ..Default::default() }, at)
         };
-        let source = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at);
-        b.op(&llvm::MemcpyOp { dst: memory, src: source, len: size, is_volatile: ctx.attr(AttrData::Bool(false)), ..Default::default() }, at);
+        let source = rw.new_value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at);
+        rw.create_at(&llvm::MemcpyOp { dst: memory, src: source, len: size, is_volatile: ctx.attr(AttrData::Bool(false)), ..Default::default() }, at);
         if !to_dynamic {
             need.insert("free");
-            b.op(&self.call_op(b.ssa.ctx(), "free", alloc::vec![source], None), at);
+            rw.create_at(&self.call_op(rw.ctx(), "free", alloc::vec![source], None), at);
         }
-        let desc = b.value(&llvm::PoisonOp { res: t.unranked_descriptor(ctx), ..Default::default() }, at);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at);
-        self.insert_all_into(b, desc, [(alloc::vec![0], rank), (alloc::vec![1], memory)], at)
+        let desc = rw.new_value(&llvm::PoisonOp { res: t.unranked_descriptor(ctx), ..Default::default() }, at);
+        let rank = rw.new_value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at);
+        self.insert_all_into(rw, desc, [(alloc::vec![0], rank), (alloc::vec![1], memory)], at)
     }
 
     /// 按名字调用的 `llvm.call`
@@ -422,36 +423,36 @@ impl FuncToLlvm {
     }
 
     /// 函数体入口：memref 参数按调用约定展开并在块开头拼回描述符，其余参数换成转换后的类型
-    fn entry(&self, pass: &str, b: &mut Build<'_, '_>, f: &func::FuncOp) -> Result<(), PassError> {
-        let ctx = &b.ssa.ctx().clone();
-        let Some(&entry) = b.ssa.region(f.body).blocks().first() else { return Ok(()) };
+    fn entry(&self, pass: &str, rw: &mut PassRewriter<'_, '_>, f: &func::FuncOp, old_casts: &[OpId]) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let Some(&entry) = rw.ssa().region(f.body).blocks().first() else { return Ok(()) };
         let bare = self.bare_ptr || has_attr(ctx, &f.attrs, BARE_PTR);
         let t = self.types;
-        let args = b.ssa.block(entry).args().to_vec();
+        let args = rw.ssa().block(entry).args().to_vec();
         // 同 MLIR 的签名转换：从后往前，每个参数的拼装都插在原来的第一个 op 之前（后面参数的拼装在前）
-        let head = b.ssa.block(entry).ops().next();
+        let head = rw.ssa().block(entry).ops().next();
         let mut by_ref = Vec::new();
         for (i, a) in args.iter().enumerate().rev() {
-            let old = b.ty(*a);
+            let old = rw.ty_of(*a);
             let is_memref = Shaped::memref(old, ctx).is_some();
             if !is_memref {
                 let to = t.convert(ctx, old);
                 match by_val_ref(ctx, f, i) {
                     // 改成指针，值等签名转换完了再读出来
                     Some(pointee) if !is_llvm_ptr(ctx, to) => {
-                        b.ssa.value_mut(*a).set_ty(t.ptr(ctx));
+                        rw.set_type(*a, t.ptr(ctx));
                         by_ref.push((*a, old, t.convert(ctx, pointee)));
                     }
-                    _ => b.retype_arg(*a, to),
+                    _ => retype_arg(rw, *a, to),
                 }
                 continue;
             }
             let mut fields = Vec::new();
             self.expand_input(ctx, pass, old, bare, &mut fields)?;
-            let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, ty)| b.ssa.block_mut(entry).insert_arg(i + 1 + k, *ty, None)).collect();
+            let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, ty)| rw.insert_arg(entry, i + 1 + k, *ty)).collect();
             // 同 MLIR：没人用的参数不拼描述符（参数物化只在有使用者时留下）
-            if !b.ssa.value(*a).has_uses() {
-                b.ssa.block_mut(entry).erase_arg(i);
+            if !rw.ssa().value(*a).has_uses() {
+                rw.erase_block_args(entry, &[i]);
                 continue;
             }
             let at = match head {
@@ -459,17 +460,17 @@ impl FuncToLlvm {
                 None => At::End(entry),
             };
             let desc = if bare {
-                self.from_static_shape(b, old, news[0], at)
+                self.from_static_shape(rw, old, news[0], at)
             } else if t.is_unranked_memref(ctx, old) {
-                self.insert_all(b, t.unranked_descriptor(ctx), [(alloc::vec![0], news[0]), (alloc::vec![1], news[1])], at)
+                self.insert_all(rw, t.unranked_descriptor(ctx), [(alloc::vec![0], news[0]), (alloc::vec![1], news[1])], at)
             } else {
                 let rank = t.memref_rank(ctx, old).unwrap_or(0);
                 let space = t.memref_space(ctx, old).unwrap_or(0);
-                self.insert_all(b, t.descriptor_in(ctx, rank, space), pack_order(rank).map(|k| (LlvmTypes::descriptor_field_pos(k, rank), news[k])), at)
+                self.insert_all(rw, t.descriptor_in(ctx, rank, space), pack_order(rank).map(|k| (LlvmTypes::descriptor_field_pos(k, rank), news[k])), at)
             };
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: alloc::vec![old], ..Default::default() }, at);
-            b.ssa.value_mut(*a).replace_all_uses(back);
-            b.ssa.block_mut(entry).erase_arg(i);
+            let back = rw.new_value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: alloc::vec![old], ..Default::default() }, at);
+            rw.replace_all_uses(*a, back);
+            rw.erase_block_args(entry, &[i]);
         }
         // 同 MLIR `restoreByValRefArgumentType`：签名转换之后，在原来的第一个 op 之前（memref 参数的描述符拼装之后）
         // 依次 `llvm.load` 出改成指针的 `llvm.byval` / `llvm.byref` 参数原来的值
@@ -478,11 +479,11 @@ impl FuncToLlvm {
             None => At::End(entry),
         };
         for (a, old, pointee) in by_ref.into_iter().rev() {
-            let v = b.value(&llvm::LoadOp { addr: a, res: pointee, ..Default::default() }, at);
-            let load = b.ssa.value(v).defining_op();
-            let back = b.cast_to(v, old, at);
-            let cast = b.ssa.value(back).defining_op();
-            b.ssa.value_mut(a).replace_uses_if(back, |u| Some(u.op) != load && Some(u.op) != cast);
+            let v = rw.new_value(&llvm::LoadOp { addr: a, res: pointee, ..Default::default() }, at);
+            let load = rw.ssa().value(v).defining_op();
+            let back = cast_to(rw, v, old, at, old_casts);
+            let cast = rw.ssa().value(back).defining_op();
+            rw.replace_uses_if(a, back, |u| Some(u.op) != load && Some(u.op) != cast);
         }
         Ok(())
     }
@@ -502,8 +503,8 @@ impl FuncToLlvm {
     }
 
     /// `func.func` → `llvm.func`（函数体整个搬过去）；带 `llvm.emit_c_interface` 时再生成 C 包装函数
-    fn header(&self, pass: &str, b: &mut Build<'_, '_>, op: OpId, f: &func::FuncOp) -> Result<(), PassError> {
-        let ctx = &b.ssa.ctx().clone();
+    fn header(&self, pass: &str, rw: &mut PassRewriter<'_, '_>, op: OpId, f: &func::FuncOp) -> Result<(), PassError> {
+        let ctx = rw.ctx();
         let Some(sig) = Signature::of(ctx, f.function_type) else { return Ok(()) };
         let bare = self.bare_ptr || has_attr(ctx, &f.attrs, BARE_PTR);
         let vararg = f.attrs.iter().any(|a| a.0 == ctx.sym(VARARGS) && matches!(ctx.attr_data(a.1), AttrData::Bool(true)));
@@ -555,11 +556,11 @@ impl FuncToLlvm {
         };
         let visibility = f.sym_visibility.as_ref().map(|v| ctx.str_attr(v.as_str()));
         // 同 MLIR `wrapExternalFunction`：只有声明的函数要补函数体去调外部的包装函数，自己改成 private
-        let external = b.ssa.region(f.body).blocks().is_empty();
+        let external = rw.ssa().region(f.body).blocks().is_empty();
         if emit_c && external {
             inherent.push((ctx.sym("linkage"), mlirformat::Linkage::Private.attr(ctx)));
         }
-        let n = b.op_with_props(
+        let n = rw.create_with_props(
             &llvm::LLVMFuncOp {
                 sym_name: ctx.str_attr(&f.sym_name.clone()),
                 sym_visibility: visibility,
@@ -573,19 +574,19 @@ impl FuncToLlvm {
             inherent,
             At::Before(op),
         );
-        let r = b.ssa.op(n).regions()[0];
-        b.ssa.region_mut(f.body).splice(r, 0);
-        b.ssa.op_mut(op).erase();
+        let r = rw.ssa().op(n).regions()[0];
+        rw.splice_region(f.body, r, 0);
+        rw.erase(op);
         if emit_c {
-            self.c_wrapper(b, n, f, &sig.inputs, &inputs, &results, visibility);
+            self.c_wrapper(rw, n, f, &sig.inputs, &inputs, &results, visibility);
         }
         Ok(())
     }
 
     /// 生成 `_mlir_ciface_<名字>`（同 MLIR `wrapWithCInterface`）。`n` 是换好的 `llvm.func`，`inputs` / `results` 是它的签名
     #[allow(clippy::too_many_arguments)]
-    fn c_wrapper(&self, b: &mut Build<'_, '_>, n: OpId, f: &func::FuncOp, orig_in: &[Ty], inputs: &[Ty], results: &[Ty], visibility: Option<Attr>) {
-        let ctx = &b.ssa.ctx().clone();
+    fn c_wrapper(&self, rw: &mut PassRewriter<'_, '_>, n: OpId, f: &func::FuncOp, orig_in: &[Ty], inputs: &[Ty], results: &[Ty], visibility: Option<Attr>) {
+        let ctx = rw.ctx();
         let t = self.types;
         // 同 MLIR `convertFunctionTypeCWrapper`：结构体结果改成第一个指针参数，memref 参数按指针传
         let packed = t.packed(ctx, results);
@@ -614,7 +615,7 @@ impl FuncToLlvm {
             (Some(_), _) => (None, None),
         };
         let name = alloc::format!("_mlir_ciface_{}", f.sym_name);
-        let w = b.op(
+        let w = rw.create_at(
             &llvm::LLVMFuncOp {
                 sym_name: ctx.str_attr(&name),
                 sym_visibility: visibility,
@@ -626,54 +627,54 @@ impl FuncToLlvm {
             },
             At::After(n),
         );
-        let original_is_external = b.ssa.region(b.ssa.op(n).regions()[0]).blocks().is_empty();
+        let original_is_external = rw.ssa().region(rw.ssa().op(n).regions()[0]).blocks().is_empty();
         if !original_is_external {
             // 同 MLIR `wrapForExternalCallers`：读出描述符、拆开，调原函数，结构体结果写回第一个参数
-            let r = b.ssa.op(w).regions()[0];
-            let blk = b.ssa.region_mut(r).add_block();
-            let wargs: Vec<ValueId> = w_inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(*ty, None)).collect();
+            let r = rw.ssa().op(w).regions()[0];
+            let blk = rw.add_block(r);
+            let wargs: Vec<ValueId> = w_inputs.iter().map(|ty| rw.add_arg(blk, *ty)).collect();
             let at = At::End(blk);
             let off = usize::from(struct_result.is_some());
             let mut args = Vec::new();
             for (i, o) in orig_in.iter().enumerate() {
                 let a = wargs[i + off];
                 if t.is_unranked_memref(ctx, *o) {
-                    let loaded = b.value(&llvm::LoadOp { addr: a, res: t.unranked_descriptor(ctx), ..Default::default() }, at);
-                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at));
-                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at));
+                    let loaded = rw.new_value(&llvm::LoadOp { addr: a, res: t.unranked_descriptor(ctx), ..Default::default() }, at);
+                    args.push(rw.new_value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at));
+                    args.push(rw.new_value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at));
                 } else if let Some(rank) = t.memref_rank(ctx, *o) {
                     let space = t.memref_space(ctx, *o).unwrap_or(0);
-                    let loaded = b.value(&llvm::LoadOp { addr: a, res: t.descriptor_in(ctx, rank, space), ..Default::default() }, at);
+                    let loaded = rw.new_value(&llvm::LoadOp { addr: a, res: t.descriptor_in(ctx, rank, space), ..Default::default() }, at);
                     for (k, ty) in t.descriptor_fields_in(ctx, rank, space).into_iter().enumerate() {
-                        args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &LlvmTypes::descriptor_field_pos(k, rank)), res: ty, ..Default::default() }, at));
+                        args.push(rw.new_value(&llvm::ExtractValueOp { container: loaded, position: positions(ctx, &LlvmTypes::descriptor_field_pos(k, rank)), res: ty, ..Default::default() }, at));
                     }
                 } else {
                     args.push(a);
                 }
             }
-            let c = b.op(&self.call_op(b.ssa.ctx(), &f.sym_name, args, packed), at);
+            let c = rw.create_at(&self.call_op(rw.ctx(), &f.sym_name, args, packed), at);
             match &struct_result {
                 Some(_) => {
-                    let v = b.ssa.op(c).results()[0];
-                    b.op(&llvm::StoreOp { value: v, addr: wargs[0], ..Default::default() }, at);
-                    b.op(&llvm::ReturnOp::default(), at);
+                    let v = rw.ssa().op(c).results()[0];
+                    rw.create_at(&llvm::StoreOp { value: v, addr: wargs[0], ..Default::default() }, at);
+                    rw.create_at(&llvm::ReturnOp::default(), at);
                 }
                 None => {
-                    let arg = b.ssa.op(c).results().to_vec();
-                    b.op(&llvm::ReturnOp { arg, ..Default::default() }, at);
+                    let arg = rw.ssa().op(c).results().to_vec();
+                    rw.create_at(&llvm::ReturnOp { arg, ..Default::default() }, at);
                 }
             }
             return;
         }
         // 同 MLIR `wrapExternalFunction`：原函数改成 private 并补上函数体，描述符存到栈上调外部的包装函数
-        let r = b.ssa.op(n).regions()[0];
-        let blk = b.ssa.region_mut(r).add_block();
-        let nargs: Vec<ValueId> = inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(*ty, None)).collect();
+        let r = rw.ssa().op(n).regions()[0];
+        let blk = rw.add_block(r);
+        let nargs: Vec<ValueId> = inputs.iter().map(|ty| rw.add_arg(blk, *ty)).collect();
         let at = At::End(blk);
         let mut args = Vec::new();
         if let Some(st) = &struct_result {
-            let one = self.int(b, 1, at);
-            args.push(b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(*st)), res: t.ptr(ctx), ..Default::default() }, at));
+            let one = self.int(rw, 1, at);
+            args.push(rw.new_value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(*st)), res: t.ptr(ctx), ..Default::default() }, at));
         }
         let mut rest = &nargs[..];
         for o in orig_in {
@@ -684,78 +685,78 @@ impl FuncToLlvm {
                 continue;
             }
             let (packed_desc, k) = if t.is_unranked_memref(ctx, *o) {
-                (self.insert_all(b, t.unranked_descriptor(ctx), [(alloc::vec![0], rest[0]), (alloc::vec![1], rest[1])], at), 2)
+                (self.insert_all(rw, t.unranked_descriptor(ctx), [(alloc::vec![0], rest[0]), (alloc::vec![1], rest[1])], at), 2)
             } else {
                 let rank = t.memref_rank(ctx, *o).unwrap_or(0);
                 let space = t.memref_space(ctx, *o).unwrap_or(0);
                 let k = 3 + 2 * rank;
-                (self.insert_all(b, t.descriptor_in(ctx, rank, space), pack_order(rank).map(|j| (LlvmTypes::descriptor_field_pos(j, rank), rest[j])), at), k)
+                (self.insert_all(rw, t.descriptor_in(ctx, rank, space), pack_order(rank).map(|j| (LlvmTypes::descriptor_field_pos(j, rank), rest[j])), at), k)
             };
             rest = &rest[k..];
-            let one = self.int(b, 1, at);
-            let ty = b.ty(packed_desc);
-            let p = b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(ty)), res: t.ptr(ctx), ..Default::default() }, at);
-            b.op(&llvm::StoreOp { value: packed_desc, addr: p, ..Default::default() }, at);
+            let one = self.int(rw, 1, at);
+            let ty = rw.ty_of(packed_desc);
+            let p = rw.new_value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(ty)), res: t.ptr(ctx), ..Default::default() }, at);
+            rw.create_at(&llvm::StoreOp { value: packed_desc, addr: p, ..Default::default() }, at);
             args.push(p);
         }
         let first = args.first().copied();
-        let c = b.op(&self.call_op(b.ssa.ctx(), &name, args, w_results.first().copied()), at);
+        let c = rw.create_at(&self.call_op(rw.ctx(), &name, args, w_results.first().copied()), at);
         match (&struct_result, first) {
             (Some(st), Some(p)) => {
-                let v = b.value(&llvm::LoadOp { addr: p, res: *st, ..Default::default() }, at);
-                b.op(&llvm::ReturnOp { arg: alloc::vec![v], ..Default::default() }, at);
+                let v = rw.new_value(&llvm::LoadOp { addr: p, res: *st, ..Default::default() }, at);
+                rw.create_at(&llvm::ReturnOp { arg: alloc::vec![v], ..Default::default() }, at);
             }
             _ => {
-                let arg = b.ssa.op(c).results().to_vec();
-                b.op(&llvm::ReturnOp { arg, ..Default::default() }, at);
+                let arg = rw.ssa().op(c).results().to_vec();
+                rw.create_at(&llvm::ReturnOp { arg, ..Default::default() }, at);
             }
         }
     }
 
     /// `func.call` / `call_indirect` → `llvm.call`：实参转类型（memref 按调用约定拆开），结果从打包里取出再转回原类型
     #[allow(clippy::too_many_arguments)]
-    fn call(&self, pass: &str, b: &mut Build<'_, '_>, op: OpId, callee: Option<Attr>, fptr: Option<ValueId>, operands: &[ValueId], bare: bool, need: &mut Needed) -> Result<(), PassError> {
-        let ctx = &b.ssa.ctx().clone();
+    fn call(&self, pass: &str, rw: &mut PassRewriter<'_, '_>, op: OpId, callee: Option<Attr>, fptr: Option<ValueId>, operands: &[ValueId], bare: bool, old_casts: &[OpId], need: &mut Needed) -> Result<(), PassError> {
+        let ctx = rw.ctx();
         let t = self.types;
         let at = At::Before(op);
         // 同 MLIR：bare-ptr 下实参 / 结果有动态 / 无秩 memref 的调用转不了，原样留下
-        if bare && !operands.iter().map(|&v| b.ty(v)).chain(b.ssa.op(op).results().iter().map(|&v| b.ty(v))).all(|ty| bare_ok(ctx, &t, ty)) {
+        if bare && !operands.iter().map(|&v| rw.ty_of(v)).chain(rw.ssa().op(op).results().iter().map(|&v| rw.ty_of(v))).all(|ty| bare_ok(ctx, &t, ty)) {
             return Ok(());
         }
         let mut callee_operands = Vec::new();
         if let Some(p) = fptr {
             let ptr = t.ptr(ctx);
-            callee_operands.push(b.cast_to(p, ptr, at));
+            callee_operands.push(cast_to(rw, p, ptr, at, old_casts));
         }
         for &v in operands {
-            let ty = b.ty(v);
+            let ty = rw.ty_of(v);
             if t.is_unranked_memref(ctx, ty) {
                 if bare {
                     return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref").at(op));
                 }
-                let u = self.arg(b, v, at);
-                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at));
-                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at));
+                let u = self.arg(rw, v, at, old_casts);
+                callee_operands.push(rw.new_value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[0]), res: t.index(ctx), ..Default::default() }, at));
+                callee_operands.push(rw.new_value(&llvm::ExtractValueOp { container: u, position: positions(ctx, &[1]), res: t.ptr(ctx), ..Default::default() }, at));
             } else if let Some(rank) = t.memref_rank(ctx, ty) {
                 let space = t.memref_space(ctx, ty).unwrap_or(0);
-                let d = self.arg(b, v, at);
+                let d = self.arg(rw, v, at, old_casts);
                 if bare {
                     // 同 MLIR `promoteOperands`：bare-ptr 只传对齐指针
-                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &[1]), res: t.ptr_in(ctx, space), ..Default::default() }, at));
+                    callee_operands.push(rw.new_value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &[1]), res: t.ptr_in(ctx, space), ..Default::default() }, at));
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(ctx, rank, space).into_iter().enumerate() {
-                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
+                    callee_operands.push(rw.new_value(&llvm::ExtractValueOp { container: d, position: positions(ctx, &LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
                 }
             } else {
-                callee_operands.push(self.arg(b, v, at));
+                callee_operands.push(self.arg(rw, v, at, old_casts));
             }
         }
-        let olds = b.ssa.op(op).results().to_vec();
-        let old_tys: Vec<Ty> = olds.iter().map(|&v| b.ty(v)).collect();
+        let olds = rw.ssa().op(op).results().to_vec();
+        let old_tys: Vec<Ty> = olds.iter().map(|&v| rw.ty_of(v)).collect();
         let res_tys: Vec<Ty> = old_tys.iter().map(|ty| self.result_type(ctx, pass, *ty, bare)).collect::<Result<_, _>>().map_err(|e: PassError| e.at(op))?;
         let packed = t.packed(ctx, &res_tys);
-        let c = b.op(
+        let c = rw.create_at(
             &llvm::CallOp {
                 callee_operands,
                 callee,
@@ -766,37 +767,37 @@ impl FuncToLlvm {
             at,
         );
         // 同 MLIR `CallOpLowering`：原调用上的（可丢弃）属性照搬
-        let extra = b.ssa.op(op).data().attrs().to_vec();
-        b.ssa.op_mut(c).edit(|o, _| o.attrs_mut().extend(extra));
+        let extra = rw.ssa().op(op).data().attrs().to_vec();
+        rw.edit_op(c, |o, _| o.attrs_mut().extend(extra));
         let mut news = Vec::with_capacity(olds.len());
         match res_tys.len() {
             0 => {}
-            1 => news.push(b.ssa.op(c).results()[0]),
+            1 => news.push(rw.ssa().op(c).results()[0]),
             _ => {
-                let s = b.ssa.op(c).results()[0];
+                let s = rw.ssa().op(c).results()[0];
                 for (i, ty) in res_tys.iter().enumerate() {
-                    news.push(b.value(&llvm::ExtractValueOp { container: s, position: positions(ctx, &[i as i64]), res: *ty, ..Default::default() }, at));
+                    news.push(rw.new_value(&llvm::ExtractValueOp { container: s, position: positions(ctx, &[i as i64]), res: *ty, ..Default::default() }, at));
                 }
             }
         }
         // 同 MLIR：bare-ptr 的 memref 结果按静态形状拼回描述符；无秩结果复制到栈上
         for (new, old_ty) in news.iter_mut().zip(&old_tys) {
             if bare && t.memref_rank(ctx, *old_ty).is_some() {
-                *new = self.from_static_shape(b, *old_ty, *new, at);
+                *new = self.from_static_shape(rw, *old_ty, *new, at);
             } else if t.is_unranked_memref(ctx, *old_ty) {
                 let space = t.memref_space(ctx, *old_ty).unwrap_or(0);
-                *new = self.copy_unranked(b, *new, space, false, at, need);
+                *new = self.copy_unranked(rw, *new, space, false, at, need);
             }
         }
         let vs: Vec<ValueId> = olds
             .iter()
             .zip(news)
             .map(|(&old, new)| {
-                let ty = b.ty(old);
-                b.cast_to(new, ty, at)
+                let ty = rw.ty_of(old);
+                cast_to(rw, new, ty, at, old_casts)
             })
             .collect();
-        b.ssa.op_mut(op).replace(&vs);
+        rw.replace(op, &vs);
         Ok(())
     }
 }

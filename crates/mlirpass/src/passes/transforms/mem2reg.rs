@@ -23,7 +23,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::Frontiers;
 use crate::behaviors::Access;
-use crate::{Branches, Pass, PassCx, PassError, Promotes};
+use crate::{Branches, Pass, PassError, PassRewriter, Promotes};
 
 /// 内存槽提升为 SSA 值
 #[derive(Default)]
@@ -44,16 +44,16 @@ impl<E: Executor + Sync> Pass<E> for Mem2Reg {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let p = Promoter { promote: cx.behaviors().promote(), branch: cx.behaviors().branch() };
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let p = Promoter { promote: rw.behaviors().promote(), branch: rw.behaviors().branch() };
         // 各 region 的控制流只算一次，各槽共用（提升只加块参数、改分支实参，不改块与后继）
         let mut cfgs = Cfgs::new();
         loop {
-            let allocs: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| p.promote.slot(ssa, o).is_some()).collect();
+            let allocs: Vec<OpId> = rw.ssa().op(op).preorder().skip(1).filter(|&o| p.promote.slot(rw.ssa(), o).is_some()).collect();
             let mut changed = false;
             for a in allocs {
-                if ssa.op(a).exists() {
-                    changed |= p.promote_one(ssa, a, &mut cfgs, cx.dialects());
+                if rw.ssa().op(a).exists() {
+                    changed |= p.promote_one(rw, a, &mut cfgs);
                 }
             }
             if !changed {
@@ -182,38 +182,38 @@ struct Promoter<'b> {
 
 impl Promoter<'_> {
     /// 提升分配 op `alloc` 的槽；不可提升时什么都不改，返回 `false`
-    fn promote_one(&self, ssa: &mut StaticSingleAssignment<'_>, alloc: OpId, cfgs: &mut Cfgs, dialects: &mlirformat::Dialects) -> bool {
-        let Some(plan) = self.plan(ssa, alloc, cfgs) else { return false };
+    fn promote_one(&self, rw: &mut PassRewriter<'_, '_>, alloc: OpId, cfgs: &mut Cfgs) -> bool {
+        let Some(plan) = self.plan(rw.ssa(), alloc, cfgs) else { return false };
         let entry = cfgs.0[&plan.root].blocks[0];
-        let Some(init) = self.promote.default_value(dialects, ssa, alloc, At::Start(entry), plan.elem) else { return false };
+        let Some(init) = self.promote.default_value(&mut rw.tracked(), alloc, At::Start(entry), plan.elem) else { return false };
         let mut at_end = BTreeMap::new();
         let mut args = Vec::new();
-        self.promote_region(ssa, &plan, cfgs, plan.root, None, init, &mut at_end, &mut args, dialects);
+        self.promote_region(rw, &plan, cfgs, plan.root, None, init, &mut at_end, &mut args);
         for (r, a) in &args {
-            self.prune(ssa, &cfgs.0[r], a);
+            self.prune(rw, &cfgs.0[r], a);
         }
         for &(o, acc) in &plan.dead {
             match acc {
                 Access::Load(r) => {
-                    let v = self.promote.loaded(dialects, ssa, o, init);
-                    ssa.value_mut(r).replace_all_uses(v);
+                    let v = self.promote.loaded(&mut rw.tracked(), o, init);
+                    rw.replace_all_uses(r, v);
                 }
                 Access::Read => {
-                    self.promote.loaded(dialects, ssa, o, init);
+                    self.promote.loaded(&mut rw.tracked(), o, init);
                 }
                 _ => {}
             }
-            ssa.op_mut(o).erase();
+            rw.erase(o);
         }
         // 可删的用法与别名：先删结果没人用的，直到删完
         let mut rest = plan.discard.clone();
         while !rest.is_empty() {
             let before = rest.len();
             rest.retain(|&o| {
-                if ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()) {
+                if rw.ssa().op(o).results().iter().any(|&r| rw.ssa().value(r).has_uses()) {
                     return true;
                 }
-                ssa.op_mut(o).erase();
+                rw.erase(o);
                 false
             });
             if rest.len() == before {
@@ -222,12 +222,12 @@ impl Promoter<'_> {
         }
         // 有冷逃逸时分配保留（逃逸处还要用它的地址）
         if plan.escapes.is_empty() {
-            ssa.op_mut(plan.alloc).erase();
+            rw.erase(plan.alloc);
         }
-        if let Some(d) = ssa.value(init).defining_op()
-            && !ssa.value(init).has_uses()
+        if let Some(d) = rw.ssa().value(init).defining_op()
+            && !rw.ssa().value(init).has_uses()
         {
-            ssa.op_mut(d).erase();
+            rw.erase(d);
         }
         true
     }
@@ -436,11 +436,11 @@ impl Promoter<'_> {
     /// 处理完子 region 再取出之后的值（上游 `promoteInRegion` / `promoteInBlock`）。`entry` 是进入 region 时
     /// 槽里的值（分配所在的 region 为 `None`），`init` 是槽的初值；`at_end` 记下各块出口处的值，`args` 记下各 region 加的块参数
     #[allow(clippy::too_many_arguments)]
-    fn promote_region(&self, ssa: &mut StaticSingleAssignment<'_>, plan: &Plan, cfgs: &Cfgs, r: RegionId, entry: Option<ValueId>, init: ValueId, at_end: &mut BTreeMap<BlockId, ValueId>, args_out: &mut Vec<(RegionId, Vec<Option<ValueId>>)>, dialects: &mlirformat::Dialects) {
+    fn promote_region(&self, rw: &mut PassRewriter<'_, '_>, plan: &Plan, cfgs: &Cfgs, r: RegionId, entry: Option<ValueId>, init: ValueId, at_end: &mut BTreeMap<BlockId, ValueId>, args_out: &mut Vec<(RegionId, Vec<Option<ValueId>>)>) {
         let rp = &plan.regions[&r];
         let cfg = &cfgs.0[&r];
         let n = cfg.blocks.len();
-        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| ssa.block_mut(cfg.blocks[i]).add_arg(plan.elem, None))).collect();
+        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| rw.add_arg(cfg.blocks[i], plan.elem))).collect();
         let children = &cfg.children;
         // 只走"有关"的块（编译速度：原来每个槽都沿整棵支配树走一遍、逐块看终结符，代价是槽数 × 块数——rust-analyzer 的
         // symbols::prefill 8 万 op 上 mem2reg 要 491 s）：槽的使用者 / 分配 / 区域 op 所在的块、加参数的块、给加参数的块传参的
@@ -479,47 +479,46 @@ impl Promoter<'_> {
             // 没有槽的读写、分配与区域 op 的块不用逐个看；忙的块只看会起作用的 op（plan_region 按块里的次序排好）
             let ops: Vec<OpId> = rp.ops[i].clone();
             for o in ops {
-                if !ssa.op(o).exists() {
+                if !rw.ssa().op(o).exists() {
                     continue;
                 }
                 if o == plan.alloc {
                     cur = Some(init);
                     continue;
                 }
-                if let Some(has) = self.region_op(ssa, o, &plan.nested) {
+                if let Some(has) = self.region_op(rw.ssa(), o, &plan.nested) {
                     let reaching = cur.unwrap_or(init);
-                    let entries = self.promote.setup_region(ssa, o, plan.elem, reaching, has);
+                    let entries = self.promote.setup_region(&mut rw.tracked(), o, plan.elem, reaching, has);
                     for (sub, def) in entries {
                         if plan.nested.contains_key(&sub) {
-                            self.promote_region(ssa, plan, cfgs, sub, Some(def), init, at_end, args_out, dialects);
+                            self.promote_region(rw, plan, cfgs, sub, Some(def), init, at_end, args_out);
                         }
                     }
-                    cur = Some(self.promote.finalize_region(dialects, ssa, o, plan.elem, reaching, has, at_end));
+                    cur = Some(self.promote.finalize_region(&mut rw.tracked(), o, plan.elem, reaching, has, at_end));
                     continue;
                 }
-                if !ssa.op(o).operands().contains(&plan.slot) {
+                if !rw.ssa().op(o).operands().contains(&plan.slot) {
                     continue;
                 }
                 if plan.escapes.contains(&o) {
                     // 冷逃逸之前把当前值写回槽（逃逸之后不再回到读写这个槽的地方，见 cold_escape）
                     let st = mlirformat::dialects::llvm::StoreOp { value: cur.unwrap_or(init), addr: plan.slot, ..Default::default() };
-                    let mut bld = crate::passes::conversions::Build::new(ssa, dialects);
-                    bld.op(&st, At::Before(o));
+                    rw.create(&st, o);
                     continue;
                 }
-                match self.promote.access(ssa, o, plan.slot) {
+                match self.promote.access(rw.ssa(), o, plan.slot) {
                     Some(Access::Load(res)) => {
-                        let v = self.promote.loaded(dialects, ssa, o, cur.unwrap_or(init));
-                        ssa.value_mut(res).replace_all_uses(v);
-                        ssa.op_mut(o).erase();
+                        let v = self.promote.loaded(&mut rw.tracked(), o, cur.unwrap_or(init));
+                        rw.replace_all_uses(res, v);
+                        rw.erase(o);
                     }
                     Some(Access::Store(v)) => {
-                        cur = Some(self.promote.stored(dialects, ssa, o, cur.unwrap_or(init)).unwrap_or(v));
-                        ssa.op_mut(o).erase();
+                        cur = Some(self.promote.stored(&mut rw.tracked(), o, cur.unwrap_or(init)).unwrap_or(v));
+                        rw.erase(o);
                     }
                     Some(Access::Read) => {
-                        self.promote.loaded(dialects, ssa, o, cur.unwrap_or(init));
-                        ssa.op_mut(o).erase();
+                        self.promote.loaded(&mut rw.tracked(), o, cur.unwrap_or(init));
+                        rw.erase(o);
                     }
                     Some(Access::Discard | Access::Forward(_)) | None => {}
                 }
@@ -528,17 +527,17 @@ impl Promoter<'_> {
                 at_end.insert(b, c);
             }
             // 后继里加了参数的：分支补上传出的当前值
-            if let Some(t) = ssa.block(b).last_op() {
-                let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
+            if let Some(t) = rw.ssa().block(b).last_op() {
+                let targets: Vec<BlockId> = rw.ssa().op(t).successors().to_vec();
                 for (k, s) in targets.iter().enumerate() {
                     let Some(&si) = cfg.index.get(s) else { continue };
                     if !rp.phi[si] {
                         continue;
                     }
-                    let mut vs = self.branch.operands(ssa, t, k).unwrap_or_default();
+                    let mut vs = self.branch.operands(rw.ssa(), t, k).unwrap_or_default();
                     vs.push(cur.unwrap_or(init));
-                    let ok = self.branch.set_operands(ssa, t, k, vs);
-                    debug_assert!(ok, "mem2reg：改不了 `{}` 传给后继的实参", ssa.op(t).name());
+                    let ok = rw.set_branch_operands(t, k, vs);
+                    debug_assert!(ok, "mem2reg：改不了 `{}` 传给后继的实参", rw.ssa().op(t).name());
                 }
             }
             for &c in &children[i] {
@@ -552,11 +551,12 @@ impl Promoter<'_> {
 
     /// 删掉没用的合流参数（MLIR `MemorySlotPromoter::removeUnusedItems`）：参数只被传给别的同样没用的合流参数
     /// （前驱分支的最后一个实参）、或根本没人用时，连同各前驱传来的实参一起删；"没用"沿分支传播，取最大不动点
-    fn prune(&self, ssa: &mut StaticSingleAssignment<'_>, plan: &Frontiers, args: &[Option<ValueId>]) {
+    fn prune(&self, rw: &mut PassRewriter<'_, '_>, plan: &Frontiers, args: &[Option<ValueId>]) {
         let n = plan.blocks.len();
         let mut dead: Vec<bool> = args.iter().map(Option::is_some).collect();
         // 块 `i` 的终结符传给各个加了参数的后继的最后一个实参：（后继序号，实参）
-        let forwards = |ssa: &StaticSingleAssignment<'_>, i: usize| -> Vec<(usize, ValueId)> {
+        let ssa = rw.ssa();
+        let forwards = |i: usize| -> Vec<(usize, ValueId)> {
             let Some(t) = ssa.block(plan.blocks[i]).last_op() else { return Vec::new() };
             let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
             targets
@@ -573,7 +573,7 @@ impl Promoter<'_> {
         let mut srcs: Vec<usize> = (0..n).filter(|&i| args[i].is_some()).flat_map(|i| plan.preds[i].iter().copied()).collect();
         srcs.sort_unstable();
         srcs.dedup();
-        let fw: Vec<Vec<(usize, ValueId)>> = srcs.iter().map(|&j| forwards(ssa, j)).collect();
+        let fw: Vec<Vec<(usize, ValueId)>> = srcs.iter().map(|&j| forwards(j)).collect();
         let mut changed = true;
         while changed {
             changed = false;
@@ -586,7 +586,7 @@ impl Promoter<'_> {
             }
             for i in 0..n {
                 let Some(a) = args[i].filter(|_| dead[i]) else { continue };
-                if ssa.value(a).uses().len() != forwarded.get(&a).copied().unwrap_or(0) {
+                if rw.ssa().value(a).uses().len() != forwarded.get(&a).copied().unwrap_or(0) {
                     dead[i] = false;
                     changed = true;
                 }
@@ -594,24 +594,24 @@ impl Promoter<'_> {
         }
         // 先去掉前驱传来的实参，再删参数
         for &j in &srcs {
-            let Some(t) = ssa.block(plan.blocks[j]).last_op() else { continue };
-            let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
+            let Some(t) = rw.ssa().block(plan.blocks[j]).last_op() else { continue };
+            let targets: Vec<BlockId> = rw.ssa().op(t).successors().to_vec();
             for (k, s) in targets.iter().enumerate() {
                 let Some(&si) = plan.index.get(s) else { continue };
                 if args[si].is_none() || !dead[si] {
                     continue;
                 }
-                let mut vs = self.branch.operands(ssa, t, k).unwrap_or_default();
+                let mut vs = self.branch.operands(rw.ssa(), t, k).unwrap_or_default();
                 vs.pop();
-                let ok = self.branch.set_operands(ssa, t, k, vs);
-                debug_assert!(ok, "mem2reg：改不了 `{}` 传给后继的实参", ssa.op(t).name());
+                let ok = rw.set_branch_operands(t, k, vs);
+                debug_assert!(ok, "mem2reg：改不了 `{}` 传给后继的实参", rw.ssa().op(t).name());
             }
         }
         for i in 0..n {
             if args[i].is_some() && dead[i] {
                 let b = plan.blocks[i];
-                let last = ssa.block(b).args().len() - 1;
-                ssa.block_mut(b).erase_arg(last);
+                let last = rw.ssa().block(b).args().len() - 1;
+                rw.erase_block_args(b, &[last]);
             }
         }
     }
@@ -637,7 +637,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::on("func.func").add(Mem2Reg::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::on("func.func").add(Mem2Reg::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -670,7 +670,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run((&crate::one_thread(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run(&crate::one_thread(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
         let out = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert!(!out.contains("getelementptr") && !out.contains("alloca") && out.contains("llvm.return %arg0"), "{}", &out[..out.len().min(400)]);

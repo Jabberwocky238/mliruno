@@ -11,10 +11,10 @@ use mlirformat::{AbiClass, Const, Printer};
 
 use super::llvm_lower::{leaf_value, leaves, var_fixed};
 use super::reg_class::{Class, is_wide};
-use super::{Build, Cast};
+use super::{Cast, retype_arg};
 use crate::behaviors::ISel;
 use crate::layout::LlvmTy;
-use crate::{PassError, RuleRewriter};
+use crate::{PassError, PassRewriter, RuleRewriter};
 
 /// 各值的各部分换成调用约定的分类
 pub(super) fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
@@ -31,10 +31,10 @@ pub(super) fn arg_classes(ctx: &Context, ssa: &StaticSingleAssignment<'_>, args:
 }
 
 /// 同 [`arg_classes`]，函数入口块的参数：放不进寄存器时报错
-pub(super) fn param_classes(pass: &str, ctx: &Context, b: &Build<'_, '_>, args: &[ValueId]) -> Result<Vec<Vec<Class>>, PassError> {
+pub(super) fn param_classes(pass: &str, ctx: &Context, ssa: &StaticSingleAssignment<'_>, args: &[ValueId]) -> Result<Vec<Vec<Class>>, PassError> {
     let mut classes = Vec::with_capacity(args.len());
     for &a in args {
-        let ty = b.ty(a);
+        let ty = ssa.value(a).ty();
         match Class::parts(ctx, ty) {
             Some(cs) => classes.push(cs),
             None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty)))),
@@ -44,12 +44,12 @@ pub(super) fn param_classes(pass: &str, ctx: &Context, b: &Build<'_, '_>, args: 
 }
 
 /// 入口块以外各块的参数换成虚拟寄存器类型（`virt`：类的虚拟寄存器），还没转换的使用者经类型转换拿回 llvm 类型
-pub(super) fn retype_block_args(pass: &str, ctx: &Context, b: &mut Build<'_, '_>, blocks: &[BlockId], virt: impl Fn(&Context, Class) -> Ty) -> Result<(), PassError> {
+pub(super) fn retype_block_args(pass: &str, ctx: &Context, rw: &mut PassRewriter<'_, '_>, blocks: &[BlockId], virt: impl Fn(&Context, Class) -> Ty) -> Result<(), PassError> {
     for &blk in blocks {
-        for a in b.ssa.block(blk).args().to_vec() {
-            let ty = b.ty(a);
+        for a in rw.ssa().block(blk).args().to_vec() {
+            let ty = rw.ty_of(a);
             if let Some(c) = Class::of(ctx, ty) {
-                b.retype_arg(a, virt(ctx, c));
+                retype_arg(rw, a, virt(ctx, c));
                 continue;
             }
             if !is_wide(ctx, ty) {
@@ -57,11 +57,11 @@ pub(super) fn retype_block_args(pass: &str, ctx: &Context, b: &mut Build<'_, '_>
             }
             // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
             let g = virt(ctx, Class::X(64));
-            b.ssa.value_mut(a).set_ty(g);
-            let hi = b.ssa.block_mut(blk).add_arg(g, None);
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
-            let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
-            b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
+            rw.set_type(a, g);
+            let hi = rw.add_arg(blk, g);
+            let back = rw.new_value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
+            let cast = rw.ssa().value(back).defining_op().expect("刚建的转换");
+            rw.replace_uses_if(a, back, |u| u.op != cast);
         }
     }
     Ok(())

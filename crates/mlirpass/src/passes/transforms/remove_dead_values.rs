@@ -27,11 +27,10 @@ use functable::Executor;
 use mlircontext::{AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, ValueId};
 use mlirformat::dialects::{func, ub};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::Dialects;
 
 use crate::analysis::{LiveValues, Reach};
 use crate::behaviors::MemEffects;
-use crate::{Behaviors, Change, FoldOutcome, Folded, Pass, PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{Change, FoldOutcome, Folded, Pass, PassError, PassRewriter, RuleTable};
 
 /// 按活性分析删掉没用的值
 pub struct RemoveDeadValues {
@@ -66,29 +65,29 @@ impl<E: Executor + Sync> Pass<E> for RemoveDeadValues {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let reach = Reach::solve(ctx, cx.behaviors(), ssa, root);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let reach = Reach::solve(ctx, rw.behaviors(), rw.ssa(), root);
         let list = {
-            let mut l = LiveValues { ctx, dialects: cx.dialects(), b: cx.behaviors(), ssa, reach: &reach, live: IdSet::default() };
+            let mut l = LiveValues { ctx, dialects: rw.dialects(), b: rw.behaviors(), ssa: rw.ssa(), reach: &reach, live: IdSet::default() };
             l.solve(root);
             let mut c = Collect { l: &l, dead: IdSet::default(), list: Cleanup::default() };
             // 不含 root 自身
-            let mut order = ssa.op(root).postorder();
+            let mut order = rw.ssa().op(root).postorder();
             order.pop();
             for o in order {
                 c.process(o);
             }
             c.list
         };
-        let poisons = list.apply(ctx, cx.dialects(), cx.behaviors(), ssa);
+        let poisons = list.apply(rw);
         if self.canonicalize {
-            self.canonicalize_region_ops(cx, ssa, root);
+            self.canonicalize_region_ops(rw, root);
         }
         // 没人用的 ub.poison（含规范化之后才没人用的）
         for p in poisons {
-            if ssa.op(p).exists() && !ssa.value(ssa.op(p).results()[0]).has_uses() {
-                ssa.op_mut(p).erase();
+            if rw.ssa().op(p).exists() && !rw.ssa().value(rw.ssa().op(p).results()[0]).has_uses() {
+                rw.erase(p);
             }
         }
         Ok(())
@@ -266,15 +265,15 @@ fn keep<T: Clone>(xs: &[T], mask: &[bool]) -> Vec<T> {
 
 impl Cleanup {
     /// 上游 `cleanUpDeadVals`
-    fn apply<'a>(self, ctx: &Context, dialects: &Dialects, b: &Behaviors, ssa: &mut StaticSingleAssignment<'_>) -> Vec<OpId> {
+    fn apply(self, rw: &mut PassRewriter<'_, '_>) -> Vec<OpId> {
+        let (ctx, b) = (rw.ctx(), rw.behaviors());
         let mut poisons: Vec<OpId> = Vec::new();
         // 还有使用的值换成新建的 `ub.poison`（放在 `before` 之前）
-        let poison = |ssa: &mut StaticSingleAssignment<'_>, poisons: &mut Vec<OpId>, v: ValueId, before: OpId| {
-            if !ssa.value(v).has_uses() {
+        let poison = |rw: &mut PassRewriter<'_, '_>, poisons: &mut Vec<OpId>, v: ValueId, before: OpId| {
+            if !rw.ssa().value(v).has_uses() {
                 return;
             }
-            let ty = ssa.value(v).ty();
-            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
+            let ty = rw.ssa().value(v).ty();
             let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, before);
             let pv = rw.ssa().op(p).results()[0];
             rw.replace_all_uses(v, pv);
@@ -283,13 +282,12 @@ impl Cleanup {
         let block_front = |ssa: &StaticSingleAssignment<'_>, blk: BlockId| ssa.block(blk).first_op();
         // 1. 换成 ub.poison 的操作数
         for (o, mask) in &self.poison {
-            if !ssa.op(*o).exists() {
+            if !rw.ssa().op(*o).exists() {
                 continue;
             }
             for i in indices(mask) {
-                let v = ssa.op(*o).operands()[i];
-                let ty = ssa.value(v).ty();
-                let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
+                let v = rw.ssa().op(*o).operands()[i];
+                let ty = rw.ssa().value(v).ty();
                 let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, *o);
                 let pv = rw.ssa().op(p).results()[0];
                 rw.set_operand(*o, i, pv);
@@ -298,36 +296,36 @@ impl Cleanup {
         }
         // 2. 块参数（同一块经多条路径只删一次）
         for (blk, mask) in &self.blocks {
-            if ssa.block(*blk).args().len() != mask.len() {
+            if rw.ssa().block(*blk).args().len() != mask.len() {
                 continue;
             }
             for i in indices(mask).into_iter().rev() {
-                let a = ssa.block(*blk).args()[i];
-                if let Some(front) = block_front(ssa, *blk) {
-                    poison(ssa, &mut poisons, a, front);
+                let a = rw.ssa().block(*blk).args()[i];
+                if let Some(front) = block_front(rw.ssa(), *blk) {
+                    poison(rw, &mut poisons, a, front);
                 }
-                ssa.block_mut(*blk).erase_arg(i);
+                rw.erase_block_args(*blk, &[i]);
             }
         }
         // 3. 转发操作数
         for (o, i, mask) in &self.successors {
-            let Some(vs) = b.branch().operands(ssa, *o, *i) else { continue };
+            let Some(vs) = b.branch().operands(rw.ssa(), *o, *i) else { continue };
             if vs.len() != mask.len() {
                 continue;
             }
-            b.branch().set_operands(ssa, *o, *i, keep(&vs, mask));
+            rw.set_branch_operands(*o, *i, keep(&vs, mask));
         }
         // 4. 函数的参数与返回值
         let mut erased_args: IdMap<OpId, Vec<bool>> = IdMap::default();
         for (f, dead_args, dead_rets) in &self.funcs {
-            let Some(mut fo) = ssa.op(*f).get::<func::FuncOp>() else { continue };
-            if let Some(&entry) = ssa.region(fo.body).blocks().first() {
+            let Some(mut fo) = rw.ssa().op(*f).get::<func::FuncOp>() else { continue };
+            if let Some(&entry) = rw.ssa().region(fo.body).blocks().first() {
                 for i in indices(dead_args).into_iter().rev() {
-                    let a = ssa.block(entry).args()[i];
-                    if let Some(front) = block_front(ssa, entry) {
-                        poison(ssa, &mut poisons, a, front);
+                    let a = rw.ssa().block(entry).args()[i];
+                    if let Some(front) = block_front(rw.ssa(), entry) {
+                        poison(rw, &mut poisons, a, front);
                     }
-                    ssa.block_mut(entry).erase_arg(i);
+                    rw.erase_block_args(entry, &[i]);
                 }
             }
             if let Some(mut t) = Signature::of(ctx, fo.function_type) {
@@ -340,7 +338,7 @@ impl Cleanup {
                     *attrs = Some(ctx.attr(AttrData::Array(keep(xs, mask).into())));
                 }
             }
-            let _ = ssa.op_mut(*f).update(&fo);
+            rw.update(*f, &fo);
             if dead_args.iter().any(|&d| d) {
                 erased_args.insert(*f, dead_args.clone());
             }
@@ -348,43 +346,38 @@ impl Cleanup {
         // 5. 操作数：调用点的实参、return 的操作数
         for (c, f) in &self.calls {
             if let Some(mask) = erased_args.get(f)
-                && ssa.op(*c).exists()
+                && rw.ssa().op(*c).exists()
             {
-                let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
                 rw.erase_operands(*c, &indices(mask));
             }
         }
         for (o, mask) in &self.operands {
-            if ssa.op(*o).exists() && mask.iter().any(|&d| d) {
-                let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
+            if rw.ssa().op(*o).exists() && mask.iter().any(|&d| d) {
                 rw.erase_operands(*o, &indices(mask));
             }
         }
         // 6. 调用点的结果
         for (c, mask) in &self.results {
-            if !ssa.op(*c).exists() {
+            if !rw.ssa().op(*c).exists() {
                 continue;
             }
             for i in indices(mask) {
-                let r = ssa.op(*c).results()[i];
-                poison(ssa, &mut poisons, r, *c);
+                let r = rw.ssa().op(*c).results()[i];
+                poison(rw, &mut poisons, r, *c);
             }
-            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             rw.erase_results(*c, &indices(mask));
         }
         // 7. 整个删掉的 op（终结符换成 ub.unreachable）
         for &o in &self.ops {
-            if !ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
-            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             if ctx.has_trait(rw.ssa().op(o).data(), Traits::IS_TERMINATOR) {
                 rw.create(&ub::UnreachableOp::default(), o);
             }
-            for r in ssa.op(o).results().to_vec() {
-                poison(ssa, &mut poisons, r, o);
+            for r in rw.ssa().op(o).results().to_vec() {
+                poison(rw, &mut poisons, r, o);
             }
-            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
             rw.erase(o);
         }
         poisons
@@ -399,21 +392,21 @@ impl RemoveDeadValues {
 
     /// 各 region 分支 op 跑规范化规则（上游 `applyOpPatternsGreedily`，`ExistingAndNewOps`）：工作表起初是这些 op，
     /// 规则新建 / 挪进来的 op 也进表；表里的 op 死了就删，能折成已有值的折掉，否则试以它为根的规则
-    fn canonicalize_region_ops(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-        let (ctx, dialects, b) = (cx.ctx(), cx.dialects(), cx.behaviors());
-        let mut work: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| b.region().is_branch_op(ssa, o)).collect();
+    fn canonicalize_region_ops(&self, rw: &mut PassRewriter<'_, '_>, root: OpId) {
+        let (ctx, dialects, b) = (rw.ctx(), rw.dialects(), rw.behaviors());
+        let mut work: Vec<OpId> = rw.ssa().op(root).preorder().skip(1).filter(|&o| b.region().is_branch_op(rw.ssa(), o)).collect();
         work.reverse();
         let mut allowed: IdSet<OpId> = work.iter().copied().collect();
         let mut budget = 10 * (work.len() + 16);
         while let Some(o) = work.pop() {
-            if !ssa.op(o).exists() || budget == 0 {
+            if !rw.ssa().op(o).exists() || budget == 0 {
                 continue;
             }
             budget -= 1;
-            let folded = if dialects.trivially_dead(ctx, ssa, o) || self.ctx_constant(ctx, ssa, o) {
+            let folded = if dialects.trivially_dead(ctx, rw.ssa(), o) || self.ctx_constant(ctx, rw.ssa(), o) {
                 None
             } else {
-                match b.fold().fold(ctx, ssa, o) {
+                match b.fold().fold(&mut rw.tracked(), o) {
                     FoldOutcome::InPlace => {
                         work.push(o);
                         continue;
@@ -422,7 +415,7 @@ impl RemoveDeadValues {
                     FoldOutcome::None => None,
                 }
             };
-            let mut rw = RuleRewriter::for_rules(ssa, dialects, ctx, b);
+            let mut rw = rw.tracked();
             if dialects.trivially_dead(ctx, rw.ssa(), o) {
                 rw.erase(o);
             } else if let Some(vs) = folded {

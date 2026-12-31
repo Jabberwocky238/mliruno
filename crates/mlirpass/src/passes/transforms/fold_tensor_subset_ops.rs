@@ -19,7 +19,7 @@ use mlircontext::StaticSingleAssignment;
 use super::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::passes::memref_view::SubViewParts;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 /// 折叠张量切片
 #[derive(Default)]
@@ -36,11 +36,11 @@ impl<E: Executor + Sync> Pass<E> for FoldTensorSubsetOps {
         "fold-tensor-subset-ops"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let mut t = RuleTable::new();
         t.add(TransferReadOfExtractSlice).add(InsertSliceOfTransferWrite).add(MergeConsecutiveExtractSlice).add(InsertSliceOfInsertSlice);
         let d = Canonicalize::with_rules(t).top_down(false);
-        d.run((exec, cx), ssa, op)
+        d.run(exec, rw, op)
     }
 }
 

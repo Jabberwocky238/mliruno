@@ -11,9 +11,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Context};
 use mlirformat::dialects::llvm::{self, Comdat};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 放 comdat 选择器的 `llvm.comdat` 的名字（同上游）
 const COMDAT: &str = "__llvm_comdat";
@@ -46,22 +46,21 @@ impl<E: Executor + Sync> Pass<E> for AddComdats {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
-        let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };
-        let funcs: Vec<OpId> = ssa
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let Some(&r) = rw.ssa().op(op).regions().first() else { return Ok(()) };
+        let Some(&top) = rw.ssa().region(r).blocks().first() else { return Ok(()) };
+        let funcs: Vec<OpId> = rw.ssa()
             .block(top)
             .ops()
             .filter(|&o| {
-                ssa.op(o).get::<llvm::LLVMFuncOp>().is_some_and(|f| matches!(f.linkage, Some(mlirformat::Linkage::Linkonce | mlirformat::Linkage::LinkonceOdr)))
+                rw.ssa().op(o).get::<llvm::LLVMFuncOp>().is_some_and(|f| matches!(f.linkage, Some(mlirformat::Linkage::Linkonce | mlirformat::Linkage::LinkonceOdr)))
             })
             .collect();
         if funcs.is_empty() {
             return Ok(());
         }
-        let existing = ssa.block(top).ops().find(|&o| ssa.op(o).get::<llvm::ComdatOp>().is_some_and(|c| symbol_name(ctx, c.sym_name.0).as_deref() == Some(COMDAT)));
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let existing = rw.ssa().block(top).ops().find(|&o| rw.ssa().op(o).get::<llvm::ComdatOp>().is_some_and(|c| symbol_name(ctx, c.sym_name.0).as_deref() == Some(COMDAT)));
         let body = match existing {
             Some(c) => {
                 let region = rw.ssa().op(c).regions()[0];

@@ -15,11 +15,11 @@ use mlircontext::{Attr, AttrData, AttrTrait, Dim, OpId, Ty, TypeData, ValueId, C
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{emitc, memref};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::emitc_lower::{EmitcTypes, constant, lvalue, size_t};
-use super::{Build, Cast, Lowering};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use super::{Cast, Lowering};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// memref → emitc
 pub struct MemRefToEmitC {
@@ -55,13 +55,12 @@ impl MemRefToEmitC {
     }
 
     /// 转换后补 `emitc.include`（同上游 `ConvertMemRefToEmitCPass` 的收尾）
-    fn add_includes(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, lower_to_cpp: bool) {
-        let Some(&r) = ssa.op(op).regions().first() else { return };
-        let Some(&body) = ssa.region(r).blocks().first() else { return };
-        let mut have: Vec<String> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<emitc::IncludeOp>()).filter(|i| i.is_standard_include).map(|i| i.include).collect();
-        let calls: Vec<String> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<emitc::CallOpaqueOp>()).map(|c| c.callee).collect();
-        let first = ssa.block(body).first_op();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn add_includes(rw: &mut PassRewriter<'_, '_>, op: OpId, lower_to_cpp: bool) {
+        let Some(&r) = rw.ssa().op(op).regions().first() else { return };
+        let Some(&body) = rw.ssa().region(r).blocks().first() else { return };
+        let mut have: Vec<String> = rw.ssa().op(op).preorder().filter_map(|o| rw.ssa().op(o).get::<emitc::IncludeOp>()).filter(|i| i.is_standard_include).map(|i| i.include).collect();
+        let calls: Vec<String> = rw.ssa().op(op).preorder().filter_map(|o| rw.ssa().op(o).get::<emitc::CallOpaqueOp>()).map(|c| c.callee).collect();
+        let first = rw.ssa().block(body).first_op();
         for callee in calls {
             let header = match (callee.as_str(), lower_to_cpp) {
                 ("aligned_alloc" | "free" | "malloc", true) => "cstdlib",
@@ -75,7 +74,7 @@ impl MemRefToEmitC {
             }
             have.push(String::from(header));
             let at = first.map_or(At::End(body), At::Before);
-            b.op(&emitc::IncludeOp { include: String::from(header), is_standard_include: true, ..Default::default() }, at);
+            rw.create_at(&emitc::IncludeOp { include: String::from(header), is_standard_include: true, ..Default::default() }, at);
         }
     }
 }
@@ -90,9 +89,9 @@ impl<E: Executor + Sync> Pass<E> for MemRefToEmitC {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)?;
-        Self::add_includes(cx, ssa, op, self.lower_to_cpp);
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)?;
+        Self::add_includes(rw, op, self.lower_to_cpp);
         Ok(())
     }
 }

@@ -14,7 +14,7 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::BlockDominance;
 use crate::behaviors::MemEffects;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// `control-flow-sink`
 #[derive(Default)]
@@ -26,17 +26,19 @@ impl ControlFlowSink {
     }
 
     /// 上游 `Sinker::sinkRegion`
-    fn sink_region(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
+    fn sink_region(&self, rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+        let ssa = rw.ssa();
         let Some(&entry) = ssa.region(region).blocks().first() else { return };
         let mut stack: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect();
         while let Some(user) = stack.pop() {
-            for v in ssa.op(user).operands().to_vec() {
+            for v in rw.ssa().op(user).operands().to_vec() {
+                let ssa = rw.ssa();
                 let Some(def) = ssa.value(v).defining_op() else { continue };
                 if ssa.op(def).parent_block().and_then(|b| ssa.block(b).parent()) == Some(region) {
                     continue;
                 }
-                if self.users_dominated(ssa, def, entry) && cx.dialects().is_free(cx.ctx(), ssa, def) {
-                    ssa.op_mut(def).move_to(At::Start(entry));
+                if self.users_dominated(rw.ssa(), def, entry) && rw.dialects().is_free(rw.ctx(), rw.ssa(), def) {
+                    rw.move_to(def, At::Start(entry));
                     stack.push(def);
                 }
             }
@@ -55,14 +57,14 @@ impl<E: Executor + Sync> Pass<E> for ControlFlowSink {
         "control-flow-sink"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
         // 上游 walk 是后序
-        for op in ssa.op(root).postorder() {
-            if !cx.behaviors().region().regions_at_most_once(ssa, op) {
+        for op in rw.ssa().op(root).postorder() {
+            if !rw.behaviors().region().regions_at_most_once(rw.ssa(), op) {
                 continue;
             }
-            for r in ssa.op(op).regions().to_vec() {
-                self.sink_region(cx, ssa, r);
+            for r in rw.ssa().op(op).regions().to_vec() {
+                self.sink_region(rw, r);
             }
         }
         Ok(())

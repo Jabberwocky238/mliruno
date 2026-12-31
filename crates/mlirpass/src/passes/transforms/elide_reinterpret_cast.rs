@@ -19,7 +19,7 @@ use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::Ofr;
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 去掉 reinterpret_cast
 #[derive(Default)]
@@ -36,17 +36,16 @@ impl<E: Executor + Sync> Pass<E> for ElideReinterpretCast {
         "memref-elide-reinterpret-cast"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::CopyOp>() || ssa.op(o).is::<memref::LoadOp>()).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<memref::CopyOp>() || rw.ssa().op(o).is::<memref::LoadOp>()).collect();
         for o in ops {
             if !rw.ssa().op(o).exists() {
                 continue;
             }
             if let Some(x) = rw.ssa().op(o).get::<memref::CopyOp>() {
-                copy(&mut rw, o, &x);
+                copy(rw, o, &x);
             } else if let Some(x) = rw.ssa().op(o).get::<memref::LoadOp>() {
-                load(&mut rw, o, &x);
+                load(rw, o, &x);
             }
         }
         Ok(())
@@ -127,7 +126,7 @@ fn dims_and_offsets(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCa
 }
 
 /// `memref.copy` 进 reinterpret_cast → 逐元素 load / store（上游 `CopyToLoadAndStore`）
-fn copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
+fn copy(rw: &mut PassRewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(cp_shape) = ctx.static_shape(ssa.value(x.source).ty()) else { return false };
@@ -145,7 +144,7 @@ fn copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
     let at = At::Before(op);
     // 0 与 1 只建一次
     let mut cached: [Option<ValueId>; 2] = [None, None];
-    let mut constant = |rw: &mut RuleRewriter<'_, '_>, k: i64| -> ValueId {
+    let mut constant = |rw: &mut PassRewriter<'_, '_>, k: i64| -> ValueId {
         if k == 0 || k == 1 {
             let slot = &mut cached[k as usize];
             return *slot.get_or_insert_with(|| rw.index_const(ctx, k, at));
@@ -237,7 +236,7 @@ fn non_unit_mapping(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCa
 }
 
 /// `memref.load` 读 reinterpret_cast → 读源（上游 `RewriteLoadFromReinterpretCast`）
-fn load(rw: &mut RuleRewriter<'_, '_>, op: OpId, x: &memref::LoadOp) -> bool {
+fn load(rw: &mut PassRewriter<'_, '_>, op: OpId, x: &memref::LoadOp) -> bool {
     let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(rc) = ssa.value(x.memref).defining::<memref::ReinterpretCastOp>() else { return false };

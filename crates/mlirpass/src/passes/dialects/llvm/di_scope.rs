@@ -21,7 +21,7 @@ use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Location;
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 补调试信息作用域
 pub struct DiScopeForLlvmFunc {
@@ -95,8 +95,8 @@ fn loc_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Location {
     ssa.op(op).data().loc().map_or(Location::Unknown, |l| Location::parse(ctx.sym_str(l)))
 }
 
-fn set_loc(ssa: &mut StaticSingleAssignment<'_>, op: OpId, loc: &Location) {
-    ssa.op_mut(op).edit(|o, ctx| o.set_loc(Some(ctx.sym(&loc.to_string()))));
+fn set_loc(rw: &mut PassRewriter<'_, '_>, op: OpId, loc: &Location) {
+    rw.edit_op(op, |o, ctx| o.set_loc(Some(ctx.sym(&loc.to_string()))));
 }
 
 /// IR 里已用到的 `distinct[N]` 编号的下一个
@@ -132,10 +132,10 @@ impl<E: Executor + Sync> Pass<E> for DiScopeForLlvmFunc {
         "ensure-debug-info-scope-on-llvm-func"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let module_loc = loc_of(ssa, op);
-        let mut distinct = next_distinct(ssa, op);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let module_loc = loc_of(rw.ssa(), op);
+        let mut distinct = next_distinct(rw.ssa(), op);
         let cu = match module_loc.fused_with("#llvm.di_compile_unit<") {
             Some(cu) => String::from(cu),
             None => {
@@ -146,10 +146,10 @@ impl<E: Executor + Sync> Pass<E> for DiScopeForLlvmFunc {
             }
         };
         let cu_file = String::from(compile_unit_file(&cu).unwrap_or(UNKNOWN_FILE));
-        let ops: alloc::vec::Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
+        let ops: alloc::vec::Vec<OpId> = rw.ssa().op(op).preorder().skip(1).collect();
         for o in ops {
-            if let Some(f) = ssa.op(o).get::<llvm::LLVMFuncOp>() {
-                let loc = loc_of(ssa, o);
+            if let Some(f) = rw.ssa().op(o).get::<llvm::LLVMFuncOp>() {
+                let loc = loc_of(rw.ssa(), o);
                 if loc.fused_with("#llvm.di_subprogram<").is_some() {
                     continue;
                 }
@@ -161,7 +161,7 @@ impl<E: Executor + Sync> Pass<E> for DiScopeForLlvmFunc {
                     AttrData::Str { text, .. } => ctx.sym_str(*text),
                     _ => "",
                 };
-                let external = ssa.region(f.body).blocks().is_empty();
+                let external = rw.ssa().region(f.body).blocks().is_empty();
                 let head = if external {
                     String::new()
                 } else {
@@ -174,19 +174,19 @@ impl<E: Executor + Sync> Pass<E> for DiScopeForLlvmFunc {
                     "#llvm.di_subprogram<{head}scope = {file}, name = {n}, linkageName = {n}, file = {file}, line = {line}, scopeLine = {line}, subprogramFlags = {flags}, type = #llvm.di_subroutine_type<callingConvention = DW_CC_normal>>",
                     n = quoted(name)
                 );
-                set_loc(ssa, o, &Location::Fused { metadata: Some(sp), locs: alloc::vec![loc] });
+                set_loc(rw, o, &Location::Fused { metadata: Some(sp), locs: alloc::vec![loc] });
                 continue;
             }
-            let Some(func) = ssa.op(o).ancestors().find(|a| ssa.op(*a).is::<llvm::LLVMFuncOp>()) else { continue };
-            let func_loc = loc_of(ssa, func);
+            let Some(func) = rw.ssa().op(o).ancestors().find(|a| rw.ssa().op(*a).is::<llvm::LLVMFuncOp>()) else { continue };
+            let func_loc = loc_of(rw.ssa(), func);
             let scope = match &func_loc {
                 Location::Fused { metadata: Some(m), .. } if m.starts_with("#llvm.di_subprogram<") => Some(m.clone()),
                 _ => None,
             };
-            let loc = loc_of(ssa, o);
+            let loc = loc_of(rw.ssa(), o);
             if let Location::CallSite { callee, caller } = &loc {
                 if let Some(scope) = scope {
-                    set_loc(ssa, o, &Location::CallSite { callee: Box::new(nested(&scope, callee)), caller: caller.clone() });
+                    set_loc(rw, o, &Location::CallSite { callee: Box::new(nested(&scope, callee)), caller: caller.clone() });
                 }
                 continue;
             }
@@ -196,7 +196,7 @@ impl<E: Executor + Sync> Pass<E> for DiScopeForLlvmFunc {
             }
             let Some(scope) = scope else { continue };
             let block = format!("#llvm.di_lexical_block_file<scope = {scope}, file = {}, discriminator = 0>", di_file(op_file));
-            set_loc(ssa, o, &Location::Fused { metadata: Some(block), locs: alloc::vec![loc] });
+            set_loc(rw, o, &Location::Fused { metadata: Some(block), locs: alloc::vec![loc] });
         }
         Ok(())
     }

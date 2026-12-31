@@ -13,7 +13,7 @@ use mlircontext::{AttrData, TypeData, OpId, Ty};
 use mlirformat::dialects::{complex, func};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError};
 
 /// complex → libm 调用
 #[derive(Debug, Default, Clone, Copy)]
@@ -58,14 +58,12 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLibm {
         "convert-complex-to-libm"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         for o in ops {
             let Some((f, d)) = names(rw.ssa(), o) else { continue };
-            let ssa = rw.ssa();
-            let res = ssa.value(ssa.op(o).results()[0]).ty();
+            let res = rw.ssa().value(rw.ssa().op(o).results()[0]).ty();
             let elem = match ctx.ty_data(res) {
                 TypeData::Complex(e) => *e,
                 _ => res,
@@ -74,16 +72,16 @@ impl<E: Executor + Sync> Pass<E> for ComplexToLibm {
                 Ty::F32 => f,
                 Ty::F64 => d,
                 _ => {
-                    let n = String::from(ssa.op(o).name());
+                    let n = String::from(rw.ssa().op(o).name());
                     return Err(PassError::new(Pass::<E>::name(self), alloc::format!("failed to legalize operation '{n}' that was explicitly marked illegal")).at(o));
                 }
             };
-            let operands = ssa.op(o).operands().to_vec();
-            let inputs: Vec<Ty> = operands.iter().map(|&v| ssa.value(v).ty()).collect();
+            let operands = rw.ssa().op(o).operands().to_vec();
+            let inputs: Vec<Ty> = operands.iter().map(|&v| rw.ssa().value(v).ty()).collect();
             // 最近的符号表（模块）里没有就在开头补声明
-            let top = ssa.op(o).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()).and_then(|t| ssa.op(t).regions().first().copied()).and_then(|r| ssa.region(r).blocks().first().copied());
+            let top = rw.ssa().op(o).ancestors().find(|&p| rw.ssa().op(p).is::<mlirformat::dialects::builtin::ModuleOp>()).and_then(|t| rw.ssa().op(t).regions().first().copied()).and_then(|r| rw.ssa().region(r).blocks().first().copied());
             if let Some(top) = top
-                && !ssa.block(top).ops().any(|x| ssa.op(x).get::<func::FuncOp>().is_some_and(|y| y.sym_name == name))
+                && !rw.ssa().block(top).ops().any(|x| rw.ssa().op(x).get::<func::FuncOp>().is_some_and(|y| y.sym_name == name))
             {
                 let sig = Signature { inputs, results: vec![res] };
                 rw.create_at(&func::FuncOp { sym_name: String::from(name), function_type: sig.ty(ctx), sym_visibility: Some(String::from("private")), ..Default::default() }, At::Start(top));

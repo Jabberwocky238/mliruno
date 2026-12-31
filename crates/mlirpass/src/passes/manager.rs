@@ -1,18 +1,21 @@
 //! `PassManager`：按顺序运行一串 pass；嵌套的管线按 op 并行。
 
 use functable::Executor;
-use mlircontext::{Lend, Context, Op, OpId, Traits, AttrData, ControlFlowGraph};
+use mlircontext::{OpId, Traits, AttrData, ControlFlowGraph};
 use mlirformat::dialects::builtin;
 use mlircontext::{At, StaticSingleAssignment, LendError};
 
-use crate::{Pass, PassCx, PassError};
+use mlirformat::Dialects;
+
+use crate::analysis::Shared;
+use crate::{Behaviors, Pass, PassError, PassRewriter};
 
 /// 一串 pass，依次跑在同一个 op 上；它自身也是 [`Pass`]。
 ///
 /// ```ignore
 /// let pm = PassManager::new().nest("func.func", PassManager::new().add(Canonicalize).add(CommonSubexpressionElimination));
 /// let behaviors = Behaviors::upstream(&dialects);
-/// pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects, &behaviors)), &mut ssa)?;
+/// pm.run(&MultiThreadExecutor::default(), &dialects, &behaviors, &mut ssa)?;
 /// ```
 pub struct PassManager<E> {
     anchor: Option<String>,
@@ -73,61 +76,60 @@ impl<E: Executor + Sync> PassManager<E> {
         self.passes.into_iter().map(|p| (String::from(p.name()), PassManager { anchor: anchor.clone(), passes: alloc::vec![p], timing, stats })).collect()
     }
 
-    /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
-    pub fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>) -> Result<(), PassError> {
-        if !cx.behaviors().matches(cx.dialects()) {
+    /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）。`behaviors` 须是按 `dialects` 建的
+    pub fn run(&self, exec: &E, dialects: &Dialects, behaviors: &Behaviors, ssa: &mut StaticSingleAssignment<'_>) -> Result<(), PassError> {
+        if !behaviors.matches(dialects) {
             return Err(PassError::new("pass-manager", String::from("行为表不是按这一份 Dialects 建的")));
         }
-        let top = ssa.cfg().top();
-        if self.anchor.is_none() && self.needs_symbol_table() && ssa.block(top).ops().any(|o| !cx.ctx().has_trait(ssa.op(o).data(), Traits::SYMBOL_TABLE)) {
-            return self.run_in_implicit_module((exec, cx), ssa);
+        let ctx = ssa.ctx().clone();
+        let rw = &mut PassRewriter::new(ssa, &ctx, dialects, Shared::new(behaviors));
+        let top = rw.ssa().cfg().top();
+        if self.anchor.is_none() && self.needs_symbol_table() && rw.ssa().block(top).ops().any(|o| !ctx.has_trait(rw.ssa().op(o).data(), Traits::SYMBOL_TABLE)) {
+            return self.run_in_implicit_module(exec, rw);
         }
-        let ops: Vec<OpId> = ssa.block(top).ops().filter(|&o| self.anchor.as_deref().is_none_or(|a| matches_anchor(cx, ssa, o, a))).collect();
-        run_each((exec, cx), self, ssa, ops)
+        let ops: Vec<OpId> = rw.ssa().block(top).ops().filter(|&o| self.anchor.as_deref().is_none_or(|a| matches_anchor(rw.ssa(), o, a))).collect();
+        run_each(exec, self, rw, ops)
     }
 
     /// 顶层的 op 临时套进一个 `builtin.module`（mlir-opt 的隐式 module），在它上面跑本管线，再把 op 放回顶层
-    fn run_in_implicit_module(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>) -> Result<(), PassError> {
-        let top = ssa.cfg().top();
-        let module = builtin::ModuleOp::default();
-        let name = alloc::format!("{}.{}", <builtin::ModuleOp as Op>::DIALECT, <builtin::ModuleOp as Op>::NAME);
-        let mut state = module.to_op(ssa.ctx());
-        state.set_kind(cx.dialects().kind_of(&name));
-        let m = ssa.create(state);
-        let body = ssa.region_mut(ssa.op(m).regions()[0]).add_block();
-        ssa.block_mut(top).splice(At::End(body));
-        ssa.op_mut(m).insert(At::End(top));
-        let r = self.run_on((exec, cx), ssa, m);
-        if ssa.op(m).exists() {
-            ssa.block_mut(body).splice(At::Before(m));
-            ssa.op_mut(m).erase();
+    fn run_in_implicit_module(&self, exec: &E, rw: &mut PassRewriter<'_, '_>) -> Result<(), PassError> {
+        let top = rw.ssa().cfg().top();
+        let ops: Vec<OpId> = rw.ssa().block(top).ops().collect();
+        let m = rw.create_at(&builtin::ModuleOp::default(), At::End(top));
+        let body = rw.add_block(rw.ssa().op(m).regions()[0]);
+        for o in ops {
+            rw.move_to(o, At::End(body));
+        }
+        let r = self.run_on(exec, rw, m);
+        if rw.ssa().op(m).exists() {
+            rw.splice_block(body, At::Before(m));
+            rw.erase(m);
         }
         r
     }
 
     /// 在 `op` 上依次跑各个 pass（查锚点）；`op` 是模块时，相邻的按函数的 pass（[`Pass::per_function`]）成组按函数并行
-    fn run_on(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let module = ssa.op(op).is::<builtin::ModuleOp>();
+    fn run_on(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let module = rw.ssa().op(op).is::<builtin::ModuleOp>();
         let mut i = 0;
         while i < self.passes.len() {
             let p = &self.passes[i];
             if let Some(a) = p.anchor()
-                && ctx.sym_str(ssa.op(op).data().name()) != a
+                && rw.ssa().op(op).name() != a
             {
-                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ctx.sym_str(ssa.op(op).data().name()))).at(op));
+                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", rw.ssa().op(op).name())).at(op));
             }
             let n = if module { self.passes[i..].iter().take_while(|q| q.per_function() && q.anchor().is_none()).count() } else { 0 };
             if n == 0 {
-                timed((self.timing, self.stats), p.name(), ssa, op, |ssa| p.run((exec, cx), ssa, op))?;
+                timed((self.timing, self.stats), p.name(), rw, op, |rw| p.run(exec, rw, op))?;
                 i += 1;
                 continue;
             }
-            let children = isolated_children(cx.ctx(), ssa, op);
-            run_each((exec, cx), &Group(&self.passes[i..i + n], (self.timing, self.stats)), ssa, children)?;
+            let children = isolated_children(rw.ssa(), op);
+            run_each(exec, &Group(&self.passes[i..i + n], (self.timing, self.stats)), rw, children)?;
             // 各函数跑完后，模块顶层（隔离的子 op 以外）由要管它的 pass 再看一遍（Pass::run_top）
             for q in &self.passes[i..i + n] {
-                q.run_top((exec, cx), ssa, op)?;
+                q.run_top(exec, rw, op)?;
             }
             i += n;
         }
@@ -136,11 +138,11 @@ impl<E: Executor + Sync> PassManager<E> {
 }
 
 /// 跑 `f`；`on` 时往 stderr 打一行 pass 名、耗时（微秒）、跑之前 `op` 里的 op 数与函数名（`llvm.func` 的符号名，别的 op 空）
-fn timed<'a, T>((on, stats): (bool, bool), name: &str, ssa: &mut StaticSingleAssignment<'_>, op: OpId, f: impl FnOnce(&mut StaticSingleAssignment<'_>) -> T) -> T {
-    let ctx = ssa.ctx();
+fn timed<'a, T>((on, stats): (bool, bool), name: &str, rw: &mut PassRewriter<'_, 'a>, op: OpId, f: impl FnOnce(&mut PassRewriter<'_, 'a>) -> T) -> T {
     if !on && !stats {
-        return f(ssa);
+        return f(rw);
     }
+    let (ssa, ctx) = (rw.ssa(), rw.ctx());
     let n = ssa.op(op).preorder().count();
     let sym = match ssa.op(op).get::<mlirformat::dialects::llvm::LLVMFuncOp>().map(|g| g.sym_name).map(|x| ctx.attr_data(x)) {
         Some(AttrData::Str { text: lit, .. }) => String::from(ctx.sym_str(*lit)),
@@ -148,7 +150,8 @@ fn timed<'a, T>((on, stats): (bool, bool), name: &str, ssa: &mut StaticSingleAss
     };
     let before = stats.then(|| fingerprint(ssa, op));
     let t = std::time::Instant::now();
-    let r = f(ssa);
+    let r = f(rw);
+    let ssa = rw.ssa();
     if on {
         std::eprintln!("MLIRUNO_TIME\t{name}\t{}\t{n}\t{sym}", t.elapsed().as_micros());
     }
@@ -189,11 +192,13 @@ impl<E: Executor + Sync> Pass<E> for Group<'_, E> {
 
     /// 依次跑；某个 pass 把函数换成了新 op（如选指令把 `llvm.func` 换成 `func.func`）时，后面的跑在新 op 上（按位置找：原来的
     /// 前一个之后、块首），删掉了（如删掉声明）时后面的不跑
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let mut op = op;
         for p in self.0 {
+            let ssa = rw.ssa();
             let (block, prev, next) = (ssa.op(op).parent_block(), ssa.op(op).prev(), ssa.op(op).next());
-            timed(self.1, p.name(), ssa, op, |ssa| p.run((exec, cx), ssa, op))?;
+            timed(self.1, p.name(), rw, op, |rw| p.run(exec, rw, op))?;
+            let ssa = rw.ssa();
             if ssa.op(op).exists() {
                 continue;
             }
@@ -228,8 +233,8 @@ impl<E: Executor + Sync> Pass<E> for PassManager<E> {
         self.passes.iter().any(|p| p.reads_outer_symbols())
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.run_on((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.run_on(exec, rw, op)
     }
 }
 
@@ -237,12 +242,11 @@ impl<E: Executor + Sync> Pass<E> for PassManager<E> {
 const ANY: &str = "any";
 
 /// `o` 符合锚点 `anchor`：同名，或锚点是 `any` 且 `o` 与外隔离
-fn matches_anchor(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, anchor: &str) -> bool {
-    let op = ssa.op(o).data();
+fn matches_anchor(ssa: &StaticSingleAssignment<'_>, o: OpId, anchor: &str) -> bool {
     if anchor == ANY {
-        return cx.ctx().has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE);
+        return ssa.ctx().has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE);
     }
-    cx.ctx().sym_str(op.name()) == anchor
+    ssa.op(o).name() == anchor
 }
 
 /// 嵌套：对直接子 op 中名为 `anchor` 的每一个运行 `inner`
@@ -256,14 +260,15 @@ impl<E: Executor + Sync> Pass<E> for Nest<E> {
         "nest"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let mut ops = Vec::new();
+        let ssa = rw.ssa();
         for &r in ssa.op(op).regions() {
             for &b in ssa.region(r).blocks() {
-                ops.extend(ssa.block(b).ops().filter(|&o| matches_anchor(cx, ssa, o, &self.anchor)));
+                ops.extend(ssa.block(b).ops().filter(|&o| matches_anchor(ssa, o, &self.anchor)));
             }
         }
-        run_each((exec, cx), &self.inner, ssa, ops)
+        run_each(exec, &self.inner, rw, ops)
     }
 }
 
@@ -271,20 +276,22 @@ impl<E: Executor + Sync> Pass<E> for Nest<E> {
 ///
 /// 分批借出（每批是线程数的若干倍）：同一时刻只有少数 op 在单独的图里。检查能不能借出、把 op 搬成单独的图都在各自的任务里做，
 /// 只有归还要独占原来的 IR，一批做完后依次归还
-pub(super) fn run_each<E: Executor + Sync>((exec, cx): (&E, PassCx<'_>), pass: &dyn Pass<E>, ssa: &mut StaticSingleAssignment<'_>, ops: Vec<OpId>) -> Result<(), PassError> {
+pub(super) fn run_each<E: Executor + Sync>(exec: &E, pass: &dyn Pass<E>, rw: &mut PassRewriter<'_, '_>, ops: Vec<OpId>) -> Result<(), PassError> {
     // 单线程也照样借出（只是不并行）：原地跑与借出跑的编号次序不同，后面按编号排序的地方产物会分叉；借出与否只看 op，
     // 不看线程数，任何线程数产物逐字节相同
     if ops.len() <= 1 || pass.reads_outer_symbols() {
-        return ops.into_iter().try_for_each(|op| pass.run((exec, cx), ssa, op));
+        return ops.into_iter().try_for_each(|op| pass.run(exec, rw, op));
     }
+    let (dialects, behaviors) = (rw.dialects(), rw.behaviors());
     for chunk in ops.chunks(exec.threads() * 32) {
         let mut results: Vec<Option<Result<(ControlFlowGraph, Result<(), PassError>), LendError>>> = chunk.iter().map(|_| None).collect();
         exec.scope(|s| {
-            for (loan, out) in ssa.lend(chunk).into_iter().zip(results.iter_mut()) {
+            for (loan, out) in rw.lend(chunk).into_iter().zip(results.iter_mut()) {
                 s.execute(move || {
                     let op = loan.op();
                     *out = Some(loan.take().map(|mut child| {
-                        let ran = pass.run((exec, cx), &mut StaticSingleAssignment::new(&mut child), op);
+                        let ctx = child.ctx().clone();
+                        let ran = pass.run(exec, &mut PassRewriter::new(&mut StaticSingleAssignment::new(&mut child), &ctx, dialects, Shared::new(behaviors)), op);
                         (child, ran)
                     }));
                 }, None);
@@ -298,24 +305,24 @@ pub(super) fn run_each<E: Executor + Sync>((exec, cx): (&E, PassCx<'_>), pass: &
                     children.push(child);
                     ran
                 }
-                Err(e) => Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())).at(op)),
+                Err(e) => Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", rw.ssa().op(op).name())).at(op)),
             };
             first = first.and(ran);
         }
-        ssa.unlend(exec, children).expect("归还借出的 op");
+        rw.unlend(exec, children);
         first?;
     }
     Ok(())
 }
 
 /// `root` 的 region 里可以借出单独处理的 op：隔离，且没有 operand、结果、后继
-pub(super) fn isolated_children(ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Vec<OpId> {
+pub(super) fn isolated_children(ssa: &StaticSingleAssignment<'_>, root: OpId) -> Vec<OpId> {
     let mut out = Vec::new();
     for &r in ssa.op(root).regions() {
         for &b in ssa.region(r).blocks() {
             out.extend(ssa.block(b).ops().filter(|&o| {
                 let op = ssa.op(o).data();
-                ctx.has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE) && op.operands().is_empty() && op.results().is_empty() && op.successors().is_empty()
+                ssa.ctx().has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE) && op.operands().is_empty() && op.results().is_empty() && op.successors().is_empty()
             }));
         }
     }
@@ -328,8 +335,7 @@ mod tests {
     use functable::MultiThreadExecutor;
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func};
-    use mlirformat::{Dialect, Dialects};
-    use crate::Behaviors;
+    use mlirformat::Dialect;
     use core::num::NonZeroUsize;
 
     use super::*;
@@ -346,10 +352,11 @@ mod tests {
             Some("func.func")
         }
 
-        fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+        fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+            let ssa = rw.ssa();
             let dead: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<arith::Constant>() && !ssa.value(ssa.op(o).results()[0]).has_uses()).collect();
             for o in dead {
-                ssa.op_mut(o).erase();
+                rw.erase(o);
             }
             Ok(())
         }
@@ -408,7 +415,7 @@ func.func @h() -> i32 {
         for exec in &[MultiThreadExecutor::from(NonZeroUsize::MIN), MultiThreadExecutor::default()] {
             let mut cfg = ds.parse((&crate::test_exec(), &ctx), SRC).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            pm.run((exec, PassCx::new(&ctx, &ds, &b)), &mut ssa).unwrap();
+            pm.run(exec, &ds, &b, &mut ssa).unwrap();
             assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), WANT, "threads = {}", exec.threads());
         }
     }
@@ -423,8 +430,8 @@ func.func @h() -> i32 {
                 "trap"
             }
 
-            fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-                assert!(ssa.op(op).get::<func::FuncOp>().is_some_and(|f| &*f.sym_name != "f"), "在 @f 上出错");
+            fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+                assert!(rw.ssa().op(op).get::<func::FuncOp>().is_some_and(|f| &*f.sym_name != "f"), "在 @f 上出错");
                 self.0.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
@@ -438,7 +445,7 @@ func.func @h() -> i32 {
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let ran = AtomicUsize::new(0);
             let ops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
-            let run = core::panic::AssertUnwindSafe(|| run_each((&exec, PassCx::new(&ctx, &ds, &b)), &Trap(&ran), &mut ssa, ops));
+            let run = core::panic::AssertUnwindSafe(|| run_each(&exec, &Trap(&ran), &mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&b)), ops));
             let panic = std::panic::catch_unwind(run).unwrap_err();
             assert_eq!(panic.downcast_ref::<&str>(), Some(&"在 @f 上出错"), "threads = {threads}");
             assert_eq!(ran.into_inner(), 2, "threads = {threads}");
@@ -459,12 +466,12 @@ func.func @h() -> i32 {
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new()
             .add(DeadConstants)
-            .run((&crate::test_exec(), PassCx::new(&ctx, &ds, &b)), &mut ssa)
+            .run(&crate::test_exec(), &ds, &b, &mut ssa)
             .expect("顶层 op 都是 func.func，应当能跑");
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let ret = ssa.block(ssa.region(ssa.op(f).regions()[0]).blocks()[0]).last_op().unwrap();
         let pm = PassManager::new().add(DeadConstants);
-        let err = Pass::run(&pm, (&crate::test_exec(), PassCx::new(&ctx, &ds, &b)), &mut ssa, ret).unwrap_err();
+        let err = Pass::run(&pm, &crate::test_exec(), &mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&b)), ret).unwrap_err();
         assert_eq!(err.pass(), "dead-constants");
     }
 
@@ -481,10 +488,10 @@ func.func @h() -> i32 {
         a.register_op::<arith::AddI>();
         other.add(a);
         let wrong = Behaviors::new(&other);
-        assert!(pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds, &wrong)), &mut ssa).is_err());
+        assert!(pm.run(&crate::test_exec(), &ds, &wrong, &mut ssa).is_err());
         assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), SRC);
         let right = Behaviors::new(&ds);
-        pm.run((&crate::test_exec(), PassCx::new(&ctx, &ds, &right)), &mut ssa).unwrap();
+        pm.run(&crate::test_exec(), &ds, &right, &mut ssa).unwrap();
         assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), WANT);
     }
 }

@@ -10,9 +10,8 @@ use functable::Executor;
 use mlircontext::{OpId, ShapedKind, Signedness, Ty, TypeData, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{func, tosa};
-use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 #[derive(Default)]
 pub struct TosaConvertIntegerTypeToSignless;
@@ -46,16 +45,16 @@ impl<E: Executor + Sync> Pass<E> for TosaConvertIntegerTypeToSignless {
         "tosa-convert-integer-type-to-signless"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(root).preorder().collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(root).preorder().collect();
         for op in ops {
-            if let Some(f) = ssa.op(op).get::<func::FuncOp>()
+            if let Some(f) = rw.ssa().op(op).get::<func::FuncOp>()
                 && let Some(function_type) = signless_function(ctx, f.function_type)
             {
-                let _ = ssa.op_mut(op).update(&func::FuncOp { function_type, ..f });
+                rw.update(op, &func::FuncOp { function_type, ..f });
             }
-            if let Some(c) = ssa.op(op).get::<tosa::ConstOp>()
+            if let Some(c) = rw.ssa().op(op).get::<tosa::ConstOp>()
                 && let Some(ty) = signless(ctx, c.output)
             {
                 let values = match Const::elements(ctx, c.values) {
@@ -65,17 +64,17 @@ impl<E: Executor + Sync> Pass<E> for TosaConvertIntegerTypeToSignless {
                     },
                     None => c.values,
                 };
-                let _ = ssa.op_mut(op).update(&tosa::ConstOp { values, output: ty, ..c });
+                rw.update(op, &tosa::ConstOp { values, output: ty, ..c });
             }
-            let mut values: Vec<_> = ssa.op(op).results().to_vec();
-            for &r in ssa.op(op).regions() {
-                for &b in ssa.region(r).blocks() {
-                    values.extend_from_slice(ssa.block(b).args());
+            let mut values: Vec<_> = rw.ssa().op(op).results().to_vec();
+            for &r in rw.ssa().op(op).regions() {
+                for &b in rw.ssa().region(r).blocks() {
+                    values.extend_from_slice(rw.ssa().block(b).args());
                 }
             }
             for v in values {
-                if let Some(ty) = signless(ctx, ssa.value(v).ty()) {
-                    ssa.value_mut(v).set_ty(ty);
+                if let Some(ty) = signless(ctx, rw.ssa().value(v).ty()) {
+                    rw.set_type(v, ty);
                 }
             }
         }

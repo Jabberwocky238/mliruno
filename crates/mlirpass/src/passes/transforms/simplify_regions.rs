@@ -14,13 +14,12 @@
 use mlircontext::Def;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::Dialects;
 use smallvec::SmallVec;
 
 use crate::analysis::{ops_equivalent, post_order, BlockNumbering, RegionLive};
-use crate::{Behaviors, Branches};
+use crate::PassRewriter;
 
 /// 区域化简做到哪一步（MLIR 的 `GreedySimplifyRegionLevel`，不含 `Disabled`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -35,9 +34,6 @@ pub enum RegionSimplify {
 }
 
 pub(super) struct Simplifier<'p> {
-    pub(super) ctx: &'p Context,
-    pub(super) dialects: &'p Dialects,
-    pub(super) behaviors: &'p Behaviors,
     /// 不进入这些 op 的 region（已各自化简到不动点的隔离 op）
     pub(super) skip: &'p IdSet<OpId>,
 }
@@ -78,20 +74,20 @@ fn push_nested(ssa: &StaticSingleAssignment<'_>, b: BlockId, skip: &IdSet<OpId>,
 }
 
 /// 删不可达块；删了返回 `true`
-pub(super) fn erase_unreachable_blocks(ssa: &mut StaticSingleAssignment<'_>, regions: &[RegionId], skip: &IdSet<OpId>) -> bool {
+pub(super) fn erase_unreachable_blocks(rw: &mut PassRewriter<'_, '_>, regions: &[RegionId], skip: &IdSet<OpId>) -> bool {
     let mut work = regions.to_vec();
     let mut erased = false;
     while let Some(r) = work.pop() {
-        let blocks = ssa.region(r).blocks().to_vec();
+        let blocks = rw.ssa().region(r).blocks().to_vec();
         let Some(&entry) = blocks.first() else { continue };
         if blocks.len() == 1 {
-            push_nested(ssa, entry, skip, &mut work);
+            push_nested(rw.ssa(), entry, skip, &mut work);
             continue;
         }
         let mut reachable = HashSet::from([entry]);
         let mut stack = vec![entry];
         while let Some(b) = stack.pop() {
-            for s in successors(ssa, b) {
+            for s in successors(rw.ssa(), b) {
                 if reachable.insert(s) {
                     stack.push(s);
                 }
@@ -103,10 +99,10 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut StaticSingleAssignment<'_>, reg
                 dead.push(b);
                 continue;
             }
-            push_nested(ssa, b, skip, &mut work);
+            push_nested(rw.ssa(), b, skip, &mut work);
         }
         if !dead.is_empty() {
-            ssa.erase_blocks(&dead);
+            rw.erase_blocks(&dead);
             erased = true;
         }
     }
@@ -115,13 +111,13 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut StaticSingleAssignment<'_>, reg
 
 impl Simplifier<'_> {
     /// 一次完整的区域化简（删不可达块、区域 DCE，`merge` 时再合并相同块、删冗余块参数）；有改动返回 `true`
-    pub(super) fn simplify(&self, ssa: &mut StaticSingleAssignment<'_>, regions: &[RegionId], merge: bool) -> bool {
-        let blocks = erase_unreachable_blocks(ssa, regions, self.skip);
-        let dce = self.region_dce(ssa, regions);
+    pub(super) fn simplify(&self, rw: &mut PassRewriter<'_, '_>, regions: &[RegionId], merge: bool) -> bool {
+        let blocks = erase_unreachable_blocks(rw, regions, self.skip);
+        let dce = self.region_dce(rw, regions);
         let (mut merged, mut dropped) = (false, false);
         if merge {
-            merged = self.merge_identical_blocks(ssa, regions);
-            dropped = self.drop_redundant_arguments(ssa, regions);
+            merged = self.merge_identical_blocks(rw, regions);
+            dropped = self.drop_redundant_arguments(rw, regions);
         }
         blocks || dce || merged || dropped
     }
@@ -129,26 +125,24 @@ impl Simplifier<'_> {
     // ---- 区域 DCE ----
 
     /// 删了 op 返回 `true`（只删块参数、后继操作数不算，同 MLIR）
-    fn region_dce(&self, ssa: &mut StaticSingleAssignment<'_>, regions: &[RegionId]) -> bool {
-        let live = RegionLive::solve(self.ctx, self.dialects, self.behaviors, self.skip, ssa, regions);
+    fn region_dce(&self, rw: &mut PassRewriter<'_, '_>, regions: &[RegionId]) -> bool {
+        let live = RegionLive::solve(rw.ctx(), rw.dialects(), rw.behaviors(), self.skip, rw.ssa(), regions);
         let mut dead = Vec::new();
         let mut visited = Vec::new();
         for &r in regions {
-            self.collect_dead(ssa, r, &live, &mut dead, &mut visited);
+            self.collect_dead(rw, r, &live, &mut dead, &mut visited);
         }
-        ssa.erase_ops(&dead);
+        rw.erase_ops(&dead);
         // 入口块的参数与外面的 op 另有约定，不删
         for (r, blocks) in visited {
-            let entry = ssa.region(r).blocks().first().copied();
+            let entry = rw.ssa().region(r).blocks().first().copied();
             for b in blocks {
                 if Some(b) == entry {
                     continue;
                 }
-                let args = ssa.block(b).args().to_vec();
-                for (i, a) in args.into_iter().enumerate().rev() {
-                    if !live.has(ssa, a) {
-                        ssa.block_mut(b).erase_arg(i);
-                    }
+                let gone: Vec<usize> = rw.ssa().block(b).args().iter().enumerate().filter(|&(_, &a)| !live.has(rw.ssa(), a)).map(|(i, _)| i).collect();
+                if !gone.is_empty() {
+                    rw.erase_block_args(b, &gone);
                 }
             }
         }
@@ -156,25 +150,25 @@ impl Simplifier<'_> {
     }
 
     /// 收集 region `r` 里死的 op（活的 op 往里递归），并删掉前驱传给死块参数的操作数
-    fn collect_dead(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, live: &RegionLive, dead: &mut Vec<OpId>, visited: &mut Vec<(RegionId, SmallVec<[BlockId; 2]>)>) {
-        let Some(&entry) = ssa.region(r).blocks().first() else { return };
-        let single = ssa.region(r).blocks().len() == 1;
-        let order = post_order(ssa, entry);
+    fn collect_dead(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, live: &RegionLive, dead: &mut Vec<OpId>, visited: &mut Vec<(RegionId, SmallVec<[BlockId; 2]>)>) {
+        let Some(&entry) = rw.ssa().region(r).blocks().first() else { return };
+        let single = rw.ssa().region(r).blocks().len() == 1;
+        let order = post_order(rw.ssa(), entry);
         for &b in &order {
-            if !single && let Some(t) = ssa.block(b).last_op() {
-                self.erase_successor_operands(ssa, t, live);
+            if !single && let Some(t) = rw.ssa().block(b).last_op() {
+                self.erase_successor_operands(rw, t, live);
             }
-            let mut at = ssa.block(b).last_op();
+            let mut at = rw.ssa().block(b).last_op();
             while let Some(o) = at {
                 if !live.ops.contains(&o) {
                     dead.push(o);
                 } else if !self.skip.contains(&o) {
-                    for k in 0..ssa.op(o).regions().len() {
-                        let nr = ssa.op(o).regions()[k];
-                        self.collect_dead(ssa, nr, live, dead, visited);
+                    for k in 0..rw.ssa().op(o).regions().len() {
+                        let nr = rw.ssa().op(o).regions()[k];
+                        self.collect_dead(rw, nr, live, dead, visited);
                     }
                 }
-                at = ssa.op(o).prev();
+                at = rw.ssa().op(o).prev();
             }
         }
         // 只有入口块时没有可删的块参数（入口块的不删），不必记
@@ -183,37 +177,37 @@ impl Simplifier<'_> {
         }
     }
 
-    fn erase_successor_operands(&self, ssa: &mut StaticSingleAssignment<'_>, t: OpId, live: &RegionLive) {
-        if !self.behaviors.branch().is_branch(ssa, t) {
+    fn erase_successor_operands(&self, rw: &mut PassRewriter<'_, '_>, t: OpId, live: &RegionLive) {
+        if !rw.behaviors().branch().is_branch(rw.ssa(), t) {
             return;
         }
-        let succs = ssa.op(t).successors().to_vec();
+        let succs = rw.ssa().op(t).successors().to_vec();
         for (i, &s) in succs.iter().enumerate().rev() {
-            let Some(vs) = self.behaviors.branch().operands(ssa, t, i) else { continue };
-            let args = ssa.block(s).args();
-            let kept: Vec<ValueId> = vs.iter().enumerate().filter(|&(k, _)| args.get(k).is_none_or(|&a| live.has(ssa, a))).map(|(_, &v)| v).collect();
+            let Some(vs) = rw.behaviors().branch().operands(rw.ssa(), t, i) else { continue };
+            let args = rw.ssa().block(s).args();
+            let kept: Vec<ValueId> = vs.iter().enumerate().filter(|&(k, _)| args.get(k).is_none_or(|&a| live.has(rw.ssa(), a))).map(|(_, &v)| v).collect();
             if kept.len() != vs.len() {
-                self.behaviors.branch().set_operands(ssa, t, i, kept);
+                rw.set_branch_operands(t, i, kept);
             }
         }
     }
 
     // ---- 合并相同块 ----
 
-    fn merge_identical_blocks(&self, ssa: &mut StaticSingleAssignment<'_>, regions: &[RegionId]) -> bool {
+    fn merge_identical_blocks(&self, rw: &mut PassRewriter<'_, '_>, regions: &[RegionId]) -> bool {
         let mut work: Vec<RegionId> = Vec::new();
         for &r in regions {
             insert(&mut work, r);
         }
         let mut any = false;
         while let Some(r) = work.pop() {
-            if self.merge_region(ssa, r) {
+            if self.merge_region(rw, r) {
                 insert(&mut work, r);
                 any = true;
             }
-            for b in ssa.region(r).blocks().to_vec() {
-                for o in ssa.block(b).ops().collect::<Vec<_>>() {
-                    for nr in nested(ssa, o, self.skip) {
+            for b in rw.ssa().region(r).blocks().to_vec() {
+                for o in rw.ssa().block(b).ops().collect::<Vec<_>>() {
+                    for nr in nested(rw.ssa(), o, self.skip) {
                         insert(&mut work, nr);
                     }
                 }
@@ -222,15 +216,15 @@ impl Simplifier<'_> {
         any
     }
 
-    fn merge_region(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
-        let blocks = ssa.region(r).blocks().to_vec();
+    fn merge_region(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
+        let blocks = rw.ssa().region(r).blocks().to_vec();
         if blocks.len() <= 1 {
             return false;
         }
         // 非入口块按后继分组
         let mut groups: Vec<(Vec<BlockId>, Vec<BlockId>)> = Vec::new();
         for &b in &blocks[1..] {
-            let s = successors(ssa, b);
+            let s = successors(rw.ssa(), b);
             match groups.iter_mut().find(|g| g.0 == s) {
                 Some(g) => g.1.push(b),
                 None => groups.push((s, vec![b])),
@@ -244,22 +238,22 @@ impl Simplifier<'_> {
             let mut clusters: Vec<Cluster> = Vec::new();
             for b in group {
                 // 带非空 region 的 op、块参数在块外有使用的块不合并
-                let has_region = ssa.block(b).ops().any(|o| ssa.op(o).regions().iter().any(|&nr| !ssa.region(nr).blocks().is_empty()));
-                if has_region || ssa.block(b).args().iter().any(|&a| used_outside(ssa, a, b)) {
+                let has_region = rw.ssa().block(b).ops().any(|o| rw.ssa().op(o).regions().iter().any(|&nr| !rw.ssa().region(nr).blocks().is_empty()));
+                if has_region || rw.ssa().block(b).args().iter().any(|&a| used_outside(rw.ssa(), a, b)) {
                     continue;
                 }
                 // 展开（SPEC 12.22）：落地块（以 llvm.landingpad 开头）与 invoke 的去向都只能有那一条入边，不合并
-                let landing = ssa.block(b).first_op().is_some_and(|o| ssa.op(o).is::<mlirformat::dialects::llvm::LandingpadOp>());
-                if landing || ssa.block(b).preds().iter().any(|u| ssa.op(u.op).is::<mlirformat::dialects::llvm::InvokeOp>()) {
+                let landing = rw.ssa().block(b).first_op().is_some_and(|o| rw.ssa().op(o).is::<mlirformat::dialects::llvm::LandingpadOp>());
+                if landing || rw.ssa().block(b).preds().iter().any(|u| rw.ssa().op(u.op).is::<mlirformat::dialects::llvm::InvokeOp>()) {
                     continue;
                 }
-                let data = BlockNumbering::new(ssa, b);
-                if !clusters.iter_mut().any(|c| c.add(ssa, &data)) {
+                let data = BlockNumbering::new(rw.ssa(), b);
+                if !clusters.iter_mut().any(|c| c.add(rw.ssa(), &data)) {
                     clusters.push(Cluster::new(data));
                 }
             }
             for c in clusters {
-                merged |= c.merge(ssa, self.behaviors.branch());
+                merged |= c.merge(rw);
             }
         }
         merged
@@ -267,17 +261,17 @@ impl Simplifier<'_> {
 
     // ---- 删冗余块参数 ----
 
-    fn drop_redundant_arguments(&self, ssa: &mut StaticSingleAssignment<'_>, regions: &[RegionId]) -> bool {
+    fn drop_redundant_arguments(&self, rw: &mut PassRewriter<'_, '_>, regions: &[RegionId]) -> bool {
         let mut work: Vec<RegionId> = Vec::new();
         for &r in regions {
             insert(&mut work, r);
         }
         let mut any = false;
         while let Some(r) = work.pop() {
-            for b in ssa.region(r).blocks().to_vec() {
-                any |= self.drop_block_arguments(ssa, b);
-                for o in ssa.block(b).ops().collect::<Vec<_>>() {
-                    for nr in nested(ssa, o, self.skip) {
+            for b in rw.ssa().region(r).blocks().to_vec() {
+                any |= self.drop_block_arguments(rw, b);
+                for o in rw.ssa().block(b).ops().collect::<Vec<_>>() {
+                    for nr in nested(rw.ssa(), o, self.skip) {
                         insert(&mut work, nr);
                     }
                 }
@@ -286,15 +280,15 @@ impl Simplifier<'_> {
         any
     }
 
-    fn drop_block_arguments(&self, ssa: &mut StaticSingleAssignment<'_>, b: BlockId) -> bool {
-        let preds = ssa.block(b).preds().to_vec();
-        let args = ssa.block(b).args().to_vec();
+    fn drop_block_arguments(&self, rw: &mut PassRewriter<'_, '_>, b: BlockId) -> bool {
+        let preds = rw.ssa().block(b).preds().to_vec();
+        let args = rw.ssa().block(b).args().to_vec();
         let mut erase = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             let mut common = None;
             let mut same = true;
             for u in &preds {
-                let v = self.behaviors.branch().operands(ssa, u.op, u.index as usize).and_then(|vs| vs.get(i).copied());
+                let v = rw.behaviors().branch().operands(rw.ssa(), u.op, u.index as usize).and_then(|vs| vs.get(i).copied());
                 let Some(v) = v else {
                     same = false;
                     break;
@@ -313,15 +307,15 @@ impl Simplifier<'_> {
                 && c != a
             {
                 erase.push(i);
-                ssa.value_mut(a).replace_all_uses(c);
+                rw.replace_all_uses(a, c);
             }
         }
         for &i in erase.iter().rev() {
-            ssa.block_mut(b).erase_arg(i);
+            rw.erase_block_args(b, &[i]);
             for u in &preds {
-                if let Some(mut vs) = self.behaviors.branch().operands(ssa, u.op, u.index as usize) {
+                if let Some(mut vs) = rw.behaviors().branch().operands(rw.ssa(), u.op, u.index as usize) {
                     vs.remove(i);
-                    self.behaviors.branch().set_operands(ssa, u.op, u.index as usize, vs);
+                    rw.set_branch_operands(u.op, u.index as usize, vs);
                 }
             }
         }
@@ -406,51 +400,52 @@ impl Cluster {
         true
     }
 
-    fn merge(self, ssa: &mut StaticSingleAssignment<'_>, branch: Branches<'_>) -> bool {
+    fn merge(self, rw: &mut PassRewriter<'_, '_>) -> bool {
+        let branch = rw.behaviors().branch();
         if self.blocks.is_empty() {
             return false;
         }
         let leader = self.leader.block;
         if !self.operands.is_empty() {
             // 各块的前驱都要能改操作数
-            let able = |b: BlockId| ssa.block(b).preds().iter().all(|u| branch.is_branch(ssa, u.op));
+            let able = |b: BlockId| rw.ssa().block(b).preds().iter().all(|u| branch.is_branch(rw.ssa(), u.op));
             if !able(leader) || !self.blocks.iter().all(|&b| able(b)) {
                 return false;
             }
             let all: Vec<BlockId> = core::iter::once(leader).chain(self.blocks.iter().copied()).collect();
-            let ops: Vec<Vec<OpId>> = all.iter().map(|&b| ssa.block(b).ops().collect()).collect();
+            let ops: Vec<Vec<OpId>> = all.iter().map(|&b| rw.ssa().block(b).ops().collect()).collect();
             let mut new_args: Vec<Vec<ValueId>> = vec![Vec::with_capacity(self.operands.len()); all.len()];
-            let old = ssa.block(leader).args().len();
+            let old = rw.ssa().block(leader).args().len();
             for &(i, k) in &self.operands {
                 for (c, block_ops) in ops.iter().enumerate() {
-                    let v = ssa.op(block_ops[i]).operands()[k];
+                    let v = rw.ssa().op(block_ops[i]).operands()[k];
                     new_args[c].push(v);
                     if c == 0 {
-                        let ty = ssa.value(v).ty();
-                        let loc = match ssa.value(v).def() {
-                            Def::Result(o, _) => ssa.op(o).data().loc(),
-                            Def::Arg(b, i) => ssa.block(b).arg_loc(i as usize),
+                        let ty = rw.ssa().value(v).ty();
+                        let loc = match rw.ssa().value(v).def() {
+                            Def::Result(o, _) => rw.ssa().op(o).data().loc(),
+                            Def::Arg(b, i) => rw.ssa().block(b).arg_loc(i as usize),
                             Def::Forward(_) => None,
                         };
-                        let a = ssa.block_mut(leader).add_arg(ty, loc);
-                        ssa.op_mut(block_ops[i]).set_operand(k, a);
+                        let a = rw.add_arg_at_loc(leader, ty, loc);
+                        rw.set_operand(block_ops[i], k, a);
                     }
                 }
             }
-            let new_args = prune_redundant_arguments(ssa, new_args, old, leader);
+            let new_args = prune_redundant_arguments(rw, new_args, old, leader);
             for (c, &b) in all.iter().enumerate() {
-                for u in ssa.block(b).preds().to_vec() {
+                for u in rw.ssa().block(b).preds().to_vec() {
                     let i = u.index as usize;
-                    if let Some(mut vs) = branch.operands(ssa, u.op, i) {
+                    if let Some(mut vs) = branch.operands(rw.ssa(), u.op, i) {
                         vs.extend_from_slice(&new_args[c]);
-                        branch.set_operands(ssa, u.op, i, vs);
+                        rw.set_branch_operands(u.op, i, vs);
                     }
                 }
             }
         }
         for &b in &self.blocks {
-            ssa.block_mut(b).replace_all_uses(leader);
-            ssa.block_mut(b).erase();
+            rw.replace_block_uses(b, leader);
+            rw.erase_blocks(&[b]);
         }
         true
     }
@@ -458,7 +453,7 @@ impl Cluster {
 
 /// 去掉新参数里各前驱都重复的：如各表都是 `[x, y, z, x]` 式，第 4 个改用第 1 个（MLIR 的 `pruneRedundantArguments`，
 /// 只和每个值在第一张表里第一次出现的位置比）
-fn prune_redundant_arguments(ssa: &mut StaticSingleAssignment<'_>, lists: Vec<Vec<ValueId>>, old: usize, block: BlockId) -> Vec<Vec<ValueId>> {
+fn prune_redundant_arguments(rw: &mut PassRewriter<'_, '_>, lists: Vec<Vec<ValueId>>, old: usize, block: BlockId) -> Vec<Vec<ValueId>> {
     let Some(first) = lists.first() else { return lists };
     let n = first.len();
     let mut first_at: IdMap<ValueId, usize> = IdMap::default();
@@ -476,13 +471,13 @@ fn prune_redundant_arguments(ssa: &mut StaticSingleAssignment<'_>, lists: Vec<Ve
     let mut erase: Vec<usize> = Vec::new();
     for j in 0..n {
         if let Some(&k) = replace.get(&j) {
-            let (from, to) = (ssa.block(block).args()[old + j], ssa.block(block).args()[old + k]);
-            ssa.value_mut(from).replace_all_uses(to);
+            let (from, to) = (rw.ssa().block(block).args()[old + j], rw.ssa().block(block).args()[old + k]);
+            rw.replace_all_uses(from, to);
             erase.push(old + j);
         }
     }
     for &i in erase.iter().rev() {
-        ssa.block_mut(block).erase_arg(i);
+        rw.erase_block_args(block, &[i]);
     }
     pruned
 }

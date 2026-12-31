@@ -58,10 +58,13 @@ mod loops;
 mod one_shot;
 mod reachability;
 mod region_captures;
+mod shared;
 mod slot_lifetime;
 mod slot_uses;
 mod stack_slots;
 mod symbols;
+#[cfg(test)]
+mod test_rewriters;
 mod xegpu_layout;
 
 pub(crate) use affine_invariance::AffineInvariance;
@@ -94,3 +97,5 @@ pub(crate) use slot_uses::SlotUses;
 pub(crate) use stack_slots::{overlaps, Accesses, LiveBytes, Slots, SpAddrs};
 pub(crate) use symbols::{attr_refs, own_refs, refs_in, SymbolLiveness};
 pub(crate) use xegpu_layout::{chunk_size, fixed_vector_dims, is_layout_anchor, tile_offsets, LayoutOps, LayoutSnapshot, XeGpuLayouts};
+
+pub use shared::{PassRewriter, Shared};

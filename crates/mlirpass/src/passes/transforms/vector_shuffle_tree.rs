@@ -12,10 +12,10 @@ use functable::Executor;
 use mlircontext::{OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::vector;
-use mlircontext::{Def, StaticSingleAssignment};
+use mlircontext::Def;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `to_elements` + `from_elements` → `shuffle` 树
 pub struct LowerVectorToFromElementsToShuffleTree {
@@ -42,8 +42,8 @@ impl<E: Executor + Sync> Pass<E> for LowerVectorToFromElementsToShuffleTree {
         "lower-vector-to-from-elements-to-shuffle-tree"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

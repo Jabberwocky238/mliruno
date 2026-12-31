@@ -20,11 +20,9 @@ use mlircontext::{AttrData, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::passes::conversions::Build;
-
 use crate::analysis::{loops, nest, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 一个循环至多提出这么多个常量（超过时便宜的不提，见模块说明）
 const HOIST_LIMIT: usize = 8;
@@ -72,10 +70,12 @@ fn cheap(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 /// 常量原来算在 switch 所在的块：各路的常量在分支之前全部物化，活过整棵比较树。gimli 的 `DwAt::static_string`
 /// （281 路，各传一个串的地址和长度）入口先做 281 对 adrp / add，寄存器占满后 switch 的值溢出到栈上、每次比较前读回
 /// （14136 字节；LLVM 4768）。拆开后常量由下面的按块复制落到新块里，只在走到这一路时物化
-fn split_switch_edges<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, r: RegionId) {
-    let ctx = cx.ctx();
+fn split_switch_edges(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let switches: Vec<OpId> = ssa.region(r).blocks().iter().filter_map(|&b| ssa.block(b).last_op()).filter(|&o| ssa.op(o).is::<llvm::SwitchOp>()).collect();
     for sw in switches {
+        let ssa = rw.ssa();
         let Some(mut s) = ssa.op(sw).get::<llvm::SwitchOp>() else { continue };
         let Some(segments) = Const::ints_of(ctx, s.case_operand_segments) else { continue };
         if segments.len() != s.case_destinations.len() {
@@ -95,14 +95,15 @@ fn split_switch_edges<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, 
         }
         let mut pads: Vec<((BlockId, Vec<ValueId>), BlockId)> = Vec::new();
         for e in &mut edges {
+            let ssa = rw.ssa();
             if !e.1.iter().any(|&v| constant(ssa, v)) {
                 continue;
             }
             let pad = match pads.iter().find(|(x, _)| x == e) {
                 Some(&(_, b)) => b,
                 None => {
-                    let b = ssa.region_mut(r).add_block();
-                    Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: e.0, dest_operands: e.1.clone(), ..Default::default() }, At::End(b));
+                    let b = rw.add_block(r);
+                    rw.create_at(&llvm::BrOp { dest: e.0, dest_operands: e.1.clone(), ..Default::default() }, At::End(b));
                     pads.push((e.clone(), b));
                     b
                 }
@@ -116,8 +117,8 @@ fn split_switch_edges<'a>(ssa: &mut StaticSingleAssignment<'_>, cx: PassCx<'_>, 
         s.case_operand_segments = ctx.dense_array(32, &ops.iter().map(|o| o.len() as i32).collect::<Vec<_>>());
         s.case_destinations = dests;
         s.case_operands = ops.concat();
-        Build::new(ssa, cx.dialects()).op(&s, At::Before(sw));
-        ssa.op_mut(sw).erase();
+        rw.create_at(&s, At::Before(sw));
+        rw.erase(sw);
     }
 }
 
@@ -159,15 +160,16 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+            let children = isolated_children(ssa, op);
+            return run_each(exec, self, rw, children);
         }
         for r in ssa.op(op).regions().to_vec() {
-            split_switch_edges(ssa, cx, r);
-            let Some(cfg) = Cfg::new(ssa, r) else { continue };
+            split_switch_edges(rw, r);
+            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
             let lps = loops(&cfg);
             let (inner, parent) = nest(&cfg, &lps);
             // 含 `b` 不含 `home` 的最里层循环：沿嵌套树从 `b` 的最里层循环往外找
@@ -193,26 +195,26 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
                     .blocks
                     .iter()
                     .filter(|&&b| cfg.index(b).is_some_and(|k| inner[k].is_some()))
-                    .flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>())
-                    .filter(|&o| cheap(ssa, o) && ssa.op(o).operands().is_empty())
+                    .flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>())
+                    .filter(|&o| cheap(rw.ssa(), o) && rw.ssa().op(o).operands().is_empty())
                     .collect();
                 for c in in_loop {
-                    ssa.op_mut(c).move_to(mlircontext::At::Start(entry));
+                    rw.move_to(c, mlircontext::At::Start(entry));
                 }
             }
-            let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(ssa, o)).collect();
+            let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(rw.ssa(), o)).collect();
             // 各循环要提出去的常量个数（按常量计，一个常量在一个循环里只算一次）
             let mut hoisted = alloc::vec![0usize; lps.len()];
             for &c in &consts {
                 // 小整数（|c| < 4096）多半直接编进用处的立即数（移位量、add / sub / cmp 的 12 位立即数），不占寄存器，不算：
                 // itoa 的 u64 循环里 1、2、4、11、19、999 等十来个小常量把 10000 / 5243 / 100 也挤进了循环每圈重做
-                if small_int(ssa, c) {
+                if small_int(rw.ssa(), c) {
                     continue;
                 }
-                let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                let Some(home) = rw.ssa().op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
                 let mut seen: Vec<usize> = Vec::new();
-                for u in ssa.value(ssa.op(c).results()[0]).uses() {
-                    let Some(b) = ssa.op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                for u in rw.ssa().value(rw.ssa().op(c).results()[0]).uses() {
+                    let Some(b) = rw.ssa().op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
                     if let Some(i) = escape(b, home).filter(|i| !seen.contains(i)) {
                         seen.push(i);
                         hoisted[i] += 1;
@@ -221,13 +223,13 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
             }
             for c in consts {
                 // 整数常量在提出太多常量的循环里就地复制
-                let stay_in = reg_int(ssa, c);
-                let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
-                let res = ssa.op(c).results()[0];
+                let stay_in = reg_int(rw.ssa(), c);
+                let Some(home) = rw.ssa().op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                let res = rw.ssa().op(c).results()[0];
                 // 每个使用放副本的块：使用所在的块，在不含 home 的循环里时退到循环头的直接支配者
                 let mut by_block: IdMap<usize, Vec<(OpId, usize)>> = IdMap::default();
-                for u in ssa.value(res).uses() {
-                    let Some(mut b) = ssa.op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                for u in rw.ssa().value(res).uses() {
+                    let Some(mut b) = rw.ssa().op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
                     if !cfg.reachable(b) {
                         continue;
                     }
@@ -244,10 +246,10 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
                 }
                 // 保持 by_block 原来的次序（开关关着时产物逐字节不变）
                 let mut groups: Vec<(usize, Vec<(OpId, usize)>)> = by_block.into_iter().collect();
-                let dear = ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(ctx.attr_data(k.value), AttrData::Int { .. } | AttrData::WideInt { .. })) && !stay_in;
+                let dear = rw.ssa().op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(ctx.attr_data(k.value), AttrData::Int { .. } | AttrData::WideInt { .. })) && !stay_in;
                 if dear && groups.len() >= 2 {
                     // 各用处块（与 home 里剩下的用处）的最近公共支配者
-                    let left_home = ssa.value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();
+                    let left_home = rw.ssa().value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();
                     let mut ncd = groups[0].0;
                     let others: Vec<usize> = groups[1..].iter().map(|g| g.0).chain(left_home.then_some(home)).collect();
                     for y in others {
@@ -266,27 +268,25 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
                 }
                 for (b, uses) in groups {
                     let blk = cfg.blocks[b];
-                    let copy = ssa.op_mut(c).clone_op(&mut Mapping::new());
                     // 放在本块里第一个用处前（用处都在更里层的循环里时放块首）：活跃区间从用处才开始
-                    let first = first_use_in(ssa, blk, uses.iter().map(|&(o, _)| o));
-                    let at = first.or_else(|| ssa.block(blk).first_op()).map_or(At::End(blk), At::Before);
-                    ssa.op_mut(copy).insert(at);
-                    let nr = ssa.op(copy).results()[0];
+                    let first = first_use_in(rw.ssa(), blk, uses.iter().map(|&(o, _)| o));
+                    let at = first.or_else(|| rw.ssa().block(blk).first_op()).map_or(At::End(blk), At::Before);
+                    let copy = rw.clone(c, &mut Mapping::new(), at);
+                    let nr = rw.ssa().op(copy).results()[0];
                     for (o, i) in uses {
-                        ssa.op_mut(o).set_operand(i, nr);
+                        rw.set_operand(o, i, nr);
                     }
                 }
-                if !ssa.value(res).has_uses() {
-                    ssa.op_mut(c).erase();
+                if !rw.ssa().value(res).has_uses() {
+                    rw.erase(c);
                 } else {
                     // 留在本块的：挪到本块里第一个用处前（同 LLVM 在用处旁物化）。sha256 的 64 个轮常量全在函数开头物化、
                     // 活到各自那一轮，展开后一个块里同时活着 89 个值（60 个是常量），寄存器分配大量溢出
                     let blk = cfg.blocks[home];
-                    let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
-                    if let Some(f) = first_use_in(ssa, blk, users.into_iter()) {
-                        if ssa.op(c).is_before(f) && ssa.op(c).next() != Some(f) {
-                            ssa.op_mut(c).detach();
-                            ssa.op_mut(c).insert(At::Before(f));
+                    let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+                    if let Some(f) = first_use_in(rw.ssa(), blk, users.into_iter()) {
+                        if rw.ssa().op(c).is_before(f) && rw.ssa().op(c).next() != Some(f) {
+                            rw.move_before(c, f);
                         }
                     }
                 }
@@ -312,7 +312,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(RematerializeConstants::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(RematerializeConstants::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

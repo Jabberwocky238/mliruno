@@ -25,8 +25,7 @@ use crate::behaviors::ISel as _;
 use crate::passes::conversions::call_shape::{CallShape, abi_classes, arg_classes, field0, param_classes, replace_pad, ret_parts};
 use crate::passes::conversions::llvm_lower::NarrowExt;
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
-use crate::passes::conversions::Build;
-use crate::{PassError, RuleRewriter, Rule, RuleTable};
+use crate::{PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 /// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置（[`SysV64`]）
 fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<AbiLoc>> {
@@ -323,12 +322,12 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 入口块参数按调用约定换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的使用者）；`i128` 的高半添一个参数；
 /// 放在栈上的从 `rsp_in + 8 + 偏移` 读出，参数删掉
-pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> Result<(), PassError> {
-    let ctx = &b.ssa.ctx().clone();
-    let args = b.ssa.block(entry).args().to_vec();
-    let classes = param_classes(pass, ctx, b, &args)?;
+pub(super) fn entry_args(pass: &str, rw: &mut PassRewriter<'_, '_>, entry: BlockId) -> Result<(), PassError> {
+    let ctx = rw.ctx();
+    let args = rw.ssa().block(entry).args().to_vec();
+    let classes = param_classes(pass, ctx, rw.ssa(), &args)?;
     let locs = assign_args(&classes);
-    let first = b.ssa.block(entry).first_op();
+    let first = rw.ssa().block(entry).first_op();
     let pos = move || match first {
         Some(o) => At::Before(o),
         None => At::End(entry),
@@ -336,7 +335,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
     let mut sp = None;
     let mut gone = Vec::new();
     for (i, ((&a, cs), ls)) in args.iter().zip(&classes).zip(&locs).enumerate() {
-        let old = b.ty(a);
+        let old = rw.ty_of(a);
         let mut vals = Vec::with_capacity(ls.len());
         let mut copies = Vec::with_capacity(ls.len());
         for (p, (&c, &l)) in cs.iter().zip(ls).enumerate() {
@@ -348,20 +347,20 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                         AbiLoc::Stack(_) => unreachable!("寄存器"),
                     };
                     let x = if p == 0 {
-                        b.ssa.value_mut(a).set_ty(phys_ty);
+                        rw.set_type(a, phys_ty);
                         a
                     } else {
-                        b.ssa.block_mut(entry).add_arg(phys_ty, None)
+                        rw.add_arg(entry, phys_ty)
                     };
                     let v = if c.xmm() {
-                        b.value(&x86::MovapsRr { src1: x, dst: VV, ..Default::default() }, pos())
+                        rw.new_value(&x86::MovapsRr { src1: x, dst: VV, ..Default::default() }, pos())
                     } else {
-                        b.value(&x86::MovRr { src: x, rd: XV, ..Default::default() }, pos())
+                        rw.new_value(&x86::MovRr { src: x, rd: XV, ..Default::default() }, pos())
                     };
-                    copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
+                    copies.push(rw.ssa().value(v).defining_op().expect("刚建的拷贝"));
                     // 窄整数的高位不定：按约定扩展
                     match c {
-                        Class::X(1) => b.value(&x86::AndRi { src1: v, imm: 1, dst: XV, ..Default::default() }, pos()),
+                        Class::X(1) => rw.new_value(&x86::AndRi { src1: v, imm: 1, dst: XV, ..Default::default() }, pos()),
                         _ => v,
                     }
                 }
@@ -369,32 +368,30 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     if p == 0 {
                         gone.push(i);
                     }
-                    let sp = *sp.get_or_insert_with(|| b.ssa.block_mut(entry).add_arg(phys(RSP).ty(ctx), None));
+                    let sp = *sp.get_or_insert_with(|| rw.add_arg(entry, phys(RSP).ty(ctx)));
                     let (base, index, addr) = (Some(sp), None, at(off + 8));
                     match c {
                         // `i1` 取最低位（同寄存器里的）：调用方不保证其余各位
                         Class::X(1) => {
-                            let x = b.value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos());
-                            b.value(&x86::AndRi { src1: x, imm: 1, dst: XV, ..Default::default() }, pos())
+                            let x = rw.new_value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos());
+                            rw.new_value(&x86::AndRi { src1: x, imm: 1, dst: XV, ..Default::default() }, pos())
                         }
-                        Class::X(8) => b.value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
-                        Class::X(16) => b.value(&x86::MovzxRm { base, index, addr, msize: 2, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
-                        Class::X(32) => b.value(&x86::MovRm { base, addr, rd: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
-                        Class::X(_) => b.value(&x86::MovRm { base, addr, rd: XV, ..Default::default() }, pos()),
-                        Class::F32 => b.value(&x86::MovssRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
-                        Class::F64 => b.value(&x86::MovsdRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
-                        Class::V { .. } => b.value(&x86::MovdquRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
+                        Class::X(8) => rw.new_value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
+                        Class::X(16) => rw.new_value(&x86::MovzxRm { base, index, addr, msize: 2, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
+                        Class::X(32) => rw.new_value(&x86::MovRm { base, addr, rd: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
+                        Class::X(_) => rw.new_value(&x86::MovRm { base, addr, rd: XV, ..Default::default() }, pos()),
+                        Class::F32 => rw.new_value(&x86::MovssRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
+                        Class::F64 => rw.new_value(&x86::MovsdRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
+                        Class::V { .. } => rw.new_value(&x86::MovdquRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
                     }
                 }
             };
             vals.push(v);
         }
-        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, pos());
-        let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
-        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
+        let back = rw.new_value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, pos());
+        let cast = rw.ssa().value(back).defining_op().expect("刚建的转换");
+        rw.replace_uses_if(a, back, |u| u.op != cast && !copies.contains(&u.op));
     }
-    for &i in gone.iter().rev() {
-        b.ssa.block_mut(entry).erase_arg(i);
-    }
+    rw.erase_block_args(entry, &gone);
     Ok(())
 }

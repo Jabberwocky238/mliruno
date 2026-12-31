@@ -11,10 +11,9 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::tosa;
-use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 pub struct TosaLayerwiseConstantFold {
     driver: Canonicalize,
@@ -49,8 +48,8 @@ impl<E: Executor + Sync> Pass<E> for TosaLayerwiseConstantFold {
         "tosa-layerwise-constant-fold"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

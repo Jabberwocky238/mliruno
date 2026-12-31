@@ -6,7 +6,7 @@ use mlircontext::Context;
 use mlirformat::dialects::{arith, cf, func, ub};
 use mlirformat::{Dialect, Dialects};
 
-use crate::{Behaviors, Canonicalize, PassCx, PassManager};
+use crate::{Behaviors, Canonicalize, PassManager};
 
 fn setup() -> (Context, Dialects) {
     let mut f = func::FuncDialect::default();
@@ -40,7 +40,7 @@ fn check(src: &str, want: &str) {
     let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let b = Behaviors::upstream(&ds);
-    PassManager::on("func.func").add(Canonicalize::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &b)), &mut ssa).unwrap();
+    PassManager::on("func.func").add(Canonicalize::new()).run(&crate::test_exec(), &ds, &b, &mut ssa).unwrap();
     assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), want);
 }
 

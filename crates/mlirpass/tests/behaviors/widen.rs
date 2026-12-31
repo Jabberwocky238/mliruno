@@ -3,8 +3,7 @@
 
 use mlircontext::{OpId, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::Dialects;
-use mlirpass::{Behaviors, Lanes, SlpVectorize, VecOp, Widen};
+use mlirpass::{Behaviors, Lanes, RuleRewriter, SlpVectorize, VecOp, Widen};
 
 use crate::run_with;
 use crate::test_dialect::FAdd;
@@ -15,9 +14,8 @@ impl<'a> Widen<'a> for FAdd {
         (self.result == Ty::F32).then_some(Lanes { op: VecOp::FAdd, lane: 32, float: true })
     }
 
-    fn widen(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let op = dialects.create_op(ssa, &FAdd { lhs: xs[0], rhs: xs[1], result: res, ..Default::default() }, at);
-        ssa.op(op).results()[0]
+    fn widen(&self, rw: &mut RuleRewriter<'_, '_>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
+        rw.new_value(&FAdd { lhs: xs[0], rhs: xs[1], result: res, ..Default::default() }, at)
     }
 }
 

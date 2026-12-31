@@ -13,7 +13,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context};
-use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use crate::passes::conversions::{Cast, Split};
@@ -21,7 +20,7 @@ use crate::behaviors::op_rule;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
-use crate::{RuleRewriter, Rule, RuleTable};
+use crate::{PassRewriter, RuleRewriter, Rule, RuleTable};
 
 /// 硬件的浮点（`-march` 的 F / D）：`Soft` 没有、`Single` 只有 F、`Double` 有 F 与 D。用 [`FloatAbi`] 的三档表示
 pub(super) type Fpu = FloatAbi;
@@ -36,11 +35,12 @@ fn soft_type(ctx: &Context, t: Ty, fpu: Fpu) -> Option<Ty> {
 }
 
 /// 函数 `f` 里软件做的浮点值（op 结果、块参数）换成同宽的整数
-pub(super) fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId, fpu: Fpu) {
-    let ctx = &ssa.ctx().clone();
+pub(super) fn retype(rw: &mut PassRewriter<'_, '_>, f: OpId, fpu: Fpu) {
+    let ctx = rw.ctx();
     if fpu == FloatAbi::Double {
         return;
     }
+    let ssa = rw.ssa();
     let mut values = Vec::new();
     for o in Split::ops_within(ssa, f, &[]) {
         values.extend(ssa.op(o).results().iter().copied());
@@ -56,8 +56,8 @@ pub(super) fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId, fpu: Fpu) {
         }
     }
     for v in values {
-        if let Some(t) = soft_type(ctx, ssa.value(v).ty(), fpu) {
-            ssa.value_mut(v).set_ty(t);
+        if let Some(t) = soft_type(ctx, rw.ssa().value(v).ty(), fpu) {
+            rw.set_type(v, t);
         }
     }
 }

@@ -20,7 +20,7 @@ use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct ScfForLoopCanonicalization {
     driver: Canonicalize,
@@ -46,8 +46,8 @@ impl<E: Executor + Sync> Pass<E> for ScfForLoopCanonicalization {
         "scf-for-loop-canonicalization"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, root)
     }
 }
 

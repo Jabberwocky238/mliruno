@@ -28,7 +28,7 @@ mod widen;
 use mlircontext::StaticSingleAssignment;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Behaviors, Pass, PassCx, PassManager};
+use mlirpass::{Behaviors, Pass, PassManager};
 use functable::MultiThreadExecutor;
 
 use test_dialect::TestDialect;
@@ -62,7 +62,7 @@ pub(crate) fn try_run(pass: impl Pass<functable::MultiThreadExecutor> + 'static,
     };
     let mut behaviors = Behaviors::upstream(&ds);
     setup(&mut behaviors);
-    pm.run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).map_err(|e| format!("{e:?}"))?;
+    pm.run(&exec, &ds, &behaviors, &mut ssa).map_err(|e| format!("{e:?}"))?;
     Ok(ds.print((&exec, &ctx), &ssa, false))
 }
 

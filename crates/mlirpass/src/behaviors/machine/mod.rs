@@ -20,7 +20,7 @@ use mlircontext::{Op, OpId, Ty, TypeData, ValueId};
 use mlircontext::{OpRef, StaticSingleAssignment};
 use mlirformat::Typed;
 
-use super::{Behaviors, OpRow};
+use super::{Behaviors, OpRow, RuleRewriter};
 
 /// op 在寄存器分配里的角色：由具体 op 结构体实现，经 [`Roles`] 查。
 ///
@@ -90,7 +90,7 @@ pub(super) trait Role: Send + Sync {
     fn ra_operand(&self) -> usize;
     fn jumps_away(&self) -> bool;
     fn fall(&self) -> Option<usize>;
-    fn invert(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool;
+    fn invert(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool;
     fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, sp: ValueId) -> Option<i64>;
     fn remat(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool;
     fn adds_const(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool;
@@ -127,9 +127,9 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
         T::fall()
     }
 
-    fn invert(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool {
-        let Some(t) = ssa.op(op).get::<T>().and_then(|t| t.inverted()) else { return false };
-        ssa.op_mut(op).update(&t).is_ok()
+    fn invert(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
+        let Some(t) = rw.ssa().op(op).get::<T>().and_then(|t| t.inverted()) else { return false };
+        rw.update(op, &t)
     }
 
     fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, sp: ValueId) -> Option<i64> {
@@ -226,9 +226,9 @@ impl<'b> Roles<'b> {
     }
 
     /// 条件跳转取反、两个目标对调（见 [`MachineOp::inverted`]）；不是条件跳转时什么也不做、为 `false`
-    pub(crate) fn invert(self, ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> bool {
-        match self.handler(ssa, op) {
-            Some(h) => h.invert(ssa, op),
+    pub(crate) fn invert(self, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool {
+        match self.handler(rw.ssa(), op) {
+            Some(h) => h.invert(rw, op),
             None => false,
         }
     }

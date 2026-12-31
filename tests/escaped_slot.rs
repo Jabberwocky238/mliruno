@@ -10,7 +10,7 @@ use mliruno::context::{Context, StaticSingleAssignment};
 use mliruno::format::dialects::builtin::ModuleOp;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::{builtin::BuiltinDialect, func::FuncDialect, llvm::LlvmDialect};
-use mliruno::pass::{Behaviors, ConstantCopyElim, FunctionAttrs, GlobalValueNumbering, InstCombine, LoopHoist, Mem2Reg, P64, PassCx, PassManager, ScalarReplacementOfAggregates};
+use mliruno::pass::{Behaviors, ConstantCopyElim, FunctionAttrs, GlobalValueNumbering, InstCombine, LoopHoist, Mem2Reg, P64, PassManager, ScalarReplacementOfAggregates};
 use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 
 #[cfg(target_arch = "aarch64")]
@@ -84,7 +84,7 @@ fn run(ir: &str, set: usize, v: u64, n: u64) -> u64 {
     let behaviors = Behaviors::upstream(&ds);
     let mut cfg = ds.parse((&one_thread(), &ctx), ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
-    passes(set).add(Select::new()).add(Alloc::new()).run((&one_thread(), PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    passes(set).add(Select::new()).add(Alloc::new()).run(&one_thread(), &ds, &behaviors, &mut ssa).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     let m = ssa.block(ssa.cfg().top()).ops().find(|&o| ssa.op(o).is::<ModuleOp>()).unwrap();
     let body = ssa.region(ssa.op(m).regions()[0]).blocks()[0];
     let b = ObjectBuilder::new();

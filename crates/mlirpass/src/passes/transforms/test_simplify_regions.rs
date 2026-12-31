@@ -6,7 +6,7 @@ use mlircontext::Context;
 use mlirformat::dialects::{arith, cf, func};
 use mlirformat::{Dialect, Dialects};
 
-use crate::{Canonicalize, PassCx, PassManager, RegionSimplify, RuleTable};
+use crate::{Canonicalize, PassManager, RegionSimplify, RuleTable};
 
 fn setup() -> (Context, Dialects) {
     let mut f = func::FuncDialect::default();
@@ -35,7 +35,7 @@ fn check(level: RegionSimplify, src: &str, want: &str) {
     let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let c = Canonicalize::with_rules(RuleTable::new()).region_simplify(level);
-    PassManager::on("func.func").add(c).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+    PassManager::on("func.func").add(c).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
     assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false), want);
 }
 

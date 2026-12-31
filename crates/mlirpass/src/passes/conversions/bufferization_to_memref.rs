@@ -16,10 +16,10 @@ use functable::Executor;
 use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::passes::transforms::LowerDeallocations;
-use crate::{BufferAnalysis, LayoutMap, Pass, PassCx, PassError, RuleRewriter};
+use crate::{BufferAnalysis, LayoutMap, Pass, PassRewriter, PassError};
 
 /// bufferization → memref
 #[derive(Debug, Default, Clone, Copy)]
@@ -36,20 +36,19 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
         "convert-bufferization-to-memref"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
         let fail = |m: String| PassError::new(Pass::<E>::name(self), m);
-        if !ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(op).is::<func::FuncOp>() {
+        if !rw.ssa().op(op).is::<mlirformat::dialects::builtin::ModuleOp>() && !rw.ssa().op(op).is::<func::FuncOp>() {
             return Err(fail(String::from("root operation must be a builtin.module or a function")).at(op));
         }
-        let clones: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<bufferization::CloneOp>()).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let clones: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<bufferization::CloneOp>()).collect();
         for c in clones {
             let Some(x) = rw.ssa().op(c).get::<bufferization::CloneOp>() else { continue };
             let output = x.output;
             let at = At::Before(c);
             let Some(shape) = Shaped::dims_of(output, ctx) else {
-                let alloc = unranked(&mut rw, &x, at);
+                let alloc = unranked(rw, &x, at);
                 rw.create_at(&memref::CopyOp { source: x.input, target: alloc, ..Default::default() }, at);
                 rw.replace(c, &[alloc]);
                 continue;
@@ -82,7 +81,7 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
             rw.create_at(&memref::CopyOp { source: x.input, target: alloc, ..Default::default() }, at);
             rw.replace(c, &[alloc]);
         }
-        LowerDeallocations::lower(&mut rw, op, true, Pass::<E>::name(self))?;
+        LowerDeallocations::lower(rw, op, true, Pass::<E>::name(self))?;
         // 整个方言非法：还剩别的 bufferization op 就报错
         let left: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).dialect() == "bufferization").collect();
         if let Some(&o) = left.first() {
@@ -94,7 +93,7 @@ impl<E: Executor + Sync> Pass<E> for BufferizationToMemRef {
 }
 
 /// 无秩的 clone：逐维取长度存进 `memref<?xindex>`、乘出总长，分配一维的再 `memref.reshape` 回去
-fn unranked(rw: &mut RuleRewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
+fn unranked(rw: &mut PassRewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
     let ctx = rw.ctx();
     let output = x.output;
     let zero = rw.index_const(ctx, 0, at);

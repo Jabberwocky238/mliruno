@@ -1,8 +1,8 @@
-//! pass 层建常量（12.17.4-2）：新建常量挂在改 IR 的句柄上；常量查询是 mlirformat 的 [`ConstQuery`]。所有 pass 只经这两个操作 trait，不各写一份。
+//! pass 层建常量（12.17.4-2）：新建常量是 [`Rewriter`] 上的方法；常量查询是 mlirformat 的 [`ConstQuery`]。所有 pass 只经这两处，不各写一份。
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, Op, ShapedKind, Sym, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, AttrTrait, Context, Dim, ShapedKind, Sym, Ty, TypeData, ValueId};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{arith, llvm, ub};
 use mlircontext::At;
@@ -158,37 +158,6 @@ impl Signature {
 
     pub(crate) fn ty(&self, ctx: &Context) -> Ty {
         ctx.ty(TypeData::Function { inputs: self.inputs.clone().into(), results: self.results.clone().into() })
-    }
-}
-
-/// 改 IR 的句柄（[`crate::RuleRewriter`]、转换用的 `Build`）上新建常量
-pub(crate) trait IrBuild<'a> {
-    /// 在 `at` 处新建单结果 op `t`，返回它的结果
-    fn new_value<T: Op>(&mut self, t: &T, at: At) -> ValueId;
-
-    /// `arith.constant k : index`
-    fn index_const(&mut self, ctx: &Context, k: i64, at: At) -> ValueId {
-        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at)
-    }
-
-    /// `arith.constant k : i<w>`（`i1` 写成 `true` / `false`）
-    fn int_const(&mut self, ctx: &Context, w: u32, k: i64, at: At) -> ValueId {
-        let ty = ctx.int(w);
-        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), ty), result: ty, ..Default::default() }, at)
-    }
-
-    /// `llvm.mlir.constant`：`w` 位整数常量，值取位模式 `v` 的低 `w` 位，按有符号写；`i1` 写成 `true` / `false`
-    /// （各 pass 建 llvm 整数常量只经这一处）
-    fn llvm_const_bits(&mut self, ctx: &Context, w: u32, v: u64, at: At) -> ValueId {
-        let ty = ctx.int(w);
-        let low = if w >= 64 { v } else { v & ((1u64 << w) - 1) };
-        let value = if w == 1 {
-            ctx.attr(AttrData::Bool(low & 1 == 1))
-        } else {
-            let signed = if w >= 64 { low as i64 } else { ((low << (64 - w)) as i64) >> (64 - w) };
-            ctx.attr(AttrData::int(i128::from(signed), Some(ty)))
-        };
-        self.new_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
     }
 }
 

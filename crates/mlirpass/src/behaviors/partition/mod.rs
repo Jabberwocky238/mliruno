@@ -2,7 +2,7 @@
 //!
 //! - [`Sharding`]：一个张量怎么切到网格上（由 `shard.sharding` 读出），[`Sharding::shard_type`] 算出切后每个设备上的类型；
 //! - [`Partition`]：按具体 op 实现；改写只经 [`Partitioner`]（建 op、按映射克隆、查网格、重分片）；
-//! - 一类 op 共用的做法 [`Shared`]（上游的通用 ExternalModel：克隆后结果换成切后的类型 [`trivially_shardable`]；或全复制），按 op 登记；
+//! - 一类 op 共用的做法 [`SharedPartition`]（上游的通用 ExternalModel：克隆后结果换成切后的类型 [`trivially_shardable`]；或全复制），按 op 登记；
 //! - 没登记的 op 由 pass 全复制（上游 `partitionFullyReplicatedOperation`），不是本 trait 的缺省。
 
 mod arith;
@@ -17,13 +17,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{Behaviors, Combiner, Combines, OpRow, Typed};
+use super::{Behaviors, Combiner, OpRow, RuleRewriter, Typed};
 use mlircontext::{AttrData, Dim, Op, OpId, Ty, ValueId, Context};
 use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{self, shard};
 use mlircontext::BlockId;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
-use mlirformat::Dialects;
 
 /// 循环轴的种类（上游 `utils::IteratorType`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,10 +187,7 @@ impl core::fmt::Display for Sharding {
 
 /// [`Partition::partition`] 的写入口：只能建 op、按映射克隆、查网格、重分片
 pub struct Partitioner<'p, 'a> {
-    ssa: &'p mut StaticSingleAssignment<'a>,
-    dialects: &'p Dialects,
-    /// 认归约的组合运算
-    combine: Combines<'p>,
+    rw: RuleRewriter<'p, 'a>,
     /// 原 IR 的值 → 分区后的值
     map: &'p mut Mapping,
     /// 分区后的 op 依次建在这个块末尾
@@ -201,18 +197,18 @@ pub struct Partitioner<'p, 'a> {
 }
 
 impl<'p, 'a> Partitioner<'p, 'a> {
-    pub(crate) fn new(ssa: &'p mut StaticSingleAssignment<'a>, dialects: &'p Dialects, combine: Combines<'p>, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
-        Self { ssa, dialects, combine, map, block, module }
+    pub(crate) fn new(rw: RuleRewriter<'p, 'a>, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
+        Self { rw, map, block, module }
     }
 
     /// `op` 是哪种组合运算（归约体里的合并 op）
     pub(crate) fn combiner(&self, op: OpId) -> Option<Combiner> {
-        self.combine.of(self.ssa, op)
+        self.rw.behaviors().combine().of(self.rw.ssa(), op)
     }
 
     /// 读 IR
     pub fn ssa(&self) -> &StaticSingleAssignment<'_> {
-        self.ssa
+        self.rw.ssa()
     }
 
     /// 原 IR 的值 `v` 分区后的值
@@ -227,9 +223,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 
     /// 把原 IR 的 `op` 按映射克隆到分区后的块末尾（操作数换成分区后的值，结果记进映射）
     pub fn clone_mapped(&mut self, op: OpId) -> OpId {
-        let c = self.ssa.op_mut(op).clone_op(self.map);
-        self.ssa.op_mut(c).insert(At::End(self.block));
-        c
+        self.rw.clone(op, self.map, At::End(self.block))
     }
 
     /// 原 IR 的值 `from` 分区后是 `to`（pass 记结果用）
@@ -239,7 +233,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 
     /// 符号名为 `name` 的 `shard.grid` 的各维大小（在所在模块顶层找）
     pub fn grid(&self, name: &str) -> Option<Vec<i64>> {
-        Self::grid_in(self.ssa, self.module, name)
+        Self::grid_in(self.rw.ssa(), self.module, name)
     }
 
     /// 模块 `module` 顶层符号名为 `name` 的 `shard.grid` 的各维大小
@@ -267,18 +261,18 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 
     /// 在块 `b` 末尾新建 op `t`（给本模块建 region 里的 op 用）
     fn create_in<T: Op>(&mut self, b: BlockId, t: &T) -> OpId {
-        self.dialects.create_op(self.ssa, t, At::End(b))
+        self.rw.create_at(t, At::End(b))
     }
 
     /// 在 region `r` 末尾新建一个没有参数的块
     fn new_block(&mut self, r: mlircontext::RegionId) -> BlockId {
-        self.ssa.region_mut(r).add_block()
+        self.rw.add_block(r)
     }
 
     /// 把 `op` 的第 `i` 个结果的类型改成 `ty`（只给本模块的通用做法用）
     fn set_result_type(&mut self, op: OpId, i: usize, ty: Ty) {
-        let v = self.ssa.op(op).results()[i];
-        self.ssa.value_mut(v).set_ty(ty);
+        let v = self.rw.ssa().op(op).results()[i];
+        self.rw.set_result_type(op, v, ty);
     }
 }
 
@@ -308,18 +302,18 @@ pub fn trivially_shardable(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId,
 
 /// 一类 op 共用的分区做法，按 op 逐个登记（上游的两个通用 ExternalModel 与 partition 的缺省）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shared {
+pub enum SharedPartition {
     /// 上游 `IndependentParallelIteratorDomainShardingInterface` / `ElementwiseShardingInterface`：克隆后结果换成切后的类型
     Trivial,
     /// 上游 `ShardingInterface::partition` 的缺省：全复制（按映射克隆）
     Replicated,
 }
 
-impl Handler for Shared {
+impl Handler for SharedPartition {
     fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, _: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
         Some(Ok(match self {
-            Shared::Trivial => trivially_shardable(ctx, p, op, result_shardings),
-            Shared::Replicated => {
+            SharedPartition::Trivial => trivially_shardable(ctx, p, op, result_shardings),
+            SharedPartition::Replicated => {
                 let c = p.clone_mapped(op);
                 p.ssa().op(c).results().to_vec()
             }
@@ -366,7 +360,7 @@ impl<T: for<'a> Partition<'a> + 'static> OpRow<'_, T> {
 
 impl<T: Op> OpRow<'_, T> {
     /// 登记"分区"，用共用做法 `how`
-    pub fn partition_shared(self, how: Shared) -> Self {
+    pub fn partition_shared(self, how: SharedPartition) -> Self {
         self.set(|r| r.partition = Some(Box::new(how)))
     }
 }
@@ -375,10 +369,10 @@ impl<T: Op> OpRow<'_, T> {
 pub(super) fn register(b: &mut Behaviors) {
     b.op::<dialects::arith::Constant>().partition();
     // 上游 Bufferization / Func 的 ShardingExtensions
-    b.op::<dialects::bufferization::AllocTensorOp>().partition_shared(Shared::Trivial);
-    b.op::<dialects::bufferization::DeallocTensorOp>().partition_shared(Shared::Trivial);
-    b.op::<dialects::bufferization::MaterializeInDestinationOp>().partition_shared(Shared::Trivial);
-    b.op::<dialects::func::Return>().partition_shared(Shared::Trivial);
+    b.op::<dialects::bufferization::AllocTensorOp>().partition_shared(SharedPartition::Trivial);
+    b.op::<dialects::bufferization::DeallocTensorOp>().partition_shared(SharedPartition::Trivial);
+    b.op::<dialects::bufferization::MaterializeInDestinationOp>().partition_shared(SharedPartition::Trivial);
+    b.op::<dialects::func::Return>().partition_shared(SharedPartition::Trivial);
     tensor::register(b);
     tosa::register(b);
     linalg::register(b);

@@ -6,10 +6,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{IdMap, IdSet, OpId, RegionId, Ty, ValueId};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::{AccessKind, AccessSize};
+use mlirformat::{AccessKind, AccessSize, Dialects};
 
 use crate::behaviors::Roles;
-use crate::PassCx;
 
 /// 函数里各 op 的访存事实：查一条要比名字、按类型建，数据流又要反复走，所以查一次、分配后的各步共用
 pub(crate) struct Accesses {
@@ -22,8 +21,8 @@ pub(crate) struct Accesses {
 }
 
 impl Accesses {
-    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, region: RegionId, cx: PassCx<'_>, is_sp: impl Fn(Ty) -> bool) -> Self {
-        let (dialects, ctx) = (cx.dialects(), cx.ctx());
+    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, region: RegionId, dialects: &Dialects, is_sp: impl Fn(Ty) -> bool) -> Self {
+        let ctx = ssa.ctx();
         let mut r = Self { of: IdMap::default(), bases: Vec::new(), sps: IdSet::default() };
         for o in ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()) {
             r.sps.extend(ssa.op(o).results().iter().copied().filter(|&v| is_sp(ssa.value(v).ty())));

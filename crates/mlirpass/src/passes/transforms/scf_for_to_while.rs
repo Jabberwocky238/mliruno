@@ -19,10 +19,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{OpId, Ty};
 use mlirformat::dialects::{arith, scf};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RegionSimplify, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RegionSimplify, RuleRewriter, Rule, RuleTable};
 
 /// `scf.for` → `scf.while`
 pub struct ForToWhileLoop {
@@ -50,8 +50,8 @@ impl<E: Executor + Sync> Pass<E> for ForToWhileLoop {
         "scf-for-to-while"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, root)
     }
 }
 

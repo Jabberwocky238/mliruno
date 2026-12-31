@@ -16,17 +16,16 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
 use mlirformat::dialects::arith::IntegerOverflowFlags;
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineBin, AffineExpr, AffineMap, AffineSet, Shaped, Const};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use super::{Build, Split};
-use crate::{Pass, PassCx, PassError};
+use super::Split;
+use crate::{Pass, PassRewriter, PassError};
 
 /// affine → scf + arith + memref / vector
 #[derive(Debug, Default, Clone, Copy)]
@@ -43,18 +42,18 @@ impl<E: Executor + Sync> Pass<E> for AffineToScf {
         "lower-affine"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let name = Pass::<E>::name(self);
-        Split::run((exec, cx), name, ssa, op, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]| {
+        Split::run(exec, name, rw, op, &|rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId]| {
             // 同 MLIR 的部分转换：合法方言（arith / memref / scf / vector）以外、也不是 affine 的 op 先试折叠（见
             // `fold_first`），例如 `llvm.extractvalue` 沿 `insertvalue` 链取到的值；affine op 照上游只展开不折
-            for o in Split::ops_within(ssa, root, skip) {
-                let name = ssa.op(o).name();
-                if ssa.op(o).exists() && !Self::legal(name) && !name.starts_with("affine.") {
-                    super::fold_first(cx, ssa, o, &|n: &str| !n.starts_with("affine."));
+            for o in Split::ops_within(rw.ssa(), root, skip) {
+                let name = rw.ssa().op(o).name();
+                if rw.ssa().op(o).exists() && !Self::legal(name) && !name.starts_with("affine.") {
+                    super::fold_first(rw, o, &|n: &str| !n.starts_with("affine."));
                 }
             }
-            Self::work(name, cx, ssa, root, skip)
+            Self::work(name, rw, root, skip)
         })
     }
 }
@@ -66,54 +65,53 @@ impl AffineToScf {
     }
 
     /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 affine op
-    fn work(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("affine.")).collect();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn work(pass: &str, rw: &mut PassRewriter<'_, '_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = Split::ops_within(rw.ssa(), root, skip).into_iter().filter(|&o| rw.ssa().op(o).name().starts_with("affine.")).collect();
         for o in ops {
-            if !b.ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
             let at = At::Before(o);
-            if let Some(x) = b.ssa.op(o).get::<affine::ApplyOp>() {
+            if let Some(x) = rw.ssa().op(o).get::<affine::ApplyOp>() {
                 let Some(map) = map_of(ctx, x.map) else { continue };
-                let v = Expand::new(&mut b, &x.map_operands, map.dims, at).expr(ctx, &map.results[0]);
-                b.ssa.op_mut(o).replace(&[v]);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::MinOp>() {
+                let v = Expand::new(rw, &x.map_operands, map.dims, at).expr(ctx, &map.results[0]);
+                rw.replace(o, &[v]);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::MinOp>() {
                 let Some(map) = map_of(ctx, x.map) else { continue };
-                let v = Expand::new(&mut b, &x.operands, map.dims, at).fold(ctx, &map.results, false);
-                b.ssa.op_mut(o).replace(&[v]);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::MaxOp>() {
+                let v = Expand::new(rw, &x.operands, map.dims, at).fold(ctx, &map.results, false);
+                rw.replace(o, &[v]);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::MaxOp>() {
                 let Some(map) = map_of(ctx, x.map) else { continue };
-                let v = Expand::new(&mut b, &x.operands, map.dims, at).fold(ctx, &map.results, true);
-                b.ssa.op_mut(o).replace(&[v]);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::ForOp>() {
-                lower_for(&mut b, o, &x);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::IfOp>() {
-                lower_if(&mut b, o, &x);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::ParallelOp>() {
-                lower_parallel(&mut b, o, &x);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::LoadOp>() {
-                let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
-                let ty = b.ty(b.ssa.op(o).results()[0]);
-                let v = b.value(&memref::LoadOp { memref: x.memref, indices, result: ty, ..Default::default() }, at);
-                b.ssa.op_mut(o).replace(&[v]);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::StoreOp>() {
-                let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
-                b.op(&memref::StoreOp { value: x.value, memref: x.memref, indices, ..Default::default() }, at);
-                b.ssa.op_mut(o).erase();
-            } else if let Some(x) = b.ssa.op(o).get::<affine::VectorLoadOp>() {
-                let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
-                let ty = b.ty(b.ssa.op(o).results()[0]);
-                let v = b.value(&vector::LoadOp { base: x.memref, indices, result: ty, ..Default::default() }, at);
-                b.ssa.op_mut(o).replace(&[v]);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::VectorStoreOp>() {
-                let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
-                b.op(&vector::StoreOp { value_to_store: x.value, base: x.memref, indices, ..Default::default() }, at);
-                b.ssa.op_mut(o).erase();
-            } else if let Some(x) = b.ssa.op(o).get::<affine::PrefetchOp>() {
-                let Some(indices) = indices(&mut b, x.map, &x.indices, at) else { continue };
-                b.op(
+                let v = Expand::new(rw, &x.operands, map.dims, at).fold(ctx, &map.results, true);
+                rw.replace(o, &[v]);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::ForOp>() {
+                lower_for(rw, o, &x);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::IfOp>() {
+                lower_if(rw, o, &x);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::ParallelOp>() {
+                lower_parallel(rw, o, &x);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::LoadOp>() {
+                let Some(indices) = indices(rw, x.map, &x.indices, at) else { continue };
+                let ty = rw.ty_of(rw.ssa().op(o).results()[0]);
+                let v = rw.new_value(&memref::LoadOp { memref: x.memref, indices, result: ty, ..Default::default() }, at);
+                rw.replace(o, &[v]);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::StoreOp>() {
+                let Some(indices) = indices(rw, x.map, &x.indices, at) else { continue };
+                rw.create_at(&memref::StoreOp { value: x.value, memref: x.memref, indices, ..Default::default() }, at);
+                rw.erase(o);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::VectorLoadOp>() {
+                let Some(indices) = indices(rw, x.map, &x.indices, at) else { continue };
+                let ty = rw.ty_of(rw.ssa().op(o).results()[0]);
+                let v = rw.new_value(&vector::LoadOp { base: x.memref, indices, result: ty, ..Default::default() }, at);
+                rw.replace(o, &[v]);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::VectorStoreOp>() {
+                let Some(indices) = indices(rw, x.map, &x.indices, at) else { continue };
+                rw.create_at(&vector::StoreOp { value_to_store: x.value, base: x.memref, indices, ..Default::default() }, at);
+                rw.erase(o);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::PrefetchOp>() {
+                let Some(indices) = indices(rw, x.map, &x.indices, at) else { continue };
+                rw.create_at(
                     &memref::PrefetchOp {
                         memref: x.memref,
                         indices,
@@ -124,23 +122,23 @@ impl AffineToScf {
                     },
                     at,
                 );
-                b.ssa.op_mut(o).erase();
-            } else if let Some(x) = b.ssa.op(o).get::<affine::DmaStartOp>() {
-                if !lower_dma_start(&mut b, o, &x) {
+                rw.erase(o);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::DmaStartOp>() {
+                if !lower_dma_start(rw, o, &x) {
                     continue;
                 }
-            } else if let Some(x) = b.ssa.op(o).get::<affine::DmaWaitOp>() {
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::DmaWaitOp>() {
                 let Some(m) = map_of(ctx, x.tag_map) else { continue };
                 let n = (m.dims + m.syms) as usize;
-                let Some(tag_indices) = indices(&mut b, x.tag_map, &x.operands[1..1 + n], at) else { continue };
-                b.op(&memref::DmaWaitOp { tag_mem_ref: x.operands[0], tag_indices, num_elements: x.operands[1 + n], ..Default::default() }, at);
-                b.ssa.op_mut(o).erase();
-            } else if let Some(x) = b.ssa.op(o).get::<affine::LinearizeIndexOp>() {
-                let v = linearize(&mut b, &x, at);
-                b.ssa.op_mut(o).replace(&[v]);
-            } else if let Some(x) = b.ssa.op(o).get::<affine::DelinearizeIndexOp>() {
-                let vs = delinearize(&mut b, o, &x, at);
-                b.ssa.op_mut(o).replace(&vs);
+                let Some(tag_indices) = indices(rw, x.tag_map, &x.operands[1..1 + n], at) else { continue };
+                rw.create_at(&memref::DmaWaitOp { tag_mem_ref: x.operands[0], tag_indices, num_elements: x.operands[1 + n], ..Default::default() }, at);
+                rw.erase(o);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::LinearizeIndexOp>() {
+                let v = linearize(rw, &x, at);
+                rw.replace(o, &[v]);
+            } else if let Some(x) = rw.ssa().op(o).get::<affine::DelinearizeIndexOp>() {
+                let vs = delinearize(rw, o, &x, at);
+                rw.replace(o, &vs);
             }
         }
         // 同 MLIR：部分转换、affine 不是非法方言，转不了的（如不支持的归约）原样留着
@@ -154,16 +152,16 @@ fn map_of(ctx: &Context, a: Attr) -> Option<AffineMap> {
 }
 
 /// 访存 op 的下标：映射作用在下标操作数上
-fn indices(b: &mut Build<'_, '_>, map: Attr, operands: &[ValueId], at: At) -> Option<Vec<ValueId>> {
-    let ctx = &b.ssa.ctx().clone();
+fn indices(rw: &mut PassRewriter<'_, '_>, map: Attr, operands: &[ValueId], at: At) -> Option<Vec<ValueId>> {
+    let ctx = rw.ctx();
     let map = map_of(ctx, map)?;
-    let mut e = Expand::new(b, operands, map.dims, at);
+    let mut e = Expand::new(rw, operands, map.dims, at);
     Some(map.results.iter().map(|r| e.expr(ctx, r)).collect())
 }
 
 /// 仿射表达式 → arith：维度取 `operands[..dims]`，符号取 `operands[dims..]`，新 op 都插在 `at`
 struct Expand<'x, 's, 'a> {
-    b: &'x mut Build<'s, 'a>,
+    rw: &'x mut PassRewriter<'s, 'a>,
     operands: Vec<ValueId>,
     dims: u32,
     at: At,
@@ -172,26 +170,26 @@ struct Expand<'x, 's, 'a> {
 }
 
 impl<'x, 's, 'a> Expand<'x, 's, 'a> {
-    fn new(b: &'x mut Build<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
-        Self { b, operands: operands.to_vec(), dims, at, consts: Vec::new() }
+    fn new(rw: &'x mut PassRewriter<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
+        Self { rw, operands: operands.to_vec(), dims, at, consts: Vec::new() }
     }
 
     /// 同 [`Expand::new`]，先把常量操作数折进表达式、常量子式算出来：MLIR 转换驱动在套规则前先折叠，
     /// `affine.parallel` 的 fold（`canonicalizeLoopBounds` → `canonicalizeMapAndOperands`）把常量操作数换成
     /// 常量表达式，展开后常量是新物化的
-    fn folding(b: &'x mut Build<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
-        let ctx = b.ssa.ctx();
+    fn folding(rw: &'x mut PassRewriter<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
+        let ctx = rw.ctx();
         let consts = operands
             .iter()
             .map(|&v| {
-                let c = b.ssa.op(b.ssa.value(v).defining_op()?).get::<arith::Constant>()?;
+                let c = rw.ssa().op(rw.ssa().value(v).defining_op()?).get::<arith::Constant>()?;
                 if !matches!(ctx.attr_data(c.value), AttrData::Int { .. } | AttrData::WideInt { .. }) {
                     return None;
                 }
                 ctx.attr_data(c.value).as_i64()
             })
             .collect();
-        Self { b, operands: operands.to_vec(), dims, at, consts }
+        Self { rw, operands: operands.to_vec(), dims, at, consts }
     }
 
     /// 表达式在常量操作数下的值（有非常量部分或除零时为 `None`）
@@ -220,36 +218,36 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
     }
 
     fn constant(&mut self, ctx: &Context, v: i64) -> ValueId {
-        self.b.index_const(ctx, v, self.at)
+        self.rw.index_const(ctx, v, self.at)
     }
 
     fn cmp(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at)
+        self.rw.new_value(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at)
     }
 
     fn select(&mut self, condition: ValueId, t: ValueId, f: ValueId) -> ValueId {
-        self.b.value(&arith::Select { condition, true_value: t, false_value: f, result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.new_value(&arith::Select { condition, true_value: t, false_value: f, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::AddI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.new_value(&arith::AddI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::SubI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.new_value(&arith::SubI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::MulI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.new_value(&arith::MulI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     /// 仿射表达式里的乘法带 `overflow<nsw>`（同 MLIR `AffineApplyExpander::visitMulExpr`）
     fn mul_nsw(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::MulI { lhs, rhs, overflow_flags: IntegerOverflowFlags::nsw, result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.new_value(&arith::MulI { lhs, rhs, overflow_flags: IntegerOverflowFlags::nsw, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn div(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::DivSI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
+        self.rw.new_value(&arith::DivSI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn expr(&mut self, ctx: &Context, e: &AffineExpr) -> ValueId {
@@ -272,7 +270,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
                     AffineBin::Add => self.add(a, c),
                     AffineBin::Mul => self.mul_nsw(a, c),
                     AffineBin::Mod => {
-                        let rem = self.b.value(&arith::RemSI { lhs: a, rhs: c, result: Ty::INDEX, ..Default::default() }, self.at);
+                        let rem = self.rw.new_value(&arith::RemSI { lhs: a, rhs: c, result: Ty::INDEX, ..Default::default() }, self.at);
                         let zero = self.constant(ctx, 0);
                         let neg = self.cmp(slt, rem, zero);
                         let fixed = self.add(rem, c);
@@ -311,9 +309,9 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
         for e in &es[1..] {
             let v = self.expr(ctx, e);
             acc = if max {
-                self.b.value(&arith::MaxSI { lhs: acc, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at)
+                self.rw.new_value(&arith::MaxSI { lhs: acc, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at)
             } else {
-                self.b.value(&arith::MinSI { lhs: acc, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at)
+                self.rw.new_value(&arith::MinSI { lhs: acc, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at)
             };
         }
         acc
@@ -321,50 +319,50 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
 }
 
 /// region `r` 的块里结尾是 `affine.yield` 的，换成 `scf.yield`（同样的值）
-fn yields_to_scf(b: &mut Build<'_, '_>, r: RegionId) {
-    for blk in b.ssa.region(r).blocks().to_vec() {
-        let Some(t) = b.ssa.block(blk).last_op() else { continue };
-        if !b.ssa.op(t).is::<affine::YieldOp>() {
+fn yields_to_scf(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+    for blk in rw.ssa().region(r).blocks().to_vec() {
+        let Some(t) = rw.ssa().block(blk).last_op() else { continue };
+        if !rw.ssa().op(t).is::<affine::YieldOp>() {
             continue;
         }
-        let results = b.ssa.op(t).operands().to_vec();
-        b.op(&scf::YieldOp { results, ..Default::default() }, At::Before(t));
-        b.ssa.op_mut(t).erase();
+        let results = rw.ssa().op(t).operands().to_vec();
+        rw.create_at(&scf::YieldOp { results, ..Default::default() }, At::Before(t));
+        rw.erase(t);
     }
 }
 
 /// 把 `from` 的块搬进新 op `to` 的第 `i` 个 region
-fn take_region(b: &mut Build<'_, '_>, from: RegionId, to: OpId, i: usize) -> RegionId {
-    let r = b.ssa.op(to).regions()[i];
-    b.ssa.region_mut(from).splice(r, 0);
+fn take_region(rw: &mut PassRewriter<'_, '_>, from: RegionId, to: OpId, i: usize) -> RegionId {
+    let r = rw.ssa().op(to).regions()[i];
+    rw.splice_region(from, r, 0);
     r
 }
 
-fn result_types(b: &Build<'_, '_>, op: OpId) -> Vec<Ty> {
-    b.ssa.op(op).results().iter().map(|&v| b.ty(v)).collect()
+fn result_types(rw: &PassRewriter<'_, '_>, op: OpId) -> Vec<Ty> {
+    rw.ssa().op(op).results().iter().map(|&v| rw.ty_of(v)).collect()
 }
 
-fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &affine::ForOp) {
-    let ctx = &b.ssa.ctx().clone();
+fn lower_for(rw: &mut PassRewriter<'_, '_>, op: OpId, f: &affine::ForOp) {
+    let ctx = rw.ctx();
     let (Some(lb), Some(ub)) = (map_of(ctx, f.lower_bound_map), map_of(ctx, f.upper_bound_map)) else { return };
     let at = At::Before(op);
-    let lower_bound = Expand::new(b, &f.lower_bound_operands, lb.dims, at).fold(ctx, &lb.results, true);
-    let upper_bound = Expand::new(b, &f.upper_bound_operands, ub.dims, at).fold(ctx, &ub.results, false);
-    let step = Expand::new(b, &[], 0, at).constant(ctx, f.step_value(ctx));
-    let results = result_types(b, op);
-    let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results, ..Default::default() }, at);
-    let r = take_region(b, f.region, n, 0);
-    yields_to_scf(b, r);
-    let vs = b.ssa.op(n).results().to_vec();
-    b.ssa.op_mut(op).replace(&vs);
+    let lower_bound = Expand::new(rw, &f.lower_bound_operands, lb.dims, at).fold(ctx, &lb.results, true);
+    let upper_bound = Expand::new(rw, &f.upper_bound_operands, ub.dims, at).fold(ctx, &ub.results, false);
+    let step = Expand::new(rw, &[], 0, at).constant(ctx, f.step_value(ctx));
+    let results = result_types(rw, op);
+    let n = rw.create_at(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results, ..Default::default() }, at);
+    let r = take_region(rw, f.region, n, 0);
+    yields_to_scf(rw, r);
+    let vs = rw.ssa().op(n).results().to_vec();
+    rw.replace(op, &vs);
 }
 
-fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
-    let ctx = &b.ssa.ctx().clone();
+fn lower_if(rw: &mut PassRewriter<'_, '_>, op: OpId, i: &affine::IfOp) {
+    let ctx = rw.ctx();
     let Some(set) = AffineSet::of(i.condition, ctx) else { return };
     let at = At::Before(op);
     let condition = {
-        let mut e = Expand::new(b, &i.operands, set.dims, at);
+        let mut e = Expand::new(rw, &i.operands, set.dims, at);
         let mut acc: Option<ValueId> = None;
         // 0 先建、各约束共用（同 MLIR `AffineIfLowering`）
         let zero = e.constant(ctx, 0);
@@ -373,35 +371,35 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
             let p = if *eq { arith::CmpIPredicate::eq } else { arith::CmpIPredicate::sge };
             let t = e.cmp(p, v, zero);
             acc = Some(match acc {
-                Some(a) => e.b.value(&arith::AndI { lhs: a, rhs: t, result: Ty::I1, ..Default::default() }, at),
+                Some(a) => e.rw.new_value(&arith::AndI { lhs: a, rhs: t, result: Ty::I1, ..Default::default() }, at),
                 None => t,
             });
         }
         match acc {
             Some(a) => a,
-            None => e.b.int_const(ctx, 1, 1, at),
+            None => e.rw.int_const(ctx, 1, 1, at),
         }
     };
-    let results = result_types(b, op);
-    let n = b.op(&scf::If { condition, results, ..Default::default() }, at);
-    let t = take_region(b, i.then_region, n, 0);
-    let e = take_region(b, i.else_region, n, 1);
-    yields_to_scf(b, t);
-    yields_to_scf(b, e);
-    let vs = b.ssa.op(n).results().to_vec();
-    b.ssa.op_mut(op).replace(&vs);
+    let results = result_types(rw, op);
+    let n = rw.create_at(&scf::If { condition, results, ..Default::default() }, at);
+    let t = take_region(rw, i.then_region, n, 0);
+    let e = take_region(rw, i.else_region, n, 1);
+    yields_to_scf(rw, t);
+    yields_to_scf(rw, e);
+    let vs = rw.ssa().op(n).results().to_vec();
+    rw.replace(op, &vs);
 }
 
 /// 一维一组的界：`groups[d]` 个表达式取最大（下界）或最小（上界）
 /// 各维的下界（各项最大）与上界（各项最小）；逐维先下界后上界地建（同 MLIR 的建立顺序）
-fn bounds(b: &mut Build<'_, '_>, (lm, lg, lo): (&AffineMap, &[i64], &[ValueId]), (um, ug, up): (&AffineMap, &[i64], &[ValueId]), at: At) -> (Vec<ValueId>, Vec<ValueId>) {
-    let ctx = &b.ssa.ctx().clone();
+fn bounds(rw: &mut PassRewriter<'_, '_>, (lm, lg, lo): (&AffineMap, &[i64], &[ValueId]), (um, ug, up): (&AffineMap, &[i64], &[ValueId]), at: At) -> (Vec<ValueId>, Vec<ValueId>) {
+    let ctx = rw.ctx();
     let (mut lower, mut upper) = (Vec::with_capacity(lg.len()), Vec::with_capacity(ug.len()));
     let (mut kl, mut ku) = (0usize, 0usize);
     for (&gl, &gu) in lg.iter().zip(ug) {
         let (gl, gu) = (gl as usize, gu as usize);
-        lower.push(Expand::folding(b, lo, lm.dims, at).fold(ctx, &lm.results[kl..kl + gl], true));
-        upper.push(Expand::folding(b, up, um.dims, at).fold(ctx, &um.results[ku..ku + gu], false));
+        lower.push(Expand::folding(rw, lo, lm.dims, at).fold(ctx, &lm.results[kl..kl + gl], true));
+        upper.push(Expand::folding(rw, up, um.dims, at).fold(ctx, &um.results[ku..ku + gu], false));
         kl += gl;
         ku += gu;
     }
@@ -424,12 +422,12 @@ fn groups(ctx: &Context, a: Attr) -> Vec<i64> {
 
 /// `affine.parallel` → `scf.parallel`（同 MLIR `AffineParallelLowering`）：下界取各项最大、上界取最小，步长建常量；
 /// 有归约时初值是各归约的单位元，`affine.yield` 换成带各归约体（`arith` 运算 + `scf.reduce.return`）的 `scf.reduce`
-fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
-    let ctx = &b.ssa.ctx().clone();
+fn lower_parallel(rw: &mut PassRewriter<'_, '_>, op: OpId, p: &affine::ParallelOp) {
+    let ctx = rw.ctx();
     let kinds = Const::ints_of(ctx, p.reductions).unwrap_or_default();
-    let results = b.ssa.op(op).results().to_vec();
+    let results = rw.ssa().op(op).results().to_vec();
     // 归约种类都支持（有单位元）才转，先查好再建 op，转不了不留下半截
-    if kinds.len() != results.len() || kinds.iter().zip(&results).any(|(&k, &r)| identity(ctx, k, b.ty(r)).is_none()) {
+    if kinds.len() != results.len() || kinds.iter().zip(&results).any(|(&k, &r)| identity(ctx, k, rw.ty_of(r)).is_none()) {
         return;
     }
     let (Some(lm), Some(um)) = (map_of(ctx, p.lower_bounds_map), map_of(ctx, p.upper_bounds_map)) else { return };
@@ -438,44 +436,41 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     let (lo_ops, up_ops) = p.map_operands.split_at(n_lower.min(p.map_operands.len()));
     let lg = groups(ctx, p.lower_bounds_groups);
     let ug = groups(ctx, p.upper_bounds_groups);
-    let (lower_bound, upper_bound) = bounds(b, (&lm, &lg, lo_ops), (&um, &ug, up_ops), at);
+    let (lower_bound, upper_bound) = bounds(rw, (&lm, &lg, lo_ops), (&um, &ug, up_ops), at);
     let step = {
-        let mut e = Expand::new(b, &[], 0, at);
+        let mut e = Expand::new(rw, &[], 0, at);
         p.step_values(ctx).into_iter().map(|s| e.constant(ctx, s)).collect()
     };
     let mut init_vals = Vec::with_capacity(kinds.len());
     for (&k, &r) in kinds.iter().zip(&results) {
-        let ty = b.ty(r);
+        let ty = rw.ty_of(r);
         let Some(value) = identity(ctx, k, ty) else { return };
-        init_vals.push(b.value(&arith::Constant { value, result: ty, ..Default::default() }, at));
+        init_vals.push(rw.new_value(&arith::Constant { value, result: ty, ..Default::default() }, at));
     }
-    let tys: Vec<Ty> = results.iter().map(|&r| b.ty(r)).collect();
+    let tys: Vec<Ty> = results.iter().map(|&r| rw.ty_of(r)).collect();
     let results_ty: Vec<Ty> = tys.clone();
-    let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, init_vals, results: results_ty, ..Default::default() }, at);
-    let r = take_region(b, p.region, n, 0);
-    let last = *b.ssa.region(r).blocks().last().expect("循环体有块");
-    if let Some(t) = b.ssa.block(last).last_op()
-        && b.ssa.op(t).is::<affine::YieldOp>()
+    let n = rw.create_at(&scf::ParallelOp { lower_bound, upper_bound, step, init_vals, results: results_ty, ..Default::default() }, at);
+    let r = take_region(rw, p.region, n, 0);
+    let last = *rw.ssa().region(r).blocks().last().expect("循环体有块");
+    if let Some(t) = rw.ssa().block(last).last_op()
+        && rw.ssa().op(t).is::<affine::YieldOp>()
     {
-        let operands = b.ssa.op(t).operands().to_vec();
-        // 建 op 只看 region 的个数：先借几个空 region 占位，建好后丢掉
-        let holders: Vec<RegionId> = kinds.iter().map(|_| b.ssa.create_region()).collect();
-        let red = b.op(&scf::ReduceOp { operands, reductions: holders.clone(), ..Default::default() }, At::Before(t));
-        for h in holders {
-            b.ssa.region_mut(h).erase();
-        }
+        let operands = rw.ssa().op(t).operands().to_vec();
+        // 建 op 只看 region 的个数，填什么都行
+        let reductions = alloc::vec![r; kinds.len()];
+        let red = rw.create_at(&scf::ReduceOp { operands, reductions, ..Default::default() }, At::Before(t));
         for (i, (&k, ty)) in kinds.iter().zip(&tys).enumerate() {
-            let rr = b.ssa.op(red).regions()[i];
-            let blk = b.ssa.region_mut(rr).add_block();
-            let lhs = b.ssa.block_mut(blk).add_arg(*ty, None);
-            let rhs = b.ssa.block_mut(blk).add_arg(*ty, None);
-            let v = reduction(b, k, lhs, rhs, *ty, At::End(blk));
-            b.op(&scf::ReduceReturnOp { result: v, ..Default::default() }, At::End(blk));
+            let rr = rw.ssa().op(red).regions()[i];
+            let blk = rw.add_block(rr);
+            let lhs = rw.add_arg(blk, *ty);
+            let rhs = rw.add_arg(blk, *ty);
+            let v = reduction(rw, k, lhs, rhs, *ty, At::End(blk));
+            rw.create_at(&scf::ReduceReturnOp { result: v, ..Default::default() }, At::End(blk));
         }
-        b.ssa.op_mut(t).erase();
+        rw.erase(t);
     }
-    let news = b.ssa.op(n).results().to_vec();
-    b.ssa.op_mut(op).replace(&news);
+    let news = rw.ssa().op(n).results().to_vec();
+    rw.replace(op, &news);
 }
 
 /// 归约的单位元（同 MLIR `arith::getIdentityValueAttr`，不限有限值）；`kind` 是 `AtomicRMWKind` 的编号
@@ -484,33 +479,33 @@ fn identity(ctx: &Context, kind: i64, ty: Ty) -> Option<Attr> {
 }
 
 /// 归约运算（同 MLIR `arith::getReductionOp`）
-fn reduction(b: &mut Build<'_, '_>, kind: i64, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
+fn reduction(rw: &mut PassRewriter<'_, '_>, kind: i64, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
     use memref::AtomicRMWKind as K;
     use mlirformat::Cases;
     let result = ty;
     match K::from_index(kind).expect("归约种类合法") {
-        K::addf => b.value(&arith::AddF { lhs, rhs, result, ..Default::default() }, at),
-        K::addi => b.value(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
-        K::andi => b.value(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
-        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result, ..Default::default() }, at),
-        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result, ..Default::default() }, at),
-        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, at),
-        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, at),
-        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result, ..Default::default() }, at),
-        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result, ..Default::default() }, at),
-        K::mins => b.value(&arith::MinSI { lhs, rhs, result, ..Default::default() }, at),
-        K::minu => b.value(&arith::MinUI { lhs, rhs, result, ..Default::default() }, at),
-        K::mulf => b.value(&arith::MulF { lhs, rhs, result, ..Default::default() }, at),
-        K::muli => b.value(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
-        K::ori => b.value(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
-        K::xori => b.value(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
+        K::addf => rw.new_value(&arith::AddF { lhs, rhs, result, ..Default::default() }, at),
+        K::addi => rw.new_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
+        K::andi => rw.new_value(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
+        K::maximumf => rw.new_value(&arith::MaximumF { lhs, rhs, result, ..Default::default() }, at),
+        K::maxnumf => rw.new_value(&arith::MaxNumF { lhs, rhs, result, ..Default::default() }, at),
+        K::maxs => rw.new_value(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, at),
+        K::maxu => rw.new_value(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, at),
+        K::minimumf => rw.new_value(&arith::MinimumF { lhs, rhs, result, ..Default::default() }, at),
+        K::minnumf => rw.new_value(&arith::MinNumF { lhs, rhs, result, ..Default::default() }, at),
+        K::mins => rw.new_value(&arith::MinSI { lhs, rhs, result, ..Default::default() }, at),
+        K::minu => rw.new_value(&arith::MinUI { lhs, rhs, result, ..Default::default() }, at),
+        K::mulf => rw.new_value(&arith::MulF { lhs, rhs, result, ..Default::default() }, at),
+        K::muli => rw.new_value(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
+        K::ori => rw.new_value(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
+        K::xori => rw.new_value(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
         K::assign => rhs,
     }
 }
 
 /// `affine.dma_start` → `memref.dma_start`：三段下标各按自己的映射展开（同 MLIR `AffineDmaStartLowering`）
-fn lower_dma_start(b: &mut Build<'_, '_>, op: OpId, x: &affine::DmaStartOp) -> bool {
-    let ctx = &b.ssa.ctx().clone();
+fn lower_dma_start(rw: &mut PassRewriter<'_, '_>, op: OpId, x: &affine::DmaStartOp) -> bool {
+    let ctx = rw.ctx();
     let at = At::Before(op);
     let vs = &x.operands;
     let mut k = 0usize;
@@ -519,7 +514,7 @@ fn lower_dma_start(b: &mut Build<'_, '_>, op: OpId, x: &affine::DmaStartOp) -> b
         let Some(m) = map_of(ctx, *map) else { return false };
         let n = (m.dims + m.syms) as usize;
         let Some(idx) = vs.get(k + 1..k + 1 + n) else { return false };
-        let Some(expanded) = indices(b, *map, idx, at) else { return false };
+        let Some(expanded) = indices(rw, *map, idx, at) else { return false };
         parts.push((vs[k], expanded));
         k += 1 + n;
     }
@@ -534,16 +529,16 @@ fn lower_dma_start(b: &mut Build<'_, '_>, op: OpId, x: &affine::DmaStartOp) -> b
     operands.push(tag);
     operands.extend(ti);
     operands.extend_from_slice(&vs[k + 1..]);
-    b.op(&memref::DmaStartOp { operands, ..Default::default() }, at);
-    b.ssa.op_mut(op).erase();
+    rw.create_at(&memref::DmaStartOp { operands, ..Default::default() }, at);
+    rw.erase(op);
     true
 }
 
 /// 基（静态部分里 `i64::MIN` 处取动态值）：常量或值
-fn basis(b: &mut Build<'_, '_>, statics: Attr, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
-    let ctx = &b.ssa.ctx().clone();
+fn basis(rw: &mut PassRewriter<'_, '_>, statics: Attr, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
+    let ctx = rw.ctx();
     let mut dyn_it = dynamic.iter();
-    let mut e = Expand::new(b, &[], 0, at);
+    let mut e = Expand::new(rw, &[], 0, at);
     Const::ints_of(ctx, statics)
         .unwrap_or_default()
         .into_iter()
@@ -552,13 +547,13 @@ fn basis(b: &mut Build<'_, '_>, statics: Attr, dynamic: &[ValueId], at: At) -> V
 }
 
 /// `linearize_index`：`Σ idx[i] * stride[i]`，`stride[last] = 1`，`stride[i] = stride[i + 1] * basis[i + 1]`
-fn linearize(b: &mut Build<'_, '_>, x: &affine::LinearizeIndexOp, at: At) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    let bs = basis(b, x.static_basis, &x.dynamic_basis, at);
+fn linearize(rw: &mut PassRewriter<'_, '_>, x: &affine::LinearizeIndexOp, at: At) -> ValueId {
+    let ctx = rw.ctx();
+    let bs = basis(rw, x.static_basis, &x.dynamic_basis, at);
     let n = x.multi_index.len();
     // 基可以少写最外一维
     let off = n - bs.len().min(n);
-    let mut e = Expand::new(b, &[], 0, at);
+    let mut e = Expand::new(rw, &[], 0, at);
     let mut stride: Option<ValueId> = None;
     let mut acc: Option<ValueId> = None;
     for i in (0..n).rev() {
@@ -582,15 +577,15 @@ fn linearize(b: &mut Build<'_, '_>, x: &affine::LinearizeIndexOp, at: At) -> Val
 }
 
 /// `delinearize_index`：`r[i] = (x floordiv stride[i]) mod basis[i]`；最外一维不取余
-fn delinearize(b: &mut Build<'_, '_>, op: OpId, x: &affine::DelinearizeIndexOp, at: At) -> Vec<ValueId> {
-    let ctx = &b.ssa.ctx().clone();
-    let bs = basis(b, x.static_basis, &x.dynamic_basis, at);
-    let n = b.ssa.op(op).results().len();
+fn delinearize(rw: &mut PassRewriter<'_, '_>, op: OpId, x: &affine::DelinearizeIndexOp, at: At) -> Vec<ValueId> {
+    let ctx = rw.ctx();
+    let bs = basis(rw, x.static_basis, &x.dynamic_basis, at);
+    let n = rw.ssa().op(op).results().len();
     let off = n - bs.len().min(n);
     // 以 d0 = x、s<i> = basis[i] 写成仿射表达式再展开
     let mut operands = alloc::vec![x.linear_index];
     operands.extend_from_slice(&bs);
-    let mut e = Expand::new(b, &operands, 1, at);
+    let mut e = Expand::new(rw, &operands, 1, at);
     let mut out = Vec::with_capacity(n);
     let mut stride = AffineExpr::Const(1);
     for i in (0..n).rev() {

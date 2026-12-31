@@ -10,9 +10,8 @@ use alloc::string::String;
 use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::builtin;
-use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// `set-llvm-module-datalayout`
 #[derive(Default)]
@@ -34,12 +33,12 @@ impl<E: Executor + Sync> Pass<E> for SetLlvmModuleDataLayout {
         "set-llvm-module-datalayout"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
         if let Some(bad) = self.layout.split('-').filter(|_| !self.layout.is_empty()).find(|s| !SPEC_HEADS.iter().any(|h| s.starts_with(h))) {
             return Err(PassError::new(Pass::<E>::name(self), alloc::format!("数据布局里不认识的一段：`{bad}`")).at(root));
         }
-        let Some(mut m) = ssa.op(root).get::<builtin::ModuleOp>() else {
+        let Some(mut m) = rw.ssa().op(root).get::<builtin::ModuleOp>() else {
             return Err(PassError::new(Pass::<E>::name(self), "只能跑在 builtin.module 上").at(root));
         };
         let value = ctx.str_attr(&self.layout);
@@ -47,7 +46,9 @@ impl<E: Executor + Sync> Pass<E> for SetLlvmModuleDataLayout {
             Some(a) => a.1 = value,
             None => m.attrs.push((ctx.sym("llvm.data_layout"), value)),
         }
-        ssa.op_mut(root).update(&m).map_err(|e| PassError::new(Pass::<E>::name(self), alloc::format!("{e:?}")))?;
+        if !rw.update(root, &m) {
+            return Err(PassError::new(Pass::<E>::name(self), "写不回 builtin.module").at(root));
+        }
         Ok(())
     }
 }

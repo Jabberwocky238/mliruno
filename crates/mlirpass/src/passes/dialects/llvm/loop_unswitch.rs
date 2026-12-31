@@ -8,7 +8,7 @@
 //! - 条件：`llvm.cond_br` 的条件在循环外定义（循环不变）、不是常量。
 //! - hashbrown 的 `get` 在循环里：`items == 0`（空表）每次查找都判；拆出去后另一份循环里的读种子等也成了必经、可以提出循环。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
@@ -18,11 +18,9 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment, Use};
 
-use crate::passes::conversions::Build;
-
 use crate::analysis::{loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Branches, Pass, PassCx, PassError};
+use crate::{Branches, Pass, PassError, PassRewriter};
 
 /// 非平凡情形：循环（含头）的 op 数上限
 const MAX_OPS: usize = 160;
@@ -53,16 +51,17 @@ impl<E: Executor + Sync> Pass<E> for LoopUnswitch {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+            let children = isolated_children(ssa, op);
+            return run_each(exec, self, rw, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             let mut cloned = 0usize;
             for _ in 0..64 {
-                if !unswitch_one(cx, ssa, r, &mut cloned) {
+                if !unswitch_one(rw, r, &mut cloned) {
                     break;
                 }
             }
@@ -71,10 +70,11 @@ impl<E: Executor + Sync> Pass<E> for LoopUnswitch {
     }
 }
 
-fn unswitch_one(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cloned: &mut usize) -> bool {
+fn unswitch_one(rw: &mut PassRewriter<'_, '_>, r: RegionId, cloned: &mut usize) -> bool {
+    let ssa = rw.ssa();
     let Some(cfg) = Cfg::new(ssa, r) else { return false };
     for l in loops(&cfg) {
-        if try_trivial(cx, ssa, &cfg, &l) || try_partial(cx, ssa, &cfg, &l) {
+        if try_trivial(rw, &cfg, &l) || try_partial(rw, &cfg, &l) {
             return true;
         }
     }
@@ -82,7 +82,7 @@ fn unswitch_one(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionI
         return false;
     }
     for l in loops(&cfg) {
-        if try_clone(cx, ssa, r, &cfg, &l) {
+        if try_clone(rw, r, &cfg, &l) {
             *cloned += 1;
             return true;
         }
@@ -157,17 +157,17 @@ fn preheader_br(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option
 
 /// 条件 `c` 循环不变：在循环外定义，或由循环里一个没有内存效应的 op 从循环外的值算出（LLVM 先由 LICM 提出去；
 /// 这里拆的时候把它挪到入口）。后者给出那个 op
-fn invariant_cond(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId) -> Option<Option<OpId>> {
+fn invariant_cond(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId) -> Option<Option<OpId>> {
     if outside(ssa, cfg, l, c) {
         return Some(None);
     }
     let d = ssa.value(c).defining_op()?;
     let op = ssa.op(d);
-    (cx.ctx().has_trait(op.data(), Traits::NO_MEMORY_EFFECT) && op.regions().is_empty() && op.operands().iter().all(|&x| outside(ssa, cfg, l, x))).then_some(Some(d))
+    (ssa.ctx().has_trait(op.data(), Traits::NO_MEMORY_EFFECT) && op.regions().is_empty() && op.operands().iter().all(|&x| outside(ssa, cfg, l, x))).then_some(Some(d))
 }
 
 /// 循环里按循环不变条件分支的 `llvm.cond_br`（条件不是常量，两边去不同的块）：（终结符，分支，要挪到入口的条件 op）
-fn invariant_branches(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Vec<(OpId, llvm::CondBrOp, Option<OpId>)> {
+fn invariant_branches(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Vec<(OpId, llvm::CondBrOp, Option<OpId>)> {
     let mut out = Vec::new();
     for &bi in &l.body {
         let Some(t) = ssa.block(cfg.blocks[bi]).last_op() else { continue };
@@ -175,28 +175,28 @@ fn invariant_branches(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cf
         if cb.true_dest == cb.false_dest || ssa.const_u64(cb.condition).is_some() {
             continue;
         }
-        let Some(hoist) = invariant_cond(cx, ssa, cfg, l, cb.condition) else { continue };
+        let Some(hoist) = invariant_cond(ssa, cfg, l, cb.condition) else { continue };
         out.push((t, cb, hoist));
     }
     out
 }
 
 /// 条件 op 挪到入口块的跳转之前
-fn hoist_cond(ssa: &mut StaticSingleAssignment<'_>, d: Option<OpId>, pt: OpId) {
+fn hoist_cond(rw: &mut PassRewriter<'_, '_>, d: Option<OpId>, pt: OpId) {
     if let Some(d) = d {
-        ssa.op_mut(d).detach();
-        ssa.op_mut(d).insert(At::Before(pt));
+        rw.move_before(d, pt);
     }
 }
 
 /// 平凡情形（见模块说明）
-fn try_trivial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
+fn try_trivial(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) -> bool {
+    let ssa = rw.ssa();
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     if live_outs(ssa, cfg, l) {
         return false;
     }
     let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-    for (t, cb, hoist) in invariant_branches(cx, ssa, cfg, l) {
+    for (t, cb, hoist) in invariant_branches(ssa, cfg, l) {
         let (exit_true, stay) = match (in_loop(cb.true_dest), in_loop(cb.false_dest)) {
             (false, true) => (true, (cb.false_dest, cb.false_dest_operands.clone())),
             (true, false) => (false, (cb.true_dest, cb.true_dest_operands.clone())),
@@ -211,7 +211,7 @@ fn try_trivial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
         let mut b = cfg.blocks[l.header];
         let mut ok = false;
         for _ in 0..8 {
-            let pure = ssa.block(b).ops().all(|o| o == t || ssa.op(o).is::<llvm::BrOp>() || side_effect_free(cx, ssa, o));
+            let pure = ssa.block(b).ops().all(|o| o == t || ssa.op(o).is::<llvm::BrOp>() || side_effect_free(ssa, o));
             if !pure {
                 break;
             }
@@ -230,27 +230,26 @@ fn try_trivial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
             continue;
         }
         // 入口：按条件先判
-        hoist_cond(ssa, hoist, pt);
-        let p = ssa.op(pt).get::<llvm::BrOp>().expect("前面查过");
+        hoist_cond(rw, hoist, pt);
+        let p = rw.ssa().op(pt).get::<llvm::BrOp>().expect("前面查过");
         let n = if exit_true {
             llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands, ..Default::default() }
         } else {
             llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights, true_dest: p.dest, true_dest_operands: p.dest_operands, false_dest: exit, false_dest_operands: exit_ops, ..Default::default() }
         };
-        let dialects = cx.dialects();
-        Build::new(ssa, dialects).op(&n, At::Before(pt));
-        ssa.op_mut(pt).erase();
+        rw.create_at(&n, At::Before(pt));
+        rw.erase(pt);
         // 循环里：直接跳留下的那边
-        Build::new(ssa, dialects).op(&llvm::BrOp { dest: stay.0, dest_operands: stay.1, ..Default::default() }, At::Before(t));
-        ssa.op_mut(t).erase();
+        rw.create_at(&llvm::BrOp { dest: stay.0, dest_operands: stay.1, ..Default::default() }, At::Before(t));
+        rw.erase(t);
         return true;
     }
     false
 }
 
 /// `c` 是 and（`and_tree` 为真）/ or 树时，叶子里循环不变的条件（见 [`invariant_cond`]）：（条件，要挪到入口的 op）
-fn invariant_leaf(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId, and_tree: bool, depth: u32) -> Option<(ValueId, Option<OpId>)> {
-    let ctx = cx.ctx();
+fn invariant_leaf(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId, and_tree: bool, depth: u32) -> Option<(ValueId, Option<OpId>)> {
+    let ctx = ssa.ctx();
     let d = ssa.value(c).defining_op()?;
     let (a, b) = if and_tree {
         let x = ssa.op(d).get::<llvm::AndOp>()?;
@@ -263,11 +262,11 @@ fn invariant_leaf(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l
         if ctx.scalar_int_width(ssa.value(x).ty()) != Some(1) || ssa.const_u64(x).is_some() {
             continue;
         }
-        if let Some(h) = invariant_cond(cx, ssa, cfg, l, x) {
+        if let Some(h) = invariant_cond(ssa, cfg, l, x) {
             return Some((x, h));
         }
         if depth > 0
-            && let Some(r) = invariant_leaf(cx, ssa, cfg, l, x, and_tree, depth - 1)
+            && let Some(r) = invariant_leaf(ssa, cfg, l, x, and_tree, depth - 1)
         {
             return Some(r);
         }
@@ -281,14 +280,15 @@ fn invariant_leaf(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l
 /// （deflate find_match 的探测环：头先按剩余探测次数出去，出口同一块同一组实参）时，入口改成先按 `inv` 判，循环里的 `inv`
 /// 全换成常量。所有出口实参都在循环外定义。deflate 的 `match_len - 1 >= 258` 在探测环里不变（LLVM 提到环外），
 /// 原来每次探测都 `cmp; cset; and`
-fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
-    let ctx = cx.ctx();
+fn try_partial(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) -> bool {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     if live_outs(ssa, cfg, l) {
         return false;
     }
     let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-    let branches = cx.behaviors().branch();
+    let branches = rw.behaviors().branch();
     for &bi in &l.body {
         let tb = cfg.blocks[bi];
         let Some(t) = ssa.block(tb).last_op() else { continue };
@@ -305,12 +305,12 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
         if !exit_ops.iter().all(|&v| outside(ssa, cfg, l, v)) {
             continue;
         }
-        let Some((inv, hoist)) = invariant_leaf(cx, ssa, cfg, l, cb.condition, and_tree, 3) else { continue };
+        let Some((inv, hoist)) = invariant_leaf(ssa, cfg, l, cb.condition, and_tree, 3) else { continue };
         // 从头走到分支所在块：每块没有副作用，只有一个后继在循环里，其余后继都跳同一个出口、实参相同
         let mut b = cfg.blocks[l.header];
         let mut ok = false;
         for _ in 0..8 {
-            if !ssa.block(b).ops().all(|o| side_effect_free(cx, ssa, o) || ssa.block(b).last_op() == Some(o)) {
+            if !ssa.block(b).ops().all(|o| side_effect_free(ssa, o) || ssa.block(b).last_op() == Some(o)) {
                 break;
             }
             if b == tb {
@@ -342,22 +342,21 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
             continue;
         }
         // 入口：先按 inv 判
-        hoist_cond(ssa, hoist, pt);
-        let p = ssa.op(pt).get::<llvm::BrOp>().expect("前面查过");
+        hoist_cond(rw, hoist, pt);
+        let p = rw.ssa().op(pt).get::<llvm::BrOp>().expect("前面查过");
         let n = if and_tree {
             llvm::CondBrOp { condition: inv, true_dest: p.dest, true_dest_operands: p.dest_operands, false_dest: exit, false_dest_operands: exit_ops, ..Default::default() }
         } else {
             llvm::CondBrOp { condition: inv, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands, ..Default::default() }
         };
-        let dialects = cx.dialects();
-        let k = Build::new(ssa, dialects).llvm_const_bits(ctx, 1, u64::from(and_tree), At::Before(pt));
-        Build::new(ssa, dialects).op(&n, At::Before(pt));
-        ssa.op_mut(pt).erase();
+        let k = rw.llvm_const_bits(ctx, 1, u64::from(and_tree), At::Before(pt));
+        rw.create_at(&n, At::Before(pt));
+        rw.erase(pt);
         // 循环里的 inv 换成常量（进了循环 inv 就是 and 时的真 / or 时的假）
-        let uses: Vec<Use> = ssa.value(inv).uses().to_vec();
+        let uses: Vec<Use> = rw.ssa().value(inv).uses().to_vec();
         for u in uses {
-            if ssa.op(u.op).parent_block().is_some_and(in_loop) {
-                ssa.op_mut(u.op).set_operand(u.index as usize, k);
+            if rw.ssa().op(u.op).parent_block().is_some_and(in_loop) {
+                rw.set_operand(u.op, u.index as usize, k);
             }
         }
         return true;
@@ -366,22 +365,23 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
 }
 
 /// 没有副作用的 op（纯运算、读；不含调用、写）
-fn side_effect_free(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+fn side_effect_free(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     if let Some(ld) = op.get::<llvm::LoadOp>() {
         return !ld.volatile_ && ld.ordering.is_none();
     }
-    cx.ctx().has_trait(op.data(), Traits::NO_MEMORY_EFFECT) || op.is::<llvm::ConstantOp>()
+    ssa.ctx().has_trait(op.data(), Traits::NO_MEMORY_EFFECT) || op.is::<llvm::ConstantOp>()
 }
 
 /// 非平凡情形（见模块说明）
-fn try_clone(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+fn try_clone(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    let ssa = rw.ssa();
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-    let branches = invariant_branches(cx, ssa, cfg, l);
+    let branches = invariant_branches(ssa, cfg, l);
     let Some((t, _, hoist)) = branches.iter().find(|(_, cb, _)| in_loop(cb.true_dest) && in_loop(cb.false_dest)).cloned() else { return false };
     // 大小、能否复制；循环外用到的循环值都要能经专用出口的块参数接
-    let branches = cx.behaviors().branch();
+    let branches = rw.behaviors().branch();
     let Some(plan) = plan_live_outs(ssa, cfg, l, branches) else { return false };
     let mut size = 0usize;
     for &bi in &l.body {
@@ -412,60 +412,58 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
     }
     let hb = cfg.blocks[l.header];
     // 条件 op 先挪到入口（之后复制循环时它已不在循环里）
-    hoist_cond(ssa, hoist, pt);
+    hoist_cond(rw, hoist, pt);
     // 复制循环（按支配顺序：用到的值先复制进映射）
     let mut map = Mapping::new();
     let blocks: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|bi| cfg.blocks[bi]).collect();
     for &blk in &blocks {
-        let nb = ssa.region_mut(r).add_block();
+        let nb = rw.add_block(r);
         map.map_block(blk, nb);
-        for v in ssa.block(blk).args().to_vec() {
-            let ty = ssa.value(v).ty();
-            let nv = ssa.block_mut(nb).add_arg(ty, None);
+        for v in rw.ssa().block(blk).args().to_vec() {
+            let ty = rw.ssa().value(v).ty();
+            let nv = rw.add_arg(nb, ty);
             map.map_value(v, nv);
         }
     }
     for &blk in &blocks {
         let nb = map.block(blk);
-        for o in ssa.block(blk).ops().collect::<Vec<_>>() {
-            let c = ssa.op_mut(o).clone_op(&mut map);
-            ssa.op_mut(c).insert(At::End(nb));
+        for o in rw.ssa().block(blk).ops().collect::<Vec<_>>() {
+            rw.clone(o, &mut map, At::End(nb));
         }
     }
     // 循环外的用处：专用出口加块参数，原来那份传原值、复制的那份传复制的值
     let copies: Vec<BlockId> = blocks.iter().map(|&b| map.block(b)).collect();
     for lo in &plan {
-        let ty = ssa.value(lo.v).ty();
-        let a = ssa.block_mut(lo.exit).add_arg(ty, None);
-        let preds: Vec<Use> = ssa.block(lo.exit).preds().to_vec();
+        let ty = rw.ssa().value(lo.v).ty();
+        let a = rw.add_arg(lo.exit, ty);
+        let preds: Vec<Use> = rw.ssa().block(lo.exit).preds().to_vec();
         for u in preds {
-            let from_copy = ssa.op(u.op).parent_block().is_some_and(|b| copies.contains(&b));
-            let Some(mut ops) = branches.operands(ssa, u.op, u.index as usize) else { continue };
+            let from_copy = rw.ssa().op(u.op).parent_block().is_some_and(|b| copies.contains(&b));
+            let Some(mut ops) = branches.operands(rw.ssa(), u.op, u.index as usize) else { continue };
             ops.push(if from_copy { map.value(lo.v) } else { lo.v });
-            branches.set_operands(ssa, u.op, u.index as usize, ops);
+            rw.set_branch_operands(u.op, u.index as usize, ops);
         }
         for u in &lo.uses {
-            ssa.op_mut(u.op).set_operand(u.index as usize, a);
+            rw.set_operand(u.op, u.index as usize, a);
         }
     }
-    let dialects = cx.dialects();
-    let cb = ssa.op(t).get::<llvm::CondBrOp>().expect("前面查过");
+    let cb = rw.ssa().op(t).get::<llvm::CondBrOp>().expect("前面查过");
     // 原来那份：条件为真；复制的那份：条件为假
-    let tb = ssa.op(t).parent_block().expect("终结符在块里");
-    let nt = ssa.block(map.block(tb)).last_op().expect("复制的终结符");
-    let ncb = ssa.op(nt).get::<llvm::CondBrOp>().expect("复制的 cond_br");
-    Build::new(ssa, dialects).op(&llvm::BrOp { dest: cb.true_dest, dest_operands: cb.true_dest_operands.clone(), ..Default::default() }, At::Before(t));
-    ssa.op_mut(t).erase();
-    Build::new(ssa, dialects).op(&llvm::BrOp { dest: ncb.false_dest, dest_operands: ncb.false_dest_operands, ..Default::default() }, At::Before(nt));
-    ssa.op_mut(nt).erase();
+    let tb = rw.ssa().op(t).parent_block().expect("终结符在块里");
+    let nt = rw.ssa().block(map.block(tb)).last_op().expect("复制的终结符");
+    let ncb = rw.ssa().op(nt).get::<llvm::CondBrOp>().expect("复制的 cond_br");
+    rw.create_at(&llvm::BrOp { dest: cb.true_dest, dest_operands: cb.true_dest_operands.clone(), ..Default::default() }, At::Before(t));
+    rw.erase(t);
+    rw.create_at(&llvm::BrOp { dest: ncb.false_dest, dest_operands: ncb.false_dest_operands, ..Default::default() }, At::Before(nt));
+    rw.erase(nt);
     // 入口按条件选
-    let p = ssa.op(pt).get::<llvm::BrOp>().expect("前面查过");
+    let p = rw.ssa().op(pt).get::<llvm::BrOp>().expect("前面查过");
     let nh = map.block(hb);
-    Build::new(ssa, dialects).op(
+    rw.create_at(
         &llvm::CondBrOp { condition: cb.condition, branch_weights: cb.branch_weights, true_dest: hb, true_dest_operands: p.dest_operands.clone(), false_dest: nh, false_dest_operands: p.dest_operands, ..Default::default() },
         At::Before(pt),
     );
-    ssa.op_mut(pt).erase();
+    rw.erase(pt);
     true
 }
 
@@ -489,7 +487,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(pass).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(pass).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

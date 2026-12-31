@@ -28,9 +28,8 @@ use alloc::vec::Vec;
 
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
-use mlircontext::StaticSingleAssignment;
 
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// 超向量化
 pub struct AffineVectorize {
@@ -63,7 +62,7 @@ impl<E: Executor + Sync> Pass<E> for AffineVectorize {
         "affine-super-vectorize"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
         if !self.fastest.is_empty() && self.fastest.len() != self.sizes.len() {
             return Err(PassError::new(Pass::<E>::name(self), "Fastest varying pattern specified with different size than the vector size."));
         }
@@ -76,18 +75,20 @@ impl<E: Executor + Sync> Pass<E> for AffineVectorize {
         if self.sizes.is_empty() || self.sizes.len() > 3 {
             return Ok(());
         }
+        let ssa = rw.ssa();
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
-            self.vectorize_func(cx, ssa, f);
+            self.vectorize_func(rw, f);
         }
         Ok(())
     }
 }
 
 impl AffineVectorize {
-    fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId) {
-        let ctx = cx.ctx();
-        let an = AffineLoops { cx, ssa, combine: cx.behaviors().combine() };
+    fn vectorize_func(&self, rw: &mut PassRewriter<'_, '_>, func: OpId) {
+        let ctx = rw.ctx();
+        let ssa = rw.ssa();
+        let an = AffineLoops { dialects: rw.dialects(), ssa, combine: rw.behaviors().combine() };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();
         for l in ssa.op(func).postorder() {
@@ -109,7 +110,7 @@ impl AffineVectorize {
             for m in bucket {
                 let mut loop_dim = BTreeMap::new();
                 m.assign(0, &mut loop_dim);
-                let mut v = Vectorizer::new(cx, ssa, &self.sizes, &loop_dim, &reductions);
+                let mut v = Vectorizer::new(rw.tracked(), &self.sizes, &loop_dim, &reductions);
                 if v.nest(ctx, m.op) {
                     break;
                 }

@@ -17,9 +17,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{TypeData, FloatKind, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
-use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
+use mlircontext::{At, Def, Mapping};
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError};
 
 /// 哪些类型要扩、作用于哪些 op
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,8 +104,8 @@ impl<E: Executor + Sync> Pass<E> for MathExtendToSupportedTypes {
         "math-extend-to-supported-types"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.0.run(cx, ssa, op);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.0.run(rw, op);
         Ok(())
     }
 }
@@ -119,17 +119,17 @@ impl<E: Executor + Sync> Pass<E> for ArithEmulateUnsupportedFloats {
         "arith-emulate-unsupported-floats"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.0.run(cx, ssa, op);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.0.run(rw, op);
         Ok(())
     }
 }
 
 impl Widening {
-    fn run(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && self.candidate(ssa.op(o).name()) && ssa.op(o).regions().is_empty()).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, rw: &mut PassRewriter<'_, '_>, op: OpId) {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| o != op && self.candidate(rw.ssa().op(o).name()) && rw.ssa().op(o).regions().is_empty()).collect();
+        let mut rw = rw.tracked();
         // 值 → 扩到目标类型的值
         let mut widened: BTreeMap<ValueId, ValueId> = BTreeMap::new();
         for o in ops {

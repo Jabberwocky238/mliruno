@@ -17,10 +17,8 @@ use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::{SymbolOp, Table};
 
-use crate::passes::conversions::Build;
-
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 自递归尾调用改循环
 #[derive(Default)]
@@ -41,11 +39,12 @@ impl<E: Executor + Sync> Pass<E> for TailCallElim {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+            let children = isolated_children(ssa, op);
+            return run_each(exec, self, rw, children);
         }
         let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return Ok(()) };
         let symbols: Table<dyn SymbolOp> = Table::symbols();
@@ -53,7 +52,7 @@ impl<E: Executor + Sync> Pass<E> for TailCallElim {
         if matches!(ctx.attr_data(f.function_type), AttrData::Type(t) if LlvmFunc::of(*t, ctx).map(|f| f.variadic) == Some(true)) {
             return Ok(());
         }
-        eliminate(cx, ssa, f.body, &name);
+        eliminate(rw, f.body, &name);
         Ok(())
     }
 }
@@ -96,13 +95,13 @@ impl Acc {
     }
 
     /// 在 `at` 处建 `lhs OP rhs`（不带溢出标志）
-    fn build(self, b: &mut Build<'_, '_>, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
+    fn build(self, rw: &mut PassRewriter<'_, '_>, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
         match self {
-            Self::Add => b.value(&llvm::AddOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::Mul => b.value(&llvm::MulOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::And => b.value(&llvm::AndOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::Or => b.value(&llvm::OrOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::Xor => b.value(&llvm::XOrOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Add => rw.new_value(&llvm::AddOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Mul => rw.new_value(&llvm::MulOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::And => rw.new_value(&llvm::AndOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Or => rw.new_value(&llvm::OrOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Xor => rw.new_value(&llvm::XOrOp { lhs, rhs, res: ty, ..Default::default() }, at),
         }
     }
 }
@@ -189,8 +188,9 @@ fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -
     Some(Site { term, call, acc: Some((prev, k, x)) })
 }
 
-fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionId, name: &str) {
-    let ctx = cx.ctx();
+fn eliminate(rw: &mut PassRewriter<'_, '_>, body: RegionId, name: &str) {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let blocks = ssa.region(body).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
     if blocks.iter().any(|&b| ssa.block(b).ops().any(|o| ssa.op(o).preorder().any(|x| ssa.op(x).is::<llvm::AllocaOp>()))) {
@@ -213,44 +213,44 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
     let ret_ty: Option<Ty> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| ssa.op(o).results().first().map(|&r| ssa.value(r).ty()).expect("a result")));
     // 新入口：接函数参数，跳到原入口（成了循环头）
     let arg_tys: Vec<mlircontext::Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
-    let new_entry = ssa.region_mut(body).insert_block(0);
-    let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| ssa.block_mut(new_entry).add_arg(t, None)).collect();
+    let new_entry = rw.insert_block(body, 0);
+    let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| rw.add_arg(new_entry, t)).collect();
     let acc = match (kind, &ret_ty) {
         (Some(k), Some(ty)) => {
             let w = ctx.scalar_int_width(*ty).unwrap_or(64);
             let id = k.identity(w);
             let value = if w == 1 { ctx.attr(AttrData::Bool(id & 1 == 1)) } else { ctx.attr(AttrData::int(id as i128, Some(*ty))) };
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: *ty, ..Default::default() }, At::End(new_entry));
+            let c = rw.new_value(&llvm::ConstantOp { value, res: *ty, ..Default::default() }, At::End(new_entry));
             init.push(c);
-            Some((k, ssa.block_mut(entry).add_arg(*ty, None), *ty))
+            Some((k, rw.add_arg(entry, *ty), *ty))
         }
         _ => None,
     };
-    Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: entry, dest_operands: init, ..Default::default() }, At::End(new_entry));
+    rw.create_at(&llvm::BrOp { dest: entry, dest_operands: init, ..Default::default() }, At::End(new_entry));
     // 尾调用位置换成跳回循环头
     for s in sites {
-        let mut args = ssa.op(s.call).operands().to_vec();
+        let mut args = rw.ssa().op(s.call).operands().to_vec();
         if let Some((k, a, ty)) = &acc {
             let next = match s.acc {
-                Some((_, _, x)) => k.build(&mut Build::new(ssa, cx.dialects()), *a, x, *ty, At::Before(s.term)),
+                Some((_, _, x)) => k.build(rw, *a, x, *ty, At::Before(s.term)),
                 None => *a,
             };
             args.push(next);
         }
-        Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: entry, dest_operands: args, ..Default::default() }, At::Before(s.term));
-        ssa.op_mut(s.term).erase();
+        rw.create_at(&llvm::BrOp { dest: entry, dest_operands: args, ..Default::default() }, At::Before(s.term));
+        rw.erase(s.term);
         if let Some((o, _, _)) = s.acc {
-            ssa.op_mut(o).erase();
+            rw.erase(o);
         }
-        ssa.op_mut(s.call).erase();
+        rw.erase(s.call);
     }
     // 其余的返回：返回 acc OP 原值
     if let Some((k, a, ty)) = &acc {
-        let rets: Vec<OpId> = ssa.region(body).blocks().iter().filter_map(|&b| ssa.block(b).last_op()).filter(|&t| ssa.op(t).is::<llvm::ReturnOp>()).collect();
+        let rets: Vec<OpId> = rw.ssa().region(body).blocks().iter().filter_map(|&b| rw.ssa().block(b).last_op()).filter(|&t| rw.ssa().op(t).is::<llvm::ReturnOp>()).collect();
         for t in rets {
-            let Some(&v) = ssa.op(t).operands().first() else { continue };
-            let n = k.build(&mut Build::new(ssa, cx.dialects()), *a, v, *ty, At::Before(t));
-            ssa.op_mut(t).set_operand(0, n);
+            let Some(&v) = rw.ssa().op(t).operands().first() else { continue };
+            let n = k.build(rw, *a, v, *ty, At::Before(t));
+            rw.set_operand(t, 0, n);
         }
     }
 }
@@ -271,7 +271,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(TailCallElim::new()).add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(TailCallElim::new()).add(InstCombine::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

@@ -21,7 +21,7 @@ use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::BufferAliases;
 use crate::passes::LlvmTypes;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 小的堆分配改成栈分配
 pub struct PromoteBuffersToStack {
@@ -87,16 +87,18 @@ impl<E: Executor + Sync> Pass<E> for PromoteBuffersToStack {
         "promote-buffers-to-stack"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
         let allocs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::AllocOp>()).collect();
         for a in allocs {
+            let ssa = rw.ssa();
             let Some(alloc) = ssa.op(a).get::<memref::AllocOp>() else { continue };
             if !self.small(ssa, a, &alloc) {
                 continue;
             }
-            let h = BufferAliases::new(ssa, cx.behaviors(), cx.ctx());
+            let h = BufferAliases::new(ssa, rw.behaviors(), rw.ctx());
             let v = ssa.op(a).results()[0];
-            if ssa.value(v).uses().iter().any(|u| ssa.op(u.op).is::<memref::DeallocOp>()) || !self.has_scope(ssa, cx.ctx(), &h, a, v) {
+            if ssa.value(v).uses().iter().any(|u| ssa.op(u.op).is::<memref::DeallocOp>()) || !self.has_scope(ssa, rw.ctx(), &h, a, v) {
                 continue;
             }
             // 同操作数、同属性的 alloca 换掉原分配
@@ -109,9 +111,9 @@ impl<E: Executor + Sync> Pass<E> for PromoteBuffersToStack {
             };
             let attrs = ssa.op(a).data().attrs().to_vec();
             let loc = ssa.op(a).data().loc();
-            let Ok(new) = ssa.op_mut(a).rewrite(&alloca, cx.dialects().kind_of("memref.alloca")) else { continue };
-            ssa.op_mut(new).edit(|o, _| *o.attrs_mut() = attrs);
-            ssa.op_mut(new).edit(|o, _| o.set_loc(loc));
+            let Some(new) = rw.convert(a, &alloca) else { continue };
+            rw.edit_op(new, |o, _| *o.attrs_mut() = attrs);
+            rw.edit_op(new, |o, _| o.set_loc(loc));
         }
         Ok(())
     }

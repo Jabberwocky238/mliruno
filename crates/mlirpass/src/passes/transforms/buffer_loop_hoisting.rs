@@ -14,10 +14,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{BlockId, OpId};
 use mlirformat::dialects::memref;
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::analysis::{BlockDominance, BufferAliases};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 把分配提出循环
 #[derive(Default)]
@@ -38,8 +38,8 @@ impl<E: Executor + Sync> Pass<E> for BufferHoisting {
         "buffer-hoisting"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        hoist(cx, ssa, op, Mode::Dominate);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        hoist(rw, op, Mode::Dominate);
         Ok(())
     }
 }
@@ -54,7 +54,8 @@ enum Mode {
 }
 
 /// 对 `op` 里的各个函数，按 `mode` 挪分配
-fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, mode: Mode) {
+fn hoist(rw: &mut PassRewriter<'_, '_>, op: OpId, mode: Mode) {
+    let ssa = rw.ssa();
     let allocs: Vec<OpId> = {
         // 同上游按 func.func 跑：给的是外层 op 时处理其中的各个函数
         let all: Vec<OpId> = ssa.op(op).preorder().filter(|&o| core::iter::once(o).chain(ssa.op(o).ancestors()).any(|p| ssa.op(p).is::<mlirformat::dialects::func::FuncOp>())).collect();
@@ -66,9 +67,9 @@ fn hoist(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, mode: M
         v
     };
     for a in allocs {
-        let target = placement(&BufferAliases::new(ssa, cx.behaviors(), cx.ctx()), a, mode);
+        let target = placement(&BufferAliases::new(rw.ssa(), rw.behaviors(), rw.ctx()), a, mode);
         if let Some(before) = target {
-            ssa.op_mut(a).move_to(At::Before(before));
+            rw.move_to(a, At::Before(before));
         }
     }
 }
@@ -79,8 +80,8 @@ impl<E: Executor + Sync> Pass<E> for BufferLoopHoisting {
     }
 
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        hoist(cx, ssa, op, Mode::Loop);
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        hoist(rw, op, Mode::Loop);
         Ok(())
     }
 }

@@ -28,13 +28,12 @@ use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::LoopMemory;
-use crate::passes::conversions::Build;
 
 use crate::analysis::{block_in, loops, Cfg, Loop};
 use crate::analysis::FuncAlias;
 use crate::layout::{PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 循环不变量外提
 /// 指针宽度是类型参数（[`P64`] / [`P32`]）
@@ -63,39 +62,40 @@ impl<P: PtrWidth, E: Executor + Sync> Pass<E> for LoopHoist<P> {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+            let children = isolated_children(ssa, op);
+            return run_each(exec, self, rw, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             // 先给缺前置块的循环插前置块：一轮插完所有循环（各自只改进自己头的入边，互不影响），改了结构就重算再查一遍
             // （每轮只插一个时，dev 档循环多的大函数要重算 CFG / 支配树几百次）
             for _ in 0..256 {
-                let Some(cfg) = Cfg::new(ssa, r) else { break };
-                if !loops(&cfg).iter().fold(false, |changed, l| ensure_preheader(cx, ssa, &cfg, l) | changed) {
+                let Some(cfg) = Cfg::new(rw.ssa(), r) else { break };
+                if !loops(&cfg).iter().fold(false, |changed, l| ensure_preheader(rw, &cfg, l) | changed) {
                     break;
                 }
             }
-            let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let fa = FuncAlias::<P>::new(ssa, op, r);
-            let mem = LoopMemory { ctx, fa: &fa, dialects: cx.dialects() };
+            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
+            let fa = FuncAlias::<P>::new(rw.ssa(), op, r);
+            let mem = LoopMemory { ctx, fa: &fa, dialects: rw.dialects() };
             for l in loops(&cfg) {
-                hoist(ssa, r, &cfg, &l, &mem);
+                hoist(rw, r, &cfg, &l, &mem);
             }
             // 用处都在同一个后继块（它只有本块一个前驱，或它不再跳往别处）的纯运算沉到那个块（同 LLVM InstCombine 的
             // tryToSinkInstruction，默认做，不看收益）
             for _ in 0..8 {
-                let Some(cfg) = Cfg::new(ssa, r) else { break };
-                if !sink_to_user_block(ssa, r, &cfg, &mem) {
+                let Some(cfg) = Cfg::new(rw.ssa(), r) else { break };
+                if !sink_to_user_block(rw, r, &cfg, &mem) {
                     break;
                 }
             }
             // 只在循环外用到的纯运算沉到出口（同 LLVM LICM 的 sink）
             for _ in 0..8 {
-                let Some(cfg) = Cfg::new(ssa, r) else { break };
-                if !loops(&cfg).iter().fold(false, |ch, l| sink(ssa, r, &cfg, l, &mem) | ch) {
+                let Some(cfg) = Cfg::new(rw.ssa(), r) else { break };
+                if !loops(&cfg).iter().fold(false, |ch, l| sink(rw, r, &cfg, l, &mem) | ch) {
                     break;
                 }
             }
@@ -112,8 +112,9 @@ fn preheader(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option<us
 }
 
 /// 缺前置块（唯一外前驱还跳别处）时插一个；插了返回真
-pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
-    let ctx = cx.ctx();
+pub(super) fn ensure_preheader(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) -> bool {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     if preheader(ssa, cfg, l).is_some() {
         return false;
     }
@@ -130,11 +131,11 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<
     }
     let Some(r) = ssa.block(hb).parent() else { return false };
     let at = ssa.block(hb).index();
-    let nb = ssa.region_mut(r).insert_block(at);
-    let tys: Vec<_> = ssa.block(hb).args().iter().map(|&a| ssa.value(a).ty()).collect();
-    let args: Vec<_> = tys.into_iter().map(|ty| ssa.block_mut(nb).add_arg(ty, None)).collect();
-    Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: hb, dest_operands: args, ..Default::default() }, At::End(nb));
-    ssa.op_mut(t).set_successor(slots[0], nb);
+    let nb = rw.insert_block(r, at);
+    let tys: Vec<_> = rw.ssa().block(hb).args().iter().map(|&a| rw.ssa().value(a).ty()).collect();
+    let args: Vec<_> = tys.into_iter().map(|ty| rw.add_arg(nb, ty)).collect();
+    rw.create_at(&llvm::BrOp { dest: hb, dest_operands: args, ..Default::default() }, At::End(nb));
+    rw.set_successor(t, slots[0], nb);
     true
 }
 
@@ -254,16 +255,18 @@ fn always_runs(cfg: &Cfg, l: &Loop, b: usize) -> bool {
 /// 字符的慢路径才用的 `ptr + len`
 /// 沉到的块里就有它的用处时放在第一个用处前（不是块首）：json BTreeMap::insert 的
 /// memcmp 搜索环，"下一个游标" p + 24、"下一个下标" k + 1 一路沉到回边块，放在块首仍在 memcmp 调用前、跨着调用活着
-fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
-    let ctx = &ssa.ctx().clone();
+fn sink<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect(ctx) != "llvm");
     if machine {
         return false;
     }
     let mut moved = false;
     for &b in &l.body {
-        let ops: Vec<OpId> = ssa.block(cfg.blocks[b]).ops().collect();
+        let ops: Vec<OpId> = rw.ssa().block(cfg.blocks[b]).ops().collect();
         for &o in ops.iter().rev() {
+            let ssa = rw.ssa();
             if !hoistable(ssa, mem, o) || ssa.op(o).results().len() != 1 {
                 continue;
             }
@@ -303,7 +306,7 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
                             x = ssa.op(y).next();
                         }
                         if call && ssa.op(o).is_before(f) {
-                            ssa.op_mut(o).move_to(At::Before(f));
+                            rw.move_to(o, At::Before(f));
                             moved = true;
                         }
                     }
@@ -319,29 +322,29 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
                 // 地址计算（gep）的用处分在 b 的几个后继里：每个后继各复制一份
                 // （同 LLVM CodeGenPrepare 把寻址下沉到用处所在的块）——快路径那份被选指令并进访存的寻址，慢路径那份单独算；
                 // hex 编码循环里 `ptr + len` 快路径 strb [x1, x19] 用、慢路径写多字节字符也用，原来每圈都单独算一次 add
-                if ssa.op(o).is::<llvm::GEPOp>() && split_into_succs(ssa, r, cfg, l, b, o, &uses) {
+                if rw.ssa().op(o).is::<llvm::GEPOp>() && split_into_succs(rw, r, cfg, l, b, o, &uses) {
                     moved = true;
                 }
                 continue;
             };
             if !latch_fork {
                 // 每个操作数过了 b 还活着（b 支配的别的块里另有用处；常量、在循环外定义的不算）：分岔处同时活着的值不增加
-                let lives = ssa.op(o).operands().iter().all(|&v| {
-                    let outside = ssa.value(v).defining_op().and_then(|d| block_in(ssa, d, r)).and_then(|x| cfg.index(x)).is_none_or(|x| !l.body.contains(&x));
-                    let konst = ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).operands().is_empty() && ssa.op(d).regions().is_empty());
+                let lives = rw.ssa().op(o).operands().iter().all(|&v| {
+                    let outside = rw.ssa().value(v).defining_op().and_then(|d| block_in(rw.ssa(), d, r)).and_then(|x| cfg.index(x)).is_none_or(|x| !l.body.contains(&x));
+                    let konst = rw.ssa().value(v).defining_op().is_some_and(|d| rw.ssa().op(d).operands().is_empty() && rw.ssa().op(d).regions().is_empty());
                     outside
                         || konst
-                        || ssa.value(v).uses().iter().any(|u| u.op != o && block_in(ssa, u.op, r).and_then(|x| cfg.index(x)).is_some_and(|x| x != b && cfg.dominates(b, x)))
+                        || rw.ssa().value(v).uses().iter().any(|u| u.op != o && block_in(rw.ssa(), u.op, r).and_then(|x| cfg.index(x)).is_some_and(|x| x != b && cfg.dominates(b, x)))
                 });
                 if !lives {
                     continue;
                 }
             }
             let eb = cfg.blocks[e];
-            let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
-            let at_use = ssa.block(eb).ops().find(|x| users.contains(x));
-            let at = at_use.or_else(|| ssa.block(eb).first_op()).map_or(At::End(eb), At::Before);
-            ssa.op_mut(o).move_to(at);
+            let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+            let at_use = rw.ssa().block(eb).ops().find(|x| users.contains(x));
+            let at = at_use.or_else(|| rw.ssa().block(eb).first_op()).map_or(At::End(eb), At::Before);
+            rw.move_to(o, at);
             moved = true;
         }
     }
@@ -354,13 +357,14 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
 /// 至多执行一次）时，挪到 U 的开头。每个块倒着扫，链上的运算一轮里接连沉下去。只做 llvm 方言（机器方言的常量物化
 /// 是有意放的）。json 转义扫描环：迭代器的"剩余长度""下一个地址"只在找到要转义的字节、出环之后才用，原来每个字节都算。
 /// LLVM 也沉读（块里读之后没有写时），这里先只做纯运算
-fn sink_to_user_block<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, mem: &LoopMemory<'_, P>) -> bool {
-    let ctx = &ssa.ctx().clone();
+fn sink_to_user_block<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, mem: &LoopMemory<'_, P>) -> bool {
+    let ctx = rw.ctx();
     let mut moved = false;
     for b in 0..cfg.blocks.len() {
         let bb = cfg.blocks[b];
-        let ops: Vec<OpId> = ssa.block(bb).ops().collect();
+        let ops: Vec<OpId> = rw.ssa().block(bb).ops().collect();
         for &o in ops.iter().rev() {
+            let ssa = rw.ssa();
             if ssa.op(o).data().dialect(ctx) != "llvm" || ssa.op(o).operands().is_empty() || !hoistable(ssa, mem, o) {
                 continue;
             }
@@ -390,7 +394,7 @@ fn sink_to_user_block<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: Regi
             }
             let ub = cfg.blocks[u];
             let at = ssa.block(ub).first_op().map_or(At::End(ub), At::Before);
-            ssa.op_mut(o).move_to(at);
+            rw.move_to(o, at);
             moved = true;
         }
     }
@@ -399,7 +403,8 @@ fn sink_to_user_block<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: Regi
 
 /// 把块 `b` 里的 `o`（结果只在 b 之外用，`uses` 是用处所在的块）复制到 b 的各个后继：每个用处都要被某个只有 b 一个前驱、
 /// 不是循环头的后继支配；每个这样的后继开头放一份，它支配的用处改用这份，原 op 删掉。做了返回真
-fn split_into_succs(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, b: usize, o: OpId, uses: &[usize]) -> bool {
+fn split_into_succs(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop, b: usize, o: OpId, uses: &[usize]) -> bool {
+    let ssa = rw.ssa();
     let succs: Vec<usize> = cfg.succs[b].iter().copied().filter(|&e| e != l.header && cfg.preds[e][..] == [b]).collect();
     if succs.len() < 2 || !uses.iter().all(|&u| succs.iter().any(|&e| cfg.dominates(e, u))) {
         return false;
@@ -411,29 +416,30 @@ fn split_into_succs(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg
         return false;
     }
     for &e in &succs {
+        let ssa = rw.ssa();
         let mine: Vec<mlircontext::Use> = ssa.value(res).uses().iter().filter(|u| block_in(ssa, u.op, r).and_then(|x| cfg.index(x)).is_some_and(|x| cfg.dominates(e, x))).copied().collect();
         if mine.is_empty() {
             continue;
         }
         let eb = cfg.blocks[e];
         let at = ssa.block(eb).first_op().map_or(At::End(eb), At::Before);
-        let c = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
-        ssa.op_mut(c).insert(at);
-        let cv = ssa.op(c).results()[0];
+        let c = rw.clone(o, &mut mlircontext::Mapping::new(), at);
+        let cv = rw.ssa().op(c).results()[0];
         for u in mine {
-            ssa.op_mut(u.op).set_operand(u.index as usize, cv);
+            rw.set_operand(u.op, u.index as usize, cv);
         }
     }
-    if ssa.value(res).has_uses() {
+    if rw.ssa().value(res).has_uses() {
         return false;
     }
-    ssa.op_mut(o).erase();
+    rw.erase(o);
     true
 }
 
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
-fn hoist<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
-    let ctx = &ssa.ctx().clone();
+fn hoist<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let Some(p) = preheader(ssa, cfg, l) else { return false };
     let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
     let writes = mem.writes(ssa, cfg, l);
@@ -447,9 +453,10 @@ fn hoist<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &C
     let mut moved = false;
     // 按支配树先序走：定义先于使用，提出去的 op 的结果接着算作循环外
     for b in cfg.dom_order(&l.body) {
-        let ops: Vec<OpId> = ssa.block(cfg.blocks[b]).ops().collect();
+        let ops: Vec<OpId> = rw.ssa().block(cfg.blocks[b]).ops().collect();
         let always = LazyCell::new(|| always_runs(cfg, l, b));
         for o in ops {
+            let ssa = rw.ssa();
             let invariant = ssa.op(o).operands().iter().all(|&v| {
                 let def = match ssa.value(v).defining_op() {
                     Some(d) => block_in(ssa, d, r),
@@ -462,9 +469,9 @@ fn hoist<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &C
             });
             // 先看操作数变不变：它便宜，读能不能提要与循环里的写逐个比
             if invariant && (hoistable(ssa, mem, o) || mem.load_hoistable(ssa, o, &writes, *always)) && !(is_cmp(ssa, o) && cmp_stays(ssa, mem, r, cfg, l, o)) {
-                ssa.op_mut(o).move_to(At::Before(term));
-                if ssa.op(o).is::<llvm::LoadOp>() && !(*always && !writes.unknown) {
-                    super::speculated_load(ssa, o);
+                rw.move_to(o, At::Before(term));
+                if rw.ssa().op(o).is::<llvm::LoadOp>() && !(*always && !writes.unknown) {
+                    super::speculated_load(rw, o);
                 }
                 moved = true;
             }
@@ -489,7 +496,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopHoist::<crate::layout::P64>::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(LoopHoist::<crate::layout::P64>::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

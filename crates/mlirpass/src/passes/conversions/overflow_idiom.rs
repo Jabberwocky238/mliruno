@@ -10,17 +10,18 @@
 //! 溢出位放在原来加减的地方，是一个普通的 i1；合进跳转还是物化由选指令定（`behaviors/select/overflow.rs`）。
 //! 只给有设标志加减的目标用：riscv 没有标志，原来的写法已是最短。
 
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{AttrData, BlockId, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
-use mlirformat::{ConstQuery, Dialects, Const};
+use mlirformat::{ConstQuery, Const};
 
 use super::arith_to_llvm::llvm_struct;
 use super::significant::{int_width, Sign};
-use super::{positions, Build};
+use super::positions;
+use crate::PassRewriter;
 
 /// 扩展的结果分给几个使用它的块
 const COPIES: usize = 4;
@@ -217,53 +218,54 @@ struct Flagged {
 }
 
 impl Flagged {
-    fn build(b: &mut Build<'_, '_>, (lhs, rhs): (ValueId, ValueId), sub: bool, sign: Sign, at: OpId) -> Self {
-        let ctx = &b.ssa.ctx().clone();
+    fn build(rw: &mut PassRewriter<'_, '_>, (lhs, rhs): (ValueId, ValueId), sub: bool, sign: Sign, at: OpId) -> Self {
+        let ctx = rw.ctx();
         let (operand0, operand1, at) = (lhs, rhs, At::Before(at));
-        let ty = b.ty(lhs);
+        let ty = rw.ty_of(lhs);
         let res = llvm_struct(ctx, &[ty, Ty::I1]);
         let p = match (sign, sub) {
-            (Sign::Signed, false) => b.value(&llvm::SAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
-            (Sign::Signed, true) => b.value(&llvm::SSubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
-            (Sign::Unsigned, false) => b.value(&llvm::UAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
-            (Sign::Unsigned, true) => b.value(&llvm::USubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
+            (Sign::Signed, false) => rw.new_value(&llvm::SAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
+            (Sign::Signed, true) => rw.new_value(&llvm::SSubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
+            (Sign::Unsigned, false) => rw.new_value(&llvm::UAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
+            (Sign::Unsigned, true) => rw.new_value(&llvm::USubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
         };
-        let value = b.value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[0]), res: ty, ..Default::default() }, at);
-        let bit = b.value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[1]), res: Ty::I1, ..Default::default() }, at);
+        let value = rw.new_value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[0]), res: ty, ..Default::default() }, at);
+        let bit = rw.new_value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[1]), res: Ty::I1, ..Default::default() }, at);
         Self { value, bit }
     }
 }
 
 /// 只用到 `n` 位的 `v` 换成 `n` 位的值
-fn narrow(b: &mut Build<'_, '_>, v: ValueId, n: u32, sign: Sign, at: OpId) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
+fn narrow(rw: &mut PassRewriter<'_, '_>, v: ValueId, n: u32, sign: Sign, at: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let ty = ctx.int(n);
     let res = ty;
-    if let Some(k) = cint(b.ssa, v) {
-        return b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(k), Some(ty))), res, ..Default::default() }, At::Before(at));
+    if let Some(k) = cint(rw.ssa(), v) {
+        return rw.new_value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(k), Some(ty))), res, ..Default::default() }, At::Before(at));
     }
     let src = match sign {
-        Sign::Signed => b.ssa.value(v).defining::<llvm::SExtOp>().map(|x| x.arg),
-        Sign::Unsigned => b.ssa.value(v).defining::<llvm::ZExtOp>().map(|x| x.arg),
+        Sign::Signed => rw.ssa().value(v).defining::<llvm::SExtOp>().map(|x| x.arg),
+        Sign::Unsigned => rw.ssa().value(v).defining::<llvm::ZExtOp>().map(|x| x.arg),
     };
-    match src.map(|x| (x, int_width(b.ssa, x))) {
+    match src.map(|x| (x, int_width(rw.ssa(), x))) {
         Some((x, Some(m))) if m == n => x,
-        Some((x, Some(m))) if m < n => extend(b, x, res, sign, At::Before(at)),
-        _ => b.value(&llvm::TruncOp { arg: v, res, ..Default::default() }, At::Before(at)),
+        Some((x, Some(m))) if m < n => extend(rw, x, res, sign, At::Before(at)),
+        _ => rw.new_value(&llvm::TruncOp { arg: v, res, ..Default::default() }, At::Before(at)),
     }
 }
 
-fn extend(b: &mut Build<'_, '_>, arg: ValueId, res: Ty, sign: Sign, at: At) -> ValueId {
+fn extend(rw: &mut PassRewriter<'_, '_>, arg: ValueId, res: Ty, sign: Sign, at: At) -> ValueId {
     match sign {
-        Sign::Signed => b.value(&llvm::SExtOp { arg, res, ..Default::default() }, at),
-        Sign::Unsigned => b.value(&llvm::ZExtOp { arg, res, ..Default::default() }, at),
+        Sign::Signed => rw.new_value(&llvm::SExtOp { arg, res, ..Default::default() }, at),
+        Sign::Unsigned => rw.new_value(&llvm::ZExtOp { arg, res, ..Default::default() }, at),
     }
 }
 
 /// 结果没人用的 `op` 连同因此没人用的操作数一起删（只删这里会碰到的纯运算）
-fn prune(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
+fn prune(rw: &mut PassRewriter<'_, '_>, op: OpId) {
     let mut work = alloc::vec![op];
     while let Some(o) = work.pop() {
+        let ssa = rw.ssa();
         // 删比较时可能已经连带删了
         if !ssa.op(o).exists() {
             continue;
@@ -274,9 +276,9 @@ fn prune(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
             continue;
         }
         let from: Vec<OpId> = r.operands().iter().filter_map(|&v| ssa.value(v).defining_op()).collect();
-        ssa.op_mut(o).erase();
+        rw.erase(o);
         for d in from {
-            if ssa.op(d).exists() && !work.contains(&d) {
+            if rw.ssa().op(d).exists() && !work.contains(&d) {
                 work.push(d);
             }
         }
@@ -284,16 +286,16 @@ fn prune(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
 }
 
 /// 比较的结果换成溢出位（`not` 时取反）：只给一个 `cond_br` 当条件的，取反就是对调去向
-fn deliver(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId, bit: ValueId, not: bool) {
-    let ctx = &ssa.ctx().clone();
-    let old = ssa.op(cmp).results()[0];
+fn deliver(rw: &mut PassRewriter<'_, '_>, cmp: OpId, bit: ValueId, not: bool) {
+    let ctx = rw.ctx();
+    let old = rw.ssa().op(cmp).results()[0];
     if !not {
-        ssa.value_mut(old).replace_all_uses(bit);
+        rw.replace_all_uses(old, bit);
         return;
     }
-    if let [u] = ssa.value(old).uses()
+    if let [u] = rw.ssa().value(old).uses()
         && let br = u.op
-        && let Some(mut c) = ssa.op(br).get::<llvm::CondBrOp>().filter(|c| c.condition == old)
+        && let Some(mut c) = rw.ssa().op(br).get::<llvm::CondBrOp>().filter(|c| c.condition == old)
     {
         c.condition = bit;
         core::mem::swap(&mut c.true_dest, &mut c.false_dest);
@@ -302,57 +304,55 @@ fn deliver(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId,
             Some(&[t, f]) => ctx.dense_array(32, &[f, t]),
             _ => w,
         });
-        ssa.op_mut(br).update(&c).expect("条件跳转只换条件、对调去向");
+        assert!(rw.update(br, &c), "条件跳转只换条件、对调去向");
         return;
     }
-    let mut b = Build::new(ssa, dialects);
-    let one = b.llvm_const_bits(ctx, 1, 1, At::Before(cmp));
-    let x = b.value(&llvm::XOrOp { lhs: bit, rhs: one, res: Ty::I1, ..Default::default() }, At::Before(cmp));
-    ssa.value_mut(old).replace_all_uses(x);
+    let one = rw.llvm_const_bits(ctx, 1, 1, At::Before(cmp));
+    let x = rw.new_value(&llvm::XOrOp { lhs: bit, rhs: one, res: Ty::I1, ..Default::default() }, At::Before(cmp));
+    rw.replace_all_uses(old, x);
 }
 
 /// 换掉比较 `cmp` 问的那次宽加减；还有人用的扩展记进 `exts`
-fn narrow_check(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId, exts: &mut Vec<OpId>) -> bool {
-    let Some(f) = Fits::of(ssa, cmp) else { return false };
-    let Some((wide, lhs, rhs, sub)) = f.wide_op(ssa, cmp).filter(|m| local(ssa, m.0, cmp)) else { return false };
-    let truncs: Vec<OpId> = ssa.value(f.x).uses().iter().map(|u| u.op).filter(|&u| ssa.op(u).is::<llvm::TruncOp>()).collect();
-    let mut b = Build::new(ssa, dialects);
-    let sides = (narrow(&mut b, lhs, f.n, f.sign, wide), narrow(&mut b, rhs, f.n, f.sign, wide));
-    let new = Flagged::build(&mut b, sides, sub, f.sign, wide);
-    if let Some(e) = f.again.filter(|&e| b.ssa.value(e).uses().iter().any(|u| u.op != cmp)) {
-        let res = b.ssa.value(e).ty();
-        let x = extend(&mut b, new.value, res, f.sign, At::Before(wide));
-        exts.extend(b.ssa.value(x).defining_op());
-        b.ssa.value_mut(e).replace_uses_if(x, |u| u.op != cmp);
+fn narrow_check(rw: &mut PassRewriter<'_, '_>, cmp: OpId, exts: &mut Vec<OpId>) -> bool {
+    let Some(f) = Fits::of(rw.ssa(), cmp) else { return false };
+    let Some((wide, lhs, rhs, sub)) = f.wide_op(rw.ssa(), cmp).filter(|m| local(rw.ssa(), m.0, cmp)) else { return false };
+    let truncs: Vec<OpId> = rw.ssa().value(f.x).uses().iter().map(|u| u.op).filter(|&u| rw.ssa().op(u).is::<llvm::TruncOp>()).collect();
+    let sides = (narrow(rw, lhs, f.n, f.sign, wide), narrow(rw, rhs, f.n, f.sign, wide));
+    let new = Flagged::build(rw, sides, sub, f.sign, wide);
+    if let Some(e) = f.again.filter(|&e| rw.ssa().value(e).uses().iter().any(|u| u.op != cmp)) {
+        let res = rw.ssa().value(e).ty();
+        let x = extend(rw, new.value, res, f.sign, At::Before(wide));
+        exts.extend(rw.ssa().value(x).defining_op());
+        rw.replace_uses_if(e, x, |u| u.op != cmp);
     }
-    deliver(b.ssa, dialects, cmp, new.bit, f.yes);
-    prune(b.ssa, cmp);
-    for t in truncs.into_iter().filter(|&t| b.ssa.op(t).exists()).collect::<Vec<_>>() {
-        let r = b.ssa.op(t).results()[0];
-        if int_width(b.ssa, r) == Some(f.n) {
-            let users: Vec<OpId> = b.ssa.value(r).uses().iter().map(|u| u.op).collect();
-            exts.extend(users.into_iter().filter(|&u| b.ssa.op(u).is::<llvm::SExtOp>() || b.ssa.op(u).is::<llvm::ZExtOp>()));
-            b.ssa.value_mut(r).replace_all_uses(new.value);
-            b.ssa.op_mut(t).erase();
+    deliver(rw, cmp, new.bit, f.yes);
+    prune(rw, cmp);
+    for t in truncs.into_iter().filter(|&t| rw.ssa().op(t).exists()).collect::<Vec<_>>() {
+        let r = rw.ssa().op(t).results()[0];
+        if int_width(rw.ssa(), r) == Some(f.n) {
+            let users: Vec<OpId> = rw.ssa().value(r).uses().iter().map(|u| u.op).collect();
+            exts.extend(users.into_iter().filter(|&u| rw.ssa().op(u).is::<llvm::SExtOp>() || rw.ssa().op(u).is::<llvm::ZExtOp>()));
+            rw.replace_all_uses(r, new.value);
+            rw.erase(t);
         } else {
-            b.ssa.op_mut(t).set_operand(0, new.value);
+            rw.set_operand(t, 0, new.value);
         }
     }
-    prune(b.ssa, wide);
+    prune(rw, wide);
     true
 }
 
 /// 换掉同宽的无符号写法
-fn carry_check(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId, borrow: bool) {
-    let Some(c) = Carry::of(ssa, cmp, borrow).filter(|c| local(ssa, c.op, cmp)) else { return };
+fn carry_check(rw: &mut PassRewriter<'_, '_>, cmp: OpId, borrow: bool) {
+    let Some(c) = Carry::of(rw.ssa(), cmp, borrow).filter(|c| local(rw.ssa(), c.op, cmp)) else { return };
     // 两边在比较处、在加减处都有定义：放在先出现的那个
-    let at = if ssa.op(c.op).is_before(cmp) { c.op } else { cmp };
-    let new = Flagged::build(&mut Build::new(ssa, dialects), (c.lhs, c.rhs), c.sub, Sign::Unsigned, at);
-    deliver(ssa, dialects, cmp, new.bit, c.not);
-    let r = ssa.op(c.op).results()[0];
-    ssa.value_mut(r).replace_all_uses(new.value);
-    prune(ssa, cmp);
-    prune(ssa, c.op);
+    let at = if rw.ssa().op(c.op).is_before(cmp) { c.op } else { cmp };
+    let new = Flagged::build(rw, (c.lhs, c.rhs), c.sub, Sign::Unsigned, at);
+    deliver(rw, cmp, new.bit, c.not);
+    let r = rw.ssa().op(c.op).results()[0];
+    rw.replace_all_uses(r, new.value);
+    prune(rw, cmp);
+    prune(rw, c.op);
 }
 
 /// 从 `u` 沿唯一前驱往回走几步到得了 `home`：中间没有汇合，`u` 不比 `home` 执行得多
@@ -369,12 +369,12 @@ fn follows(ssa: &StaticSingleAssignment<'_>, home: BlockId, mut u: BlockId) -> b
 }
 
 /// 扩展 `e` 的结果只在后面少数几个块里用（多半是冷出口存 64 位的值）：挪到那几个块里各算一份，主路上不算
-fn sink(ssa: &mut StaticSingleAssignment<'_>, e: OpId) {
-    let Some(home) = ssa.op(e).parent_block() else { return };
-    let v = ssa.op(e).results()[0];
+fn sink(rw: &mut PassRewriter<'_, '_>, e: OpId) {
+    let Some(home) = rw.ssa().op(e).parent_block() else { return };
+    let v = rw.ssa().op(e).results()[0];
     let mut blocks: Vec<BlockId> = Vec::new();
-    for u in ssa.value(v).uses() {
-        let Some(b) = ssa.op(u.op).parent_block() else { return };
+    for u in rw.ssa().value(v).uses() {
+        let Some(b) = rw.ssa().op(u.op).parent_block() else { return };
         if !blocks.contains(&b) {
             if blocks.len() == COPIES {
                 return;
@@ -382,38 +382,38 @@ fn sink(ssa: &mut StaticSingleAssignment<'_>, e: OpId) {
             blocks.push(b);
         }
     }
-    if !blocks.iter().all(|&b| b != home && follows(ssa, home, b)) {
+    if !blocks.iter().all(|&b| b != home && follows(rw.ssa(), home, b)) {
         return;
     }
     for b in blocks {
-        let c = ssa.op_mut(e).clone_op(&mut Mapping::new());
-        ssa.op_mut(c).insert(At::Start(b));
-        let x = ssa.op(c).results()[0];
-        let here: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&u| ssa.op(u).parent_block() == Some(b)).collect();
-        ssa.value_mut(v).replace_uses_if(x, |u| here.contains(&u.op));
+        let c = rw.clone_detached(e, &mut Mapping::new());
+        rw.insert(c, At::Start(b));
+        let x = rw.ssa().op(c).results()[0];
+        let here: Vec<OpId> = rw.ssa().value(v).uses().iter().map(|u| u.op).filter(|&u| rw.ssa().op(u).parent_block() == Some(b)).collect();
+        rw.replace_uses_if(v, x, |u| here.contains(&u.op));
     }
-    ssa.op_mut(e).erase();
+    rw.erase(e);
 }
 
 /// `region` 里的都换掉。`borrow`：同宽的 `a <u b` 与 `a - b` 也合成（同 LLVM `shouldFormOverflowOp`：x86 合，aarch64 不合）
-pub(super) fn recognize(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, region: RegionId, borrow: bool) {
-    let blocks = ssa.region(region).blocks().to_vec();
-    let cmps: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect::<Vec<_>>()).collect();
+pub(super) fn recognize(rw: &mut PassRewriter<'_, '_>, region: RegionId, borrow: bool) {
+    let ssa = rw.ssa();
+    let cmps: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect();
     let mut exts = Vec::new();
     for c in cmps {
-        if ssa.op(c).exists() && !narrow_check(ssa, dialects, c, &mut exts) {
-            carry_check(ssa, dialects, c, borrow);
+        if rw.ssa().op(c).exists() && !narrow_check(rw, c, &mut exts) {
+            carry_check(rw, c, borrow);
         }
     }
     // 后面的都换完以后，前面的扩展才只剩冷出口在用
     for e in exts {
-        if !ssa.op(e).exists() {
+        if !rw.ssa().op(e).exists() {
             continue;
         }
-        if ssa.value(ssa.op(e).results()[0]).has_uses() {
-            sink(ssa, e);
+        if rw.ssa().value(rw.ssa().op(e).results()[0]).has_uses() {
+            sink(rw, e);
         } else {
-            ssa.op_mut(e).erase();
+            rw.erase(e);
         }
     }
 }

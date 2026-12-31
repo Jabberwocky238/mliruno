@@ -23,12 +23,11 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::passes::conversions::Build;
 use super::vec_build::int_const;
 
 use crate::analysis::{loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 循环（含头）的 op 数上限
 const MAX_OPS: usize = 200;
@@ -52,15 +51,16 @@ impl<E: Executor + Sync> Pass<E> for RangeCheckSplit {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+            let children = isolated_children(ssa, op);
+            return run_each(exec, self, rw, children);
         }
         for r in ssa.op(op).regions().to_vec() {
             for _ in 0..64 {
-                if !split_one(cx, ssa, r) {
+                if !split_one(rw, r) {
                     break;
                 }
             }
@@ -105,18 +105,20 @@ fn offset_of(ssa: &StaticSingleAssignment<'_>, x: ValueId, iv: ValueId) -> Optio
 }
 
 /// 在 region `r` 里分一个循环；分了返回真
-fn split_one(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
+fn split_one(rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
+    let ssa = rw.ssa();
     let Some(cfg) = Cfg::new(ssa, r) else { return false };
     for l in loops(&cfg) {
-        if try_split(cx, ssa, r, &cfg, &l) {
+        if try_split(rw, r, &cfg, &l) {
             return true;
         }
     }
     false
 }
 
-fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
-    let ctx = cx.ctx();
+fn try_split(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let Some(entering) = l.entering(cfg) else { return false };
     let (hb, pb) = (cfg.blocks[l.header], cfg.blocks[entering]);
     let Some(pt) = ssa.block(pb).last_op() else { return false };
@@ -173,11 +175,10 @@ fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
     let ty: Ty = ssa.value(iv).ty();
     // 入口处算主循环的上界
     let at = At::Before(pt);
-    let mut b = Build::new(ssa, cx.dialects());
-    let k_of = |b: &mut Build<'_, '_>, v: u64| int_const(b, ty, v as i64, at);
-    let umin = |b: &mut Build<'_, '_>, x: ValueId, y: ValueId| {
-        let lt = b.value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: mlircontext::Ty::I1, ..Default::default() }, at);
-        b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: ty, ..Default::default() }, at)
+    let k_of = |rw: &mut PassRewriter<'_, '_>, v: u64| int_const(rw, ty, v as i64, at);
+    let umin = |rw: &mut PassRewriter<'_, '_>, x: ValueId, y: ValueId| {
+        let lt = rw.new_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: mlircontext::Ty::I1, ..Default::default() }, at);
+        rw.new_value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: ty, ..Default::default() }, at)
     };
     let mut end = n;
     for c in &checks {
@@ -187,60 +188,55 @@ fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
             if c.k > ApInt::low_bits(u64::MAX, w) {
                 return false;
             }
-            let kc = k_of(&mut b, c.k);
-            let ge = b.value(&llvm::ICmpOp { lhs: c.m, rhs: kc, predicate: ICmpPredicate::Uge, res: mlircontext::Ty::I1, ..Default::default() }, at);
-            let sub = b.value(&llvm::SubOp { lhs: c.m, rhs: kc, res: ty, ..Default::default() }, at);
-            let z = k_of(&mut b, 0);
-            b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: ty, ..Default::default() }, at)
+            let kc = k_of(rw, c.k);
+            let ge = rw.new_value(&llvm::ICmpOp { lhs: c.m, rhs: kc, predicate: ICmpPredicate::Uge, res: mlircontext::Ty::I1, ..Default::default() }, at);
+            let sub = rw.new_value(&llvm::SubOp { lhs: c.m, rhs: kc, res: ty, ..Default::default() }, at);
+            let z = k_of(rw, 0);
+            rw.new_value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: ty, ..Default::default() }, at)
         };
-        end = umin(&mut b, end, lim);
+        end = umin(rw, end, lim);
     }
-    let ssa = b.ssa;
     // 复制循环
     let mut map = Mapping::new();
     // 按支配顺序复制：用到的值先在定义它的块里复制、进了映射（回边上传的 iv + 1 在前面的块里算）
     let blocks: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|bi| cfg.blocks[bi]).collect();
     for &blk in &blocks {
-        let nb = ssa.region_mut(r).add_block();
+        let nb = rw.add_block(r);
         map.map_block(blk, nb);
-        for v in ssa.block(blk).args().to_vec() {
-            let t = ssa.value(v).ty();
-            let nv = ssa.block_mut(nb).add_arg(t, None);
+        for v in rw.ssa().block(blk).args().to_vec() {
+            let t = rw.ssa().value(v).ty();
+            let nv = rw.add_arg(nb, t);
             map.map_value(v, nv);
         }
     }
     for &blk in &blocks {
         let nb = map.block(blk);
-        for o in ssa.block(blk).ops().collect::<Vec<_>>() {
-            let c = ssa.op_mut(o).clone_op(&mut map);
-            ssa.op_mut(c).insert(At::End(nb));
+        for o in rw.ssa().block(blk).ops().collect::<Vec<_>>() {
+            rw.clone(o, &mut map, At::End(nb));
         }
     }
-    let dialects = cx.dialects();
     // 主循环的侧出口换成直接跳
     for c in &checks {
-        let blk = ssa.op(c.term).parent_block().expect("终结符在块里");
+        let blk = rw.ssa().op(c.term).parent_block().expect("终结符在块里");
         let nb = map.block(blk);
-        let Some(nt) = ssa.block(nb).last_op() else { continue };
-        let Some(cb) = ssa.op(nt).get::<llvm::CondBrOp>() else { continue };
+        let Some(nt) = rw.ssa().block(nb).last_op() else { continue };
+        let Some(cb) = rw.ssa().op(nt).get::<llvm::CondBrOp>() else { continue };
         let (dest, ops) = if c.stay == 0 { (cb.true_dest, cb.true_dest_operands) } else { (cb.false_dest, cb.false_dest_operands) };
-        Build::new(ssa, dialects).op(&llvm::BrOp { dest, dest_operands: ops, ..Default::default() }, At::Before(nt));
-        ssa.op_mut(nt).erase();
+        rw.create_at(&llvm::BrOp { dest, dest_operands: ops, ..Default::default() }, At::Before(nt));
+        rw.erase(nt);
     }
     // 主循环的头：iv' <u end 留下，否则带着当前的块参数到原循环头
     let nh = map.block(hb);
-    let nht = ssa.block(nh).last_op().expect("头以 cond_br 结束");
-    let ncb = ssa.op(nht).get::<llvm::CondBrOp>().expect("头以 cond_br 结束");
-    let nargs = ssa.block(nh).args().to_vec();
+    let nht = rw.ssa().block(nh).last_op().expect("头以 cond_br 结束");
+    let ncb = rw.ssa().op(nht).get::<llvm::CondBrOp>().expect("头以 cond_br 结束");
+    let nargs = rw.ssa().block(nh).args().to_vec();
     let niv = map.value(iv);
-    let mut b = Build::new(ssa, dialects);
-    let go = b.value(&llvm::ICmpOp { lhs: niv, rhs: end, predicate: ICmpPredicate::Ult, res: mlircontext::Ty::I1, ..Default::default() }, At::Before(nht));
+    let go = rw.new_value(&llvm::ICmpOp { lhs: niv, rhs: end, predicate: ICmpPredicate::Ult, res: mlircontext::Ty::I1, ..Default::default() }, At::Before(nht));
     let (stay_dest, stay_ops) = if stay_true { (ncb.true_dest, ncb.true_dest_operands) } else { (ncb.false_dest, ncb.false_dest_operands) };
-    b.op(&llvm::CondBrOp { condition: go, true_dest: stay_dest, true_dest_operands: stay_ops, false_dest: hb, false_dest_operands: nargs, ..Default::default() }, At::Before(nht));
-    let ssa = b.ssa;
-    ssa.op_mut(nht).erase();
+    rw.create_at(&llvm::CondBrOp { condition: go, true_dest: stay_dest, true_dest_operands: stay_ops, false_dest: hb, false_dest_operands: nargs, ..Default::default() }, At::Before(nht));
+    rw.erase(nht);
     // 入口改进主循环
-    ssa.op_mut(pt).set_successor(0, nh);
+    rw.set_successor(pt, 0, nh);
     true
 }
 
@@ -260,11 +256,11 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(RangeCheckSplit::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(RangeCheckSplit::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         // 复制出来的主循环要支配正确（回边上传的值是复制品，不是原循环里的）
         let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
         crate::Verifier::new().verify(&ctx, &ssa, top).unwrap();
-        PassManager::new().add(InstCombine::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(InstCombine::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

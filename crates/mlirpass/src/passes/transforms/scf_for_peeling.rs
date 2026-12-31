@@ -15,11 +15,11 @@ use crate::consts::CtxBuild;
 use mlircontext::{Attr, Sym, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, scf};
-use mlircontext::{At, Mapping, StaticSingleAssignment};
+use mlircontext::{At, Mapping};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{MapComposer, Ofr};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 剥过的循环（两个都标）
 const PEELED: &str = "__peeled_loop__";
@@ -53,15 +53,15 @@ impl<E: Executor + Sync> Pass<E> for ForLoopPeeling {
         "scf-for-loop-peeling"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        self.driver.run((exec, cx), ssa, root)?;
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        self.driver.run(exec, rw, root)?;
         // 删掉标记
-        for o in ssa.op(root).preorder().collect::<Vec<_>>() {
-            let Some(mut f) = ssa.op(o).get::<scf::For>() else { continue };
+        for o in rw.ssa().op(root).preorder().collect::<Vec<_>>() {
+            let Some(mut f) = rw.ssa().op(o).get::<scf::For>() else { continue };
             if f.attrs.iter().any(|a| has_label(ctx, a)) {
                 f.attrs.retain(|a| !has_label(ctx, a));
-                ssa.op_mut(o).update(&f).expect("同一个 scf.for");
+                assert!(rw.update(o, &f), "同一个 scf.for");
             }
         }
         Ok(())

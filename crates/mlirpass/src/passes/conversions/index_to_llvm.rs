@@ -10,12 +10,11 @@
 use functable::Executor;
 use mlircontext::{AttrData, Op, OpId, Ty, ValueId};
 use mlirformat::dialects::{index, llvm};
-use mlircontext::StaticSingleAssignment;
 
 use super::arith_to_llvm::Expand;
 use crate::behaviors::op_rule;
 use super::{Cast, Lowering, LlvmTypes};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// index → llvm
 pub struct IndexToLlvm {
@@ -47,8 +46,8 @@ impl<E: Executor + Sync> Pass<E> for IndexToLlvm {
         "convert-index-to-llvm"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

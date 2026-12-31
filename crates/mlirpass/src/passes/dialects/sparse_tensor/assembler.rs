@@ -16,12 +16,11 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::sparse_tensor::{FieldKind, SparseEncoding};
 use mlirformat::dialects::{func, sparse_tensor};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 use mlirformat::{SymbolVisibility, Shaped};
 
-use crate::passes::conversions::Build;
 use super::{encoding, field_shape};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 公开函数的稀疏张量参数 / 结果换成存储数组
 #[derive(Default)]
@@ -65,21 +64,20 @@ impl<E: Executor + Sync> Pass<E> for SparseAssembler {
         Some("builtin.module")
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
-        let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let Some(&top) = rw.ssa().op(op).regions().first().and_then(|&r| rw.ssa().region(r).blocks().first()) else { return Ok(()) };
+        let funcs: Vec<OpId> = rw.ssa().block(top).ops().filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            self.wrap(&mut b, top, f);
+            self.wrap(rw, top, f);
         }
         Ok(())
     }
 }
 
 impl SparseAssembler {
-    fn wrap(&self, b: &mut Build<'_, '_>, top: mlircontext::BlockId, f: OpId) {
-        let ctx = &b.ssa.ctx().clone();
-        let Some(mut fo) = b.ssa.op(f).get::<func::FuncOp>() else { return };
+    fn wrap(&self, rw: &mut PassRewriter<'_, '_>, top: mlircontext::BlockId, f: OpId) {
+        let ctx = rw.ctx();
+        let Some(mut fo) = rw.ssa().op(f).get::<func::FuncOp>() else { return };
         if SymbolVisibility::from_word(fo.sym_visibility.as_deref()) == SymbolVisibility::Private {
             return;
         }
@@ -129,11 +127,11 @@ impl SparseAssembler {
             attrs: if emit_c { alloc::vec![(ctx.sym(EMIT_C), Attr::UNIT)] } else { Vec::new() },
             ..Default::default()
         };
-        let _ = b.ssa.op_mut(f).update(&fo);
-        let w = b.op(&wrapper, At::Start(top));
-        let body = b.ssa.op(w).regions()[0];
-        let blk = b.ssa.region_mut(body).add_block();
-        let args: Vec<ValueId> = inputs.iter().map(|&t| b.ssa.block_mut(blk).add_arg(t, None)).collect();
+        rw.update(f, &fo);
+        let w = rw.create_at(&wrapper, At::Start(top));
+        let body = rw.ssa().op(w).regions()[0];
+        let blk = rw.add_block(body);
+        let args: Vec<ValueId> = inputs.iter().map(|&t| rw.add_arg(blk, t)).collect();
         // 进来：各数组拼回稀疏张量
         let mut k = 0;
         let mut call_args = Vec::new();
@@ -145,7 +143,7 @@ impl SparseAssembler {
                     k += n;
                     let result = t;
                     let a = sparse_tensor::AssembleOp { levels: fields[..n - 1].to_vec(), values: fields[n - 1], result: *result, ..Default::default() };
-                    call_args.push(b.value(&a, At::End(blk)));
+                    call_args.push(rw.new_value(&a, At::End(blk)));
                 }
                 None => {
                     call_args.push(args[k]);
@@ -155,8 +153,8 @@ impl SparseAssembler {
         }
         let callee = AttrData::SymbolRef((alloc::vec![ctx.sym(&internal)]).into());
         let results_ty: Vec<Ty> = ft.results.clone();
-        let call = b.op(&func::Call { callee: ctx.attr(callee), operands: call_args, results: results_ty, ..Default::default() }, At::End(blk));
-        let results = b.ssa.op(call).results().to_vec();
+        let call = rw.create_at(&func::Call { callee: ctx.attr(callee), operands: call_args, results: results_ty, ..Default::default() }, At::End(blk));
+        let results = rw.ssa().op(call).results().to_vec();
         // 出去：稀疏结果拆成各数组
         let mut out = Vec::new();
         let mut e = n_in;
@@ -171,9 +169,9 @@ impl SparseAssembler {
                     let level = ctx.attr(AttrData::int((lvl.unwrap_or(0)) as i128, Some(Ty::INDEX)));
                     let ty = ty;
                     let v = match kind {
-                        FieldKind::Positions => b.value(&sparse_tensor::ToPositionsOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),
-                        FieldKind::Coordinates => b.value(&sparse_tensor::ToCoordinatesOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),
-                        _ => b.value(&sparse_tensor::ToValuesOp { tensor: r, result: ty, ..Default::default() }, At::End(blk)),
+                        FieldKind::Positions => rw.new_value(&sparse_tensor::ToPositionsOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),
+                        FieldKind::Coordinates => rw.new_value(&sparse_tensor::ToCoordinatesOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),
+                        _ => rw.new_value(&sparse_tensor::ToValuesOp { tensor: r, result: ty, ..Default::default() }, At::End(blk)),
                     };
                     out.push(v);
                 }
@@ -192,9 +190,9 @@ impl SparseAssembler {
                 val_len: Ty::INDEX,
                 ..Default::default()
             };
-            let d = b.op(&d, At::End(blk));
-            out.extend(b.ssa.op(d).results()[..n].iter().copied());
+            let d = rw.create_at(&d, At::End(blk));
+            out.extend(rw.ssa().op(d).results()[..n].iter().copied());
         }
-        b.op(&func::Return { operands: out, ..Default::default() }, At::End(blk));
+        rw.create_at(&func::Return { operands: out, ..Default::default() }, At::End(blk));
     }
 }

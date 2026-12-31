@@ -15,11 +15,11 @@ use functable::Executor;
 use mlircontext::{OpId, Traits, Ty, ValueId, Context};
 use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
-use mlircontext::{At, Def, StaticSingleAssignment};
+use mlircontext::{At, Def};
 
 use crate::passes::Canonicalize;
 use crate::passes::conversions::{BroadcastLowering, TransposeUnitDimToShapeCast, UnrollGather};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// 摊平向量
 pub struct XeGPUVectorLinearize {
@@ -51,18 +51,17 @@ impl<E: Executor + Sync> Pass<E> for XeGPUVectorLinearize {
         "xegpu-vector-linearize"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lower.run((exec, cx), ssa, op)?;
-        self.unroll.run((exec, cx), ssa, op)?;
-        let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lower.run(exec, rw, op)?;
+        self.unroll.run(exec, rw, op)?;
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().skip(1).collect();
         let mut casts = Casts::default();
         for o in ops {
-            if ssa.op(o).exists() {
-                linearize(cx, ssa, &mut casts, o);
+            if rw.ssa().op(o).exists() {
+                linearize(&mut rw.tracked(), &mut casts, o);
             }
         }
         // 同转换驱动：只留下用得上的 `shape_cast`
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
         while let Some(i) = casts.made.iter().rposition(|&c| rw.ssa().op(c).exists() && !rw.ssa().value(rw.ssa().op(c).results()[0]).has_uses()) {
             let c = casts.made.remove(i);
             rw.erase(c);
@@ -167,12 +166,12 @@ fn shuffle(rw: &mut RuleRewriter<'_, '_>, v1: ValueId, v2: ValueId, mask: &[i64]
 }
 
 /// 摊平一个 op（不支持的形式原样保留）
-fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, casts: &mut Casts, o: OpId) {
-    let ctx = cx.ctx();
+fn linearize(rw: &mut RuleRewriter<'_, '_>, casts: &mut Casts, o: OpId) {
+    let (ctx, ssa) = (rw.ctx(), rw.ssa());
     let data = ssa.op(o).data();
     let name = ssa.op(o).name();
-    let constant = cx.ctx().has_trait(data, Traits::CONSTANT_LIKE);
-    let vectorizable = cx.ctx().has_trait(data, Traits::VECTORIZABLE);
+    let constant = ctx.has_trait(data, Traits::CONSTANT_LIKE);
+    let vectorizable = ctx.has_trait(data, Traits::VECTORIZABLE);
     if !(name.starts_with("vector.") || constant || vectorizable) || ssa.op(o).is::<vector::ShapeCastOp>() {
         return;
     }
@@ -180,29 +179,26 @@ fn linearize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, casts: &mut C
     if !touches {
         return;
     }
-    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-    if typed(&mut rw, casts, o) || !vectorizable {
+    if typed(rw, casts, o) || !vectorizable {
         return;
     }
     // 可向量化的 op（arith、math 等）：操作数换成一维，结果类型就地改成一维，再 `shape_cast` 回去
     let operands = rw.ssa().op(o).operands().to_vec();
     for (i, v) in operands.into_iter().enumerate() {
-        let f = flat_of(&mut rw, casts, v);
+        let f = flat_of(rw, casts, v);
         if f != v {
             rw.set_operand(o, i, f);
         }
     }
-    drop(rw);
-    let results = ssa.op(o).results().to_vec();
+    let results = rw.ssa().op(o).results().to_vec();
     let mut changed = Vec::new();
     for r in results {
-        let ty = ssa.value(r).ty();
+        let ty = rw.ssa().value(r).ty();
         if linearizable(ctx, ty) {
-            ssa.value_mut(r).set_ty(flat(ctx, ty));
+            rw.set_result_type(o, r, flat(ctx, ty));
             changed.push((r, ty));
         }
     }
-    let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
     for (r, result) in changed.into_iter().rev() {
         let c = rw.create_at(&vector::ShapeCastOp { source: r, result, ..Default::default() }, At::After(o));
         casts.made.push(c);

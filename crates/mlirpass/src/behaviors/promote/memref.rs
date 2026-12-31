@@ -2,11 +2,11 @@
 //! 初值为 `ub.poison`（同 MLIR 的 `memref::AllocaOp::getDefaultValue`）。
 
 use mlircontext::{OpId, Ty, ValueId};
-use mlirformat::{Dialects, Shaped};
+use mlirformat::Shaped;
 use mlirformat::dialects::{memref, ub};
 use mlircontext::{At, StaticSingleAssignment};
 
-use super::{Access, Allocation, SlotAccess};
+use super::{Access, Allocation, RuleRewriter, SlotAccess};
 
 impl<'a> Allocation<'a> for memref::AllocaOp {
     fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)> {
@@ -19,9 +19,8 @@ impl<'a> Allocation<'a> for memref::AllocaOp {
         Some((ssa.op(op).results()[0], elem))
     }
 
-    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId> {
-        let op = dialects.create_op(ssa, &ub::PoisonOp { result: elem, ..Default::default() }, at);
-        Some(ssa.op(op).results()[0])
+    fn default_value(&self, rw: &mut RuleRewriter<'_, '_>, at: At, elem: Ty) -> Option<ValueId> {
+        Some(rw.new_value(&ub::PoisonOp { result: elem, ..Default::default() }, at))
     }
 }
 

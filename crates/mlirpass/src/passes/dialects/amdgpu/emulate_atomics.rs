@@ -17,11 +17,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Attr, FloatKind, OpId, Signedness, Ty, TypeData, ValueId, Sym, Context};
 use mlirformat::dialects::{amdgpu, arith, cf, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::Chipset;
-use crate::passes::conversions::Build;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// amdgpu-emulate-atomics
 #[derive(Debug, Clone, Copy)]
@@ -59,22 +58,21 @@ impl<E: Executor + Sync> Pass<E> for AmdgpuEmulateAtomics {
         "amdgpu-emulate-atomics"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-        let mut b = Build::new(ssa, cx.dialects());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(root).preorder().collect();
         for o in ops {
-            if let Some(a) = b.ssa.op(o).get::<amdgpu::RawBufferAtomicFaddOp>() {
-                let ty = b.ty(a.value);
+            if let Some(a) = rw.ssa().op(o).get::<amdgpu::RawBufferAtomicFaddOp>() {
+                let ty = rw.ty_of(a.value);
                 if self.emulate_fadd(ctx, ctx.elem(ty)) {
                     let parts = Parts { data: a.value, memref: a.memref, indices: a.indices, bounds_check: a.bounds_check, index_offset: a.index_offset, sgpr_offset: a.sgpr_offset, attrs: a.attrs };
-                    emulate(&mut b, o, parts, Kind::AddF);
+                    emulate(rw, o, parts, Kind::AddF);
                 }
-            } else if let Some(a) = b.ssa.op(o).get::<amdgpu::RawBufferAtomicFmaxOp>() {
-                let ty = b.ty(a.value);
+            } else if let Some(a) = rw.ssa().op(o).get::<amdgpu::RawBufferAtomicFmaxOp>() {
+                let ty = rw.ty_of(a.value);
                 if self.emulate_fmax(ty) {
                     let parts = Parts { data: a.value, memref: a.memref, indices: a.indices, bounds_check: a.bounds_check, index_offset: a.index_offset, sgpr_offset: a.sgpr_offset, attrs: a.attrs };
-                    emulate(&mut b, o, parts, Kind::MaximumF);
+                    emulate(rw, o, parts, Kind::MaximumF);
                 }
             }
         }
@@ -100,59 +98,59 @@ enum Kind {
     MaximumF,
 }
 
-fn emulate(b: &mut Build<'_, '_>, op: OpId, p: Parts, kind: Kind) {
-    let ctx = &b.ssa.ctx().clone();
-    let ty = b.ty(p.data);
-    let load = b.value(
+fn emulate(rw: &mut PassRewriter<'_, '_>, op: OpId, p: Parts, kind: Kind) {
+    let ctx = rw.ctx();
+    let ty = rw.ty_of(p.data);
+    let load = rw.new_value(
         &amdgpu::RawBufferLoadOp { memref: p.memref, indices: p.indices.clone(), bounds_check: p.bounds_check, index_offset: p.index_offset, sgpr_offset: p.sgpr_offset, value: ty, attrs: p.attrs.clone(), ..Default::default() },
         At::Before(op),
     );
-    let current = b.ssa.op(op).parent_block().expect("op 在块里");
-    let after = b.ssa.op_mut(op).split_block();
-    let done = b.ssa.block_mut(after).add_arg(ty, None);
-    let region = b.ssa.block(after).parent().expect("块在 region 里");
-    let k = b.index_of(after);
-    let lp = b.ssa.region_mut(region).insert_block(k);
-    let prev = b.ssa.block_mut(lp).add_arg(ty, None);
-    b.op(&cf::Br { dest: lp, dest_operands: alloc::vec![load], ..Default::default() }, At::End(current));
+    let current = rw.ssa().op(op).parent_block().expect("op 在块里");
+    let after = rw.split_block(op);
+    let done = rw.add_arg(after, ty);
+    let region = rw.ssa().block(after).parent().expect("块在 region 里");
+    let k = rw.ssa().block(after).index();
+    let lp = rw.insert_block(region, k);
+    let prev = rw.add_arg(lp, ty);
+    rw.create_at(&cf::Br { dest: lp, dest_operands: alloc::vec![load], ..Default::default() }, At::End(current));
     let operated = match kind {
-        Kind::AddF => b.value(&arith::AddF { lhs: p.data, rhs: prev, result: ty, ..Default::default() }, At::End(lp)),
-        Kind::MaximumF => b.value(&arith::MaximumF { lhs: p.data, rhs: prev, result: ty, ..Default::default() }, At::End(lp)),
+        Kind::AddF => rw.new_value(&arith::AddF { lhs: p.data, rhs: prev, result: ty, ..Default::default() }, At::End(lp)),
+        Kind::MaximumF => rw.new_value(&arith::MaximumF { lhs: p.data, rhs: prev, result: ty, ..Default::default() }, At::End(lp)),
     };
-    let res = b.value(
+    let res = rw.new_value(
         &amdgpu::RawBufferAtomicCmpswapOp { src: operated, cmp: prev, memref: p.memref, indices: p.indices, bounds_check: p.bounds_check, index_offset: p.index_offset, sgpr_offset: p.sgpr_offset, value: ty, attrs: p.attrs, ..Default::default() },
         At::End(lp),
     );
     // 按位比较：向量先摊成一个整数，浮点先 bitcast 成同宽整数（MLIR 同，次序也同）
-    let mut prev_cmp = flatten(b, prev, lp);
-    let mut res_cmp = flatten(b, res, lp);
+    let mut prev_cmp = flatten(rw, prev, lp);
+    let mut res_cmp = flatten(rw, res, lp);
     if let TypeData::Float(_) = ctx.ty_data(ty) {
         let int = ctx.int(ctx.bit_width(ty).unwrap_or(32));
-        prev_cmp = b.value(&arith::Bitcast { input: prev, out: int, ..Default::default() }, At::End(lp));
-        res_cmp = b.value(&arith::Bitcast { input: res, out: int, ..Default::default() }, At::End(lp));
+        prev_cmp = rw.new_value(&arith::Bitcast { input: prev, out: int, ..Default::default() }, At::End(lp));
+        res_cmp = rw.new_value(&arith::Bitcast { input: res, out: int, ..Default::default() }, At::End(lp));
     }
     let i1 = TypeData::Integer { signedness: Signedness::Signless, width: 1 };
     let result_ty = i1;
-    let leave = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: res_cmp, rhs: prev_cmp, result: ctx.ty(result_ty), ..Default::default() }, At::End(lp));
-    b.op(
+    let leave = rw.new_value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: res_cmp, rhs: prev_cmp, result: ctx.ty(result_ty), ..Default::default() }, At::End(lp));
+    rw.create_at(
         &cf::CondBr { condition: leave, true_dest: after, true_dest_operands: alloc::vec![prev], false_dest: lp, false_dest_operands: alloc::vec![res], ..Default::default() },
         At::End(lp),
     );
-    let old = b.ssa.op(op).results()[0];
-    b.ssa.value_mut(old).replace_all_uses(done);
-    b.ssa.op_mut(op).erase();
+    let old = rw.ssa().op(op).results()[0];
+    rw.replace_all_uses(old, done);
+    rw.erase(op);
 }
 
 /// 向量值摊成一个整数（`vector.bitcast` 成 `vector<1xiN>` 再 `vector.extract [0]`）；不是向量时原样返回
-fn flatten(b: &mut Build<'_, '_>, v: ValueId, blk: mlircontext::BlockId) -> ValueId {
-    let ctx = &b.ssa.ctx().clone();
-    let ty = b.ty(v);
+fn flatten(rw: &mut PassRewriter<'_, '_>, v: ValueId, blk: mlircontext::BlockId) -> ValueId {
+    let ctx = rw.ctx();
+    let ty = rw.ty_of(v);
     let (Some(n), Some(w)) = (ctx.element_count(ty), ctx.bit_width(ctx.elem(ty))) else { return v };
     if Shaped::of(ty, ctx).is_none() {
         return v;
     }
     let int = TypeData::Integer { signedness: Signedness::Signless, width: w * n as u32 };
     let result_ty = ctx.scalable_vector(&[1], &[false], ctx.ty(int.clone()));
-    let cast = b.value(&vector::BitCastOp { source: v, result: result_ty, ..Default::default() }, At::End(blk));
-    b.value(&vector::ExtractOp { source: cast, static_position: ctx.dense_i64(&[0]), result: ctx.ty(int), ..Default::default() }, At::End(blk))
+    let cast = rw.new_value(&vector::BitCastOp { source: v, result: result_ty, ..Default::default() }, At::End(blk));
+    rw.new_value(&vector::ExtractOp { source: cast, static_position: ctx.dense_i64(&[0]), result: ctx.ty(int), ..Default::default() }, At::End(blk))
 }

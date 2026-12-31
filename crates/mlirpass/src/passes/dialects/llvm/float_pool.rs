@@ -21,9 +21,8 @@ use mlircontext::{AttrData, BlockId, TypeData, FloatKind, OpId, Ty, ValueId};
 use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::passes::conversions::Build;
 use crate::behaviors::FpWidth;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 选指令的目标：决定哪些浮点常量便宜
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,26 +86,26 @@ impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
         "llvm-float-const-pool"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        if !ssa.op(op).is::<builtin::ModuleOp>() {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        if !rw.ssa().op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
-        let mut taken: Vec<String> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<llvm::GlobalOp>().map(|g| g.sym_name)).collect();
+        let funcs: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<llvm::LLVMFuncOp>()).collect();
+        let mut taken: Vec<String> = rw.ssa().op(op).preorder().filter_map(|o| rw.ssa().op(o).get::<llvm::GlobalOp>().map(|g| g.sym_name)).collect();
         let ptr = mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr");
         for f in funcs {
-            let fname = match ssa.op(f).get::<llvm::LLVMFuncOp>().map(|x| x.sym_name).map(|x| ctx.attr_data(x)) {
+            let fname = match rw.ssa().op(f).get::<llvm::LLVMFuncOp>().map(|x| x.sym_name).map(|x| ctx.attr_data(x)) {
                 Some(AttrData::Str { text: lit, .. }) => String::from(ctx.sym_str(*lit)),
                 _ => continue,
             };
             // 要进池的常量：（op, 位型, 宽度）
-            let consts: Vec<(OpId, u64, FpWidth)> = ssa
+            let consts: Vec<(OpId, u64, FpWidth)> = rw.ssa()
                 .op(f)
                 .preorder()
-                .filter_map(|o| float_const(ssa, o).filter(|&(b, d)| !self.target.cheap(b, d)).map(|(b, d)| (o, b, d)))
-                .filter(|&(o, _, _)| ssa.value(ssa.op(o).results()[0]).has_uses())
-                .filter(|&(o, _, _)| !(self.target == PoolTarget::Aarch64 && cast_bound(ssa, ssa.op(o).results()[0])))
+                .filter_map(|o| float_const(rw.ssa(), o).filter(|&(b, d)| !self.target.cheap(b, d)).map(|(b, d)| (o, b, d)))
+                .filter(|&(o, _, _)| rw.ssa().value(rw.ssa().op(o).results()[0]).has_uses())
+                .filter(|&(o, _, _)| !(self.target == PoolTarget::Aarch64 && cast_bound(rw.ssa(), rw.ssa().op(o).results()[0])))
                 .collect();
             if consts.is_empty() {
                 continue;
@@ -126,8 +125,7 @@ impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
             taken.push(name.clone());
             let n = slots.len();
             let body: Vec<String> = slots.iter().map(|b| format!("{}", b.cast_signed())).collect();
-            let mut b = Build::new(ssa, cx.dialects());
-            b.op(
+            rw.create_at(
                 &llvm::GlobalOp {
                     global_type: mlirformat::Cursor::fixed_type(ctx, &format!("!llvm.array<{n} x i64>")),
                     constant: true,
@@ -142,18 +140,18 @@ impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
             // 每块一个 addressof（放在块里第一个要进池的常量处）
             let mut bases: Vec<(BlockId, ValueId)> = Vec::new();
             for (c, bits, fw) in consts {
-                let Some(blk) = b.ssa.op(c).parent_block() else { continue };
+                let Some(blk) = rw.ssa().op(c).parent_block() else { continue };
                 let at = At::Before(c);
                 let base = match bases.iter().find(|(x, _)| *x == blk) {
                     Some(&(_, v)) => v,
                     None => {
-                        let v = b.value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, at);
+                        let v = rw.new_value(&llvm::AddressOfOp { global_name: ctx.symbol_ref(&name), res: ptr, ..Default::default() }, at);
                         bases.push((blk, v));
                         v
                     }
                 };
                 let i = slots.iter().position(|&s| s == bits).expect("上面放进去了");
-                let p = b.value(
+                let p = rw.new_value(
                     &llvm::GEPOp {
                         base,
                         raw_constant_indices: ctx.dense_array(32, &[i]),
@@ -167,8 +165,8 @@ impl<E: Executor + Sync> Pass<E> for FloatConstantPool {
                     FpWidth::F64 => FloatKind::F64,
                     FpWidth::F32 => FloatKind::F32,
                 });
-                let v = b.value(&llvm::LoadOp { addr: p, res: ctx.ty(ty), ..Default::default() }, at);
-                b.ssa.op_mut(c).replace(&[v]);
+                let v = rw.new_value(&llvm::LoadOp { addr: p, res: ctx.ty(ty), ..Default::default() }, at);
+                rw.replace(c, &[v]);
             }
         }
         Ok(())

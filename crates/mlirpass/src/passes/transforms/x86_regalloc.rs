@@ -23,9 +23,9 @@ use mlirformat::Reg;
 use unoalloc::{Bits, RegClass};
 
 use super::pre_regalloc::PreRegAllocStep;
-use super::regalloc::{self, ClassRegs, Config, Cursor, Cx, Isa, RegFile, bodies, ops};
+use super::regalloc::{self, ClassRegs, Config, Cursor, Isa, RegFile, bodies, ops};
 use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// x86-64 的寄存器分配与栈帧，连同分配前后的优化；拆开的见 [`RegAllocOnly`](crate::RegAllocOnly)
 pub struct X86RegAlloc {
@@ -68,9 +68,9 @@ impl Config for X86RegAlloc {
         self.fast
     }
 
-    fn allocate(&self, (exec, cx): (&(impl Executor + Sync), PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), String> {
-        regalloc::run((exec, cx), ssa, op, &self.isa(), self.fast)?;
-        short_consts(ssa, op);
+    fn allocate(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), String> {
+        regalloc::run(exec, rw, op, &self.isa(), self.fast)?;
+        short_consts(rw, op);
         Ok(())
     }
 }
@@ -85,13 +85,13 @@ impl<E: Executor + Sync> Pass<E> for X86RegAlloc {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        PreRegAllocStep::run((exec, cx), ssa, op, self)
-            .and_then(|()| self.allocate((exec, cx), ssa, op))
-            .and_then(|()| PostRaForwardStep::run((exec, cx), ssa, op, self))
-            .and_then(|()| DeadSlotElimStep::run((exec, cx), ssa, op, self))
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        PreRegAllocStep::run(exec, rw, op, self)
+            .and_then(|()| self.allocate(exec, rw, op))
+            .and_then(|()| PostRaForwardStep::run(exec, rw, op, self))
+            .and_then(|()| DeadSlotElimStep::run(exec, rw, op, self))
             .map_err(|e| PassError::new(Pass::<E>::name(self), e))?;
-        finish(ssa, op);
+        finish(rw, op);
         Ok(())
     }
 }
@@ -99,71 +99,71 @@ impl<E: Executor + Sync> Pass<E> for X86RegAlloc {
 /// 分配之后：装进 64 位寄存器的非负、放得进 31 位的常数改用 32 位形式 `mov r32, imm32`（5 字节，写 32 位清高 32 位；同 LLVM
 /// 的 MOV32ri），不用 7 字节的 `mov r64, imm32`（REX.W C7 /0）。只改结果的位宽，编号不变；读它的 op 按各自的宽度读。
 /// 放在分配之后：分配前改成 `r32` 的话与 64 位的拷贝不同宽，拷贝提示不认，实参寄存器前会多出拷贝
-fn short_consts(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
-    let ctx = &ssa.ctx().clone();
-    for region in bodies(ssa, op) {
-        for o in ops(ssa, region) {
-            let Some(m) = ssa.op(o).get::<x86::MovRi>() else { continue };
+fn short_consts(rw: &mut PassRewriter<'_, '_>, op: OpId) {
+    let ctx = rw.ctx();
+    for region in bodies(rw.ssa(), op) {
+        for o in ops(rw.ssa(), region) {
+            let Some(m) = rw.ssa().op(o).get::<x86::MovRi>() else { continue };
             if m.old.is_some() || m.rd.size != Size::Q || m.rd.num.is_none() || !(0..=i64::from(i32::MAX)).contains(&m.imm) {
                 continue;
             }
-            let r = ssa.op(o).results()[0];
+            let r = rw.ssa().op(o).results()[0];
             let ty = Gpr { size: Size::D, ..m.rd }.ty(ctx);
-            ssa.value_mut(r).set_ty(ty);
+            rw.set_type(r, ty);
         }
     }
 }
 
 /// `cmovCC dst(=src1), src2` 换成 `cmov!CC dst(=src2), src1`（条件取反、两个源对调，结果相同），新 op 放在原处之前，返回新结果
-fn invert_cmov(cx: &mut Cx<'_, '_>, o: OpId) -> Option<ValueId> {
+fn invert_cmov(rw: &mut PassRewriter<'_, '_>, o: OpId) -> Option<ValueId> {
     let mut c = Cursor { at: mlircontext::At::Before(o) };
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovoRr>() {
-        return Some(cx.val(&mut c, &x86::CmovnoRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovoRr>() {
+        return Some(c.val(rw, &x86::CmovnoRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovnoRr>() {
-        return Some(cx.val(&mut c, &x86::CmovoRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovnoRr>() {
+        return Some(c.val(rw, &x86::CmovoRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovbRr>() {
-        return Some(cx.val(&mut c, &x86::CmovaeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovbRr>() {
+        return Some(c.val(rw, &x86::CmovaeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovaeRr>() {
-        return Some(cx.val(&mut c, &x86::CmovbRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovaeRr>() {
+        return Some(c.val(rw, &x86::CmovbRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmoveRr>() {
-        return Some(cx.val(&mut c, &x86::CmovneRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmoveRr>() {
+        return Some(c.val(rw, &x86::CmovneRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovneRr>() {
-        return Some(cx.val(&mut c, &x86::CmoveRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovneRr>() {
+        return Some(c.val(rw, &x86::CmoveRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovbeRr>() {
-        return Some(cx.val(&mut c, &x86::CmovaRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovbeRr>() {
+        return Some(c.val(rw, &x86::CmovaRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovaRr>() {
-        return Some(cx.val(&mut c, &x86::CmovbeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovaRr>() {
+        return Some(c.val(rw, &x86::CmovbeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovsRr>() {
-        return Some(cx.val(&mut c, &x86::CmovnsRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovsRr>() {
+        return Some(c.val(rw, &x86::CmovnsRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovnsRr>() {
-        return Some(cx.val(&mut c, &x86::CmovsRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovnsRr>() {
+        return Some(c.val(rw, &x86::CmovsRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovpRr>() {
-        return Some(cx.val(&mut c, &x86::CmovnpRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovpRr>() {
+        return Some(c.val(rw, &x86::CmovnpRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovnpRr>() {
-        return Some(cx.val(&mut c, &x86::CmovpRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovnpRr>() {
+        return Some(c.val(rw, &x86::CmovpRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovlRr>() {
-        return Some(cx.val(&mut c, &x86::CmovgeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovlRr>() {
+        return Some(c.val(rw, &x86::CmovgeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovgeRr>() {
-        return Some(cx.val(&mut c, &x86::CmovlRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovgeRr>() {
+        return Some(c.val(rw, &x86::CmovlRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovleRr>() {
-        return Some(cx.val(&mut c, &x86::CmovgRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovleRr>() {
+        return Some(c.val(rw, &x86::CmovgRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
-    if let Some(m) = cx.ssa.op(o).get::<x86::CmovgRr>() {
-        return Some(cx.val(&mut c, &x86::CmovleRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    if let Some(m) = rw.ssa().op(o).get::<x86::CmovgRr>() {
+        return Some(c.val(rw, &x86::CmovleRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
     }
     None
 }
@@ -197,10 +197,10 @@ const DWARF_GPR: [u16; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 
 impl Isa for X86 {
     /// 可交换的两地址指令（add / and / or / xor / imul 的寄存器形式）：绑定结果的 src1 之后还要用、src2 在本块定义且在这里用完时，
     /// 交换两者（同 LLVM TwoAddressInstruction 的 isProfitableToCommute），绑定的是死在这里的那个，分配器不必先拷一份
-    fn commute(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
-        let ctx = &cx.ssa.ctx().clone();
-        for b in cx.ssa.region(region).blocks().to_vec() {
-            let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
+    fn commute(&self, rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+        let ctx = rw.ctx();
+        for b in rw.ssa().region(region).blocks().to_vec() {
+            let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
             // 各 op 在块里的次序。中途新建的 op 不在里面：它们都建在正处理的那条之前，不算"之后"
             let order: IdMap<OpId, usize> = ops.iter().enumerate().map(|(k, &o)| (o, k)).collect();
             // 各值在本块里最后一次使用、别的块里有没有用处，问到时求一次：下面的改写只在同一条里对调操作数、把用处换给建在
@@ -218,38 +218,38 @@ impl Isa for X86 {
                 // `and r, imm` 的结果没人用、只用它的标志（选指令把 `and` 后的 `cmp 0` 省掉、直接读 `and` 的标志）：换成 `test r, imm`
                 // ——and 两地址会破坏 r，r 之后还要用就得先拷（kern::ops::minmax 奇偶测试 `mov x3, x11; and x3, 1; cmovne`）；
                 // 标志一样（ZF / SF / PF 按结果，CF = OF = 0）
-                if let Some(a) = cx.ssa.op(o).get::<x86::AndRi>()
-                    && let [r, f] = cx.ssa.op(o).results()[..]
-                    && !cx.ssa.value(r).has_uses()
+                if let Some(a) = rw.ssa().op(o).get::<x86::AndRi>()
+                    && let [r, f] = rw.ssa().op(o).results()[..]
+                    && !rw.ssa().value(r).has_uses()
                 {
-                    let width = Gpr::from_type(ctx, cx.ssa.value(r).ty()).ok().map(|g| match g.size {
+                    let width = Gpr::from_type(ctx, rw.ssa().value(r).ty()).ok().map(|g| match g.size {
                         Size::B => x86::OpWidth::W8,
                         Size::W => x86::OpWidth::W16,
                         Size::D => x86::OpWidth::W32,
                         Size::Q => x86::OpWidth::W64,
                     });
                     let mut c = Cursor { at: mlircontext::At::Before(o) };
-                    let t = cx.val(&mut c, &x86::TestRi { src1: a.src1, imm: a.imm, width, ..Default::default() });
-                    cx.ssa.value_mut(f).replace_all_uses(t);
-                    cx.ssa.op_mut(o).erase();
+                    let t = c.val(rw, &x86::TestRi { src1: a.src1, imm: a.imm, width, ..Default::default() });
+                    rw.replace_all_uses(f, t);
+                    rw.erase(o);
                     continue;
                 }
                 // cmov：绑定结果的 src1（条件不成立时的值）之后还要用、src2 在这里用完时，条件取反、两源对调（同 LLVM
                 // TwoAddressInstruction 对 CMOV 的交换）：kern::ops::minmax 原来 `mov rsi, rbp; cmovb rsi, rbx`，读入值 rbp 之后还要用，
                 // LLVM `cmovae rdx, r10` 直接绑定环里的累加器
-                if let [s1, s2, _] = cx.ssa.op(o).operands()[..]
+                if let [s1, s2, _] = rw.ssa().op(o).operands()[..]
                     && s1 != s2
-                    && cx.ssa.op(o).name().starts_with("x86.cmov")
+                    && rw.ssa().op(o).name().starts_with("x86.cmov")
                 {
-                    let local = cx.ssa.value(s2).block() == Some(b);
-                    if later(cx.ssa, s1) && local && !later(cx.ssa, s2) && let Some(n) = invert_cmov(cx, o) {
-                        let old = cx.ssa.op(o).results()[0];
-                        cx.ssa.value_mut(old).replace_all_uses(n);
-                        cx.ssa.op_mut(o).erase();
+                    let local = rw.ssa().value(s2).block() == Some(b);
+                    if later(rw.ssa(), s1) && local && !later(rw.ssa(), s2) && let Some(n) = invert_cmov(rw, o) {
+                        let old = rw.ssa().op(o).results()[0];
+                        rw.replace_all_uses(old, n);
+                        rw.erase(o);
                     }
                     continue;
                 }
-                let r = cx.ssa.op(o);
+                let r = rw.ssa().op(o);
                 // 可交换的两地址运算（标量，与 128 位向量的：`movaps xmm3, xmm0; pcmpeqb xmm3, xmm2` 在 xmm2 用完时换成
                 // `pcmpeqb xmm2, xmm0`，memchr count_raw find_sse2）
                 let commutes = r.is::<x86::AddRr>()
@@ -278,22 +278,22 @@ impl Isa for X86 {
                     continue;
                 }
                 // 在这里用完：本块里先定义（或就是本块的块参数，如环里的累加器）、之后没人用
-                let local = cx.ssa.value(s2).block() == Some(b);
+                let local = rw.ssa().value(s2).block() == Some(b);
                 // 两边都在这里用完时，让本块的块参数（环里的累加器）当被绑定的源，结果和它同一个寄存器回环头（同 LLVM
                 // TwoAddressInstruction::isProfitableToCommute 偏向与结果去处同寄存器的源）：kern::ops::add64 尾环原来
                 // `add r10, rax; mov rax, r10`
                 // 累加器是环头的块参数、add 常在环体块里：本块以无条件跳转把结果传回 s2 所在块、恰在 s2 的位置（回边重新定义 s2，
                 // s2 在本块末已死，即便环出口还用它），且 s2 在本块后面不再用
-                let res = cx.ssa.op(o).results()[0];
-                let back = cx.ssa.block(b).last_op().and_then(|t| {
-                    let t = cx.ssa.op(t);
+                let res = rw.ssa().op(o).results()[0];
+                let back = rw.ssa().block(b).last_op().and_then(|t| {
+                    let t = rw.ssa().op(t);
                     t.get::<x86::JmpRel32>().map(|j| (j.dest, j.dest_args)).or_else(|| t.get::<x86::Fallthrough>().map(|j| (j.dest, j.dest_args)))
                 });
-                let carried = back.is_some_and(|(d, args)| args.iter().position(|&a| a == res).is_some_and(|k| cx.ssa.block(d).args().get(k) == Some(&s2)));
-                let acc = !later(cx.ssa, s1) && !later_here(cx.ssa, s2) && carried;
-                if (later(cx.ssa, s1) && local && !later(cx.ssa, s2)) || acc {
-                    cx.ssa.op_mut(o).set_operand(0, s2);
-                    cx.ssa.op_mut(o).set_operand(1, s1);
+                let carried = back.is_some_and(|(d, args)| args.iter().position(|&a| a == res).is_some_and(|k| rw.ssa().block(d).args().get(k) == Some(&s2)));
+                let acc = !later(rw.ssa(), s1) && !later_here(rw.ssa(), s2) && carried;
+                if (later(rw.ssa(), s1) && local && !later(rw.ssa(), s2)) || acc {
+                    rw.set_operand(o, 0, s2);
+                    rw.set_operand(o, 1, s1);
                 }
             }
         }
@@ -303,17 +303,17 @@ impl Isa for X86 {
     /// xmm 放 128 位向量
     type FloatWidth = Bits<128>;
     /// `x86.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（xmm 为 17–32）
-    fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
+    fn frame_info(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
         if !self.unwind {
             return;
         }
-        cx.put(c, &x86::Cfi { kind: x86::Cfi::DEF_CFA_OFFSET, reg: 7, offset: cfa, ..Default::default() });
+        c.put(rw, &x86::Cfi { kind: x86::Cfi::DEF_CFA_OFFSET, reg: 7, offset: cfa, ..Default::default() });
         for &(class, r, offset) in saves {
             let reg = match class {
                 RegClass::Int => DWARF_GPR[usize::from(r & 15)],
                 _ => 17 + u16::from(r),
             };
-            cx.put(c, &x86::Cfi { kind: x86::Cfi::OFFSET, reg, offset, ..Default::default() });
+            c.put(rw, &x86::Cfi { kind: x86::Cfi::OFFSET, reg, offset, ..Default::default() });
         }
     }
 
@@ -348,40 +348,40 @@ impl Isa for X86 {
         t
     }
 
-    fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let ctx = cx.ssa.ctx();
-        match reg_of(ctx, cx.ssa.value(src).ty()) {
-            Some((RegClass::Float, _)) => cx.val(c, &x86::MovapsRr { src1: src, dst: Vreg::new(VecWidth::X, dst), ..Default::default() }),
-            _ => cx.val(c, &x86::MovRr { src, rd: Gpr::q(dst), ..Default::default() }),
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
+        let ctx = rw.ctx();
+        match reg_of(ctx, rw.ssa().value(src).ty()) {
+            Some((RegClass::Float, _)) => c.val(rw, &x86::MovapsRr { src1: src, dst: Vreg::new(VecWidth::X, dst), ..Default::default() }),
+            _ => c.val(rw, &x86::MovRr { src, rd: Gpr::q(dst), ..Default::default() }),
         }
     }
 
-    fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
-        let ctx = cx.ssa.ctx();
+    fn load(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
+        let ctx = rw.ctx();
         match reg_of(ctx, ty) {
-            Some((RegClass::Float, _)) => cx.val(c, &x86::MovupsRm { base: Some(base), index: None, addr: disp(off), dst: Vreg::new(VecWidth::X, rd), ..Default::default() }),
-            _ => cx.val(c, &x86::MovRm { base: Some(base), addr: disp(off), rd: Gpr::q(rd), ..Default::default() }),
+            Some((RegClass::Float, _)) => c.val(rw, &x86::MovupsRm { base: Some(base), index: None, addr: disp(off), dst: Vreg::new(VecWidth::X, rd), ..Default::default() }),
+            _ => c.val(rw, &x86::MovRm { base: Some(base), addr: disp(off), rd: Gpr::q(rd), ..Default::default() }),
         }
     }
 
-    fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let ctx = cx.ssa.ctx();
-        match reg_of(ctx, cx.ssa.value(v).ty()) {
-            Some((RegClass::Float, _)) => cx.put(c, &x86::MovupsMr { src1: v, base: Some(base), index: None, addr: disp(off), ..Default::default() }),
-            _ => cx.put(c, &x86::MovMr { base: Some(base), addr: disp(off), src: v, size: Size::Q, ..Default::default() }),
+    fn store(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        let ctx = rw.ctx();
+        match reg_of(ctx, rw.ssa().value(v).ty()) {
+            Some((RegClass::Float, _)) => c.put(rw, &x86::MovupsMr { src1: v, base: Some(base), index: None, addr: disp(off), ..Default::default() }),
+            _ => c.put(rw, &x86::MovMr { base: Some(base), addr: disp(off), src: v, size: Size::Q, ..Default::default() }),
         };
     }
 
     /// `lea rd, [base + v]`（位移 32 位；不改条件标志）
-    fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
-        cx.val(c, &x86::LeaRm { base: Some(base), index: None, addr: disp(v), width: x86::OpWidth::W64, dst: Gpr::q(rd), ..Default::default() })
+    fn add_const(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
+        c.val(rw, &x86::LeaRm { base: Some(base), index: None, addr: disp(v), width: x86::OpWidth::W64, dst: Gpr::q(rd), ..Default::default() })
     }
 
-    fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
+    fn jump(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
         if fall {
-            cx.put(c, &x86::Fallthrough { dest, dest_args: Vec::new(), ..Default::default() });
+            c.put(rw, &x86::Fallthrough { dest, dest_args: Vec::new(), ..Default::default() });
         } else {
-            cx.put(c, &x86::JmpRel32 { dest, dest_args: Vec::new(), ..Default::default() });
+            c.put(rw, &x86::JmpRel32 { dest, dest_args: Vec::new(), ..Default::default() });
         }
     }
 

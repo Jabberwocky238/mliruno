@@ -4,14 +4,14 @@
 //! 1. 先序预扫描：已有的常量（`ConstantLike` 且折叠表能取到值）按（所在入口块、值、类型）去重；留下的挪到最近的
 //!    隔离 op（`IsIsolatedFromAbove`，或 pass 所在的 op）入口块开头（前一个已是本轮登记的常量则不挪）。
 //!    所有留下的 op 依先序进入工作表。
-//! 2. 工作表是去重的栈：死的 op 删掉（查注册表的副作用 [`MemEffects`]）；非常量的 op 折叠（查 pass 保存的
+//! 2. 工作表是去重的栈：死的 op 删掉（查注册表的副作用 [`MemEffects`]）；非常量的 op 折叠（查行为表的
 //!    [`Folds`](crate::Folds)），折出来的常量物化在被折叠的 op 原位置，下一轮的预扫描再把它挪上去；折不动就按优先级试
 //!    以它为根的改写规则（查 pass 保存的 [`RuleTable`]）。
-//! 3. 所有改动都经 [`RuleRewriter`] 做并记账，之后按记录的先后入表：新建的 op；被改的 op（含被替换的值的使用者）；
+//! 3. 规则、折叠经 [`RuleRewriter`](crate::RuleRewriter) 改并记账，之后按记录的先后入表；驱动自己的替换与删除不记账，按同样的次序直接入表：新建的 op；被改的 op（含被替换的值的使用者）；
 //!    删掉的 op 的操作数中剩余使用不超过两个的，其定义 op。
 //!
 //! 工作表开始前先删不可达块（不可达的代码里可以有 `%a = arith.addi %a, %a` 这类 IR，规则对它不安全）；工作表
-//! 清空后做区域化简（见 [`RegionSimplify`]，默认同 mlir-opt 的 `Normal`）。改写前驱操作数用 pass 保存的
+//! 清空后做区域化简（见 [`RegionSimplify`]，默认同 mlir-opt 的 `Normal`）。改写前驱操作数用行为表的
 //! [`Branches`](crate::Branches)。开了 `cse_between_iterations` 时，每轮最后再做一遍公共子表达式消除，它有改动也算本轮有改动
 //! （同 mlir-opt 的 `cse-between-iterations`）。
 
@@ -20,16 +20,15 @@
 use core::hash::{BuildHasher, BuildHasherDefault};
 
 use functable::Executor;
-use mlircontext::{Attr, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Ty};
-use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::Dialects;
+use mlircontext::{Attr, BlockId, IdHasher, IdMap, IdSet, OpId, Traits, Ty};
+use mlircontext::At;
 
 use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
 use crate::behaviors::MemEffects;
 use crate::rewriter::revisit_after_erase;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{Change, FoldOutcome, Folded, RegionSimplify, Pass, PassError, PassRewriter, RuleTable};
 
 /// 缺省最多跑几轮
 const MAX_ITERATIONS: usize = 10;
@@ -119,21 +118,18 @@ impl<E: Executor + Sync> Pass<E> for Canonicalize {
         "canonicalize"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出、并行规范化；它们互不影响（常量只在各自的隔离作用域里合并，
         // 改写只碰本函数里的 op），之后在这里跑的驱动不再进入它们
         // 单线程也同样逐个借出、各自一个驱动（各自的迭代预算），不看线程数：任何线程数产物逐字节相同
         let mut skip = IdSet::default();
-        let children = isolated_children(cx.ctx(), ssa, op);
+        let children = isolated_children(rw.ssa(), op);
         if children.len() > 1 {
-            run_each((exec, cx), self, ssa, children.clone())?;
+            run_each(exec, self, rw, children.clone())?;
             skip.extend(children);
         }
         let mut d = Driver {
             pass: self,
-            ctx: cx.ctx(),
-            dialects: cx.dialects(),
-            behaviors: cx.behaviors(),
             root: op,
             work: Worklist::default(),
             known: Known::default(),
@@ -146,8 +142,8 @@ impl<E: Executor + Sync> Pass<E> for Canonicalize {
             simplify_clean: false,
         };
         for _ in 0..self.max_iterations {
-            let mut changed = d.iteration(ssa).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
-            if self.cse_between_iterations && eliminate(cx.dialects(), cx.ctx(), ssa, op, &d.skip) {
+            let mut changed = d.iteration(rw).map_err(|m| PassError::new(Pass::<E>::name(self), m).at(op))?;
+            if self.cse_between_iterations && eliminate(rw, op, &d.skip) {
                 changed = true;
                 d.simplify_clean = false;
             }
@@ -227,9 +223,6 @@ impl Known {
 
 struct Driver<'p> {
     pass: &'p Canonicalize,
-    ctx: &'p Context,
-    dialects: &'p Dialects,
-    behaviors: &'p Behaviors,
     root: OpId,
     work: Worklist,
     known: Known,
@@ -252,7 +245,7 @@ struct Driver<'p> {
 impl Driver<'_> {
     /// 一轮；有改动返回 `true`。一轮里改动的次数超过 [`REWRITE_BUDGET`] 倍于开始时的 op 数（再加一个常数）时报错：
     /// 多半是两条规则互相改回去，任它跑会无限涨内存（变更日志、工作表）
-    fn iteration(&mut self, ssa: &mut StaticSingleAssignment<'_>) -> Result<bool, alloc::string::String> {
+    fn iteration(&mut self, rw: &mut PassRewriter<'_, '_>) -> Result<bool, alloc::string::String> {
         self.work.clear();
         self.known.clear();
         self.touched = false;
@@ -262,7 +255,7 @@ impl Driver<'_> {
         let top_down = self.pass.top_down;
         // 都不含 root 自身；`skip` 里的 op 放进去，但不进入
         if top_down {
-            let mut walk = ssa.op(self.root).preorder();
+            let mut walk = rw.ssa().op(self.root).preorder();
             walk.next();
             while let Some(o) = walk.next() {
                 ops.push(o);
@@ -276,7 +269,7 @@ impl Driver<'_> {
             while let Some(o) = work.pop() {
                 ops.push(o);
                 if !self.skip.contains(&o) {
-                    work.extend(ssa.op(o).regions().iter().flat_map(|&r| ssa.region(r).blocks()).flat_map(|&b| ssa.block(b).ops()));
+                    work.extend(rw.ssa().op(o).regions().iter().flat_map(|&r| rw.ssa().region(r).blocks()).flat_map(|&b| rw.ssa().block(b).ops()));
                 }
             }
             ops.reverse();
@@ -285,7 +278,7 @@ impl Driver<'_> {
         // 工作表一次给足容量：不必从空表一次次翻倍、重哈希
         self.work.reserve(ops.len());
         for &o in &ops {
-            if ssa.op(o).exists() && self.insert_known(ssa, o) && !self.inert(ssa, o) {
+            if rw.ssa().op(o).exists() && self.insert_known(rw, o) && !self.inert(rw, o) {
                 self.work.push(o);
             }
         }
@@ -295,25 +288,28 @@ impl Driver<'_> {
         }
         let budget = self.work.list.len().saturating_mul(REWRITE_BUDGET).saturating_add(REWRITE_FLOOR);
         let mut steps = 0usize;
-        let regions = ssa.op(self.root).regions().to_vec();
+        let regions = rw.ssa().op(self.root).regions().to_vec();
         // 上一轮最后的区域化简刚删过不可达块，之后没再改 IR（合并相同块会改 CFG，那时照删）
-        let mut changed = self.pass.simplify != RegionSimplify::Disabled && !self.reachable && erase_unreachable_blocks(ssa, &regions, &self.skip);
+        let mut changed = self.pass.simplify != RegionSimplify::Disabled && !self.reachable && erase_unreachable_blocks(rw, &regions, &self.skip);
         while let Some(o) = self.work.pop() {
-            if !ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
             steps += 1;
             if steps > budget {
                 return Err(alloc::format!("pattern rewriting did not converge: more than {budget} ops processed in one iteration (rules undoing each other?)"));
             }
-            if self.dialects.trivially_dead(self.ctx, ssa, o) {
-                self.erase(ssa, o);
+            if rw.dialects().trivially_dead(rw.ctx(), rw.ssa(), o) {
+                self.erase(rw, o);
                 changed = true;
                 continue;
             }
+            let pass = self.pass;
+            // 折叠与规则共用一个记改动的改写器（没有改动就不分配）
+            let mut tracked = rw.tracked().with_dom_memo(&self.dom);
             // 常量不折叠（否则会无休止地折叠、物化），但照样试改写规则
-            if self.pass.fold && !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
-                match self.behaviors.fold().fold(self.ctx, ssa, o) {
+            if pass.fold && !tracked.ctx().has_trait(tracked.ssa().op(o).data(), Traits::CONSTANT_LIKE) {
+                match tracked.behaviors().fold().fold(&mut tracked, o) {
                     FoldOutcome::None => {}
                     FoldOutcome::InPlace => {
                         self.work.push(o);
@@ -321,42 +317,36 @@ impl Driver<'_> {
                         continue;
                     }
                     FoldOutcome::Replace(rs) => {
-                        let done = self.replace(ssa, o, rs);
-                        if done {
+                        drop(tracked);
+                        if self.replace(rw, o, rs) {
                             changed = true;
                             continue;
                         }
+                        tracked = rw.tracked().with_dom_memo(&self.dom);
                     }
                 }
             }
-            let pass = self.pass;
             // 规则导出（默认关）：改写前记下根的表达式
-            let snap = if pass.export.is_some() { crate::behaviors::rule_export_before(ssa, o) } else { None };
-            let mut rw = RuleRewriter::for_rules(ssa, self.dialects, self.ctx, self.behaviors).with_dom_memo(&self.dom);
+            let snap = if pass.export.is_some() { crate::behaviors::rule_export_before(tracked.ssa(), o) } else { None };
             if snap.is_some() {
-                rw = rw.with_trace();
+                tracked = tracked.with_trace();
             }
-            if pass.rules.apply(o, &mut rw) {
-                if let (Some(b), Some(t), Some(file)) = (snap, rw.trace(), &pass.export) {
-                    crate::behaviors::rule_export_after(file, rw.ssa(), b, t.fired.unwrap_or("?"), &t.replaced, rw.ssa().op(o).exists());
+            if pass.rules.apply(o, &mut tracked) {
+                if let (Some(b), Some(t), Some(file)) = (snap, tracked.trace(), &pass.export) {
+                    crate::behaviors::rule_export_after(file, tracked.ssa(), b, t.fired.unwrap_or("?"), &t.replaced, tracked.ssa().op(o).exists());
                 }
-                let log = rw.into_log();
-                self.apply(ssa, log);
+                let log = tracked.into_log();
+                self.apply(rw, log);
                 changed = true;
             }
         }
-        let s = Simplifier {
-            ctx: self.ctx,
-            dialects: self.dialects,
-            behaviors: self.behaviors,
-            skip: &self.skip,
-        };
+        let s = Simplifier { skip: &self.skip };
         let merge = self.pass.simplify == RegionSimplify::Aggressive;
         // 编译速度：收敛的最后一轮规则什么也没改；上一轮末的区域化简也什么都没改的话，IR 与那时相同，不必再化简一遍
         // （regex_lite parse_inner 这一趟 instcombine 里区域化简的活跃性不动点约占三成）
         let untouched = !changed && !self.touched;
         if self.pass.simplify != RegionSimplify::Disabled && !(untouched && self.simplify_clean) {
-            let simplified = s.simplify(ssa, &regions, merge);
+            let simplified = s.simplify(rw, &regions, merge);
             self.simplify_clean = !simplified;
             changed |= simplified;
         }
@@ -365,19 +355,19 @@ impl Driver<'_> {
     }
 
     /// 预扫描时登记常量 `o`：与已登记的同值常量重复就并过去、删掉，返回 `false`；否则必要时挪到入口块开头
-    fn insert_known(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) -> bool {
-        if !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
+    fn insert_known(&mut self, rw: &mut PassRewriter<'_, '_>, o: OpId) -> bool {
+        if !rw.ctx().has_trait(rw.ssa().op(o).data(), Traits::CONSTANT_LIKE) {
             return true;
         }
-        let Some(block) = self.insertion_block(ssa, o) else {
+        let Some(block) = self.insertion_block(rw, o) else {
             return true;
         };
         // 先借用常量值与已登记的比；重复的直接合并，只有新常量才复制一份登记（之后要改 IR，不能再借）
         let (key, found) = {
-            let Some(a) = self.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
+            let Some(a) = rw.behaviors().fold().constant_ref(rw.ctx(), rw.ssa(), o) else {
                 return true;
             };
-            let ty = ssa.value(ssa.op(o).results()[0]).ty();
+            let ty = rw.ssa().value(rw.ssa().op(o).results()[0]).ty();
             let key = (block, BuildHasherDefault::<IdHasher>::default().hash_one((&a, ty)));
             let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == a && c.1 == ty)).map(|c| c.2);
             (key, found.ok_or((a, ty)))
@@ -386,25 +376,26 @@ impl Driver<'_> {
             Ok(keep) => {
                 // 位置不同的常量合并后位置为 unknown（同 MLIR `OperationFolder` 的 `erasedFoldedLocation`）；没写 `loc(..)` 的读入 op
                 // 位置是各自的行列，不同
-                let (k, d) = (ssa.op(keep), ssa.op(o));
+                let (k, d) = (rw.ssa().op(keep), rw.ssa().op(o));
                 let same = match (k.data().loc(), d.data().loc()) {
                     (Some(a), Some(b)) => a == b,
                     (None, None) => k.source_offset() == d.source_offset(),
                     _ => false,
                 };
                 if !same {
-                    ssa.op_mut(keep).edit(|o, _| o.set_loc(Some(self.ctx.sym("unknown"))));
+                    rw.edit_op(keep, |o, ctx| o.set_loc(Some(ctx.sym("unknown"))));
                 }
-                self.replace_uses(ssa, o, &[ssa.op(keep).results()[0]]);
-                self.erase(ssa, o);
+                let kept = rw.ssa().op(keep).results()[0];
+                self.replace_uses(rw, o, &[kept]);
+                self.erase(rw, o);
                 self.touched = true;
                 return false;
             }
             Err(fresh) => fresh,
         };
         let owned = |x: OpId| self.known.ops.contains(&x);
-        if ssa.op(o).parent_block() != Some(block) || (ssa.block(block).first_op() != Some(o) && !ssa.op(o).prev().is_some_and(owned)) {
-            ssa.op_mut(o).move_to(At::Start(block));
+        if rw.ssa().op(o).parent_block() != Some(block) || (rw.ssa().block(block).first_op() != Some(o) && !rw.ssa().op(o).prev().is_some_and(owned)) {
+            rw.move_to(o, At::Start(block));
             self.touched = true;
         }
         self.known.ops.insert(o);
@@ -413,13 +404,13 @@ impl Driver<'_> {
     }
 
     /// 按记录的先后把改动的 op 入表
-    fn apply(&mut self, ssa: &StaticSingleAssignment<'_>, log: Vec<Change>) {
+    fn apply(&mut self, rw: &PassRewriter<'_, '_>, log: Vec<Change>) {
         for c in log {
             match c {
-                Change::Inserted(o) | Change::Modified(o) => self.push(ssa, o),
+                Change::Inserted(o) | Change::Modified(o) => self.push(rw, o),
                 Change::Erased { ops, revisit } => {
                     for d in revisit {
-                        self.push(ssa, d);
+                        self.push(rw, d);
                     }
                     for x in ops {
                         self.work.remove(x);
@@ -431,8 +422,8 @@ impl Driver<'_> {
 
     /// `o` 连同它在 pass 所在 op 之内的各层外层 op 依次入表（同 MLIR 驱动的 `addToWorklist`）；处理了也不会做什么的 op
     /// 不入表（见 [`Self::inert`]）
-    fn push(&mut self, ssa: &StaticSingleAssignment<'_>, o: OpId) {
-        if !ssa.op(o).exists() {
+    fn push(&mut self, rw: &PassRewriter<'_, '_>, o: OpId) {
+        if !rw.ssa().op(o).exists() {
             self.work.push(o);
             return;
         }
@@ -447,14 +438,14 @@ impl Driver<'_> {
                 deeper.push(cur);
             }
             n += 1;
-            match ssa.op(cur).parent_op() {
+            match rw.ssa().op(cur).parent_op() {
                 Some(p) if p == self.root => break,
                 Some(p) => cur = p,
                 None => return,
             }
         }
         for c in chain.into_iter().take(n).chain(deeper) {
-            if !self.inert(ssa, c) {
+            if !self.inert(rw, c) {
                 self.work.push(c);
             }
         }
@@ -462,16 +453,16 @@ impl Driver<'_> {
 
     /// 处理 `o` 什么也不会做：不是常量，没有折叠（含 `IsIdempotent`、`IsCommutative`）与改写规则，副作用也无从知道
     /// （所以不会因为没人用而删掉）。这样的 op 不入表，弹出它本来也不改任何东西，其余 op 的处理顺序不变。按 op 编号记下
-    fn inert(&mut self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
-        let ctx = ssa.ctx();
-        let data = ssa.op(o).data();
+    fn inert(&mut self, rw: &PassRewriter<'_, '_>, o: OpId) -> bool {
+        let ctx = rw.ctx();
+        let data = rw.ssa().op(o).data();
         let Some(k) = data.kind() else { return false };
         let k = k as usize;
         if self.inert.len() <= k {
             self.inert.resize(k + 1, 0);
         }
         if self.inert[k] == 0 {
-            let (b, name) = (self.behaviors, data.name());
+            let (b, name) = (rw.behaviors(), data.name());
             let traits = [
                 Traits::CONSTANT_LIKE,
                 Traits::IS_IDEMPOTENT,
@@ -479,23 +470,23 @@ impl Driver<'_> {
                 Traits::NO_MEMORY_EFFECT,
                 Traits::HAS_RECURSIVE_MEMORY_EFFECTS,
             ];
-            let idle = !traits.iter().any(|t| self.ctx.has_trait(data, t))
-                && !b.fold().covers(ssa, o)
+            let idle = !traits.iter().any(|t| rw.ctx().has_trait(data, t))
+                && !b.fold().covers(rw.ssa(), o)
                 && !self.pass.rules.covers(ctx.sym_str(name))
-                && self.dialects.mem_access(self.ctx, ssa, o).is_none();
+                && rw.dialects().mem_access(rw.ctx(), rw.ssa(), o).is_none();
             self.inert[k] = if idle { 1 } else { 2 };
         }
         self.inert[k] == 1
     }
 
     /// 删掉 `o`
-    fn erase(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
-        // 没有 region 的 op（多数）：不经 Rewriter、不分配日志，效果同 `Rewriter::erase` 再 `apply`
-        if ssa.op(o).regions().is_empty() {
+    fn erase(&mut self, rw: &mut PassRewriter<'_, '_>, o: OpId) {
+        // 没有 region 的 op（多数）：不记改动、不分配，效果同记改动的 `Rewriter::erase` 再 `apply`
+        if rw.ssa().op(o).regions().is_empty() {
             let mut revisit: [Option<OpId>; 4] = [None; 4];
             let mut more = Vec::new();
             let mut n = 0;
-            revisit_after_erase(ssa, o, o, true, |d| {
+            revisit_after_erase(rw.ssa(), o, o, true, |d| {
                 if n < revisit.len() {
                     revisit[n] = Some(d);
                 } else {
@@ -503,41 +494,41 @@ impl Driver<'_> {
                 }
                 n += 1;
             });
-            ssa.op_mut(o).erase();
+            rw.erase(o);
             for d in revisit.into_iter().flatten().chain(more) {
-                self.push(ssa, d);
+                self.push(rw, d);
             }
             self.work.remove(o);
             return;
         }
-        let mut rw = RuleRewriter::for_rules(ssa, self.dialects, self.ctx, self.behaviors);
-        rw.erase(o);
-        let log = rw.into_log();
-        self.apply(ssa, log);
+        let mut tracked = rw.tracked();
+        tracked.erase(o);
+        let log = tracked.into_log();
+        self.apply(rw, log);
     }
 
     /// `o` 的各结果改用 `with`
-    fn replace_uses(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, with: &[mlircontext::ValueId]) {
-        // 不经 Rewriter、不分配：使用者按原先的顺序入表（效果同 `Rewriter::replace_all_uses` 再 `apply`）
-        for (i, &new) in with.iter().enumerate().take(ssa.op(o).results().len()) {
-            let old = ssa.op(o).results()[i];
-            for k in 0..ssa.value(old).uses().len() {
-                let u = ssa.value(old).uses()[k].op;
-                self.push(ssa, u);
+    fn replace_uses(&mut self, rw: &mut PassRewriter<'_, '_>, o: OpId, with: &[mlircontext::ValueId]) {
+        // 不记改动、不分配：使用者按原先的顺序入表（效果同记改动的 `Rewriter::replace_all_uses` 再 `apply`）
+        for (i, &new) in with.iter().enumerate().take(rw.ssa().op(o).results().len()) {
+            let old = rw.ssa().op(o).results()[i];
+            for k in 0..rw.ssa().value(old).uses().len() {
+                let u = rw.ssa().value(old).uses()[k].op;
+                self.push(rw, u);
             }
-            ssa.value_mut(old).replace_all_uses(new);
+            rw.replace_all_uses(old, new);
         }
     }
 
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`
-    fn replace(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, rs: Vec<Folded>) -> bool {
-        // 折成一个已有的值（最常见）：不用物化，不经 Rewriter、不分配
+    fn replace(&mut self, rw: &mut PassRewriter<'_, '_>, o: OpId, rs: Vec<Folded>) -> bool {
+        // 折成一个已有的值（最常见）：不用物化，不记改动、不分配
         if let [Folded::Value(v)] = *rs.as_slice() {
-            self.replace_uses(ssa, o, &[v]);
-            self.erase(ssa, o);
+            self.replace_uses(rw, o, &[v]);
+            self.erase(rw, o);
             return true;
         }
-        let mut rw = RuleRewriter::for_rules(ssa, self.dialects, self.ctx, self.behaviors);
+        let mut tracked = rw.tracked();
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
         for (i, r) in rs.into_iter().enumerate() {
@@ -545,45 +536,45 @@ impl Driver<'_> {
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
                     // 只有要物化常量时才取方言名
-                    let dialect = rw.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
-                    let ty = rw.ssa().op(o).data().result_types()[i];
-                    let materialized = self.behaviors.fold().materialize(rw.ssa(), &dialect, a, ty).map(|st| rw.create_state(st, mlircontext::At::Before(o)));
+                    let dialect = tracked.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
+                    let ty = tracked.ssa().op(o).data().result_types()[i];
+                    let materialized = tracked.behaviors().fold().materialize(tracked.ssa(), &dialect, a, ty).map(|st| tracked.create_state(st, mlircontext::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
-                    let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
+                    let Some(c) = materialized.filter(|&c| tracked.ctx().has_trait(tracked.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {
                             made.push(c);
                         }
                         for m in made {
-                            rw.erase(m);
+                            tracked.erase(m);
                         }
-                        let log = rw.into_log();
-                        self.apply(ssa, log);
+                        let log = tracked.into_log();
+                        self.apply(rw, log);
                         return false;
                     };
                     made.push(c);
-                    with.push(rw.ssa().op(c).results()[0]);
+                    with.push(tracked.ssa().op(c).results()[0]);
                 }
             }
         }
-        // 物化出的常量先入表，再由驱动直接改用户、删 `o`（效果同 `Rewriter::replace` 再 `apply`，不分配日志）
-        let log = rw.into_log();
-        self.apply(ssa, log);
-        self.replace_uses(ssa, o, &with);
-        self.erase(ssa, o);
+        // 物化出的常量先入表，再由驱动直接改用户、删 `o`（效果同记改动的 `Rewriter::replace` 再 `apply`，不分配日志）
+        let log = tracked.into_log();
+        self.apply(rw, log);
+        self.replace_uses(rw, o, &with);
+        self.erase(rw, o);
         true
     }
 
     /// `o` 外面最近的隔离 op（或 pass 所在的 op）第一个 region 的入口块
-    fn insertion_block(&self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<BlockId> {
-        let scope = ssa.op(o).ancestors().find(|&p| p == self.root || self.ctx.has_trait(ssa.op(p).data(), Traits::IS_ISOLATED_FROM_ABOVE))?;
-        let r = *ssa.op(scope).regions().first()?;
-        ssa.region(r).blocks().first().copied()
+    fn insertion_block(&self, rw: &PassRewriter<'_, '_>, o: OpId) -> Option<BlockId> {
+        let scope = rw.ssa().op(o).ancestors().find(|&p| p == self.root || rw.ctx().has_trait(rw.ssa().op(p).data(), Traits::IS_ISOLATED_FROM_ABOVE))?;
+        let r = *rw.ssa().op(scope).regions().first()?;
+        rw.ssa().region(r).blocks().first().copied()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use mlircontext::Context;
+    use mlircontext::{Context, StaticSingleAssignment};
     use mlirformat::dialects::{arith, func};
     use mlirformat::{Dialect, Dialects};
 
@@ -612,7 +603,7 @@ mod tests {
         let (ctx, ds) = setup();
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::on("func.func").add(Canonicalize::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::on("func.func").add(Canonicalize::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

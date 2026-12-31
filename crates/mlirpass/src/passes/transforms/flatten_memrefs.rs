@@ -17,11 +17,10 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, StridedLayout, Shaped};
 use mlirformat::dialects::{memref, vector};
-use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 const DYNAMIC: i64 = i64::MIN;
 
@@ -40,12 +39,12 @@ impl<E: Executor + Sync> Pass<E> for FlattenMemRefs {
         "flatten-memref"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let mut t = RuleTable::new();
         t.add(LoadFlatten).add(StoreFlatten).add(VectorLoadFlatten).add(VectorStoreFlatten).add(TransferReadFlatten).add(TransferWriteFlatten).add(AllocFlatten).add(AllocaFlatten);
         t.add(MaskedLoadFlatten).add(MaskedStoreFlatten).add(PrefetchFlatten);
         let d = Canonicalize::with_rules(t).top_down(false);
-        d.run((exec, cx), ssa, op)
+        d.run(exec, rw, op)
     }
 }
 

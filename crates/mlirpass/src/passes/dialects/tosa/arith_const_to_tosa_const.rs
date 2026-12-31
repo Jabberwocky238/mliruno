@@ -5,10 +5,9 @@ use mlirformat::Shaped;
 use functable::Executor;
 use mlircontext::{OpId, Signedness, Ty, TypeData, AttrData, Context, TypeTrait};
 use mlirformat::dialects::{arith, tosa};
-use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 pub struct TosaArithConstantToTosaConst {
     driver: Canonicalize,
@@ -34,8 +33,8 @@ impl<E: Executor + Sync> Pass<E> for TosaArithConstantToTosaConst {
         "tosa-arith-const-to-tosa-const"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

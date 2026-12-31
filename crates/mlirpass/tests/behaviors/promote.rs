@@ -5,9 +5,8 @@ use std::collections::BTreeMap;
 
 use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId};
 use mlirformat::dialects::ub;
-use mlirformat::Dialects;
 use mlircontext::{At, StaticSingleAssignment};
-use mlirpass::{Access, Allocation, Behaviors, Mem2Reg, PromotableRegion, SlotAccess};
+use mlirpass::{Access, Allocation, Behaviors, Mem2Reg, PromotableRegion, RuleRewriter, SlotAccess};
 
 use crate::run_with;
 use crate::test_dialect::{Alloca, Exec, Load, Store};
@@ -18,9 +17,8 @@ impl<'a> Allocation<'a> for Alloca {
         Some((ssa.op(op).results()[0], self.slot))
     }
 
-    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, at: At, _: Ty) -> Option<ValueId> {
-        let op = dialects.create_op(ssa, &ub::PoisonOp { result: self.slot, ..Default::default() }, at);
-        Some(ssa.op(op).results()[0])
+    fn default_value(&self, rw: &mut RuleRewriter<'_, '_>, at: At, _: Ty) -> Option<ValueId> {
+        Some(rw.new_value(&ub::PoisonOp { result: self.slot, ..Default::default() }, at))
     }
 }
 
@@ -42,11 +40,11 @@ impl<'a> PromotableRegion<'a> for Exec {
         !has_stores
     }
 
-    fn setup(&self, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool) -> Vec<(RegionId, ValueId)> {
+    fn setup(&self, _: &mut RuleRewriter<'_, '_>, _: OpId, _: Ty, reaching: ValueId, _: bool) -> Vec<(RegionId, ValueId)> {
         vec![(self.region, reaching)]
     }
 
-    fn finalize(&self, _: &Dialects, _: &mut StaticSingleAssignment<'_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
+    fn finalize(&self, _: &mut RuleRewriter<'_, '_>, _: OpId, _: Ty, reaching: ValueId, _: bool, _: &BTreeMap<BlockId, ValueId>) -> ValueId {
         reaching
     }
 }

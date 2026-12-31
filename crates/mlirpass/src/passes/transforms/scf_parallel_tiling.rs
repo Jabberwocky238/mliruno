@@ -19,7 +19,7 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter};
 
 /// 分块最内层的 `scf.parallel`
 #[derive(Default)]
@@ -71,13 +71,13 @@ impl<E: Executor + Sync> Pass<E> for ScfParallelLoopTiling {
         "scf-parallel-loop-tiling"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
         if self.tile_sizes.contains(&0) {
             return Err(PassError::new(Pass::<E>::name(self), "tile size cannot be 0"));
         }
         let mut loops = Vec::new();
-        innermost(ssa, root, &mut loops);
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        innermost(rw.ssa(), root, &mut loops);
+        let mut rw = rw.tracked();
         for p in loops {
             let Some(x) = rw.ssa().op(p).get::<scf::ParallelOp>() else { continue };
             if x.init_vals.is_empty() {

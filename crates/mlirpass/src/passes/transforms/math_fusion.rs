@@ -10,10 +10,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::{arith, math};
-use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 use arith::FastMathFlags;
 
@@ -36,8 +35,8 @@ impl<E: Executor + Sync> Pass<E> for MathUpliftToFma {
         "math-uplift-to-fma"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 
@@ -85,8 +84,8 @@ impl<E: Executor + Sync> Pass<E> for MathSincosFusion {
         "math-sincos-fusion"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

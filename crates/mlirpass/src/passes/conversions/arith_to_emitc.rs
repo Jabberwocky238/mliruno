@@ -12,13 +12,13 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{AttrData, OpId, Signedness, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{arith, emitc};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 use mlirformat::Shaped;
 
 use super::emitc_lower::{EmitcTypes, adapt, constant, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
 use crate::behaviors::op_rule;
 use super::{Cast, Lowering};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// arith → emitc
 pub struct ArithToEmitC {
@@ -49,8 +49,8 @@ impl<E: Executor + Sync> Pass<E> for ArithToEmitC {
         "convert-arith-to-emitc"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

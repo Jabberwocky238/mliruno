@@ -20,7 +20,7 @@ use mlircontext::AttrTrait;
 use mlirformat::dialects::gpu;
 use mlirformat::dialects::xevm;
 use mlirformat::dialects::xegpu;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -29,12 +29,11 @@ use mlircontext::{Attr, AttrData, Dim, TypeData, OpId, Ty, ValueId, Context, Typ
 use mlirformat::{Shaped, Const};
 use mlirformat::dialects::memref::ExtractStridedMetadataOp;
 use mlirformat::dialects::{arith, builtin, index, memref, vector};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use super::llvm_const::lanes;
-use super::Build;
 use crate::passes::Ofr;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassRewriter, PassError};
 
 /// convert-xegpu-to-xevm
 pub struct XegpuToXevm {
@@ -65,23 +64,22 @@ impl<E: Executor + Sync> Pass<E> for XegpuToXevm {
         "convert-xegpu-to-xevm"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| {
-            let n = ssa.op(o).name();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let ops: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| {
+            let n = rw.ssa().op(o).name();
             n.starts_with("xegpu.") || n == "arith.extf" || n == "arith.truncf"
         }).collect();
-        let mut b = Build::new(ssa, cx.dialects());
         let mut c = Conv { map: BTreeMap::new(), mats: BTreeMap::new(), index: ctx.int(if self.index64 { 64 } else { 32 }), dead: Vec::new() };
         for o in ops {
-            if !b.ssa.op(o).exists() {
+            if !rw.ssa().op(o).exists() {
                 continue;
             }
-            let _ = nd::lower(&mut c, &mut b, o) || compute::lower(&mut c, &mut b, o) || gather::lower(&mut c, &mut b, o) || matrix::lower(&mut c, &mut b, o);
+            let _ = nd::lower(&mut c, rw, o) || compute::lower(&mut c, rw, o) || gather::lower(&mut c, rw, o) || matrix::lower(&mut c, rw, o);
         }
         for &o in c.dead.iter().rev() {
-            if b.ssa.op(o).exists() && b.ssa.op(o).results().iter().all(|&r| !b.ssa.value(r).has_uses()) {
-                b.ssa.op_mut(o).erase();
+            if rw.ssa().op(o).exists() && rw.ssa().op(o).results().iter().all(|&r| !rw.ssa().value(r).has_uses()) {
+                rw.erase(o);
             }
         }
         Ok(())
@@ -107,21 +105,21 @@ struct Cursor {
 
 impl Cursor {
     /// 值 `v` 定义之后（块参数为块开头）
-    fn after_def(b: &Build<'_, '_>, v: ValueId) -> Self {
-        let at = match b.ssa.value(v).defining_op() {
+    fn after_def(rw: &PassRewriter<'_, '_>, v: ValueId) -> Self {
+        let at = match rw.ssa().value(v).defining_op() {
             Some(d) => At::After(d),
-            None => At::Start(b.ssa.value(v).block().expect("值要么由 op 定义，要么是块参数")),
+            None => At::Start(rw.ssa().value(v).block().expect("值要么由 op 定义，要么是块参数")),
         };
         Self { at }
     }
 
-    fn put<T>(&mut self, b: &mut Build<'_, '_>, t: &T) -> ValueId
+    fn put<T>(&mut self, rw: &mut PassRewriter<'_, '_>, t: &T) -> ValueId
     where
         for<'x> T: mlircontext::Op,
     {
-        let o = b.op(t, self.at);
+        let o = rw.create_at(t, self.at);
         self.at = At::After(o);
-        b.ssa.op(o).results()[0]
+        rw.ssa().op(o).results()[0]
     }
 }
 
@@ -161,51 +159,51 @@ fn mixed(ctx: &Context, statics: Option<Attr>, dynamic: &[ValueId]) -> Vec<Ofr> 
 
 impl Conv {
     /// 整数值换成 `to`（同上游 `getValueOrCreateCastToIndexLike`）：index 用 index_cast，宽的截断，窄的有符号扩展
-    fn cast_int(b: &mut Build<'_, '_>, v: ValueId, to: Ty, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
-        let from = b.ty(v);
+    fn cast_int(rw: &mut PassRewriter<'_, '_>, v: ValueId, to: Ty, at: At) -> ValueId {
+        let ctx = rw.ctx();
+        let from = rw.ty_of(v);
         if from == to {
             return v;
         }
         if matches!(from, Ty::INDEX) || matches!(to, Ty::INDEX) {
-            return b.value(&arith::IndexCast { input: v, out: to, ..Default::default() }, at);
+            return rw.new_value(&arith::IndexCast { input: v, out: to, ..Default::default() }, at);
         }
         if bits(ctx, from) > bits(ctx, to) {
-            b.value(&arith::TruncI { input: v, out: to, ..Default::default() }, at)
+            rw.new_value(&arith::TruncI { input: v, out: to, ..Default::default() }, at)
         } else {
-            b.value(&arith::ExtSI { input: v, out: to, ..Default::default() }, at)
+            rw.new_value(&arith::ExtSI { input: v, out: to, ..Default::default() }, at)
         }
     }
 
     /// 常量或值换成 `to` 类型的整数：常量按 i64 物化再转（同上游 `getValueOrCreateConstantIntOp`）
-    fn ofr(b: &mut Build<'_, '_>, x: &Ofr, to: Ty, at: At) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
+    fn ofr(rw: &mut PassRewriter<'_, '_>, x: &Ofr, to: Ty, at: At) -> ValueId {
+        let ctx = rw.ctx();
         let v = match *x {
             Ofr::V(v) => v,
-            Ofr::C(k) => b.int_const(ctx, 64, k, at),
+            Ofr::C(k) => rw.int_const(ctx, 64, k, at),
         };
-        Self::cast_int(b, v, to, at)
+        Self::cast_int(rw, v, to, at)
     }
 
     /// 源操作数 `v` 转换后的值：tensor_desc 取表；memref 物化成基址整数；无符号整数转成无符号位的同宽整数；其余原样
-    fn operand(&mut self, b: &mut Build<'_, '_>, v: ValueId) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
+    fn operand(&mut self, rw: &mut PassRewriter<'_, '_>, v: ValueId) -> ValueId {
+        let ctx = rw.ctx();
         if let Some(&n) = self.map.get(&v).or_else(|| self.mats.get(&v)) {
             return n;
         }
-        let t = b.ty(v);
+        let t = rw.ty_of(v);
         let n = if let Some(m) = Shaped::memref(t, ctx) {
-            let Some(n) = self.memref_addr(b, v, &m.clone()) else { return v };
+            let Some(n) = self.memref_addr(rw, v, &m.clone()) else { return v };
             n
         } else if let TypeData::Integer { width, signedness: mlircontext::Signedness::Unsigned } = ctx.ty_data(t) {
-            let mut c = Cursor::after_def(b, v);
-            let i = c.put(b, &index::CastUOp { input: v, output: Ty::INDEX, ..Default::default() });
-            c.put(b, &arith::IndexCastUI { input: i, out: ctx.int(*width), ..Default::default() })
+            let mut c = Cursor::after_def(rw, v);
+            let i = c.put(rw, &index::CastUOp { input: v, output: Ty::INDEX, ..Default::default() });
+            c.put(rw, &arith::IndexCastUI { input: i, out: ctx.int(*width), ..Default::default() })
         } else if matches!(t, Ty::INDEX) {
             // 标量 index 没有登记物化：同上游留一个 unrealized_conversion_cast
-            Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.index], ..Default::default() })
+            Cursor::after_def(rw, v).put(rw, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.index], ..Default::default() })
         } else if let Some(ct) = self.convert(ctx, t).filter(|ct| ct != &t) {
-            Self::vector_cast(b, v, ct, Cursor::after_def(b, v))
+            Self::vector_cast(rw, v, ct, Cursor::after_def(rw, v))
         } else {
             return v;
         };
@@ -230,69 +228,69 @@ impl Conv {
     }
 
     /// 向量值 `v` 物化成转换后的类型 `to`（同上游目标物化 `vectorToSingleElement` / `vectorToVector`）
-    fn vector_cast(b: &mut Build<'_, '_>, v: ValueId, to: Ty, mut c: Cursor) -> ValueId {
-        let ctx = &b.ssa.ctx().clone();
-        let t = b.ty(v);
+    fn vector_cast(rw: &mut PassRewriter<'_, '_>, v: ValueId, to: Ty, mut c: Cursor) -> ValueId {
+        let ctx = rw.ctx();
+        let t = rw.ty_of(v);
         let e = ctx.elem(t);
         if Shaped::of(to, ctx).and_then(|s| s.shape).is_none() {
             let rank = Shaped::of(t, ctx).and_then(|s| s.shape).map_or(0, <[Dim]>::len);
-            let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: ctx.dense_array(64, &alloc::vec![0i64; rank]), result: e, ..Default::default() });
+            let mut x = c.put(rw, &vector::ExtractOp { source: v, static_position: ctx.dense_array(64, &alloc::vec![0i64; rank]), result: e, ..Default::default() });
             if matches!(e, Ty::INDEX) {
-                x = c.put(b, &arith::IndexCastUI { input: x, out: to, ..Default::default() });
+                x = c.put(rw, &arith::IndexCastUI { input: x, out: to, ..Default::default() });
             } else if e != to {
-                x = c.put(b, &arith::Bitcast { input: x, out: to, ..Default::default() });
+                x = c.put(rw, &arith::Bitcast { input: x, out: to, ..Default::default() });
             }
             return x;
         }
         let mut x = v;
         if Shaped::of(t, ctx).and_then(|s| s.shape) != Shaped::of(to, ctx).and_then(|s| s.shape) {
-            x = c.put(b, &vector::ShapeCastOp { source: x, result: ctx.vector(&[lanes(ctx, to)], e), ..Default::default() });
+            x = c.put(rw, &vector::ShapeCastOp { source: x, result: ctx.vector(&[lanes(ctx, to)], e), ..Default::default() });
         }
         if e != ctx.elem(to) {
-            x = c.put(b, &vector::BitCastOp { source: x, result: to, ..Default::default() });
+            x = c.put(rw, &vector::BitCastOp { source: x, result: to, ..Default::default() });
         }
         x
     }
 
     /// memref → 基址 + 偏移字节数（同上游 `memrefToIntMaterializationCast`）
-    fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &Shaped<'_>) -> Option<ValueId> {
-        let ctx = &b.ssa.ctx().clone();
+    fn memref_addr(&self, rw: &mut PassRewriter<'_, '_>, v: ValueId, m: &Shaped<'_>) -> Option<ValueId> {
+        let ctx = rw.ctx();
         let shared = m.memory_space(ctx).is_some_and(|s| {
             ctx.attr_data(s).as_i64() == Some(3) || xevm::AddrSpace::of(s, ctx) == Some(xevm::AddrSpace::shared) || gpu::AddressSpace::of(s, ctx) == Some(gpu::AddressSpace::workgroup)
         });
         let to = if shared { Ty::I32 } else { self.index };
         let elem_bytes = bits(ctx, m.elem) / 8;
         let off = m.strides_and_offset(ctx).map(|(_, o)| o).filter(|&o| o != Shaped::DYNAMIC);
-        let mut c = Cursor::after_def(b, v);
+        let mut c = Cursor::after_def(rw, v);
         let (addr, offset) = match off {
             Some(off) => {
-                let addr = c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: v, aligned_pointer: Ty::INDEX, ..Default::default() });
-                (addr, c.put(b, &arith::Constant { value: ctx.integer(i128::from(off), Ty::INDEX), result: Ty::INDEX, ..Default::default() }))
+                let addr = c.put(rw, &memref::ExtractAlignedPointerAsIndexOp { source: v, aligned_pointer: Ty::INDEX, ..Default::default() });
+                (addr, c.put(rw, &arith::Constant { value: ctx.integer(i128::from(off), Ty::INDEX), result: Ty::INDEX, ..Default::default() }))
             }
             None => {
                 // 偏移是动态的：取步长元数据里的基缓冲与偏移
                 let rank = m.dims()?.len();
                 let base_ty = ctx.shaped(Shaped { shape: Some(&[]), extras: m.memory_space(ctx).as_slice(), ..*m });
                 let meta = ExtractStridedMetadataOp { source: v, base_buffer: base_ty, offset: mlircontext::Ty::INDEX, sizes: alloc::vec![mlircontext::Ty::INDEX; rank], strides: alloc::vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
-                let o = b.op(&meta, c.at);
+                let o = rw.create_at(&meta, c.at);
                 c.at = At::After(o);
-                let (buf, offset) = (b.ssa.op(o).results()[0], b.ssa.op(o).results()[1]);
-                (c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Ty::INDEX, ..Default::default() }), offset)
+                let (buf, offset) = (rw.ssa().op(o).results()[0], rw.ssa().op(o).results()[1]);
+                (c.put(rw, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Ty::INDEX, ..Default::default() }), offset)
             }
         };
-        let a = c.put(b, &arith::IndexCastUI { input: addr, out: to, ..Default::default() });
-        let o = c.put(b, &arith::IndexCastUI { input: offset, out: to, ..Default::default() });
-        let bs = c.put(b, &arith::Constant { value: ctx.attr(AttrData::int(elem_bytes.into(), Some(to))), result: to, ..Default::default() });
-        let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: to, ..Default::default() });
-        Some(c.put(b, &arith::AddI { lhs: a, rhs: bo, result: to, ..Default::default() }))
+        let a = c.put(rw, &arith::IndexCastUI { input: addr, out: to, ..Default::default() });
+        let o = c.put(rw, &arith::IndexCastUI { input: offset, out: to, ..Default::default() });
+        let bs = c.put(rw, &arith::Constant { value: ctx.attr(AttrData::int(elem_bytes.into(), Some(to))), result: to, ..Default::default() });
+        let bo = c.put(rw, &arith::MulI { lhs: o, rhs: bs, result: to, ..Default::default() });
+        Some(c.put(rw, &arith::AddI { lhs: a, rhs: bo, result: to, ..Default::default() }))
     }
 
     /// 用转换后的值 `new` 替换 `o` 的结果：类型不同的给剩下的使用者转回原类型（同上游源物化
     /// `singleElementToVector` / `vectorToVector`）
-    fn replace(b: &mut Build<'_, '_>, o: OpId, new: ValueId) {
-        let ctx = &b.ssa.ctx().clone();
-        let old = b.ssa.op(o).results()[0];
-        let (ot, nt) = (b.ty(old), b.ty(new));
+    fn replace(rw: &mut PassRewriter<'_, '_>, o: OpId, new: ValueId) {
+        let ctx = rw.ctx();
+        let old = rw.ssa().op(o).results()[0];
+        let (ot, nt) = (rw.ty_of(old), rw.ty_of(new));
         let at = At::Before(o);
         let v = if ot == nt || Shaped::of(ot, ctx).and_then(|s| s.shape).is_none() {
             new
@@ -300,22 +298,22 @@ impl Conv {
             let oe = ctx.elem(ot);
             let mut x = new;
             if matches!(oe, Ty::INDEX) {
-                x = b.value(&arith::IndexCastUI { input: x, out: Ty::INDEX, ..Default::default() }, at);
+                x = rw.new_value(&arith::IndexCastUI { input: x, out: Ty::INDEX, ..Default::default() }, at);
             } else if oe != nt {
-                x = b.value(&arith::Bitcast { input: x, out: oe, ..Default::default() }, at);
+                x = rw.new_value(&arith::Bitcast { input: x, out: oe, ..Default::default() }, at);
             }
-            b.value(&vector::BroadcastOp { source: x, vector: ot, ..Default::default() }, at)
+            rw.new_value(&vector::BroadcastOp { source: x, vector: ot, ..Default::default() }, at)
         } else {
             let mut x = new;
             if Shaped::of(ot, ctx).and_then(|s| s.shape) != Shaped::of(nt, ctx).and_then(|s| s.shape) {
-                x = b.value(&vector::ShapeCastOp { source: x, result: ctx.vector(&Shaped::dims_of(ot, ctx).unwrap_or_default(), ctx.elem(nt)), ..Default::default() }, at);
+                x = rw.new_value(&vector::ShapeCastOp { source: x, result: ctx.vector(&Shaped::dims_of(ot, ctx).unwrap_or_default(), ctx.elem(nt)), ..Default::default() }, at);
             }
             if ctx.elem(ot) != ctx.elem(nt) {
-                x = b.value(&vector::BitCastOp { source: x, result: ot, ..Default::default() }, at);
+                x = rw.new_value(&vector::BitCastOp { source: x, result: ot, ..Default::default() }, at);
             }
             x
         };
-        b.ssa.op_mut(o).replace(&[v]);
+        rw.replace(o, &[v]);
     }
 }
 

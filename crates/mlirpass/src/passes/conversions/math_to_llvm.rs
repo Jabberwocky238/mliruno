@@ -16,11 +16,10 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, Op, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{llvm, math};
-use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::op_rule;
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, llvm_fastmath, unroll};
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// math → llvm
 pub struct MathToLlvm {
@@ -60,8 +59,8 @@ impl<E: Executor + Sync> Pass<E> for MathToLlvm {
         "convert-math-to-llvm"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

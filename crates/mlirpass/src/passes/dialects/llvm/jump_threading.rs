@@ -32,11 +32,10 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::passes::conversions::Build;
 
 use crate::analysis::{block_in, loops, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 复制的合流块里纯运算的条数上限（同 LLVM `jump-threading-threshold` 的 6 条起步）
 const MAX_DUP: usize = 6;
@@ -221,16 +220,15 @@ fn forwarded(ssa: &StaticSingleAssignment<'_>, b: BlockId, values: &[Folded]) ->
 }
 
 /// 传给块 `b` 的值做成 SSA 值，常量建在 `at`
-fn materialize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, b: BlockId, values: &[Folded], at: At) -> Vec<ValueId> {
-    let ctx = cx.ctx();
-    let args = ssa.block(b).args().to_vec();
-    let mut b = Build::new(ssa, cx.dialects());
+fn materialize(rw: &mut PassRewriter<'_, '_>, b: BlockId, values: &[Folded], at: At) -> Vec<ValueId> {
+    let ctx = rw.ctx();
+    let args = rw.ssa().block(b).args().to_vec();
     let make = |(a, v): (ValueId, &Folded)| match *v {
         Folded::Value(v) => v,
         Folded::Int(k) => {
-            let res = b.ssa.value(a).ty();
+            let res = rw.ssa().value(a).ty();
             let k = ctx.scalar_int_width(res).map_or(k as i64, |w| crate::analysis::sext(k, w));
-            b.value(&llvm::ConstantOp { value: ctx.integer(i128::from(k), res), res, ..Default::default() }, at)
+            rw.new_value(&llvm::ConstantOp { value: ctx.integer(i128::from(k), res), res, ..Default::default() }, at)
         }
     };
     args.into_iter().zip(values).map(make).collect()
@@ -252,16 +250,15 @@ fn settles_select(ssa: &StaticSingleAssignment<'_>, b: BlockId, values: &[Folded
 }
 
 /// 复制返回块 `b`，块参数换成 `values`（折得掉的运算留给之后的 instcombine）
-fn copy_return(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, b: BlockId, values: &[Folded]) -> BlockId {
-    let copy = ssa.region_mut(r).add_block();
-    let incoming = materialize(cx, ssa, b, values, At::End(copy));
+fn copy_return(rw: &mut PassRewriter<'_, '_>, r: RegionId, b: BlockId, values: &[Folded]) -> BlockId {
+    let copy = rw.add_block(r);
+    let incoming = materialize(rw, b, values, At::End(copy));
     let mut map = Mapping::new();
-    for (a, v) in ssa.block(b).args().to_vec().into_iter().zip(incoming) {
+    for (a, v) in rw.ssa().block(b).args().to_vec().into_iter().zip(incoming) {
         map.map_value(a, v);
     }
-    for o in ssa.block(b).ops().collect::<Vec<_>>() {
-        let c = ssa.op_mut(o).clone_op(&mut map);
-        ssa.op_mut(c).insert(At::End(copy));
+    for o in rw.ssa().block(b).ops().collect::<Vec<_>>() {
+        rw.clone(o, &mut map, At::End(copy));
     }
     copy
 }
@@ -275,20 +272,20 @@ impl<E: Executor + Sync> Pass<E> for JumpThreading {
         true
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
-            let children = isolated_children(ctx, ssa, op);
-            return run_each((exec, cx), self, ssa, children);
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        if !ctx.has_trait(rw.ssa().op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || rw.ssa().op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
+            let children = isolated_children(rw.ssa(), op);
+            return run_each(exec, self, rw, children);
         }
-        for r in ssa.op(op).regions().to_vec() {
-            self.thread_known(cx, ssa, r);
+        for r in rw.ssa().op(op).regions().to_vec() {
+            self.thread_known(rw, r);
             for _ in 0..MAX_THREADS {
-                if !self.thread_one(cx, ssa, r) {
+                if !self.thread_one(rw, r) {
                     break;
                 }
             }
-            self.forward_folded(cx, ssa, r);
+            self.forward_folded(rw, r);
         }
         Ok(())
     }
@@ -297,9 +294,9 @@ impl<E: Executor + Sync> Pass<E> for JumpThreading {
 impl JumpThreading {
     /// 入边上条件已定的块直接跳过（见模块说明的第二种形状）。一遍做完：只改前驱的去向，不复制、不删块，
     /// 事实按改之前的控制流图取——跳过的块不定义块外用到的值，每条走得到的路只是少经过几个这样的块，原来成立的条件照样成立
-    fn thread_known(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
-        let branches = cx.behaviors().branch();
-        let Some(cfg) = Cfg::new(ssa, r) else { return };
+    fn thread_known(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+        let branches = rw.behaviors().branch();
+        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
         let headers: Vec<usize> = loops(&cfg).iter().map(|l| l.header).collect();
         // 能跳过的块：没有块参数，只有结果不出块的纯运算，末尾是两个去向不同的 cond_br（不是循环头、不跳回自己）
         let skippable = |ssa: &StaticSingleAssignment<'_>, bi: usize| -> Option<llvm::CondBrOp> {
@@ -318,7 +315,7 @@ impl JumpThreading {
             ok.then_some(cb)
         };
         for bi in 1..cfg.blocks.len() {
-            if !cfg.reachable(bi) || skippable(ssa, bi).is_none() {
+            if !cfg.reachable(bi) || skippable(rw.ssa(), bi).is_none() {
                 continue;
             }
             let b = cfg.blocks[bi];
@@ -326,32 +323,32 @@ impl JumpThreading {
                 if pi == bi || !cfg.reachable(pi) {
                     continue;
                 }
-                let Some(pt) = ssa.block(cfg.blocks[pi]).last_op() else { continue };
-                if !ssa.op(pt).is::<llvm::BrOp>() && !ssa.op(pt).is::<llvm::CondBrOp>() {
+                let Some(pt) = rw.ssa().block(cfg.blocks[pi]).last_op() else { continue };
+                if !rw.ssa().op(pt).is::<llvm::BrOp>() && !rw.ssa().op(pt).is::<llvm::CondBrOp>() {
                     continue;
                 }
-                if !branches.is_branch(ssa, pt) {
+                if !branches.is_branch(rw.ssa(), pt) {
                     continue;
                 }
-                let slots: Vec<usize> = ssa.op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
+                let slots: Vec<usize> = rw.ssa().op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
                 for slot in slots {
-                    let facts = edge_facts(ssa, &cfg, pi, pt, slot);
+                    let facts = edge_facts(rw.ssa(), &cfg, pi, pt, slot);
                     if facts.is_empty() {
                         continue;
                     }
                     // 顺着已定的条件往下走，停在第一个定不下的块
                     let (mut at, mut operands) = (bi, None);
                     for _ in 0..MAX_HOPS {
-                        let Some(cb) = skippable(ssa, at) else { break };
-                        let Some(taken) = known(ssa, cb.condition, &facts) else { break };
+                        let Some(cb) = skippable(rw.ssa(), at) else { break };
+                        let Some(taken) = known(rw.ssa(), cb.condition, &facts) else { break };
                         let (s, ops) = if taken { (cb.true_dest, cb.true_dest_operands) } else { (cb.false_dest, cb.false_dest_operands) };
                         // 不进循环头、不添回边（同第一种形状）
                         let Some(si) = cfg.index(s).filter(|&si| si != pi && !headers.contains(&si) && !cfg.dominates(si, pi)) else { break };
                         (at, operands) = (si, Some(ops));
                     }
                     if let Some(ops) = operands {
-                        branches.set_operands(ssa, pt, slot, ops);
-                        ssa.op_mut(pt).set_successor(slot, cfg.blocks[at]);
+                        rw.set_branch_operands(pt, slot, ops);
+                        rw.set_successor(pt, slot, cfg.blocks[at]);
                     }
                 }
             }
@@ -360,85 +357,85 @@ impl JumpThreading {
 
     /// 入边上的常量把块里的运算全折掉时，入边直接带着结果去它的后继（见模块说明的第三种形状）。一遍做完：只改前驱的去向，
     /// 不复制、不删块；每条入边每过一个块只看它那至多 [`MAX_DUP_TOTAL`] 条运算
-    fn forward_folded(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
-        let branches = cx.behaviors().branch();
-        let Some(cfg) = Cfg::new(ssa, r) else { return };
+    fn forward_folded(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+        let branches = rw.behaviors().branch();
+        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
         let headers: IdSet<BlockId> = loops(&cfg).iter().map(|l| cfg.blocks[l.header]).collect();
         // 能越过的块（不是入口、不是循环头，后继也不是：不改循环的入边和回边）
         let skippable: IdSet<BlockId> = (1..cfg.blocks.len())
             .map(|i| cfg.blocks[i])
             .filter(|&b| {
-                let Some(term) = ssa.block(b).last_op() else { return false };
-                let inside = |o: OpId| o == term || (cheap(ssa, o) && ssa.op(o).results().iter().all(|&v| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b))));
-                let args_inside = || ssa.block(b).args().iter().all(|&a| ssa.value(a).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b)));
+                let Some(term) = rw.ssa().block(b).last_op() else { return false };
+                let inside = |o: OpId| o == term || (cheap(rw.ssa(), o) && rw.ssa().op(o).results().iter().all(|&v| rw.ssa().value(v).uses().iter().all(|u| rw.ssa().op(u.op).parent_block() == Some(b))));
+                let args_inside = || rw.ssa().block(b).args().iter().all(|&a| rw.ssa().value(a).uses().iter().all(|u| rw.ssa().op(u.op).parent_block() == Some(b)));
                 !headers.contains(&b)
-                    && ssa.op(term).is::<llvm::BrOp>()
-                    && !headers.contains(&ssa.op(term).successors()[0])
-                    && !ssa.block(b).args().is_empty()
-                    && ssa.block(b).len() <= MAX_DUP_TOTAL + 1
+                    && rw.ssa().op(term).is::<llvm::BrOp>()
+                    && !headers.contains(&rw.ssa().op(term).successors()[0])
+                    && !rw.ssa().block(b).args().is_empty()
+                    && rw.ssa().block(b).len() <= MAX_DUP_TOTAL + 1
                     && args_inside()
-                    && ssa.block(b).ops().all(inside)
+                    && rw.ssa().block(b).ops().all(inside)
             })
             .collect();
         // 能按入边复制的返回块（没有后继，里面的值不会在块外用）
         let returns: IdSet<BlockId> = (1..cfg.blocks.len())
             .map(|i| cfg.blocks[i])
             .filter(|&b| {
-                let block = ssa.block(b);
-                block.last_op().is_some_and(|t| ssa.op(t).is::<llvm::ReturnOp>())
+                let block = rw.ssa().block(b);
+                block.last_op().is_some_and(|t| rw.ssa().op(t).is::<llvm::ReturnOp>())
                     && !block.args().is_empty()
                     && block.len() <= MAX_DUP_TOTAL + 1
-                    && block.ops().all(|o| cheap(ssa, o) || ssa.op(o).is::<llvm::InsertValueOp>() || ssa.op(o).is::<llvm::ReturnOp>())
+                    && block.ops().all(|o| cheap(rw.ssa(), o) || rw.ssa().op(o).is::<llvm::InsertValueOp>() || rw.ssa().op(o).is::<llvm::ReturnOp>())
             })
             .collect();
         let mut copies: BTreeMap<(BlockId, Vec<Folded>), BlockId> = BTreeMap::new();
         for (bi, &b) in cfg.blocks.iter().enumerate().filter(|(_, b)| skippable.contains(b) || returns.contains(b)) {
             for &pi in cfg.preds[bi].iter().filter(|&&pi| cfg.reachable(pi)) {
-                let Some(pt) = ssa.block(cfg.blocks[pi]).last_op() else { continue };
-                if !ssa.op(pt).is::<llvm::BrOp>() && !ssa.op(pt).is::<llvm::CondBrOp>() {
+                let Some(pt) = rw.ssa().block(cfg.blocks[pi]).last_op() else { continue };
+                if !rw.ssa().op(pt).is::<llvm::BrOp>() && !rw.ssa().op(pt).is::<llvm::CondBrOp>() {
                     continue;
                 }
-                if !branches.is_branch(ssa, pt) {
+                if !branches.is_branch(rw.ssa(), pt) {
                     continue;
                 }
-                for slot in 0..ssa.op(pt).successors().len() {
+                for slot in 0..rw.ssa().op(pt).successors().len() {
                     // 前面的块可能已经把这条边改走了
-                    if ssa.op(pt).successors()[slot] != b {
+                    if rw.ssa().op(pt).successors()[slot] != b {
                         continue;
                     }
-                    let Some(incoming) = branches.operands(ssa, pt, slot) else { continue };
-                    let mut values: Vec<Folded> = incoming.iter().map(|&v| ssa.const_u64(v).map_or(Folded::Value(v), Folded::Int)).collect();
+                    let Some(incoming) = branches.operands(rw.ssa(), pt, slot) else { continue };
+                    let mut values: Vec<Folded> = incoming.iter().map(|&v| rw.ssa().const_u64(v).map_or(Folded::Value(v), Folded::Int)).collect();
                     let (mut at, mut done) = (b, None);
                     for _ in 0..MAX_HOPS {
                         if !skippable.contains(&at) {
                             break;
                         }
-                        let Some((next, out, folded)) = forwarded(ssa, at, &values) else { break };
+                        let Some((next, out, folded)) = forwarded(rw.ssa(), at, &values) else { break };
                         (at, values) = (next, out);
                         // 只在真折掉了运算的地方停：单纯转手的块留给 simplify-cfg
                         if folded {
                             done = Some((at, values.clone()));
                         }
                     }
-                    let (dest, operands) = if returns.contains(&at) && settles_select(ssa, at, &values) {
-                        let copy = *copies.entry((at, values)).or_insert_with_key(|(b, values)| copy_return(cx, ssa, r, *b, values));
+                    let (dest, operands) = if returns.contains(&at) && settles_select(rw.ssa(), at, &values) {
+                        let copy = *copies.entry((at, values)).or_insert_with_key(|(b, values)| copy_return(rw, r, *b, values));
                         (copy, Vec::new())
                     } else if let Some((dest, values)) = done {
-                        (dest, materialize(cx, ssa, dest, &values, At::Before(pt)))
+                        (dest, materialize(rw, dest, &values, At::Before(pt)))
                     } else {
                         continue;
                     };
-                    branches.set_operands(ssa, pt, slot, operands);
-                    ssa.op_mut(pt).set_successor(slot, dest);
+                    rw.set_branch_operands(pt, slot, operands);
+                    rw.set_successor(pt, slot, dest);
                 }
             }
         }
     }
 
     /// 找一处能做的做掉；做了返回真
-    fn thread_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
-        let branches = cx.behaviors().branch();
-        let Some(cfg) = Cfg::new(ssa, r) else { return false };
+    fn thread_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
+        let branches = rw.behaviors().branch();
+        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return false };
         // 不穿过循环头（同 LLVM JumpThreading 的 LoopHeaders）：进循环的前驱传常量初值时会复制循环头、剥出一圈，
         // 循环形状坏了展开 / 向量化就认不出（ops::matmul4 的读 19 → 62）
         let headers: Vec<usize> = loops(&cfg).iter().map(|l| l.header).collect();
@@ -447,24 +444,24 @@ impl JumpThreading {
                 continue;
             }
             let b = cfg.blocks[bi];
-            let Some(term) = ssa.block(b).last_op() else { continue };
-            let Some(cb) = ssa.op(term).get::<llvm::CondBrOp>() else { continue };
+            let Some(term) = rw.ssa().block(b).last_op() else { continue };
+            let Some(cb) = rw.ssa().op(term).get::<llvm::CondBrOp>() else { continue };
             if cb.true_dest == cb.false_dest || cb.true_dest == b || cb.false_dest == b {
                 continue;
             }
-            let ops: Vec<OpId> = ssa.block(b).ops().filter(|&o| o != term).collect();
+            let ops: Vec<OpId> = rw.ssa().block(b).ops().filter(|&o| o != term).collect();
             // 复制上限只计代入常量后折不成常量的运算（同 LLVM 的代价估计扣掉会折掉的指令），总数另设上限 MAX_DUP_TOTAL——
             // hex decode 里 GenericShunt 的 Option<Result<u8>> 判别值合流块十来条运算，判别值传常量时几乎全部折掉。
             // 两块穿透时 B 里允许读写；单块穿透仍只认纯运算（见下面 eval 前的判断）
             // lifetime.start / end 也算（复制到每条路径上各执行一次，语义不变）——hashbrown
             // entry() 的 RustcEntry 合流块里有 lifetime.end，判别值是常量却不穿，表的地址经块参数 / ptrtoint 流走，SROA 拆不开
             // HashMap，插入循环每圈从栈上重读表的字段（map 1.22×）
-            let marker = |o: OpId| ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>();
-            if ops.len() > MAX_DUP_TOTAL || !ops.iter().all(|&o| dupable(ssa, o) || marker(o)) {
+            let marker = |o: OpId| rw.ssa().op(o).is::<llvm::LifetimeStartOp>() || rw.ssa().op(o).is::<llvm::LifetimeEndOp>();
+            if ops.len() > MAX_DUP_TOTAL || !ops.iter().all(|&o| dupable(rw.ssa(), o) || marker(o)) {
                 continue;
             }
-            let b_pure = ops.iter().all(|&o| cheap(ssa, o) || marker(o));
-            let args: Vec<ValueId> = ssa.block(b).args().to_vec();
+            let b_pure = ops.iter().all(|&o| cheap(rw.ssa(), o) || marker(o));
+            let args: Vec<ValueId> = rw.ssa().block(b).args().to_vec();
             if args.is_empty() {
                 continue;
             }
@@ -473,35 +470,35 @@ impl JumpThreading {
             // 等于比较的那个值，走到 memmove，那条路上长度是常量 4
             for &pi in &cfg.preds[bi] {
                 let p = cfg.blocks[pi];
-                let Some(pt) = ssa.block(p).last_op() else { continue };
-                let is_br = ssa.op(pt).is::<llvm::BrOp>();
+                let Some(pt) = rw.ssa().block(p).last_op() else { continue };
+                let is_br = rw.ssa().op(pt).is::<llvm::BrOp>();
                 // 边模式只认 cond_br 的边，前驱不能是 B 自己（自环边：复制的块又用 B 里的值，修补不对，libm 寄存器分配
                 // 报 EntryLivein）
-                if !is_br && !(ssa.op(pt).is::<llvm::CondBrOp>() && p != b) {
+                if !is_br && !(rw.ssa().op(pt).is::<llvm::CondBrOp>() && p != b) {
                     continue;
                 }
-                if !branches.is_branch(ssa, pt) {
+                if !branches.is_branch(rw.ssa(), pt) {
                     continue;
                 }
-                let slots: Vec<usize> = ssa.op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
+                let slots: Vec<usize> = rw.ssa().op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
                 for slot in slots {
-                let Some(incoming) = branches.operands(ssa, pt, slot) else { continue };
+                let Some(incoming) = branches.operands(rw.ssa(), pt, slot) else { continue };
                 if incoming.len() != args.len() {
                     continue;
                 }
-                let env: Vec<(ValueId, u64)> = args.iter().zip(&incoming).filter_map(|(&a, &v)| Some((a, ssa.const_u64(v)?))).collect();
-                let idc = ident_cmp(ssa, cb.condition, &args, &incoming);
+                let env: Vec<(ValueId, u64)> = args.iter().zip(&incoming).filter_map(|(&a, &v)| Some((a, rw.ssa().const_u64(v)?))).collect();
+                let idc = ident_cmp(rw.ssa(), cb.condition, &args, &incoming);
                 if env.is_empty() && idc.is_none() {
                     continue;
                 }
-                let Some(c) = eval(ssa, cb.condition, &env, b, 8).or(idc) else {
+                let Some(c) = eval(rw.ssa(), cb.condition, &env, b, 8).or(idc) else {
                     if !is_br {
                         continue;
                     }
                     // 穿过两个块（同 LLVM threadThroughTwoBasicBlocks）：B 的分支与块参数无关、一边是
                     // 直接 unreachable 的块（越界 / 溢出的 panic），另一边 C 只有 B 一个前驱、C 的分支由 B 的块参数定——hex decode
                     // 的判别值合流块后面先查一次 enumerate 计数溢出、再判判别值
-                    if self.thread_two(cx, ssa, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &incoming, &ops, &env) {
+                    if self.thread_two(rw, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &incoming, &ops, &env) {
                         return true;
                     }
                     continue;
@@ -509,7 +506,7 @@ impl JumpThreading {
                 if !b_pure {
                     continue;
                 }
-                let left = ops.iter().filter(|&&o| ssa.op(o).results().iter().any(|&v| eval(ssa, v, &env, b, 8).is_none())).count();
+                let left = ops.iter().filter(|&&o| rw.ssa().op(o).results().iter().any(|&v| eval(rw.ssa(), v, &env, b, 8).is_none())).count();
                 if left > MAX_DUP {
                     continue;
                 }
@@ -519,7 +516,7 @@ impl JumpThreading {
                     continue;
                 }
                 let _ = t;
-                self.rewrite(cx, ssa, r, (p, pt, slot), b, s, &s_ops, &args, &incoming, &ops);
+                self.rewrite(rw, r, (p, pt, slot), b, s, &s_ops, &args, &incoming, &ops);
                 return true;
                 }
             }
@@ -531,8 +528,7 @@ impl JumpThreading {
     #[allow(clippy::too_many_arguments)]
     fn thread_two(
         &self,
-        cx: PassCx<'_>,
-        ssa: &mut StaticSingleAssignment<'_>,
+        rw: &mut PassRewriter<'_, '_>,
         r: RegionId,
         cfg: &Cfg,
         headers: &[usize],
@@ -544,7 +540,7 @@ impl JumpThreading {
         b_ops: &[OpId],
         env: &[(ValueId, u64)],
     ) -> bool {
-        let cold = |x: BlockId| ssa.block(x).last_op().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>()) && ssa.block(x).len() <= 3;
+        let cold = |x: BlockId| rw.ssa().block(x).last_op().is_some_and(|t| rw.ssa().op(t).is::<llvm::UnreachableOp>()) && rw.ssa().block(x).len() <= 3;
         let (c, c_ops_in, cold_side) = if cold(cb.true_dest) && !cold(cb.false_dest) {
             (cb.false_dest, &cb.false_dest_operands, true)
         } else if cold(cb.false_dest) && !cold(cb.true_dest) {
@@ -557,14 +553,14 @@ impl JumpThreading {
         if !c_ops_in.is_empty() || cfg.preds[ci] != [cfg.index(b).unwrap_or(usize::MAX)] || headers.contains(&ci) || c == b {
             return false;
         }
-        let Some(ct) = ssa.block(c).last_op() else { return false };
-        let Some(ccb) = ssa.op(ct).get::<llvm::CondBrOp>() else { return false };
-        let c_ops: Vec<OpId> = ssa.block(c).ops().filter(|&o| o != ct).collect();
-        if c_ops.len() + b_ops.len() > MAX_DUP_TOTAL || !c_ops.iter().all(|&o| dupable(ssa, o)) || ccb.true_dest == ccb.false_dest {
+        let Some(ct) = rw.ssa().block(c).last_op() else { return false };
+        let Some(ccb) = rw.ssa().op(ct).get::<llvm::CondBrOp>() else { return false };
+        let c_ops: Vec<OpId> = rw.ssa().block(c).ops().filter(|&o| o != ct).collect();
+        if c_ops.len() + b_ops.len() > MAX_DUP_TOTAL || !c_ops.iter().all(|&o| dupable(rw.ssa(), o)) || ccb.true_dest == ccb.false_dest {
             return false;
         }
-        let Some(k) = eval_in(ssa, ccb.condition, env, &[b, c], 8) else { return false };
-        let left = b_ops.iter().chain(&c_ops).filter(|&&o| ssa.op(o).results().iter().any(|&v| eval_in(ssa, v, env, &[b, c], 8).is_none())).count();
+        let Some(k) = eval_in(rw.ssa(), ccb.condition, env, &[b, c], 8) else { return false };
+        let left = b_ops.iter().chain(&c_ops).filter(|&&o| rw.ssa().op(o).results().iter().any(|&v| eval_in(rw.ssa(), v, env, &[b, c], 8).is_none())).count();
         if left > MAX_DUP {
             return false;
         }
@@ -581,47 +577,44 @@ impl JumpThreading {
                 .filter(|(_, us)| !us.is_empty())
                 .collect()
         };
-        let b_defs: Vec<ValueId> = args.iter().copied().chain(b_ops.iter().flat_map(|&o| ssa.op(o).results().to_vec())).collect();
-        let c_defs: Vec<ValueId> = c_ops.iter().flat_map(|&o| ssa.op(o).results().to_vec()).collect();
-        let (bo, co) = (outside(ssa, b_defs), outside(ssa, c_defs));
+        let b_defs: Vec<ValueId> = args.iter().copied().chain(b_ops.iter().flat_map(|&o| rw.ssa().op(o).results().to_vec())).collect();
+        let c_defs: Vec<ValueId> = c_ops.iter().flat_map(|&o| rw.ssa().op(o).results().to_vec()).collect();
+        let (bo, co) = (outside(rw.ssa(), b_defs), outside(rw.ssa(), c_defs));
         // 复制：nb = B 的运算 + B 的分支（C 一侧改到 nc），nc = C 的运算 + 直接跳 S
-        let nb = ssa.region_mut(r).add_block();
-        let nc = ssa.region_mut(r).add_block();
+        let nb = rw.add_block(r);
+        let nc = rw.add_block(r);
         let mut map = Mapping::new();
         for (&a, &v) in args.iter().zip(incoming) {
             map.map_value(a, v);
         }
         for &o in b_ops {
-            let cl = ssa.op_mut(o).clone_op(&mut map);
-            ssa.op_mut(cl).insert(At::End(nb));
+            rw.clone(o, &mut map, At::End(nb));
         }
         map.map_block(c, nc);
-        let bt = ssa.block(b).last_op().expect("B ends in cond_br");
-        let tcl = ssa.op_mut(bt).clone_op(&mut map);
-        ssa.op_mut(tcl).insert(At::End(nb));
+        let bt = rw.ssa().block(b).last_op().expect("B ends in cond_br");
+        rw.clone(bt, &mut map, At::End(nb));
         for &o in &c_ops {
-            let cl = ssa.op_mut(o).clone_op(&mut map);
-            ssa.op_mut(cl).insert(At::End(nc));
+            rw.clone(o, &mut map, At::End(nc));
         }
         let dest_operands: Vec<ValueId> = s_ops.iter().map(|&v| map.value(v)).collect();
-        Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nc));
-        cx.behaviors().branch().set_operands(ssa, pt, 0, Vec::new());
-        ssa.op_mut(pt).set_successor(0, nb);
+        rw.create_at(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nc));
+        rw.set_branch_operands(pt, 0, Vec::new());
+        rw.set_successor(pt, 0, nb);
         let _ = p;
         // SSA 修补
-        let Some(cfg2) = Cfg::new(ssa, r) else { return true };
+        let Some(cfg2) = Cfg::new(rw.ssa(), r) else { return true };
         for (defs, db, cb_) in [(bo, b, nb), (co, c, nc)] {
             let (Some(di), Some(ni)) = (cfg2.index(db), cfg2.index(cb_)) else { continue };
             for (x, _) in defs {
-                let mut up = Updater { cfg: &cfg2, cx, b: di, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
+                let mut up = Updater { cfg: &cfg2, b: di, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
                 let mut kept = Vec::new();
-                while let Some(u) = current_uses(ssa, x, r, &[b, c, nb, nc]).into_iter().find(|u| !kept.contains(&u.op)) {
-                    let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg2.index(q)) else {
+                while let Some(u) = current_uses(rw.ssa(), x, r, &[b, c, nb, nc]).into_iter().find(|u| !kept.contains(&u.op)) {
+                    let Some(ub) = block_in(rw.ssa(), u.op, r).and_then(|q| cfg2.index(q)) else {
                         kept.push(u.op);
                         continue;
                     };
-                    let v = up.value_in(ssa, ub);
-                    replace_in(ssa, u.op, x, v);
+                    let v = up.value_in(rw, ub);
+                    replace_in(rw, u.op, x, v);
                     if v == x {
                         kept.push(u.op);
                     }
@@ -636,8 +629,7 @@ impl JumpThreading {
     #[allow(clippy::too_many_arguments)]
     fn rewrite(
         &self,
-        cx: PassCx<'_>,
-        ssa: &mut StaticSingleAssignment<'_>,
+        rw: &mut PassRewriter<'_, '_>,
         r: RegionId,
         (_p, pt, slot): (BlockId, OpId, usize),
         b: BlockId,
@@ -648,40 +640,39 @@ impl JumpThreading {
         ops: &[OpId],
     ) {
         // B 里定义、在 B 外有用处的值，和这些用处（先记下：之后加的块参数实参也是用处）
-        let defined: Vec<ValueId> = args.iter().copied().chain(ops.iter().flat_map(|&o| ssa.op(o).results().to_vec())).collect();
+        let defined: Vec<ValueId> = args.iter().copied().chain(ops.iter().flat_map(|&o| rw.ssa().op(o).results().to_vec())).collect();
         let outside: Vec<(ValueId, Vec<mlircontext::Use>)> = defined
             .iter()
-            .map(|&x| (x, ssa.value(x).uses().iter().filter(|u| block_in(ssa, u.op, r) != Some(b)).copied().collect::<Vec<_>>()))
+            .map(|&x| (x, rw.ssa().value(x).uses().iter().filter(|u| block_in(rw.ssa(), u.op, r) != Some(b)).copied().collect::<Vec<_>>()))
             .filter(|(_, us)| !us.is_empty())
             .collect();
         // 1. 复制 B 给 P
-        let nb = ssa.region_mut(r).add_block();
+        let nb = rw.add_block(r);
         let mut map = Mapping::new();
         for (&a, &v) in args.iter().zip(incoming) {
             map.map_value(a, v);
         }
         for &o in ops {
-            let c = ssa.op_mut(o).clone_op(&mut map);
-            ssa.op_mut(c).insert(At::End(nb));
+            rw.clone(o, &mut map, At::End(nb));
         }
         let dest_operands: Vec<ValueId> = s_ops.iter().map(|&v| map.value(v)).collect();
-        Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nb));
+        rw.create_at(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nb));
         // 2. P 改跳复制的块
-        cx.behaviors().branch().set_operands(ssa, pt, slot, Vec::new());
-        ssa.op_mut(pt).set_successor(slot, nb);
+        rw.set_branch_operands(pt, slot, Vec::new());
+        rw.set_successor(pt, slot, nb);
         // 3. SSA 修补
-        let Some(cfg) = Cfg::new(ssa, r) else { return };
+        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
         let (Some(bi), Some(ni)) = (cfg.index(b), cfg.index(nb)) else { return };
         for (x, _) in outside {
-            let mut up = Updater { cfg: &cfg, cx, b: bi, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
+            let mut up = Updater { cfg: &cfg, b: bi, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
             let mut kept = Vec::new();
-            while let Some(u) = current_uses(ssa, x, r, &[b, nb]).into_iter().find(|u| !kept.contains(&u.op)) {
-                let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg.index(q)) else {
+            while let Some(u) = current_uses(rw.ssa(), x, r, &[b, nb]).into_iter().find(|u| !kept.contains(&u.op)) {
+                let Some(ub) = block_in(rw.ssa(), u.op, r).and_then(|q| cfg.index(q)) else {
                     kept.push(u.op);
                     continue;
                 };
-                let v = up.value_in(ssa, ub);
-                replace_in(ssa, u.op, x, v);
+                let v = up.value_in(rw, ub);
+                replace_in(rw, u.op, x, v);
                 if v == x {
                     kept.push(u.op);
                 }
@@ -698,17 +689,16 @@ fn current_uses(ssa: &StaticSingleAssignment<'_>, x: ValueId, r: RegionId, skip:
 }
 
 /// op `o` 里现在还是 `x` 的操作数都换成 `v`（按现取的下标：算 `v` 时可能刚往 `o` 追加过实参）
-fn replace_in(ssa: &mut StaticSingleAssignment<'_>, o: OpId, x: ValueId, v: ValueId) {
-    let at: Vec<usize> = ssa.op(o).operands().iter().enumerate().filter(|&(_, &y)| y == x).map(|(i, _)| i).collect();
+fn replace_in(rw: &mut PassRewriter<'_, '_>, o: OpId, x: ValueId, v: ValueId) {
+    let at: Vec<usize> = rw.ssa().op(o).operands().iter().enumerate().filter(|&(_, &y)| y == x).map(|(i, _)| i).collect();
     for i in at {
-        ssa.op_mut(o).set_operand(i, v);
+        rw.set_operand(o, i, v);
     }
 }
 
 /// 一个值在两个定义（B 里的原值 `x`、复制块里的 `xc`）下的 SSA 修补
 struct Updater<'u> {
     cfg: &'u Cfg,
-    cx: PassCx<'u>,
     b: usize,
     nb: usize,
     x: ValueId,
@@ -730,26 +720,26 @@ impl Updater<'_> {
     }
 
     /// 块 `u` 入口的值；多个前驱汇合的块加块参数，接各前驱末尾的值
-    fn value_in(&mut self, ssa: &mut StaticSingleAssignment<'_>, u: usize) -> ValueId {
-        let branches = self.cx.behaviors().branch();
+    fn value_in(&mut self, rw: &mut PassRewriter<'_, '_>, u: usize) -> ValueId {
+        let branches = rw.behaviors().branch();
         // 还没接上值的入边（汇合块，前驱），后进先出
         let mut edges = Vec::new();
-        let value = self.reaching(ssa, u, &mut edges);
+        let value = self.reaching(rw, u, &mut edges);
         while let Some((u, q)) = edges.pop() {
             let v = match self.defined(q) {
                 Some(v) => v,
-                None => self.reaching(ssa, q, &mut edges),
+                None => self.reaching(rw, q, &mut edges),
             };
             let (ub, qb) = (self.cfg.blocks[u], self.cfg.blocks[q]);
-            let Some(term) = ssa.block(qb).last_op() else { continue };
-            if !branches.is_branch(ssa, term) {
+            let Some(term) = rw.ssa().block(qb).last_op() else { continue };
+            if !branches.is_branch(rw.ssa(), term) {
                 continue;
             }
-            let slots: Vec<usize> = ssa.op(term).successors().iter().enumerate().filter(|&(_, &x)| x == ub).map(|(i, _)| i).collect();
+            let slots: Vec<usize> = rw.ssa().op(term).successors().iter().enumerate().filter(|&(_, &x)| x == ub).map(|(i, _)| i).collect();
             for i in slots {
-                let mut ins = branches.operands(ssa, term, i).unwrap_or_default();
+                let mut ins = branches.operands(rw.ssa(), term, i).unwrap_or_default();
                 ins.push(v);
-                branches.set_operands(ssa, term, i, ins);
+                rw.set_branch_operands(term, i, ins);
             }
         }
         value
@@ -757,7 +747,7 @@ impl Updater<'_> {
 
     /// 到达块 `u` 入口的值：只有一个前驱就往上走，直到碰到定义、已知的块、函数入口或汇合块。汇合块在这里加块参数
     /// （先登记，环上不重复加），它的各条入边放进 `edges`
-    fn reaching(&mut self, ssa: &mut StaticSingleAssignment<'_>, mut u: usize, edges: &mut Vec<(usize, usize)>) -> ValueId {
+    fn reaching(&mut self, rw: &mut PassRewriter<'_, '_>, mut u: usize, edges: &mut Vec<(usize, usize)>) -> ValueId {
         let cfg = self.cfg;
         let mut passed = Vec::new();
         let v = loop {
@@ -765,7 +755,7 @@ impl Updater<'_> {
                 break v;
             }
             match cfg.preds[u].as_slice() {
-                [] => break self.poison(ssa),
+                [] => break self.poison(rw),
                 &[q] => {
                     passed.push(u);
                     // 走过的块比函数里的还多：在一个从入口走不到的环里绕圈，给哪个值都行
@@ -775,8 +765,8 @@ impl Updater<'_> {
                     u = q;
                 }
                 preds => {
-                    let ty = ssa.value(self.x).ty();
-                    let a = ssa.block_mut(cfg.blocks[u]).add_arg(ty, None);
+                    let ty = rw.ssa().value(self.x).ty();
+                    let a = rw.add_arg(cfg.blocks[u], ty);
                     self.memo.insert(u, a);
                     edges.extend(preds.iter().rev().map(|&q| (u, q)));
                     break a;
@@ -790,13 +780,13 @@ impl Updater<'_> {
     /// 走到函数入口还没碰到 B / 复制块：这条路上两个定义都到不了（原来的用处由 B 支配，这条路走不到用处），
     /// 给 poison。原来返回 B 里的原值：B 被穿成不可达后，入口进循环头那条边上传的是它，可达块用着不可达块的
     /// 块参数（regex-syntax StrSearcher::next_match debug 构建，erase_unreachable_blocks 报错）
-    fn poison(&mut self, ssa: &mut StaticSingleAssignment<'_>) -> ValueId {
+    fn poison(&mut self, rw: &mut PassRewriter<'_, '_>) -> ValueId {
         if let Some(p) = self.poison {
             return p;
         }
-        let ty = ssa.value(self.x).ty();
+        let ty = rw.ssa().value(self.x).ty();
         let entry = self.cfg.blocks[0];
-        let p = Build::new(ssa, self.cx.dialects()).value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
+        let p = rw.new_value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
         self.poison = Some(p);
         p
     }
@@ -819,7 +809,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(JumpThreading::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(JumpThreading::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -857,7 +847,7 @@ llvm.func @f(%c: i1, %x: i32, %d: i32, %y: i32) {{
             ds.declare(&mut ctx);
             let mut cfg = ds.parse((&crate::test_exec(), &ctx), &src).unwrap();
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
-            let pass = || PassManager::new().add(JumpThreading::new()).run((&crate::one_thread(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+            let pass = || PassManager::new().add(JumpThreading::new()).run(&crate::one_thread(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
             std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, pass).unwrap().join().unwrap());
             let f = ssa.block(ssa.cfg().top()).ops().last().unwrap();
             let blocks = ssa.region(ssa.op(f).regions()[0]).blocks().to_vec();

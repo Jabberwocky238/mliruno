@@ -2,7 +2,7 @@
 
 use functable::MultiThreadExecutor;
 use mlircontext::StaticSingleAssignment;
-use mlirpass::{Behaviors, Canonicalize, PassCx, PassManager, Sccp};
+use mlirpass::{Behaviors, Canonicalize, PassManager, Sccp};
 
 use crate::test_dialect::{Absorb, Constant};
 use crate::{context, dialects, exec};
@@ -26,7 +26,7 @@ fn canonicalize_and_sccp(setup: impl FnOnce(&mut Behaviors)) -> [String; 2] {
     passes.map(|add| {
         let mut cfg = ds.parse((&exec, &ctx), SRC).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        add(PassManager::new()).run((&exec, PassCx::new(&ctx, &ds, &behaviors)), &mut ssa).unwrap();
+        add(PassManager::new()).run(&exec, &ds, &behaviors, &mut ssa).unwrap();
         ds.print((&exec, &ctx), &ssa, false)
     })
 }

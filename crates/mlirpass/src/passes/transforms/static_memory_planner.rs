@@ -15,9 +15,9 @@ use functable::Executor;
 use mlircontext::{Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{func, memref};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 偏移的排法
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,11 +57,10 @@ impl<E: Executor + Sync> Pass<E> for StaticMemoryPlanner {
         "static-memory-planner-analysis"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let funcs: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-            Planning { rw: &mut rw, func: f, algorithm: self.algorithm, arena: self.arena }.run().map_err(|m| PassError::new(Pass::<E>::name(self), m).at(f))?;
+            Planning { rw, func: f, algorithm: self.algorithm, arena: self.arena }.run().map_err(|m| PassError::new(Pass::<E>::name(self), m).at(f))?;
         }
         Ok(())
     }
@@ -80,7 +79,7 @@ struct Candidate {
 
 /// 规划一个函数
 struct Planning<'r, 's, 'a> {
-    rw: &'r mut RuleRewriter<'s, 'a>,
+    rw: &'r mut PassRewriter<'s, 'a>,
     func: OpId,
     algorithm: MemoryPlannerAlgorithm,
     arena: ArenaMode,

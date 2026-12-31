@@ -11,7 +11,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use super::{Behaviors, OpRow, Typed};
+use super::{Behaviors, OpRow, RuleRewriter, Typed};
 use crate::consts::CtxBuild;
 use mlircontext::{Attr, Op, OpId, ValueId, Context};
 use mlirformat::Const;
@@ -52,7 +52,7 @@ pub trait Branch<'a>: Op {
 pub trait Handler: Send + Sync {
     fn operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>>;
     fn all_operands(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>>;
-    fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
+    fn set_operands(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
     fn accepts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, i: usize, n: usize) -> bool;
     fn taken(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize>;
     fn condition(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<ValueId>;
@@ -70,13 +70,13 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
         Some(ssa.op(op).get::<T>()?.all_successor_operands(ctx, n))
     }
 
-    fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
-        let Some(mut t) = ssa.op(op).get::<T>() else { return false };
+    fn set_operands(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
+        let Some(mut t) = rw.ssa().op(op).get::<T>() else { return false };
         if !t.accepts(i, vs.len()) {
             return false;
         }
-        t.set_successor_operands(ssa.ctx(), i, vs);
-        ssa.op_mut(op).update(&t).is_ok()
+        t.set_successor_operands(rw.ctx(), i, vs);
+        rw.update(op, &t)
     }
 
     fn taken(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
@@ -125,10 +125,10 @@ where
         Some((0..ssa.op(op).successors().len()).map(|i| (self.args)(&mut t, i).clone()).collect())
     }
 
-    fn set_operands(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
-        let Some(mut t) = ssa.op(op).get::<T>() else { return false };
+    fn set_operands(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
+        let Some(mut t) = rw.ssa().op(op).get::<T>() else { return false };
         *(self.args)(&mut t, i) = vs;
-        ssa.op_mut(op).update(&t).is_ok()
+        rw.update(op, &t)
     }
 
     fn accepts(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: usize, _: usize) -> bool {
@@ -283,10 +283,11 @@ impl<'b> Branches<'b> {
     }
 
     /// 改写 `op` 传给第 `i` 个后继的操作数；改不了返回 `false`
-    pub(crate) fn set_operands(self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
-        match self.handler(ssa, op) {
-            Some(h) => h.set_operands(ssa, op, i, vs),
-            None => false}
+    pub(crate) fn set_operands(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
+        match self.handler(rw.ssa(), op) {
+            Some(h) => h.set_operands(rw, op, i, vs),
+            None => false,
+        }
     }
 
     /// 条件跳转 `op` 的条件值（为真走后继 0，为假走后继 1）；不是或没登记为 `None`

@@ -21,9 +21,8 @@ use mlirformat::dialects::{arith, cf, func, scf, ub};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{BlockSccs, DfsDom};
-use crate::passes::conversions::Build;
 use crate::behaviors::{CfCase, cf_case_bits, cf_cases, make_cf_switch};
-use crate::{Branches, Pass, PassCx, PassError};
+use crate::{Branches, Pass, PassRewriter, PassError};
 
 /// `cf` → `scf`（`func.func` 里各 region，由内向外）
 #[derive(Default)]
@@ -40,20 +39,20 @@ impl<E: Executor + Sync> Pass<E> for LiftControlFlowToScf {
         "lift-cf-to-scf"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
-        let funcs: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
+        let funcs: Vec<OpId> = rw.ssa().op(root).postorder().into_iter().filter(|&o| rw.ssa().op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if ssa.op(f).regions().first().is_none_or(|&r| ssa.region(r).blocks().is_empty()) {
+            if rw.ssa().op(f).regions().first().is_none_or(|&r| rw.ssa().region(r).blocks().is_empty()) {
                 continue;
             }
-            let results: Vec<Ty> = ssa.op(f).get::<func::FuncOp>().and_then(|f| Signature::of(ctx, f.function_type).map(|t| t.results)).unwrap_or_default();
-            for o in ssa.op(f).postorder() {
-                if !ssa.op(o).exists() {
+            let results: Vec<Ty> = rw.ssa().op(f).get::<func::FuncOp>().and_then(|f| Signature::of(ctx, f.function_type).map(|t| t.results)).unwrap_or_default();
+            for o in rw.ssa().op(f).postorder() {
+                if !rw.ssa().op(o).exists() {
                     continue;
                 }
-                for r in ssa.op(o).regions().to_vec() {
-                    let mut l = Lift { b: Build::new(ssa, cx.dialects()), branch: cx.behaviors().branch(), region: r, results: &results, undef: Vec::new(), switch: Vec::new(), exits: Vec::new() };
+                for r in rw.ssa().op(o).regions().to_vec() {
+                    let mut l = Lift { branch: rw.behaviors().branch(), rw, region: r, results: &results, undef: Vec::new(), switch: Vec::new(), exits: Vec::new() };
                     l.run(ctx).map_err(|m| PassError::new(Pass::<E>::name(self), m))?;
                 }
             }
@@ -78,21 +77,21 @@ struct Mux {
 }
 
 /// 处理一个 region 的状态
-struct Lift<'s, 'b, 'a> {
-    b: Build<'s, 'a>,
-    branch: Branches<'b>,
+struct Lift<'r, 's, 'a> {
+    rw: &'r mut PassRewriter<'s, 'a>,
+    branch: Branches<'s>,
     region: RegionId,
     /// 所在函数的结果类型（造不可达的出口时 `func.return` 的 poison）
-    results: &'b [Ty],
+    results: &'r [Ty],
     undef: Vec<(Ty, ValueId)>,
     switch: Vec<Option<ValueId>>,
     /// 各种返回 op（代表）与它的出口块
     exits: Vec<(OpId, BlockId)>,
 }
 
-impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
+impl Lift<'_, '_, '_> {
     fn ssa(&self) -> &StaticSingleAssignment<'_> {
-        self.b.ssa
+        self.rw.ssa()
     }
 
     fn term(&self, b: BlockId) -> Option<OpId> {
@@ -109,7 +108,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
 
     fn set_succ(&mut self, e: Edge, to: BlockId) {
         let t = self.term(e.from).expect("终结符");
-        self.b.ssa.op_mut(t).set_successor(e.index, to);
+        self.rw.set_successor(t, e.index, to);
     }
 
     fn edge_ops(&self, e: Edge) -> Vec<ValueId> {
@@ -119,7 +118,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
 
     fn set_edge_ops(&mut self, e: Edge, vs: Vec<ValueId>) {
         let t = self.term(e.from).expect("终结符");
-        let ok = self.branch.set_operands(self.b.ssa, t, e.index, vs);
+        let ok = self.rw.set_branch_operands(t, e.index, vs);
         debug_assert!(ok, "前提里查过：终结符都登记了分支行为");
     }
 
@@ -141,15 +140,15 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
     }
 
     fn add_arg(&mut self, b: BlockId, ty: Ty) -> ValueId {
-        self.b.ssa.block_mut(b).add_arg(ty, None)
+        self.rw.add_arg(b, ty)
     }
 
     /// 新建块放在 `after` 后面
     fn new_block_after(&mut self, after: BlockId) -> BlockId {
-        let nb = self.b.ssa.create_block();
+        let nb = self.rw.create_block();
         let r = self.ssa().block(after).parent().expect("块在 region 里");
         let i = self.ssa().block(after).index();
-        self.b.ssa.block_mut(nb).move_to(r, i + 1);
+        self.rw.move_block(nb, r, i + 1);
         nb
     }
 
@@ -165,7 +164,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let ty = Ty::I32;
         let value = Const::int(ApInt::new(32, i128::from(v)), ty).into_attr(ctx);
         let at = At::Start(self.front());
-        let c = self.b.value(&arith::Constant { value, result: ty, ..Default::default() }, at);
+        let c = self.rw.new_value(&arith::Constant { value, result: ty, ..Default::default() }, at);
         if self.switch.len() <= v as usize {
             self.switch.resize(v as usize + 1, None);
         }
@@ -179,7 +178,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             return *v;
         }
         let at = At::Start(self.front());
-        let v = self.b.value(&ub::PoisonOp { result: ty, ..Default::default() }, at);
+        let v = self.rw.new_value(&ub::PoisonOp { result: ty, ..Default::default() }, at);
         self.undef.push((ty, v));
         v
     }
@@ -188,7 +187,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
     fn cf_switch(&mut self, at: At, flag: ValueId, cases: &[(u32, BlockId, Vec<ValueId>)], default: BlockId, default_args: Vec<ValueId>) {
         let cases = cases.iter().map(|(v, dest, ops)| CfCase { value: alloc::format!("{v}"), dest: *dest, operands: ops.clone() }).collect();
         let s = make_cf_switch(self.ssa(), flag, default, default_args, cases);
-        self.b.op(&s, at);
+        self.rw.create_at(&s, at);
     }
 
     // ------------------------------------------------------------ 多入口汇合
@@ -292,9 +291,9 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let exit = match found {
             Some((_, b)) => b,
             None => {
-                let b = self.b.ssa.create_block();
+                let b = self.rw.create_block();
                 let n = self.ssa().region(self.region).blocks().len();
-                self.b.ssa.block_mut(b).move_to(self.region, n);
+                self.rw.move_block(b, self.region, n);
                 for &v in &operands {
                     let t = self.ty(v);
                     self.add_arg(b, t);
@@ -306,12 +305,12 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let flag = self.switch_value(ctx, 0);
         self.cf_switch(At::Before(ret), flag, &[], exit, operands);
         if found.is_some() {
-            self.b.ssa.op_mut(ret).erase();
+            self.rw.erase(ret);
             return;
         }
-        self.b.ssa.op_mut(ret).move_to(At::End(exit));
+        self.rw.move_to(ret, At::End(exit));
         for (i, a) in self.args(exit).into_iter().enumerate() {
-            self.b.ssa.op_mut(ret).set_operand(i, a);
+            self.rw.set_operand(ret, i, a);
         }
     }
 
@@ -378,10 +377,10 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let iter_values = self.reduce_loop(header, exit, &set);
 
             // 循环的父块：参数同循环头
-            let parent = self.b.ssa.create_block();
+            let parent = self.rw.create_block();
             let r = self.ssa().block(header).parent().expect("块在 region 里");
             let hi = self.ssa().block(header).index();
-            self.b.ssa.block_mut(parent).move_to(r, hi);
+            self.rw.move_block(parent, r, hi);
             for a in self.args(header) {
                 let t = self.ty(a);
                 self.add_arg(parent, t);
@@ -389,33 +388,33 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let inits = self.args(parent);
             let types: Vec<Ty> = inits.iter().map(|&v| self.ty(v)).collect();
             let results_ty: Vec<Ty> = types.clone();
-            let w = self.b.op(&scf::While { inits, results: results_ty, ..Default::default() }, At::Start(parent));
+            let w = self.rw.create_at(&scf::While { inits, results: results_ty, ..Default::default() }, At::Start(parent));
             let (before, after) = (self.ssa().op(w).regions()[0], self.ssa().op(w).regions()[1]);
             let mut body = vec![header];
             body.extend(set.iter().copied().filter(|&b| b != latch && b != header));
             body.push(latch);
             for (i, b) in body.into_iter().enumerate() {
-                self.b.ssa.block_mut(b).move_to(before, i);
+                self.rw.move_block(b, before, i);
             }
             let old = self.term(latch).expect("闩块的分支");
-            self.b.ssa.op_mut(old).erase();
-            let t = self.b.value(&arith::TruncI { input: cond, out: Ty::I1, ..Default::default() }, At::End(latch));
-            self.b.op(&scf::ConditionOp { condition: t, args: iter_values, ..Default::default() }, At::End(latch));
-            let ab = self.b.ssa.region_mut(after).add_block();
+            self.rw.erase(old);
+            let t = self.rw.new_value(&arith::TruncI { input: cond, out: Ty::I1, ..Default::default() }, At::End(latch));
+            self.rw.create_at(&scf::ConditionOp { condition: t, args: iter_values, ..Default::default() }, At::End(latch));
+            let ab = self.rw.add_block(after);
             let aargs: Vec<ValueId> = types.iter().map(|&t| self.add_arg(ab, t)).collect();
-            self.b.op(&scf::YieldOp { results: aargs, ..Default::default() }, At::End(ab));
+            self.rw.create_at(&scf::YieldOp { results: aargs, ..Default::default() }, At::End(ab));
             out.push(header);
 
             let results = self.ssa().op(w).results().to_vec();
             for (old, new) in self.args(exit).into_iter().zip(results) {
-                self.b.ssa.value_mut(old).replace_all_uses(new);
+                self.rw.replace_all_uses(old, new);
             }
-            self.b.ssa.block_mut(header).replace_all_uses(parent);
-            self.b.ssa.block_mut(exit).splice(At::End(parent));
+            self.rw.replace_block_uses(header, parent);
+            self.rw.splice_block(exit, At::End(parent));
             for i in (0..self.args(exit).len()).rev() {
-                self.b.ssa.block_mut(exit).erase_arg(i);
+                self.rw.erase_block_args(exit, &[i]);
             }
-            self.b.ssa.block_mut(exit).erase();
+            self.rw.erase_blocks(&[exit]);
         }
         Ok(out)
     }
@@ -447,8 +446,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         } else {
             // 没有出口：造一个不可达的 `func.return`（结果都是 poison），并入返回出口
             // poison 就地建在出口块里（上游直接调接口的 `getUndefValue`，不走入口处的缓存）
-            let ops: Vec<ValueId> = self.results.iter().map(|t| { let result = t; self.b.value(&ub::PoisonOp { result: *result, ..Default::default() }, At::End(exit)) }).collect();
-            let ret = self.b.op(&func::Return { operands: ops, ..Default::default() }, At::End(exit));
+            let ops: Vec<ValueId> = self.results.iter().map(|t| { let result = t; self.rw.new_value(&ub::PoisonOp { result: *result, ..Default::default() }, At::End(exit)) }).collect();
+            let ret = self.rw.create_at(&func::Return { operands: ops, ..Default::default() }, At::End(exit));
             self.combine_exit(ctx, ret);
         }
         Ok((latch, repeat, exit))
@@ -471,7 +470,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let uses = self.ssa().value(arg).uses().to_vec();
             for u in uses {
                 if !block_of(self.ssa(), u.op).is_some_and(|b| blocks.contains(&b)) {
-                    self.b.ssa.op_mut(u.op).set_operand(u.index as usize, ea);
+                    self.rw.set_operand(u.op, u.index as usize, ea);
                 }
             }
         }
@@ -531,7 +530,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                             a
                         }
                     };
-                    self.b.ssa.op_mut(u.op).set_operand(u.index as usize, ba);
+                    self.rw.set_operand(u.op, u.index as usize, ba);
                 }
             }
         }
@@ -560,15 +559,15 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let s = succs[0];
             let ops = self.edge_ops(Edge { from: entry, index: 0 });
             for (old, new) in self.args(s).into_iter().zip(ops) {
-                self.b.ssa.value_mut(old).replace_all_uses(new);
+                self.rw.replace_all_uses(old, new);
             }
             let t = self.term(entry).expect("终结符");
-            self.b.ssa.op_mut(t).erase();
-            self.b.ssa.block_mut(s).splice(At::End(entry));
+            self.rw.erase(t);
+            self.rw.splice_block(s, At::End(entry));
             for i in (0..self.args(s).len()).rev() {
-                self.b.ssa.block_mut(s).erase_arg(i);
+                self.rw.erase_block_args(s, &[i]);
             }
-            self.b.ssa.block_mut(s).erase();
+            self.rw.erase_blocks(&[s]);
             return Ok(vec![entry]);
         }
         let dom = DfsDom::new(self.ssa(), entry);
@@ -625,12 +624,12 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let mut empties: Vec<(BlockId, Vec<ValueId>)> = Vec::new();
         let mut tmp: Vec<RegionId> = Vec::new();
         for (index, region) in regions.iter().enumerate() {
-            let cr = self.b.ssa.create_region();
+            let cr = self.rw.create_region();
             tmp.push(cr);
             let e = Edge { from: entry, index };
             if region.is_empty() {
-                let nb = self.b.ssa.create_block();
-                self.b.ssa.block_mut(nb).move_to(cr, 0);
+                let nb = self.rw.create_block();
+                self.rw.move_block(nb, cr, 0);
                 let ops = self.edge_ops(e);
                 empties.push((nb, ops));
                 continue;
@@ -639,10 +638,10 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let sub = self.ssa().region(cr).blocks()[0];
             let ops = self.edge_ops(e);
             for (old, new) in self.args(sub).into_iter().zip(ops) {
-                self.b.ssa.value_mut(old).replace_all_uses(new);
+                self.rw.replace_all_uses(old, new);
             }
             for i in (0..self.args(sub).len()).rev() {
-                self.b.ssa.block_mut(sub).erase_arg(i);
+                self.rw.erase_block_args(sub, &[i]);
             }
             out.push(sub);
         }
@@ -651,13 +650,13 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let types: Vec<Ty> = self.args(cont).into_iter().map(|a| self.ty(a)).collect();
         let types_ty: Vec<Ty> = types.clone();
         let cond_op = if let Some(c) = self.ssa().op(term).get::<cf::CondBr>() {
-            self.b.op(&scf::If { condition: c.condition, results: types_ty, ..Default::default() }, At::Before(term))
+            self.rw.create_at(&scf::If { condition: c.condition, results: types_ty, ..Default::default() }, At::Before(term))
         } else if let Some(s) = self.ssa().op(term).get::<cf::Switch>() {
             let flag_ty = self.ty(s.flag);
-            let cast = self.b.value(&arith::IndexCastUI { input: s.flag, out: Ty::INDEX, ..Default::default() }, At::Before(term));
+            let cast = self.rw.new_value(&arith::IndexCastUI { input: s.flag, out: Ty::INDEX, ..Default::default() }, At::Before(term));
             let cases: Vec<i64> = cf_cases(ctx, &s).iter().map(|c| cf_case_bits(ctx, &c.value, flag_ty).unwrap_or(0) as i64).collect();
             let n = cases.len();
-            self.b.op(
+            self.rw.create_at(
                 &scf::IndexSwitch { arg: cast, cases: ctx.dense_i64(&cases), case_regions: vec![RegionId::default(); n], results: types_ty, ..Default::default() },
                 At::Before(term),
             )
@@ -666,29 +665,29 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         };
         let dst = self.ssa().op(cond_op).regions().to_vec();
         for (&src, &d) in tmp.iter().zip(&dst) {
-            self.b.ssa.region_mut(src).splice(d, 0);
-            self.b.ssa.region_mut(src).erase();
+            self.rw.splice_region(src, d, 0);
+            self.rw.erase_region(src);
         }
-        self.b.ssa.op_mut(term).erase();
+        self.rw.erase(term);
         for (b, vs) in empties {
-            self.b.op(&scf::YieldOp { results: vs, ..Default::default() }, At::End(b));
+            self.rw.create_at(&scf::YieldOp { results: vs, ..Default::default() }, At::End(b));
         }
         let users: Vec<OpId> = self.ssa().block(cont).preds().iter().map(|u| u.op).collect();
         for u in users {
             let ub = self.ssa().op(u).parent_block().expect("在块里");
             let vs = self.edge_ops(Edge { from: ub, index: 0 });
-            self.b.op(&scf::YieldOp { results: vs, ..Default::default() }, At::Before(u));
-            self.b.ssa.op_mut(u).erase();
+            self.rw.create_at(&scf::YieldOp { results: vs, ..Default::default() }, At::Before(u));
+            self.rw.erase(u);
         }
         let results = self.ssa().op(cond_op).results().to_vec();
         for (old, new) in self.args(cont).into_iter().zip(results) {
-            self.b.ssa.value_mut(old).replace_all_uses(new);
+            self.rw.replace_all_uses(old, new);
         }
-        self.b.ssa.block_mut(cont).splice(At::End(entry));
+        self.rw.splice_block(cont, At::End(entry));
         for i in (0..self.args(cont).len()).rev() {
-            self.b.ssa.block_mut(cont).erase_arg(i);
+            self.rw.erase_block_args(cont, &[i]);
         }
-        self.b.ssa.block_mut(cont).erase();
+        self.rw.erase_blocks(&[cont]);
         out.push(entry);
         Ok(out)
     }
@@ -709,7 +708,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                 let s = match single {
                     Some(s) => s,
                     None => {
-                        let s = self.b.ssa.create_block();
+                        let s = self.rw.create_block();
                         let vs: Vec<ValueId> = self.args(cont).into_iter().map(|a| {
                             let t = self.ty(a);
                             self.add_arg(s, t)
@@ -723,11 +722,11 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                 self.set_succ(e, s);
             }
             let n = self.ssa().region(cr).blocks().len();
-            self.b.ssa.block_mut(b).move_to(cr, n);
+            self.rw.move_block(b, cr, n);
         }
         if let Some(s) = single {
             let n = self.ssa().region(cr).blocks().len();
-            self.b.ssa.block_mut(s).move_to(cr, n);
+            self.rw.move_block(s, cr, n);
         }
     }
 

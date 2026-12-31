@@ -8,19 +8,19 @@ use mlircontext::{AttrData, OpId, Ty, TypeTrait};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{self, LlvmArray, LlvmPtr};
 
-use crate::passes::conversions::Build;
 use super::table_block;
+use crate::PassRewriter;
 
 /// 换掉了就返回 `true`；`next` 为下一个全局的编号
-pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
-    let ctx = &b.ssa.ctx().clone();
-    let Some(a) = b.ssa.op(o).get::<llvm::AllocaOp>() else { return false };
+pub(super) fn lower(rw: &mut PassRewriter<'_, '_>, o: OpId, next: &mut usize) -> bool {
+    let ctx = rw.ctx();
+    let Some(a) = rw.ssa().op(o).get::<llvm::AllocaOp>() else { return false };
     let ptr = a.res;
     if LlvmPtr::of(ptr, ctx).map(|p| p.space) != Some(3) {
         return false;
     }
-    let Some(n) = b.ssa.value(a.array_size).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::ConstantOp>()).and_then(|c| ctx.attr_data(c.value).as_i64()) else { return false };
-    let Some(top) = table_block(b.ssa, o) else { return false };
+    let Some(n) = rw.ssa().value(a.array_size).defining_op().and_then(|d| rw.ssa().op(d).get::<llvm::ConstantOp>()).and_then(|c| ctx.attr_data(c.value).as_i64()) else { return false };
+    let Some(top) = table_block(rw.ssa(), o) else { return false };
     let AttrData::Type(elem) = ctx.attr_data(a.elem_type) else { return false };
     let name = format!("__global_alloca_{}", *next);
     *next += 1;
@@ -32,8 +32,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
         addr_space: Some(ctx.attr(AttrData::int(3.into(), Some(Ty::I32)))),
         ..Default::default()
     };
-    b.op(&g, At::Start(top));
-    let v = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, At::Before(o));
-    b.ssa.op_mut(o).replace(&[v]);
+    rw.create_at(&g, At::Start(top));
+    let v = rw.new_value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: ptr, ..Default::default() }, At::Before(o));
+    rw.replace(o, &[v]);
     true
 }

@@ -15,7 +15,7 @@ use mlirformat::Dialects;
 
 use crate::analysis::{ConstProp, Lat};
 use crate::behaviors::MemEffects;
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::{Behaviors, Pass, PassError, PassRewriter};
 
 /// 稀疏条件常量传播
 #[derive(Default)]
@@ -38,14 +38,14 @@ impl<E: Executor + Sync> Pass<E> for Sccp {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
         let lat = {
-            let mut s = ConstProp::new(ctx, cx.behaviors(), ssa);
+            let mut s = ConstProp::new(ctx, rw.behaviors(), rw.ssa());
             s.run(ctx, op);
             s.lat
         };
-        Rewrite { ctx, dialects: cx.dialects(), b: cx.behaviors(), root: op, lat, made: IdMap::default() }.run(ssa, op);
+        Rewrite { ctx, dialects: rw.dialects(), b: rw.behaviors(), root: op, lat, made: IdMap::default() }.run(rw, op);
         Ok(())
     }
 }
@@ -62,33 +62,33 @@ struct Rewrite<'s> {
 }
 
 impl<'s> Rewrite<'s> {
-    fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
+    fn run(&mut self, rw: &mut PassRewriter<'_, '_>, root: OpId) {
         let mut work: Vec<BlockId> = Vec::new();
         let push = |ssa: &StaticSingleAssignment<'_>, o: OpId, work: &mut Vec<BlockId>| {
             for &r in ssa.op(o).regions() {
                 work.extend(ssa.region(r).blocks().iter().rev());
             }
         };
-        push(ssa, root, &mut work);
+        push(rw.ssa(), root, &mut work);
         while let Some(b) = work.pop() {
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
+            let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
             for o in ops {
-                if !ssa.op(o).exists() {
+                if !rw.ssa().op(o).exists() {
                     continue;
                 }
-                let results = ssa.op(o).results().to_vec();
+                let results = rw.ssa().op(o).results().to_vec();
                 let mut all = !results.is_empty();
                 for r in results {
-                    all &= self.replace(ssa, r, b);
+                    all &= self.replace(rw, r, b);
                 }
-                if all && self.dialects.would_be_trivially_dead(self.ctx, ssa, o) {
-                    ssa.op_mut(o).erase();
+                if all && self.dialects.would_be_trivially_dead(self.ctx, rw.ssa(), o) {
+                    rw.erase(o);
                     continue;
                 }
-                push(ssa, o, &mut work);
+                push(rw.ssa(), o, &mut work);
             }
-            for a in ssa.block(b).args().to_vec() {
-                self.replace(ssa, a, b);
+            for a in rw.ssa().block(b).args().to_vec() {
+                self.replace(rw, a, b);
             }
         }
     }
@@ -105,28 +105,28 @@ impl<'s> Rewrite<'s> {
     }
 
     /// 把常量值 `v` 换成物化出的常量（`at`：`v` 所在的块，用来找插入块）；换了返回 `true`
-    fn replace(&mut self, ssa: &mut StaticSingleAssignment<'_>, v: ValueId, at: BlockId) -> bool {
+    fn replace(&mut self, rw: &mut PassRewriter<'_, '_>, v: ValueId, at: BlockId) -> bool {
         let Some(Lat::Const(a, dialect)) = self.lat.get(&v) else { return false };
-        let Some(ib) = self.insertion_block(ssa, at) else { return false };
-        let ty_id = ssa.value(v).ty();
-        let ty = ssa.value(v).ty();
+        let Some(ib) = self.insertion_block(rw.ssa(), at) else { return false };
+        let ty_id = rw.ssa().value(v).ty();
+        let ty = rw.ssa().value(v).ty();
         let made = self.made.entry(ib).or_default();
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {
             Some(m) => m.3,
             None => {
-                let Some(st) = self.b.fold().materialize(ssa, dialect, *a, ty_id) else { return false };
-                let c = self.dialects.create_state(ssa, st, At::Start(ib));
-                if !self.ctx.has_trait(ssa.op(c).data(), Traits::CONSTANT_LIKE) || ssa.op(c).results().len() != 1 {
-                    ssa.op_mut(c).erase();
+                let Some(st) = self.b.fold().materialize(rw.ssa(), dialect, *a, ty_id) else { return false };
+                let c = rw.create_state(st, At::Start(ib));
+                if !self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE) || rw.ssa().op(c).results().len() != 1 {
+                    rw.erase(c);
                     return false;
                 }
-                let r = ssa.op(c).results()[0];
+                let r = rw.ssa().op(c).results()[0];
                 made.push((dialect.clone(), *a, ty, r));
                 r
             }
         };
         if c != v {
-            ssa.value_mut(v).replace_all_uses(c);
+            rw.replace_all_uses(v, c);
         }
         true
     }
@@ -151,7 +151,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(Sccp::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(Sccp::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

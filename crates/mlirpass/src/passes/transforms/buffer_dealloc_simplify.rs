@@ -6,11 +6,10 @@ use alloc::sync::Arc;
 
 use functable::Executor;
 use mlircontext::OpId;
-use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::behaviors::BufferOrigin;
-use crate::{Pass, PassCx, PassError, RuleTable};
+use crate::{Pass, PassError, PassRewriter, RuleTable};
 
 /// 化简 `bufferization.dealloc`
 #[derive(Default)]
@@ -27,12 +26,12 @@ impl<E: Executor + Sync> Pass<E> for BufferDeallocationSimplification {
         "buffer-deallocation-simplification"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let origin = Arc::new(BufferOrigin::new(ssa, cx.behaviors(), op));
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let origin = Arc::new(BufferOrigin::new(rw.ssa(), rw.behaviors(), op));
         let mut driver = Canonicalize::new();
         let rules = driver.rules_mut();
         *rules = RuleTable::new();
         rules.dealloc_simplification(origin).dealloc_canonicalization();
-        driver.run((exec, cx), ssa, op).map_err(|e| PassError::new(Pass::<E>::name(self), e.to_string()))
+        driver.run(exec, rw, op).map_err(|e| PassError::new(Pass::<E>::name(self), e.to_string()))
     }
 }

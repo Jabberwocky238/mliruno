@@ -8,10 +8,10 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::{amdgpu, memref};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
 use crate::passes::memref_view::StridedMetadata;
-use crate::{Canonicalize, Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// amdgpu-resolve-strided-metadata
 pub struct AmdgpuResolveStridedMetadata {
@@ -38,8 +38,8 @@ impl<E: Executor + Sync> Pass<E> for AmdgpuResolveStridedMetadata {
         "amdgpu-resolve-strided-metadata"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

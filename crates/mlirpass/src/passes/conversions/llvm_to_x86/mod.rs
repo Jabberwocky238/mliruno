@@ -36,10 +36,9 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 
-use super::Build;
 use super::call_shape::retype_block_args;
 use super::instruction_select::{InstructionSelect, SelectTarget};
-use crate::{PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{PassError, PassRewriter, RuleTable};
 
 /// llvm → x86-64 选指令（公共遍历见 [`InstructionSelect`]）
 pub type LlvmToX86 = InstructionSelect<X86Select>;
@@ -86,20 +85,18 @@ impl SelectTarget for X86Select {
         "convert-llvm-to-x86"
     }
 
-    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) -> Result<bool, PassError> {
-        let ctx = cx.ctx();
-        let region = ssa.op(f).regions()[0];
-        super::overflow_idiom::recognize(ssa, cx.dialects(), region, true);
-        super::llvm_lower::prepare(ssa, region);
+    fn prologue(&self, pass: &str, rw: &mut PassRewriter<'_, '_>, f: OpId) -> Result<bool, PassError> {
+        let ctx = rw.ctx();
+        let region = rw.ssa().op(f).regions()[0];
+        super::overflow_idiom::recognize(rw, region, true);
+        super::llvm_lower::prepare(rw, region);
         // 没有单条指令的 atomicrmw 先展开成 cmpxchg 循环（新块的参数随下面一起换成寄存器类型）
-        atomic::expand_rmw(&mut Build::new(ssa, cx.dialects()), region);
-        let blocks = ssa.region(region).blocks().to_vec();
+        atomic::expand_rmw(rw, region);
+        let blocks = rw.ssa().region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };
-        let mut b = Build::new(ssa, cx.dialects());
-        ctrl::entry_args(pass, &mut b, entry)?;
-        retype_block_args(pass, ctx, &mut b, rest, emit::virt)?;
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-        mem::frame_objects(&mut rw, f);
+        ctrl::entry_args(pass, rw, entry)?;
+        retype_block_args(pass, ctx, rw, rest, emit::virt)?;
+        mem::frame_objects(&mut rw.tracked(), f);
         Ok(true)
     }
 
@@ -118,8 +115,8 @@ impl SelectTarget for X86Select {
         }
     }
 
-    fn join(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-        join_widths(ssa, root);
+    fn join(&self, rw: &mut PassRewriter<'_, '_>, root: OpId) {
+        join_widths(rw, root);
     }
 
     fn removable(&self, name: &str) -> bool {
@@ -130,18 +127,18 @@ impl SelectTarget for X86Select {
 /// 虚拟通用寄存器的成对转换 `!x86.r32`（或 r8 / r16 / r64）→ llvm 值 → 另一宽度的虚拟通用寄存器：同一个寄存器，读的位宽由
 /// 读它的指令定（窄整数高位不定义，见 `emit.rs`；`setcc` 的 8 位结果本来就这样按 64 位读），直接接上；余下的交给
 /// `ReconcileUnrealizedCasts`（同 aarch64 的虚拟 w → x）
-fn join_widths(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-    let ctx = &ssa.ctx().clone();
+fn join_widths(rw: &mut PassRewriter<'_, '_>, root: OpId) {
+    let ctx = rw.ctx();
     let virt = |t: Ty| mlirformat::dialects::x86::Gpr::from_type(ctx, t).is_ok_and(|g| g.num.is_none());
-    for o in super::Split::ops_within(ssa, root, &[]) {
-        let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { continue };
-        let ([x], [out]) = (&c.inputs[..], ssa.op(o).results()) else { continue };
+    for o in super::Split::ops_within(rw.ssa(), root, &[]) {
+        let Some(c) = rw.ssa().op(o).get::<UnrealizedConversionCast>() else { continue };
+        let ([x], [out]) = (&c.inputs[..], rw.ssa().op(o).results()) else { continue };
         let (x, out) = (*x, *out);
-        let Some(first) = ssa.value(x).defining::<UnrealizedConversionCast>() else { continue };
+        let Some(first) = rw.ssa().value(x).defining::<UnrealizedConversionCast>() else { continue };
         let [src] = first.inputs[..] else { continue };
-        let (a, b) = (ssa.value(src).ty(), ssa.value(out).ty());
+        let (a, b) = (rw.ssa().value(src).ty(), rw.ssa().value(out).ty());
         if a != b && virt(a) && virt(b) {
-            ssa.value_mut(out).replace_all_uses(src);
+            rw.replace_all_uses(out, src);
         }
     }
 }

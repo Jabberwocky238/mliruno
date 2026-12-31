@@ -20,7 +20,7 @@
 //! 就地展开后（`match name { "eax" => .. }`），字面量那一侧的读就是这样的——原来每个候选都要取字面量的地址再读出来。
 
 use mlirformat::Shaped;
-use crate::consts::{CtxBuild, IrBuild};
+use crate::consts::CtxBuild;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -31,11 +31,9 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::passes::conversions::Build;
-
 use crate::analysis::{decompose, uses_of, UseKind};
 use crate::layout::{agg, is_llvm_ptr, size_align, struct_layout, Agg, LlvmLayout, P64};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
 #[derive(Default)]
@@ -106,8 +104,9 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
 }
 
 /// 见模块文档的去虚化：常量全局量里的函数指针字段的读换成 `addressof`，被调者是 `addressof` 函数的间接调用换成直接调用
-fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpId]) {
-    let ctx = cx.ctx();
+fn devirtualize(rw: &mut PassRewriter<'_, '_>, all: &[OpId]) {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let mut table: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
     let mut funcs: BTreeSet<String> = BTreeSet::new();
     for &o in all {
@@ -127,6 +126,7 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
     }
     // 读：地址 = addressof @g + 常量偏移，读一个指针
     for &o in all {
+        let ssa = rw.ssa();
         let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { continue };
         let res = ssa.op(o).results()[0];
         if !is_llvm_ptr(ctx, ssa.value(res).ty()) {
@@ -139,29 +139,29 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
             continue;
         }
         let a = llvm::AddressOfOp { global_name: ctx.symbol_ref(&f), res: ssa.value(res).ty(), ..Default::default() };
-        let new = Build::new(ssa, cx.dialects()).value(&a, At::Before(o));
-        ssa.value_mut(res).replace_all_uses(new);
-        ssa.op_mut(o).erase();
+        let new = rw.new_value(&a, At::Before(o));
+        rw.replace_all_uses(res, new);
+        rw.erase(o);
     }
     // 间接调用：第一个被调者操作数是 addressof 一个函数
     for &o in all {
-        if !ssa.op(o).exists() {
+        if !rw.ssa().op(o).exists() {
             continue;
         }
-        let Some(&[fp, ..]) = llvm::CallOp::callee_operands_of(ssa, o) else { continue };
-        if llvm::CallOp::callee_of(ssa, o).is_some() || llvm::CallOp::var_callee_type_of(ssa, o).is_some() {
+        let Some(&[fp, ..]) = llvm::CallOp::callee_operands_of(rw.ssa(), o) else { continue };
+        if llvm::CallOp::callee_of(rw.ssa(), o).is_some() || llvm::CallOp::var_callee_type_of(rw.ssa(), o).is_some() {
             continue;
         }
-        let Some(f) = ssa.value(fp).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)).filter(|f| funcs.contains(f)) else { continue };
-        let Some(mut d) = ssa.op(o).get::<llvm::CallOp>() else { continue };
+        let Some(f) = rw.ssa().value(fp).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)).filter(|f| funcs.contains(f)) else { continue };
+        let Some(mut d) = rw.ssa().op(o).get::<llvm::CallOp>() else { continue };
         d.callee = Some(ctx.symbol_ref(&f));
         d.callee_operands.remove(0);
-        let new = Build::new(ssa, cx.dialects()).op(&d, At::Before(o));
-        let (olds, news) = (ssa.op(o).results().to_vec(), ssa.op(new).results().to_vec());
+        let new = rw.create_at(&d, At::Before(o));
+        let (olds, news) = (rw.ssa().op(o).results().to_vec(), rw.ssa().op(new).results().to_vec());
         for (x, y) in olds.into_iter().zip(news) {
-            ssa.value_mut(x).replace_all_uses(y);
+            rw.replace_all_uses(x, y);
         }
-        ssa.op_mut(o).erase();
+        rw.erase(o);
     }
 }
 
@@ -195,13 +195,15 @@ fn int_tables(ssa: &StaticSingleAssignment<'_>, all: &[OpId]) -> BTreeMap<String
 }
 
 /// 从整数数组常量全局量的常量偏移处读整数（不超过 64 位、整字节）：换成常量（见模块说明）。按小端拼
-fn fold_const_loads(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpId]) {
-    let ctx = cx.ctx();
+fn fold_const_loads(rw: &mut PassRewriter<'_, '_>, all: &[OpId]) {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     let tables = int_tables(ssa, all);
     if tables.is_empty() {
         return;
     }
     for &o in all {
+        let ssa = rw.ssa();
         let Some(ld) = ssa.op(o).get::<llvm::LoadOp>().filter(|l| !l.volatile_ && l.ordering.is_none_or(|x| x == llvm::AtomicOrdering::NotAtomic)) else { continue };
         let res = ssa.op(o).results()[0];
         let TypeData::Integer { width: w, .. } = ctx.ty_data(ssa.value(res).ty()) else { continue };
@@ -216,21 +218,23 @@ fn fold_const_loads(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &
         let byte = |i: u64| (vals[(i / each) as usize] >> (8 * (i % each))) & 0xff;
         let v = (0..n).fold(0u64, |acc, i| acc | byte(off + i) << (8 * i));
         // 按有符号写（`i8` 的 200 写成 -56），同常量层读回的约定
-        let new = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, *w, v, At::Before(o));
-        ssa.value_mut(res).replace_all_uses(new);
-        ssa.op_mut(o).erase();
+        let new = rw.llvm_const_bits(ctx, *w, v, At::Before(o));
+        rw.replace_all_uses(res, new);
+        rw.erase(o);
     }
 }
 
 /// 查表比较折成常量（见模块说明）
-fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpId]) {
-    let ctx = cx.ctx();
+fn fold_table_compares(rw: &mut PassRewriter<'_, '_>, all: &[OpId]) {
+    let ssa = rw.ssa();
+    let ctx = rw.ctx();
     use llvm::ICmpPredicate as P;
     let tables = int_tables(ssa, all);
     if tables.is_empty() {
         return;
     }
     for &o in all {
+        let ssa = rw.ssa();
         let Some(c) = ssa.op(o).get::<llvm::ICmpOp>() else { continue };
         let Some(rc) = ssa.const_u64(c.rhs) else { continue };
         let TypeData::Integer { width: w, .. } = ctx.ty_data(ssa.value(c.lhs).ty()) else { continue };
@@ -285,10 +289,10 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
         if !res.all(|r| r == first) {
             continue;
         }
-        let k1 = Build::new(ssa, cx.dialects()).llvm_const_bits(ctx, 1, u64::from(first), At::Before(o));
-        let r = ssa.op(o).results()[0];
-        ssa.value_mut(r).replace_all_uses(k1);
-        ssa.op_mut(o).erase();
+        let k1 = rw.llvm_const_bits(ctx, 1, u64::from(first), At::Before(o));
+        let r = rw.ssa().op(o).results()[0];
+        rw.replace_all_uses(r, k1);
+        rw.erase(o);
     }
 }
 
@@ -297,41 +301,42 @@ impl<E: Executor + Sync> Pass<E> for ConstantCopyElim {
         "llvm-const-copy-elim"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ssa = rw.ssa();
+        let ctx = rw.ctx();
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         if self.loads_only {
-            fold_const_loads(cx, ssa, &all);
+            fold_const_loads(rw, &all);
             return Ok(());
         }
         let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name).collect();
-        devirtualize(cx, ssa, &all);
-        let all: Vec<OpId> = ssa.op(op).preorder().collect();
-        fold_table_compares(cx, ssa, &all);
-        let all: Vec<OpId> = ssa.op(op).preorder().collect();
-        fold_const_loads(cx, ssa, &all);
+        devirtualize(rw, &all);
+        let all: Vec<OpId> = rw.ssa().op(op).preorder().collect();
+        fold_table_compares(rw, &all);
+        let all: Vec<OpId> = rw.ssa().op(op).preorder().collect();
+        fold_const_loads(rw, &all);
         // 去虚化删过读与调用：重新收集
-        let all: Vec<OpId> = ssa.op(op).preorder().collect();
+        let all: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         if consts.is_empty() {
             return Ok(());
         }
-        let allocas: Vec<OpId> = all.into_iter().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
+        let allocas: Vec<OpId> = all.into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::AllocaOp>()).collect();
         for a in allocas {
-            let Some(al) = ssa.op(a).get::<llvm::AllocaOp>() else { continue };
-            let Some(size) = alloca_bytes(ssa, &al) else { continue };
-            let root = ssa.op(a).results()[0];
+            let Some(al) = rw.ssa().op(a).get::<llvm::AllocaOp>() else { continue };
+            let Some(size) = alloca_bytes(rw.ssa(), &al) else { continue };
+            let root = rw.ssa().op(a).results()[0];
             // 看全部用处：从同一个常量全局量整块复制进来的、读、getelementptr、lifetime
             let (mut copies, mut lifetimes) = (Vec::new(), Vec::new());
             let mut global: Option<(String, ValueId)> = None;
             let mut ok = true;
-            for u in uses_of(ssa, root, &LlvmLayout::<P64>::new()) {
+            for u in uses_of(rw.ssa(), root, &LlvmLayout::<P64>::new()) {
                 match u.kind {
                     UseKind::Copy { dst: true, other, len, volatile: false, moved: false, .. } if u.ptr == root => {
-                        let src = ssa.value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(ctx, g.global_name));
-                        let good = ssa.const_u64(len) == Some(size) && src.as_ref().is_some_and(|g| consts.contains(g));
+                        let src = rw.ssa().value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(ctx, g.global_name));
+                        let good = rw.ssa().const_u64(len) == Some(size) && src.as_ref().is_some_and(|g| consts.contains(g));
                         let same = global.is_none() || matches!((&global, &src), (Some((g, _)), Some(n)) if g == n);
                         if !good || !same {
                             ok = false;
@@ -352,19 +357,19 @@ impl<E: Executor + Sync> Pass<E> for ConstantCopyElim {
             }
             let Some((_, src)) = global.filter(|_| ok && !copies.is_empty()) else { continue };
             // 换成全局量的地址（在 alloca 处新建一个 addressof，支配全部用处）
-            let addr = ssa.value(src).defining::<llvm::AddressOfOp>().expect("上面认过");
-            let new = Build::new(ssa, cx.dialects()).value(&addr, At::Before(a));
+            let addr = rw.ssa().value(src).defining::<llvm::AddressOfOp>().expect("上面认过");
+            let new = rw.new_value(&addr, At::Before(a));
             for o in copies {
-                for &r in &ssa.op(o).results().to_vec() {
-                    ssa.value_mut(r).replace_all_uses(new);
+                for &r in &rw.ssa().op(o).results().to_vec() {
+                    rw.replace_all_uses(r, new);
                 }
-                ssa.op_mut(o).erase();
+                rw.erase(o);
             }
             for o in lifetimes {
-                ssa.op_mut(o).erase();
+                rw.erase(o);
             }
-            ssa.value_mut(root).replace_all_uses(new);
-            ssa.op_mut(a).erase();
+            rw.replace_all_uses(root, new);
+            rw.erase(a);
         }
         Ok(())
     }
@@ -386,7 +391,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(ConstantCopyElim::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &crate::Behaviors::upstream(&ds))), &mut ssa).unwrap();
+        PassManager::new().add(ConstantCopyElim::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

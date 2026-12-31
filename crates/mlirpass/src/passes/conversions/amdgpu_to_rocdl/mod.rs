@@ -25,11 +25,10 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use mlircontext::StaticSingleAssignment;
 
 use super::llvm_const::total_bits;
 use super::{Cast, Lowering, LlvmTypes};
-use crate::{Chipset, Pass, PassCx, PassError, RuleRewriter, RuleTable};
+use crate::{Chipset, Pass, PassRewriter, PassError, RuleRewriter, RuleTable};
 
 /// convert-amdgpu-to-rocdl
 pub struct AmdgpuToRocdl {
@@ -61,8 +60,8 @@ impl<E: Executor + Sync> Pass<E> for AmdgpuToRocdl {
         "convert-amdgpu-to-rocdl"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.lowering.run((exec, cx), Pass::<E>::name(self), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.lowering.run(exec, Pass::<E>::name(self), rw, op)
     }
 }
 

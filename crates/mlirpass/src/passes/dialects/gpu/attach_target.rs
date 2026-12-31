@@ -11,10 +11,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId};
 use mlirformat::dialects::{gpu, nvvm::NVVMTarget, rocdl::ROCDLTarget, xevm::XeVMTarget};
-use mlircontext::StaticSingleAssignment;
 
 use crate::consts::CtxBuild;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 目标属性的种类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,18 +168,18 @@ impl<E: Executor + Sync> Pass<E> for AttachTarget {
         self.name_of()
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        let ctx = cx.ctx();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        let ctx = rw.ctx();
         let target = self.target(ctx);
-        let regions: Vec<_> = ssa.op(root).regions().to_vec();
+        let regions: Vec<_> = rw.ssa().op(root).regions().to_vec();
         let mut modules = Vec::new();
         for r in regions {
-            for &b in ssa.region(r).blocks() {
-                modules.extend(ssa.block(b).ops().filter(|&o| ssa.op(o).is::<gpu::GPUModuleOp>()));
+            for &b in rw.ssa().region(r).blocks() {
+                modules.extend(rw.ssa().block(b).ops().filter(|&o| rw.ssa().op(o).is::<gpu::GPUModuleOp>()));
             }
         }
         for m in modules {
-            let Some(g) = ssa.op(m).get::<gpu::GPUModuleOp>() else { continue };
+            let Some(g) = rw.ssa().op(m).get::<gpu::GPUModuleOp>() else { continue };
             let name = match ctx.attr_data(g.sym_name.0) {
                 AttrData::Str { text: lit, .. } => String::from(ctx.sym_str(*lit)),
                 _ => String::new(),
@@ -195,7 +194,7 @@ impl<E: Executor + Sync> Pass<E> for AttachTarget {
             if !targets.contains(&target) {
                 targets.push(target);
             }
-            let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(ctx.attr(AttrData::Array(targets.into()))), ..g });
+            rw.update(m, &gpu::GPUModuleOp { targets: Some(ctx.attr(AttrData::Array(targets.into()))), ..g });
         }
         Ok(())
     }

@@ -19,7 +19,7 @@ use functable::Executor;
 use mlircontext::{Attr, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{ApFloat, ApInt, Const, Shaped, Scalar};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
-use mlircontext::{Def, StaticSingleAssignment};
+use mlircontext::Def;
 
 use super::common::{addi, index, mixed, value_of};
 use crate::passes::affine_apply::Ofr;
@@ -27,7 +27,7 @@ use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStr
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use super::{block_io, chip};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 const DYNAMIC: i64 = Shaped::DYNAMIC;
 
@@ -64,17 +64,17 @@ impl<E: Executor + Sync> Pass<E> for XeGPUPeepholeOptimizer {
         "xegpu-optimize-peephole"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let supported = ssa.op(op).preorder().any(|o| ssa.op(o).is::<gpu::Func>() && block_io(chip(ssa, o).as_deref()));
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let supported = rw.ssa().op(op).preorder().any(|o| rw.ssa().op(o).is::<gpu::Func>() && block_io(chip(rw.ssa(), o).as_deref()));
         if !supported {
             return Ok(());
         }
-        self.array_length.run((exec, cx), ssa, op)?;
-        self.peephole.run((exec, cx), ssa, op)?;
-        self.cleanup.run((exec, cx), ssa, op)?;
-        let ops: Vec<OpId> = ssa.op(op).preorder().collect();
+        self.array_length.run(exec, rw, op)?;
+        self.peephole.run(exec, rw, op)?;
+        self.cleanup.run(exec, rw, op)?;
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         for o in ops {
-            ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|_, v| Layout::of(v, ctx).is_none()));
+            rw.edit_op(o, |op, ctx| op.retain_attrs(|_, v| Layout::of(v, ctx).is_none()));
         }
         Ok(())
     }

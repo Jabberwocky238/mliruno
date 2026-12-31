@@ -11,9 +11,9 @@ use alloc::vec::Vec;
 use functable::Executor;
 use mlircontext::{BlockId, OpId, Traits};
 use mlirformat::dialects::llvm::{self, Visibility};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::At;
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassError, PassRewriter};
 
 /// 默认可见性改成给定的
 pub struct UseDefaultVisibility {
@@ -31,12 +31,11 @@ impl<E: Executor + Sync> Pass<E> for UseDefaultVisibility {
         "llvm-use-default-visibility"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         if self.visibility == Visibility::Default {
             return Ok(());
         }
-        let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         let v = Some(self.visibility);
         let default = |x: Option<Visibility>| x.unwrap_or(Visibility::Default) == Visibility::Default;
         for o in ops {
@@ -82,11 +81,10 @@ impl<E: Executor + Sync> Pass<E> for LegalizeForExport {
         "llvm-legalize-for-export"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         // 终结符、要改的后继位置、新的中转块
         let mut plan: Vec<(OpId, usize, BlockId)> = Vec::new();
-        let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().collect();
         for o in ops {
             for r in rw.ssa().op(o).regions().to_vec() {
                 for b in rw.ssa().region(r).blocks().to_vec() {
@@ -114,9 +112,8 @@ impl<E: Executor + Sync> Pass<E> for LegalizeForExport {
                 }
             }
         }
-        drop(rw);
         for (t, i, b) in plan {
-            ssa.op_mut(t).set_successor(i, b);
+            rw.set_successor(t, i, b);
         }
         Ok(())
     }

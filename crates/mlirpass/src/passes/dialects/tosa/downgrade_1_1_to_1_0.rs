@@ -10,11 +10,10 @@ use mlirformat::Shaped;
 use functable::Executor;
 use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::tosa;
-use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::{tosa_const_shape, tosa_storage};
 use crate::passes::Canonicalize;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 pub struct TosaDowngrade1p1To1p0 {
     driver: Canonicalize,
@@ -40,8 +39,8 @@ impl<E: Executor + Sync> Pass<E> for TosaDowngrade1p1To1p0 {
         "tosa-downgrade-1-1-to-1-0"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, op)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, op)
     }
 }
 

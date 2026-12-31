@@ -110,7 +110,7 @@ impl<'a> Partitioner<'_, 'a> {
                 cs = s;
             }
         }
-        let got = self.ssa.value(cur).ty();
+        let got = self.rw.ssa().value(cur).ty();
         if cs != *to || got != target_ty {
             return Err(format!("Failed to reshard; probably hitting an unknown resharding pattern: got {cs} expected {to} got type {got} expected {target_ty}", got = Printer::type_text(ctx, got), target_ty = Printer::type_text(ctx, target_ty)));
         }
@@ -119,14 +119,14 @@ impl<'a> Partitioner<'_, 'a> {
 
     /// 当前值 `v` 的形状与元素类型
     fn shape_of(&self, ctx: &Context, v: ValueId) -> (Vec<i64>, Ty) {
-        let ty = self.ssa.value(v).ty();
+        let ty = self.rw.ssa().value(v).ty();
         (Shaped::dims_of(ty, ctx).unwrap_or_default(), ctx.elem(ty))
     }
 
     /// 新建 op `t`，返回它的第一个结果
     fn create_value<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         let o = self.create(t);
-        self.ssa.op(o).results()[0]
+        self.rw.ssa().op(o).results()[0]
     }
 
     /// 上游 `UpdateHaloPattern`：只在第 0 维触发、一次处理全部维；切法相同、没有分片偏移、halo 不同

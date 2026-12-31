@@ -10,9 +10,8 @@ use core::marker::PhantomData;
 
 use mlircontext::{Op, OpId, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::Dialects;
 
-use super::{Behaviors, OpRow, ReduceKind, Typed, VecOp};
+use super::{Behaviors, OpRow, ReduceKind, RuleRewriter, Typed, VecOp};
 
 /// 问目标的内容：[`VecOp`]、道宽（位）、是否浮点道
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +34,7 @@ pub trait Widen<'a>: Op {
     fn lanes(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Lanes>;
 
     /// 在 `at` 处建出本 op 的向量版：操作数依次换成 `xs`，结果类型换成 `res`；给出结果
-    fn widen(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, xs: &[ValueId], res: Ty, at: At) -> ValueId;
+    fn widen(&self, rw: &mut RuleRewriter<'_, '_>, xs: &[ValueId], res: Ty, at: At) -> ValueId;
 
     /// 本 op 作循环归约时的种类与两个操作数；不能作归约为 `None`（缺省）
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
@@ -46,7 +45,7 @@ pub trait Widen<'a>: Op {
 /// 表项：从 `StaticSingleAssignment` 取出具体 op 再调 [`Widen`]
 pub trait WidenHandler: Send + Sync {
     fn lanes(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Lanes>;
-    fn widen(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId>;
+    fn widen(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId>;
     fn reduction(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)>;
 }
 
@@ -55,9 +54,9 @@ impl<T: for<'a> Widen<'a>> WidenHandler for Typed<T> {
         ssa.op(op).get::<T>()?.lanes(ssa, op)
     }
 
-    fn widen(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
-        let t = ssa.op(op).get::<T>()?;
-        Some(t.widen(dialects, ssa, xs, res, at))
+    fn widen(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
+        let t = rw.ssa().op(op).get::<T>()?;
+        Some(t.widen(rw, xs, res, at))
     }
 
     fn reduction(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)> {
@@ -83,10 +82,9 @@ where
         (self.lanes)(&ssa.op(op).get::<T>()?, ssa, op)
     }
 
-    fn widen(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
-        let wide = (self.wide)(&ssa.op(op).get::<T>()?, xs, res);
-        let o = dialects.create_op(ssa, &wide, at);
-        Some(ssa.op(o).results()[0])
+    fn widen(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
+        let wide = (self.wide)(&rw.ssa().op(op).get::<T>()?, xs, res);
+        Some(rw.new_value(&wide, at))
     }
 
     fn reduction(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)> {
@@ -160,7 +158,7 @@ impl<'b> Widens<'b> {
     }
 
     /// 见 [`Widen::widen`]；没登记为 `None`
-    pub(crate) fn widen(self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
-        self.handler(ssa, op)?.widen(dialects, ssa, op, xs, res, at)
+    pub(crate) fn widen(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
+        self.handler(rw.ssa(), op)?.widen(rw, op, xs, res, at)
     }
 }

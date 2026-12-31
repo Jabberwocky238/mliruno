@@ -18,12 +18,12 @@ use mlircontext::{AttrData, OpId, Ty, ValueId};
 use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12, Symbol};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::{Cursor as TypeCursor, Dialects};
+use mlirformat::Cursor as TypeCursor;
 
-use super::regalloc::{Cursor, Cx, funcs};
+use super::regalloc::{Cursor, funcs};
 
 use crate::passes::RvXlen;
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 use crate::behaviors::riscv_const_of;
 
 /// 池的符号名
@@ -50,29 +50,29 @@ impl<X: RvXlen, E: Executor + Sync> Pass<E> for RiscvConstPool<X> {
         "riscv-const-pool"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        run::<X>(ssa, cx.dialects(), op, &self.bases).map_err(|e| PassError::new(Pass::<E>::name(self), e))
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        run::<X>(rw, op, &self.bases).map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 
 /// 在 `op` 里的各 `func.func` 上做常量池（基址寄存器 `bases`）
-pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, op: OpId, bases: &[u8]) -> Result<(), String> {
-    let ctx = &ssa.ctx().clone();
-    let funcs = funcs(ssa, op);
+pub(super) fn run<X: RvXlen>(rw: &mut PassRewriter<'_, '_>, op: OpId, bases: &[u8]) -> Result<(), String> {
+    let ctx = rw.ctx();
+    let funcs = funcs(rw.ssa(), op);
     let Some(&first) = funcs.first() else { return Ok(()) };
     // 本模块定义的函数（调用它们不用重算基址）
-    let defined: BTreeSet<String> = funcs.iter().filter_map(|&f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|x| x.sym_name)).collect();
+    let defined: BTreeSet<String> = funcs.iter().filter_map(|&f| rw.ssa().op(f).get::<mlirformat::dialects::func::FuncOp>().map(|x| x.sym_name)).collect();
     // 候选：拼常量的链的末端（还有不是拼常量的使用者），链长 ≥ 2
     let mut cands: Vec<(OpId, ValueId, i64)> = Vec::new();
     let mut count: BTreeMap<i64, usize> = BTreeMap::new();
     for &f in &funcs {
-        for o in ops_of(ssa, f) {
-            let [r] = ssa.op(o).results()[..] else { continue };
-            if !is_virtual_gpr(ssa, r) || chain_len(ssa, r) < 2 {
+        for o in ops_of(rw.ssa(), f) {
+            let [r] = rw.ssa().op(o).results()[..] else { continue };
+            if !is_virtual_gpr(rw.ssa(), r) || chain_len(rw.ssa(), r) < 2 {
                 continue;
             }
-            let Some(v) = riscv_const_of(ssa, r) else { continue };
-            let tail = ssa.value(r).uses().iter().any(|u| ssa.op(u.op).results().first().is_none_or(|&x| riscv_const_of(ssa, x).is_none()));
+            let Some(v) = riscv_const_of(rw.ssa(), r) else { continue };
+            let tail = rw.ssa().value(r).uses().iter().any(|u| rw.ssa().op(u.op).results().first().is_none_or(|&x| riscv_const_of(rw.ssa(), x).is_none()));
             if tail {
                 cands.push((o, r, v));
                 *count.entry(v).or_default() += 1;
@@ -84,7 +84,7 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
     }
     // 同一块里不远处前面有另一个候选、两者之差放得进 12 位立即数时，不进池，改成
     // 「前者 + 差」（一条 addi，不读内存）；只算剩下的进池
-    let near = near_bases(ssa, &cands);
+    let near = near_bases(rw.ssa(), &cands);
     if near.iter().any(Option::is_some) {
         count.clear();
         for (k, &(_, _, v)) in cands.iter().enumerate() {
@@ -100,7 +100,6 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
     ranked.truncate(bases.len() * per_base);
     let slot: BTreeMap<i64, usize> = ranked.iter().enumerate().map(|(i, &(v, _))| (v, i)).collect();
 
-    let mut cx = Cx::new(ssa, dialects);
     // 各函数：入口算基址，常量改成从池里取
     let mut base_vals: BTreeMap<OpId, Vec<ValueId>> = BTreeMap::new();
     // 各候选改完之后放着它的值的 SSA 值（近值折叠的基）
@@ -109,40 +108,40 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
         if let Some(j) = near[k] {
             let d = v - cands[j].2;
             let mut c = Cursor { at: At::Before(o) };
-            let x = cx.val(&mut c, &riscv::Addi { rs1: held[j], imm: Lo12::Imm(d), ..Default::default() });
-            cx.ssa.value_mut(r).replace_all_uses(x);
-            erase_chain(cx.ssa, o);
+            let x = c.val(rw, &riscv::Addi { rs1: held[j], imm: Lo12::Imm(d), ..Default::default() });
+            rw.replace_all_uses(r, x);
+            erase_chain(rw, o);
             held[k] = x;
             continue;
         }
         let Some(&i) = slot.get(&v) else { continue };
-        let f = func_of(cx.ssa, o).ok_or("常量不在函数里")?;
+        let f = func_of(rw.ssa(), o).ok_or("常量不在函数里")?;
         if let std::collections::btree_map::Entry::Vacant(e) = base_vals.entry(f) {
-            let entry = cx.ssa.region(cx.ssa.op(f).regions()[0]).blocks()[0];
+            let entry = rw.ssa().region(rw.ssa().op(f).regions()[0]).blocks()[0];
             let mut c = Cursor { at: At::Start(entry) };
-            let vals = bases.iter().enumerate().map(|(k, &b)| load_base(&mut cx, &mut c, k, b)).collect();
+            let vals = bases.iter().enumerate().map(|(k, &b)| load_base(rw, &mut c, k, b)).collect();
             e.insert(vals);
         }
         let base = base_vals[&f][i / per_base];
         let offset = Lo12::Imm((i % per_base * w) as i64 - 2048);
         let mut c = Cursor { at: At::Before(o) };
         let rd = Gpr::default();
-        let x = cx.val(&mut c, &X::load_word(base, rd, offset));
-        cx.ssa.value_mut(r).replace_all_uses(x);
-        erase_chain(cx.ssa, o);
+        let x = c.val(rw, &X::load_word(base, rd, offset));
+        rw.replace_all_uses(r, x);
+        erase_chain(rw, o);
         held[k] = x;
     }
     // 调用模块外 / 经指针之后重算基址
     for &f in &funcs {
-        for o in ops_of(cx.ssa, f) {
-            let out = match cx.ssa.op(o).get::<riscv::Call>() {
+        for o in ops_of(rw.ssa(), f) {
+            let out = match rw.ssa().op(o).get::<riscv::Call>() {
                 Some(call) => !defined.contains(&*call.target.name),
-                None => cx.ssa.op(o).get::<riscv::Jalr>().is_some_and(|j| j.rd == Gpr::RA),
+                None => rw.ssa().op(o).get::<riscv::Jalr>().is_some_and(|j| j.rd == Gpr::RA),
             };
             if out {
                 let mut c = Cursor { at: At::After(o) };
                 for (k, &b) in bases.iter().enumerate() {
-                    load_base(&mut cx, &mut c, k, b);
+                    load_base(rw, &mut c, k, b);
                 }
             }
         }
@@ -151,8 +150,8 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
     let words: Vec<String> = ranked.iter().map(|&(v, _)| alloc::format!("{v}")).collect();
     let elem = alloc::format!("i{}", X::BITS);
     let mut c = Cursor { at: At::Before(first) };
-    cx.put(
-        &mut c,
+    c.put(
+        rw,
         &GlobalOp {
             sym_name: String::from(POOL),
             sym_visibility: Some(String::from("private")),
@@ -244,21 +243,21 @@ fn chain_len(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> usize {
 }
 
 /// 删掉 `o` 及它拼常量用到的、已经没人用的前驱
-fn erase_chain(ssa: &mut StaticSingleAssignment<'_>, o: OpId) {
+fn erase_chain(rw: &mut PassRewriter<'_, '_>, o: OpId) {
     let mut stack = alloc::vec![o];
     while let Some(o) = stack.pop() {
-        if ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()) {
+        if rw.ssa().op(o).results().iter().any(|&r| rw.ssa().value(r).has_uses()) {
             continue;
         }
-        let srcs: Vec<OpId> = ssa.op(o).operands().iter().filter_map(|&x| ssa.value(x).defining_op()).collect();
-        ssa.op_mut(o).erase();
-        stack.extend(srcs.into_iter().filter(|&s| !ssa.op(s).is::<riscv::Auipc>() && ssa.op(s).results().first().is_some_and(|&r| riscv_const_of(ssa, r).is_some())));
+        let srcs: Vec<OpId> = rw.ssa().op(o).operands().iter().filter_map(|&x| rw.ssa().value(x).defining_op()).collect();
+        rw.erase(o);
+        stack.extend(srcs.into_iter().filter(|&s| !rw.ssa().op(s).is::<riscv::Auipc>() && rw.ssa().op(s).results().first().is_some_and(|&r| riscv_const_of(rw.ssa(), r).is_some())));
     }
 }
 
 /// 第 `k` 个基址寄存器 `b` = 池 + 2048 + 4096·k
-fn load_base(cx: &mut Cx<'_, '_>, c: &mut Cursor, k: usize, b: u8) -> ValueId {
+fn load_base(rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, k: usize, b: u8) -> ValueId {
     let addend = 2048 + 4096 * k as i64;
-    let hi = cx.val(c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: Hi20::Symbol(Symbol { name: POOL.into(), addend }), ..Default::default() });
-    cx.val(c, &riscv::Addi { rs1: hi, rd: Gpr::x(b), imm: Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
+    let hi = c.val(rw, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: Hi20::Symbol(Symbol { name: POOL.into(), addend }), ..Default::default() });
+    c.val(rw, &riscv::Addi { rs1: hi, rd: Gpr::x(b), imm: Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
 }

@@ -23,12 +23,13 @@ use super::Canonicalize;
 use crate::analysis::{IntRangeOptions, IntRanges, Reach};
 use crate::behaviors::ConstantIntRanges;
 use crate::behaviors::MemEffects;
-use crate::{Pass, PassCx, PassError, RegionSimplify, RuleRewriter, RuleTable};
+use crate::{Pass, PassRewriter, PassError, RegionSimplify, RuleRewriter, RuleTable};
 
 /// 可达性 + 范围
-fn analyze(options: &IntRangeOptions, cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, root: OpId) -> IntRanges {
-    let reach = Reach::solve(cx.ctx(), cx.behaviors(), ssa, root);
-    IntRanges::solve(cx.behaviors(), options, ssa, root, Some(&reach.live))
+fn analyze(options: &IntRangeOptions, rw: &PassRewriter<'_, '_>, root: OpId) -> IntRanges {
+    let ssa = rw.ssa();
+    let reach = Reach::solve(rw.ctx(), rw.behaviors(), ssa, root);
+    IntRanges::solve(rw.behaviors(), options, ssa, root, Some(&reach.live))
 }
 
 fn int_like(ctx: &Context, t: Ty) -> bool {
@@ -69,24 +70,24 @@ impl<E: Executor + Sync> Pass<E> for IntRangeOptimizations {
         "int-range-optimizations"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let mut ranges = analyze(&self.options, cx, ssa, op);
-        let mut order = ssa.op(op).postorder();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let mut ranges = analyze(&self.options, rw, op);
+        let mut order = rw.ssa().op(op).postorder();
         order.retain(|&o| o != op);
         order.reverse();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let mut t = rw.tracked();
         for o in order {
-            if !rw.ssa().op(o).exists() {
+            if !t.ssa().op(o).exists() {
                 continue;
             }
-            if delete_trivial_rem(&mut rw, &ranges, o) {
+            if delete_trivial_rem(&mut t, &ranges, o) {
                 continue;
             }
-            materialize_known(&mut rw, &mut ranges, o);
+            materialize_known(&mut t, &mut ranges, o);
         }
-        drop(rw);
+        drop(t);
         let driver = Canonicalize::with_rules(RuleTable::new()).fold(false).region_simplify(RegionSimplify::Disabled).top_down(false);
-        driver.run((exec, cx), ssa, op)
+        driver.run(exec, rw, op)
     }
 }
 
@@ -261,34 +262,34 @@ impl<E: Executor + Sync> Pass<E> for IntRangeNarrowing {
         "arith-int-range-narrowing"
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let mut ranges = analyze(&self.options, cx, ssa, op);
-        let mut order = ssa.op(op).postorder();
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let mut ranges = analyze(&self.options, rw, op);
+        let mut order = rw.ssa().op(op).postorder();
         order.retain(|&o| o != op);
         order.reverse();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+        let mut t = rw.tracked();
         for o in order {
-            if !rw.ssa().op(o).exists() {
+            if !t.ssa().op(o).exists() {
                 continue;
             }
-            if !self.narrow_cmpi(&mut rw, &mut ranges, o) {
-                self.narrow_elementwise(&mut rw, &mut ranges, o);
+            if !self.narrow_cmpi(&mut t, &mut ranges, o) {
+                self.narrow_elementwise(&mut t, &mut ranges, o);
             }
         }
         // index_cast 来回的链（新插的也算），做到不动为止
         let mut changed = true;
         while changed {
             changed = false;
-            let ops: Vec<OpId> = rw.ssa().op(op).preorder().collect();
+            let ops: Vec<OpId> = t.ssa().op(op).preorder().collect();
             for o in ops {
-                if rw.ssa().op(o).exists() && self.fold_index_cast_chain(&mut rw, o) {
+                if t.ssa().op(o).exists() && self.fold_index_cast_chain(&mut t, o) {
                     changed = true;
                 }
             }
         }
-        drop(rw);
+        drop(t);
         let driver = Canonicalize::with_rules(RuleTable::new()).top_down(false);
-        driver.run((exec, cx), ssa, op)
+        driver.run(exec, rw, op)
     }
 }
 
@@ -438,10 +439,10 @@ impl<E: Executor + Sync> Pass<E> for UnsignedWhenEquivalent {
         "arith-unsigned-when-equivalent"
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        let ranges = analyze(&self.options, cx, ssa, op);
-        let ops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| o != op).collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let ranges = analyze(&self.options, rw, op);
+        let ops: Vec<OpId> = rw.ssa().op(op).postorder().into_iter().filter(|&o| o != op).collect();
+        let mut rw = rw.tracked();
         let mut seen: IdSet<OpId> = IdSet::default();
         for o in ops {
             if !rw.ssa().op(o).exists() || !seen.insert(o) {

@@ -8,11 +8,11 @@
 use functable::Executor;
 use mlircontext::OpId;
 use mlirformat::dialects::{scf, tensor};
-use mlircontext::{Def, StaticSingleAssignment};
+use mlircontext::Def;
 
 use super::Canonicalize;
 use crate::passes::Reifier;
-use crate::{Pass, PassCx, PassError, RuleRewriter, Rule, RuleTable};
+use crate::{Pass, PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 pub struct ResolveShapedTypeResultDims {
     name: &'static str,
@@ -36,8 +36,8 @@ impl<E: Executor + Sync> Pass<E> for ResolveShapedTypeResultDims {
         self.name
     }
 
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), PassError> {
-        self.driver.run((exec, cx), ssa, root)
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, root: OpId) -> Result<(), PassError> {
+        self.driver.run(exec, rw, root)
     }
 }
 

@@ -18,9 +18,9 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use super::{Behaviors, OpRow, Typed};
+use super::{Behaviors, OpRow, RuleRewriter, Typed};
 use mlircontext::{BlockId, Op, OpId, RegionId, Ty, ValueId};
-use mlirformat::{dialects, Dialects};
+use mlirformat::dialects;
 use mlircontext::{At, StaticSingleAssignment};
 
 /// 行为"分配一个可提升的槽"：按具体 op 实现
@@ -29,7 +29,7 @@ pub trait Allocation<'a>: Op {
     fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)>;
 
     /// 在 `at` 处建出槽在第一次写之前读到的值（类型 `elem`）；建不出为 `None`
-    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, at: At, elem: Ty) -> Option<ValueId>;
+    fn default_value(&self, rw: &mut RuleRewriter<'_, '_>, at: At, elem: Ty) -> Option<ValueId>;
 }
 
 /// 访存 op 对一个槽做了什么
@@ -54,12 +54,12 @@ pub trait SlotAccess<'a>: Op {
     fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access>;
 
     /// 读：槽里当前的值 `reaching`（类型为槽的元素类型）变成本 op 读到的值，类型不同时在 op 前插转换；缺省原样
-    fn loaded(&self, _dialects: &Dialects, _ssa: &mut StaticSingleAssignment<'_>, _op: OpId, reaching: ValueId) -> ValueId {
+    fn loaded(&self, _rw: &mut RuleRewriter<'_, '_>, _op: OpId, reaching: ValueId) -> ValueId {
         reaching
     }
 
     /// 写：写完后槽里的值，写的类型与槽不同时在 op 前插转换（窄的写与 `reaching` 拼起来）；缺省是写入的值（`None`）
-    fn stored(&self, _dialects: &Dialects, _ssa: &mut StaticSingleAssignment<'_>, _op: OpId, _reaching: ValueId) -> Option<ValueId> {
+    fn stored(&self, _rw: &mut RuleRewriter<'_, '_>, _op: OpId, _reaching: ValueId) -> Option<ValueId> {
         None
     }
 }
@@ -70,16 +70,16 @@ pub trait PromotableRegion<'a>: Op {
     fn promotable(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool;
 
     /// 进入前：槽里的值是 `reaching`，给出各要处理的子 region 入口处槽里的值；可以原地改 op（加迭代参数、块参数）
-    fn setup(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
+    fn setup(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
 
     /// 子 region 都处理完后：`at_end` 是各块出口处槽里的值，给出 op 之后槽里的值；可以把 op 换成多了结果的新 op
-    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
+    fn finalize(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
 }
 
 pub trait RegionHandler: Send + Sync {
     fn promotable(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, region: RegionId, has_stores: bool) -> bool;
-    fn setup(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
-    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
+    fn setup(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)>;
+    fn finalize(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId;
 }
 
 impl<T: for<'a> PromotableRegion<'a>> RegionHandler for Typed<T> {
@@ -87,16 +87,16 @@ impl<T: for<'a> PromotableRegion<'a>> RegionHandler for Typed<T> {
         ssa.op(op).get::<T>().is_some_and(|t| t.promotable(ssa, op, region, has_stores))
     }
 
-    fn setup(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
-        match ssa.op(op).get::<T>() {
-            Some(t) => t.setup(ssa, op, elem, reaching, has_stores),
+    fn setup(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
+        match rw.ssa().op(op).get::<T>() {
+            Some(t) => t.setup(rw, op, elem, reaching, has_stores),
             None => Vec::new(),
         }
     }
 
-    fn finalize(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
-        match ssa.op(op).get::<T>() {
-            Some(t) => t.finalize(dialects, ssa, op, elem, reaching, has_stores, at_end),
+    fn finalize(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+        match rw.ssa().op(op).get::<T>() {
+            Some(t) => t.finalize(rw, op, elem, reaching, has_stores, at_end),
             None => reaching,
         }
     }
@@ -104,13 +104,13 @@ impl<T: for<'a> PromotableRegion<'a>> RegionHandler for Typed<T> {
 
 pub trait AllocHandler: Send + Sync {
     fn slot(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, Ty)>;
-    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, at: At, elem: Ty) -> Option<ValueId>;
+    fn default_value(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, at: At, elem: Ty) -> Option<ValueId>;
 }
 
 pub trait AccessHandler: Send + Sync {
     fn access(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, slot: ValueId) -> Option<Access>;
-    fn loaded(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId;
-    fn stored(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId>;
+    fn loaded(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> ValueId;
+    fn stored(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> Option<ValueId>;
 }
 
 impl<T: for<'a> Allocation<'a>> AllocHandler for Typed<T> {
@@ -118,8 +118,8 @@ impl<T: for<'a> Allocation<'a>> AllocHandler for Typed<T> {
         ssa.op(op).get::<T>()?.slot(ssa, op)
     }
 
-    fn default_value(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, at: At, elem: Ty) -> Option<ValueId> {
-        ssa.op(op).get::<T>()?.default_value(dialects, ssa, at, elem)
+    fn default_value(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, at: At, elem: Ty) -> Option<ValueId> {
+        rw.ssa().op(op).get::<T>()?.default_value(rw, at, elem)
     }
 }
 
@@ -128,15 +128,15 @@ impl<T: for<'a> SlotAccess<'a>> AccessHandler for Typed<T> {
         ssa.op(op).get::<T>()?.access(ssa, op, slot)
     }
 
-    fn loaded(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
-        match ssa.op(op).get::<T>() {
-            Some(t) => t.loaded(dialects, ssa, op, reaching),
+    fn loaded(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> ValueId {
+        match rw.ssa().op(op).get::<T>() {
+            Some(t) => t.loaded(rw, op, reaching),
             None => reaching,
         }
     }
 
-    fn stored(&self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        ssa.op(op).get::<T>()?.stored(dialects, ssa, op, reaching)
+    fn stored(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+        rw.ssa().op(op).get::<T>()?.stored(rw, op, reaching)
     }
 }
 
@@ -152,11 +152,11 @@ impl<T: Op, F: Fn(&T) -> ValueId + Send + Sync> AccessHandler for ByAddr<T, F> {
         ((self.addr)(&ssa.op(op).get::<T>()?) == slot).then(|| (self.access)(ssa, op))
     }
 
-    fn loaded(&self, _: &Dialects, _: &mut StaticSingleAssignment<'_>, _: OpId, reaching: ValueId) -> ValueId {
+    fn loaded(&self, _: &mut RuleRewriter<'_, '_>, _: OpId, reaching: ValueId) -> ValueId {
         reaching
     }
 
-    fn stored(&self, _: &Dialects, _: &mut StaticSingleAssignment<'_>, _: OpId, _: ValueId) -> Option<ValueId> {
+    fn stored(&self, _: &mut RuleRewriter<'_, '_>, _: OpId, _: ValueId) -> Option<ValueId> {
         None
     }
 }
@@ -244,13 +244,13 @@ impl<'b> Promotes<'b> {
     }
 
     /// 见 [`PromotableRegion::setup`]
-    pub(crate) fn setup_region(self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
-        self.region(ssa, op).map_or_else(Vec::new, |h| h.setup(ssa, op, elem, reaching, has_stores))
+    pub(crate) fn setup_region(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
+        self.region(rw.ssa(), op).map_or_else(Vec::new, |h| h.setup(rw, op, elem, reaching, has_stores))
     }
 
     /// 见 [`PromotableRegion::finalize`]
-    pub(crate) fn finalize_region(self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
-        self.region(ssa, op).map_or(reaching, |h| h.finalize(dialects, ssa, op, elem, reaching, has_stores, at_end))
+    pub(crate) fn finalize_region(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
+        self.region(rw.ssa(), op).map_or(reaching, |h| h.finalize(rw, op, elem, reaching, has_stores, at_end))
     }
 
     /// `op` 分出的可提升的槽与元素类型；不是登记的分配 op 或不可提升为 `None`
@@ -259,8 +259,8 @@ impl<'b> Promotes<'b> {
     }
 
     /// 由分配 op `op` 在 `at` 处建出槽的初值
-    pub(crate) fn default_value(self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, at: At, elem: Ty) -> Option<ValueId> {
-        self.allocation(ssa, op)?.default_value(dialects, ssa, op, at, elem)
+    pub(crate) fn default_value(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, at: At, elem: Ty) -> Option<ValueId> {
+        self.allocation(rw.ssa(), op)?.default_value(rw, op, at, elem)
     }
 
     /// `op` 对槽 `slot` 的访问；没登记或不可提升为 `None`
@@ -269,12 +269,12 @@ impl<'b> Promotes<'b> {
     }
 
     /// 读 op `op` 读到的值（槽里当前是 `reaching`），见 [`SlotAccess::loaded`]
-    pub(crate) fn loaded(self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
-        self.slot_access(ssa, op).map_or(reaching, |h| h.loaded(dialects, ssa, op, reaching))
+    pub(crate) fn loaded(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> ValueId {
+        self.slot_access(rw.ssa(), op).map_or(reaching, |h| h.loaded(rw, op, reaching))
     }
 
     /// 写 op `op` 写完后槽里的值，见 [`SlotAccess::stored`]
-    pub(crate) fn stored(self, dialects: &Dialects, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        self.slot_access(ssa, op)?.stored(dialects, ssa, op, reaching)
+    pub(crate) fn stored(self, rw: &mut RuleRewriter<'_, '_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+        self.slot_access(rw.ssa(), op)?.stored(rw, op, reaching)
     }
 }

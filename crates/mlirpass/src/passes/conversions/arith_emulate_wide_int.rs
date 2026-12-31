@@ -19,7 +19,7 @@ use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{builtin, func, memref, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::{Pass, PassCx, PassError, RuleRewriter};
+use crate::{Pass, PassRewriter, PassError};
 
 /// 模拟宽整数
 pub struct ArithEmulateWideInt {
@@ -51,13 +51,12 @@ impl<E: Executor + Sync> Pass<E> for ArithEmulateWideInt {
         if self.memref { "memref-emulate-wide-int" } else { "arith-emulate-wide-int" }
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         if !self.widest.is_power_of_two() || self.widest < 2 {
             return Err(PassError::new(Pass::<E>::name(self), "widest-int-supported must be a power of two, at least 2"));
         }
-        let ops: Vec<OpId> = ssa.op(op).preorder().collect();
-        let mut rw = RuleRewriter::for_rules(ssa, cx.dialects(), cx.ctx(), cx.behaviors());
-        let mut e = Emu { rw: &mut rw, w: self.widest, memref: self.memref, at: At::Before(op), map: BTreeMap::new(), orig: BTreeMap::new() };
+        let ops: Vec<OpId> = rw.ssa().op(op).preorder().collect();
+        let mut e = Emu { rw: &mut *rw, w: self.widest, memref: self.memref, at: At::Before(op), map: BTreeMap::new(), orig: BTreeMap::new() };
         let mut done: Vec<OpId> = Vec::new();
         for o in ops {
             if !e.rw.ssa().op(o).exists() {
@@ -128,7 +127,7 @@ fn half_ty(ctx: &Context, t: Ty) -> Ty {
 }
 
 struct Emu<'r, 's, 'a> {
-    rw: &'r mut RuleRewriter<'s, 'a>,
+    rw: &'r mut PassRewriter<'s, 'a>,
     w: u32,
     memref: bool,
     at: At,

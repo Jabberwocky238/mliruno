@@ -14,12 +14,12 @@
 
 use functable::Executor;
 use mlirformat::dialects::riscv;
-use mlircontext::{StaticSingleAssignment, Context};
+use mlircontext::Context;
 use mlircontext::{Op, OpId, Ty};
 use unoalloc::RegClass;
 
 use super::sched::{self, Model, Target};
-use crate::{Pass, PassCx, PassError};
+use crate::{Pass, PassError, PassRewriter};
 
 /// riscv 的指令调度
 pub struct RiscvSched {
@@ -77,8 +77,8 @@ impl<E: Executor + Sync> Pass<E> for RiscvSched {
         true
     }
 
-    fn run(&self, (_, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
-        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(Pass::<E>::name(self), e))
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        sched::run(rw, op, self).map_err(|e| PassError::new(Pass::<E>::name(self), e))
     }
 }
 
@@ -188,7 +188,7 @@ fn rocket() -> Model {
 mod tests {
     use alloc::string::String;
 
-    use mlircontext::Context;
+    use mlircontext::{Context, StaticSingleAssignment};
     use mlirformat::{dialect, Dialects};
 
     use super::*;
@@ -203,7 +203,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(RiscvSched::new()).run((&crate::test_exec(), PassCx::new(&ctx, &ds, &Behaviors::upstream(&ds))), &mut ssa)?;
+        PassManager::new().add(RiscvSched::new()).run(&crate::test_exec(), &ds, &Behaviors::upstream(&ds), &mut ssa)?;
         Ok(ds.print((&crate::test_exec(), &ctx), &ssa, false))
     }
 
