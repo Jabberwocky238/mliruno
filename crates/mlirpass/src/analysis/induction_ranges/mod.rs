@@ -273,6 +273,10 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         // 逐个前驱求值会记下中间结果，次序固定为块的次序；有重边时 `edge_operands` 答不出
         let mut preds: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
         preds.sort_unstable_by_key(|&p| ssa.block(p).index());
+        // 没有前驱：入口块的参数，由调用者给，多大不知道
+        if preds.is_empty() {
+            return None;
+        }
         let mut g = 0;
         for p in preds {
             let op = edge_operands(ssa, self.branches, p, b)?.2.get(j).copied()?;

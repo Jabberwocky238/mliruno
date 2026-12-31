@@ -391,6 +391,10 @@ impl JumpThreading {
                         if s == way.from || headers.contains(&s) || way.back.contains(&s) {
                             break;
                         }
+                        // 传的值是这个块自己算的：来源块上没有它
+                        if ops.iter().any(|&v| rw.ssa().value(v).block() == Some(at)) {
+                            break;
+                        }
                         (at, operands) = (s, Some(ops));
                     }
                     if let Some(ops) = operands {
@@ -1081,5 +1085,45 @@ llvm.func @f(%c: i1, %x: i32, %d: i32) {
         assert_eq!(got.matches("llvm.icmp \"eq\"").count(), 2, "合流块复制了一份：{got}");
         assert!(got.contains("llvm.call @use(%"), "{got}");
         assert!(!got.contains("llvm.call @use(%arg1)"), "载荷改由块参数接：{got}");
+    }
+
+    /// 块自己算出的值经自己的终结符传给后继：来源块上没有这个值，不能越过这个块
+    #[test]
+    fn value_passed_on_by_its_own_block() {
+        let own = run(r#"llvm.func @g(i64)
+llvm.func @f(%a: i64, %c: i1) {
+  llvm.cond_br %c, ^bb1, ^bb4
+^bb1:
+  %x = llvm.add %a, %a : i64
+  llvm.cond_br %c, ^bb2(%x : i64), ^bb3
+^bb2(%y: i64):
+  llvm.call @g(%y) : (i64) -> ()
+  llvm.br ^bb4
+^bb3:
+  llvm.call @g(%a) : (i64) -> ()
+  llvm.br ^bb4
+^bb4:
+  llvm.return
+}
+"#);
+        assert!(own.contains("llvm.cond_br %arg1, ^bb1, ^bb4"), "{own}");
+        // 传的是块外的值就照样越过：只剩来源块的一次条件跳转直达
+        let outer = run(&r#"llvm.func @g(i64)
+llvm.func @f(%a: i64, %c: i1) {
+  llvm.cond_br %c, ^bb1, ^bb4
+^bb1:
+  %x = llvm.add %a, %a : i64
+  llvm.cond_br %c, ^bb2(%x : i64), ^bb3
+^bb2(%y: i64):
+  llvm.call @g(%y) : (i64) -> ()
+  llvm.br ^bb4
+^bb3:
+  llvm.call @g(%a) : (i64) -> ()
+  llvm.br ^bb4
+^bb4:
+  llvm.return
+}
+"#.replace("^bb2(%x : i64)", "^bb2(%a : i64)"));
+        assert!(outer.contains("llvm.cond_br %arg1, ^bb2(%arg0 : i64)"), "{outer}");
     }
 }

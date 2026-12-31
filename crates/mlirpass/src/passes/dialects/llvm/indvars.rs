@@ -582,4 +582,26 @@ llvm.func @f(%n: i64) {
         let out = run(src);
         assert!(out.contains("icmp \"uge\"") && out.contains("16 : i64"), "{out}");
     }
+
+    /// 回边上传进来的是函数参数：它有多大不知道，不能当成"不比归纳变量大"，头里 `v < 1` 的比较不能折（第二圈起 v 就是 %n）
+    #[test]
+    fn argument_on_the_back_edge() {
+        let got = run(r#"llvm.func @g(i1)
+llvm.func @f(%n: i64) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c20 = llvm.mlir.constant(20 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %v: i64):
+  %small = llvm.icmp "ult" %v, %c1 : i64
+  llvm.call @g(%small) : (i1) -> ()
+  %i1 = llvm.add %i, %c1 : i64
+  %lt = llvm.icmp "ult" %i1, %c20 : i64
+  llvm.cond_br %lt, ^bb1(%i1, %n : i64, i64), ^bb2
+^bb2:
+  llvm.return
+}
+"#);
+        assert!(got.contains("llvm.icmp \"ult\" %") && got.matches("llvm.icmp").count() == 2, "{got}");
+    }
 }
