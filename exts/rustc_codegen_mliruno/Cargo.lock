@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.17.0-stage.7"
+version = "0.17.0-stage.8"
 dependencies = [
  "functable",
  "mlircontext",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "mlirpass"
-version = "0.21.0-stage.5"
+version = "0.21.0-stage.6"
 dependencies = [
  "functable",
  "libm",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.5.0-stage.6"
+version = "0.5.0-stage.7"
 dependencies = [
  "functable",
  "mlircontext",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "mliruno"
-version = "0.4.0-stage.5"
+version = "0.4.0-stage.6"
 dependencies = [
  "clap",
  "functable",
