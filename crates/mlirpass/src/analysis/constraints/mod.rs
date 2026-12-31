@@ -4,12 +4,12 @@ use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId, TypeData};
+use mlircontext::{BlockId, DominatorTree, OpId, ValueId, TypeData};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{ConstQuery, ApInt};
 
-use super::{Cfg, IntRanges};
+use super::IntRanges;
 
 /// 值分解的深度上限
 const DEPTH: usize = 4;
@@ -19,6 +19,9 @@ const MAX_ROWS: usize = 400;
 
 /// 变量：SSA 值
 type Var = ValueId;
+
+/// 函数体的支配树，IR 经它的 `ir()` 读
+type Dom<'s, 'a> = DominatorTree<&'s mut StaticSingleAssignment<'a>>;
 
 /// 线性式 `Σ coef·var + k`
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -400,7 +403,7 @@ fn add_cond(facts: &mut Vec<Row>, cond: &[(Row, Lin)], rng: &IntRanges) {
 }
 
 /// 从块 `from` 跳到 `to` 时传的块参数（`llvm.br` / `llvm.cond_br`，只有一条边到 `to`）
-fn edge_args(ssa: &StaticSingleAssignment<'_>, from: mlircontext::BlockId, to: mlircontext::BlockId) -> Option<Vec<ValueId>> {
+fn edge_args(ssa: &StaticSingleAssignment<'_>, from: BlockId, to: BlockId) -> Option<Vec<ValueId>> {
     let t = ssa.block(from).last_op()?;
     if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
         return (br.dest == to).then_some(br.dest_operands);
@@ -421,28 +424,36 @@ fn add_const(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(ValueId, i
     c(a.rhs).map(|k| (a.lhs, k)).or_else(|| c(a.lhs).map(|k| (a.rhs, k)))
 }
 
+/// 块 `b` 的前驱，按块在 region 里的次序，不重复
+fn preds(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Vec<BlockId> {
+    let mut v: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+    v.sort_unstable_by_key(|&p| ssa.block(p).index());
+    v.dedup();
+    v
+}
+
 /// 循环头 `h`（只有一条从循环外进来的边）处的归纳事实：
 /// - 进来那条边若是 `cond_br` 的一边，它的条件成立；
 /// - 计数器 k（进来时常量 k0，每条回边传 k + 1）与另一个块参数 a（进来时 a0，每条回边传 a + d，d 为常量）：
 ///   a = a0 + d·(k − k0)。d < 0 时要每条回边上的 `add a, d` 不回绕（a ≥ −d 由那个 add 所在块的事实证出，不用归纳事实，
 ///   免得循环论证）；d > 0 不做（可能回绕）。crc32fast 的 `for _ in 0..4 { …; buf = &buf[16..] }`：len = len0 − 16·k，
 ///   加上 len0 ≥ 64、k < 4 推出 len ≥ 16，每字节的越界检查都折掉
-fn induction_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Vec<Row> {
+fn induction_facts(dt: &Dom<'_, '_>, h: BlockId, rng: &IntRanges) -> Vec<Row> {
+    let ssa = dt.ir();
     let ctx = ssa.ctx();
     let mut out = Vec::new();
-    let hb = cfg.blocks[h];
-    let (outside, latches): (Vec<usize>, Vec<usize>) = cfg.preds[h].iter().copied().partition(|&p| !cfg.dominates(h, p));
+    let (outside, latches): (Vec<BlockId>, Vec<BlockId>) = preds(ssa, h).into_iter().partition(|&p| !dt.dominates(h, p));
     let [p] = outside[..] else { return out };
     if latches.is_empty() {
         return out;
     }
-    let Some(entry) = edge_args(ssa, cfg.blocks[p], hb) else { return out };
+    let Some(entry) = edge_args(ssa, p, h) else { return out };
     // 进来那条边的条件
-    if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
+    if let Some(t) = ssa.block(p).last_op() {
         if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
             if br.true_dest != br.false_dest {
                 if let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() {
-                    if let Some((rows, needs, _, _)) = fact_rows(ssa, &cmp, br.true_dest == hb) {
+                    if let Some((rows, needs, _, _)) = fact_rows(ssa, &cmp, br.true_dest == h) {
                         if needs.is_empty() {
                             out.extend(rows);
                         }
@@ -451,8 +462,8 @@ fn induction_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, h: usize, rng: &
             }
         }
     }
-    let args = ssa.block(hb).args().to_vec();
-    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(ssa, cfg.blocks[l], hb)).collect();
+    let args = ssa.block(h).args().to_vec();
+    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(ssa, l, h)).collect();
     let Some(backs) = backs else { return out };
     if entry.len() != args.len() || backs.iter().any(|b| b.len() != args.len()) {
         return out;
@@ -478,8 +489,8 @@ fn induction_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, h: usize, rng: &
         };
         w >= &64
             || backs.iter().all(|b| {
-                let Some(blk) = ssa.value(b[i]).defining_op().and_then(|d| ssa.op(d).parent_block()).and_then(|x| cfg.index(x)) else { return false };
-                let facts = facts_at_plain(ssa, cfg, blk, rng);
+                let Some(blk) = ssa.value(b[i]).defining_op().and_then(|d| ssa.op(d).parent_block()) else { return false };
+                let facts = facts_at_plain(dt, blk, rng);
                 proves(&facts, &Lin::var(args[i]).add(&Lin::konst((1i128 << w) - 2), -1), rng)
             })
     };
@@ -493,8 +504,8 @@ fn induction_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, h: usize, rng: &
             // 每条回边的 add a, d 不回绕：a + d ≥ 0
             let safe = backs.iter().all(|b| {
                 let Some(def) = ssa.value(b[j]).defining_op() else { return false };
-                let Some(blk) = ssa.op(def).parent_block().and_then(|x| cfg.index(x)) else { return false };
-                let facts = facts_at_plain(ssa, cfg, blk, rng);
+                let Some(blk) = ssa.op(def).parent_block() else { return false };
+                let facts = facts_at_plain(dt, blk, rng);
                 proves(&facts, &Lin::var(args[j]).add(&Lin::konst(d), 1).scale(-1), rng)
             });
             if !safe {
@@ -510,13 +521,13 @@ fn induction_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, h: usize, rng: &
 }
 
 /// 块 `b` 处成立的事实（含循环头的归纳事实，见 [`induction_facts`]）
-fn facts_at(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
-    facts_from(ssa, cfg, b, rng, Ind::Old, None, &[])
+fn facts_at(dt: &Dom<'_, '_>, b: BlockId, rng: &IntRanges) -> Vec<Row> {
+    facts_from(dt, b, rng, Ind::Old, None, &[])
 }
 
 /// 同 [`facts_at`]，不含归纳事实（证归纳事实的前提时用）
-fn facts_at_plain(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
-    facts_from(ssa, cfg, b, rng, Ind::Off, None, &[])
+fn facts_at_plain(dt: &Dom<'_, '_>, b: BlockId, rng: &IntRanges) -> Vec<Row> {
+    facts_from(dt, b, rng, Ind::Off, None, &[])
 }
 
 /// 支配者里的循环头加什么归纳事实
@@ -564,23 +575,25 @@ fn conjuncts(ssa: &StaticSingleAssignment<'_>, v: ValueId, holds: bool, out: &mu
     }
 }
 
-fn facts_from(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind, skip: Option<usize>, extra: &[Row]) -> Vec<Row> {
+fn facts_from(dt: &Dom<'_, '_>, b: BlockId, rng: &IntRanges, ind: Ind, skip: Option<BlockId>, extra: &[Row]) -> Vec<Row> {
+    let ssa = dt.ir();
     let mut base: Vec<Row> = extra.to_vec();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
     let mut conds: Vec<(Row, Lin)> = Vec::new();
     let mut cur = Some(b);
     while let Some(x) = cur {
-        if cfg.preds[x].len() > 1 && skip != Some(x) {
+        let preds = preds(ssa, x);
+        if preds.len() > 1 && skip != Some(x) {
             match ind {
                 Ind::Off => {}
-                Ind::Old => base.extend(induction_facts(ssa, cfg, x, rng)),
+                Ind::Old => base.extend(induction_facts(dt, x, rng)),
             }
         }
-        if let [p] = cfg.preds[x][..] {
-            if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
+        if let [p] = preds[..] {
+            if let Some(t) = ssa.block(p).last_op() {
                 if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
                     if br.true_dest != br.false_dest {
-                        let holds = br.true_dest == cfg.blocks[x];
+                        let holds = br.true_dest == x;
                         let mut cmps = Vec::new();
                         conjuncts(ssa, br.condition, holds, &mut cmps, CONJ_DEPTH);
                         for (cmp, holds) in cmps {
@@ -597,7 +610,7 @@ fn facts_from(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRa
                 }
             }
         }
-        cur = cfg.idom(x);
+        cur = dt.idom(x);
     }
     // 带前提的事实：前提能从无前提的事实证出才用
     add_cond(&mut base, &conds, rng);
@@ -612,17 +625,18 @@ fn facts_from(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, b: usize, rng: &IntRa
 }
 
 /// 能证出结果的比较
-pub(crate) fn decide_by_constraints(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
+pub(crate) fn decide_by_constraints(dt: &Dom<'_, '_>, rng: &IntRanges) -> Vec<(OpId, bool)> {
+    let ssa = dt.ir();
     let mut out = Vec::new();
-    for b in 0..cfg.blocks.len() {
-        if !cfg.reachable(b) {
+    for &b in ssa.region(dt.region()).blocks() {
+        if !dt.reachable(b) {
             continue;
         }
-        let cmps: Vec<(OpId, llvm::ICmpOp)> = ssa.block(cfg.blocks[b]).ops().filter_map(|o| ssa.op(o).get::<llvm::ICmpOp>().map(|c| (o, c))).collect();
+        let cmps: Vec<(OpId, llvm::ICmpOp)> = ssa.block(b).ops().filter_map(|o| ssa.op(o).get::<llvm::ICmpOp>().map(|c| (o, c))).collect();
         if cmps.is_empty() {
             continue;
         }
-        let facts = facts_at(ssa, cfg, b, rng);
+        let facts = facts_at(dt, b, rng);
         for (o, cmp) in cmps {
             for holds in [true, false] {
                 let Some((rows, needs, cond, n_main)) = fact_rows(ssa, &cmp, holds) else { break };

@@ -10,12 +10,11 @@
 use core::hash::{BuildHasher, BuildHasherDefault};
 
 use functable::Executor;
-use mlircontext::{Context, IdHasher, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, Context, IdHasher, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use smallvec::SmallVec;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{AccessKind, Dialects};
 
-use crate::analysis::RegionDom;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::behaviors::MemEffects;
 use crate::{Pass, PassError, PassRewriter};
@@ -152,20 +151,20 @@ impl Walk<'_> {
             return;
         }
         // 多块：沿支配树先序走，每个块一个作用域，继承支配者的表；不可达的块不处理
-        let RegionDom { tree, .. } = RegionDom::new(rw.ssa(), r);
-        // 树可以很深（一长串块就是一长串父子），待走的块放在堆上；`marks[d]` 是当前路径上深度 `d` 的块进入前的记号，
+        let dt = rw.dominators(r);
+        let mut order: Vec<(Option<usize>, Option<usize>, BlockId)> = dt.reverse_postorder().map(|b| (dt.preorder(b), dt.depth(b), b)).collect();
+        order.sort_unstable_by_key(|x| x.0);
+        // 树可以很深（一长串块就是一长串父子），不递归；`marks[d]` 是当前路径上深度 `d` 的块进入前的记号，
         // 走到深度 `d` 的块时，先退掉上一个走完的同深度的块（连同它下面的）登记的
         let mut marks = Vec::new();
-        let mut todo = vec![0];
-        while let Some(i) = todo.pop() {
-            let d = tree.depth(i).expect("支配树里的块都可达");
+        for (_, d, b) in order {
+            let d = d.expect("支配树里的块都可达");
             if let Some(&m) = marks.get(d) {
                 t.undo(m);
                 marks.truncate(d);
             }
             marks.push(t.mark());
-            self.block(rw, blocks[i], t);
-            todo.extend(tree.children(i).iter().rev());
+            self.block(rw, b, t);
         }
         t.undo(marks[0]);
     }
@@ -176,7 +175,7 @@ impl Walk<'_> {
         self.runs
     }
 
-    fn block(&mut self, rw: &mut PassRewriter<'_, '_>, b: mlircontext::BlockId, t: &mut Table) {
+    fn block(&mut self, rw: &mut PassRewriter<'_, '_>, b: BlockId, t: &mut Table) {
         // 当前的无写段：本块里从上一个可能写内存的 op 之后算起。进内层 region 另开，出来仍接着这一段
         let mut run = self.new_run();
         let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();

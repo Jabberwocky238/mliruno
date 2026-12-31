@@ -20,6 +20,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use functable::Executor;
 use smallvec::SmallVec;
 
+use crate::dt::Trees;
 use crate::ssa::{Table, ValueData};
 use crate::{BlockId, Context, Fork, Id, IdMap, IdSet, Ids, Lend, LendError, Op, OpId, Operation, Part, RegionId, Sym, Ty, ValueId};
 
@@ -613,6 +614,8 @@ pub struct ControlFlowGraph {
     /// 定义与使用表，由上面这些推出。[`StaticSingleAssignment`](crate::StaticSingleAssignment) 引用着图时一直有，改图时跟着改；
     /// 不经它而改 operand、结果、块参数的，清掉它
     pub(crate) table: Option<Box<Table>>,
+    /// 各 region 的支配树，由 [`DominatorTree`](crate::DominatorTree) 建、记着控制流版本
+    pub(crate) trees: Trees,
 }
 
 impl AsRef<ControlFlowGraph> for ControlFlowGraph {
@@ -652,6 +655,7 @@ impl ControlFlowGraph {
             resources: Vec::new(),
             forwards: IdMap::default(),
             table: None,
+            trees: Trees::default(),
         }
     }
 
@@ -822,7 +826,11 @@ impl ControlFlowGraph {
     /// 删掉 [`assert_unreferenced`](Self::assert_unreferenced) 查过的；`roots` 是 `all` 里最外层、要从块里摘下的
     pub(crate) fn erase_checked(&mut self, roots: &[OpId], all: &[OpId], blocks: &[BlockId]) {
         self.table = None;
-        self.version += 1;
+        // 块中间的普通 op 与控制流无关；末尾 op 由摘下时另外加版本
+        let flows = |&o: &OpId| !self.op(o).successors().is_empty() || self.op(o).regions().iter().any(|&r| !self.region(r).blocks().is_empty());
+        if !blocks.is_empty() || all.iter().any(flows) {
+            self.version += 1;
+        }
         for &o in roots {
             self.op_mut(o).detach();
         }
@@ -1931,6 +1939,8 @@ mod tests {
         cfg.op_mut(o).edit(|op, _| op.set_kind(Some(1)));
         cfg.op_mut(t).set_successor(0, b[1]);
         assert_eq!(cfg.version(), v);
+        cfg.op_mut(o).erase();
+        assert_eq!(cfg.version(), v, "删块中间的普通 op，控制流没变");
         let mut bumps = |what: &str, f: &dyn Fn(&mut ControlFlowGraph)| {
             let v = cfg.version();
             f(&mut cfg);
@@ -1948,6 +1958,19 @@ mod tests {
             c.region_mut(r).reorder(&order);
         });
         bumps("删 op", &|c| c.op_mut(t).erase());
+        let last = cfg.create(Operation::default());
+        cfg.op_mut(last).insert(At::End(b[0]));
+        let holder = cfg.create(Operation::default().with_region());
+        cfg.op_mut(holder).insert(At::Start(b[0]));
+        let inner = cfg.op(holder).regions()[0];
+        cfg.region_mut(inner).add_block();
+        let mut bumps = |what: &str, o: OpId| {
+            let v = cfg.version();
+            cfg.op_mut(o).erase();
+            assert!(cfg.version() > v, "{what}");
+        };
+        bumps("删带块的 op", holder);
+        bumps("删末尾的普通 op", last);
     }
 
     #[test]

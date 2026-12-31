@@ -20,13 +20,13 @@
 use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, Context};
 use mlirformat::{AccessKind, AccessResource, ConstQuery, Shaped};
 use mlirformat::dialects::llvm::{self, DataLayout};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{PtrUse, UseKind};
-use crate::behaviors::{DomMemo, MemEffects};
+use crate::behaviors::MemEffects;
 use crate::{analysis, PtrWidth, P64};
 use crate::{RuleRewriter, Rule, RuleTable};
 
@@ -301,6 +301,19 @@ fn forward_copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, s
         _ => false,
     };
     let Some(b1) = ssa.op(c1).parent_block() else { return false };
+    // 跨块：第一次所在块支配第二次所在块；从第一次到第二次的每条路上都不写 S（第一次之后的块尾、中间的块、第二次之前的
+    // 块首）；两个块不在经过中间块的环上
+    let mid = if b1 == blk {
+        None
+    } else {
+        let Some(r) = ssa.block(blk).parent() else { return false };
+        if !rw.dominators(r).dominates(b1, blk) {
+            return false;
+        }
+        let Some(mid) = between(rw.ssa(), b1, blk) else { return false };
+        Some(mid)
+    };
+    let ssa = rw.ssa();
     // S 自己的 lifetime 标记夹在中间时删掉它（只是把 S 的生命期放长）；S 不是 alloca 时，写进
     // 地址没逃逸的 alloca 不算改到 S
     let mut drop_life: Vec<OpId> = Vec::new();
@@ -324,30 +337,16 @@ fn forward_copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, s
         }
         to.is_none()
     };
-    if b1 == blk {
-        // 同一块：第一次在前，之间不写 S
-        if !ssa.op(c1).is_before(op) || !clean(Some(c1), None, Some(op)) {
-            return false;
-        }
-    } else {
-        // 跨块：第一次所在块支配第二次所在块；从第一次到第二次的每条路上都不写 S（第一次之后的块尾、中间的块、第二次之前的
-        // 块首）；两个块不在经过中间块的环上
-        let Some(r) = ssa.block(blk).parent() else { return false };
-        // 用驱动的支配关系缓存（支配、前驱后继都在里面），不必每个跨块的 memcpy 都建一遍；没有时自己算一份
-        let own = DomMemo::default();
-        let mid: Vec<mlircontext::BlockId> = {
-            let Some(f) = rw.dom_memo().unwrap_or(&own).get(ssa, r) else { return false };
-            let (Some(&i1), Some(&i2)) = (f.index.get(&b1), f.index.get(&blk)) else { return false };
-            if !f.dominates(b1, blk) {
-                return false;
-            }
-            let Some(mid) = between(&*f, i1, i2) else { return false };
-            mid
-        };
+    if let Some(mid) = mid {
         if !clean(Some(c1), None, None) || !clean(None, ssa.block(blk).first_op(), Some(op)) {
             return false;
         }
         if !mid.iter().all(|&b| clean(None, ssa.block(b).first_op(), None)) {
+            return false;
+        }
+    } else {
+        // 同一块：第一次在前，之间不写 S
+        if !ssa.op(c1).is_before(op) || !clean(Some(c1), None, Some(op)) {
             return false;
         }
     }
@@ -1389,26 +1388,26 @@ llvm.func @f(%q: !llvm.ptr, %d: !llvm.ptr {llvm.noalias}, %i: i64, %v: i8, %n: i
     }
 }
 
-/// 跨块转发时第一次（块 `i1`）与第二次（块 `i2`）之间的块：从 `i1` 往后走得到、又能往前走到 `i2` 的块。
-/// 两次复制在同一个环上也行，只看不再经过 `i1` 的路（走到 `i1` 记下但不再往下走）。`i1` 或 `i2`
-/// 自己落在其中（两块在经过中间块的环上）时为 `None`
-fn between<G: crate::analysis::Flow>(g: &G, i1: usize, i2: usize) -> Option<Vec<mlircontext::BlockId>> {
-    let stop = Some(i1);
-    let reach = |start: &[usize], forward: bool| {
-        let mut seen = alloc::vec![false; g.len()];
-        let mut work = start.to_vec();
+/// 跨块转发时第一次（块 `b1`）与第二次（块 `b2`，同一个 region）之间的块，按在 region 里的次序：从 `b1` 往后走得到、
+/// 又能往前走到 `b2` 的块。两次复制在同一个环上也行，只看不再经过 `b1` 的路（走到 `b1` 就不再往下走）。
+/// `b2` 自己落在其中（在经过中间块的环上）时为 `None`
+fn between(ssa: &StaticSingleAssignment<'_>, b1: BlockId, b2: BlockId) -> Option<Vec<BlockId>> {
+    let blocks = ssa.region(ssa.block(b1).parent()?).blocks();
+    let reach = |start: BlockId, forward: bool| {
+        let mut seen = alloc::vec![false; blocks.len()];
+        let mut work = alloc::vec![start];
         while let Some(x) = work.pop() {
-            if core::mem::replace(&mut seen[x], true) || Some(x) == stop {
-                continue;
+            let x = ssa.block(x);
+            let next: Vec<BlockId> = if forward { x.successors().to_vec() } else { x.preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect() };
+            for y in next {
+                if y != b1 && !core::mem::replace(&mut seen[ssa.block(y).index()], true) {
+                    work.push(y);
+                }
             }
-            work.extend_from_slice(if forward { g.succs(x) } else { g.preds(x) });
         }
         seen
     };
-    let (fwd, bwd) = (reach(g.succs(i1), true), reach(g.preds(i2), false));
-    let mid: Vec<usize> = (0..g.len()).filter(|&x| fwd[x] && bwd[x] && Some(x) != stop).collect();
-    if mid.contains(&i1) || mid.contains(&i2) {
-        return None;
-    }
-    Some(mid.into_iter().map(|x| g.block(x)).collect())
+    let (fwd, bwd) = (reach(b1, true), reach(b2, false));
+    let mid: Vec<BlockId> = blocks.iter().zip(fwd.iter().zip(&bwd)).filter(|(_, (f, b))| **f && **b).map(|(&x, _)| x).collect();
+    (!mid.contains(&b2)).then_some(mid)
 }

@@ -53,7 +53,7 @@ fn lane_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(u32, bool)> 
     }
 }
 use super::licm::ensure_preheader;
-use crate::analysis::{block_in, Cfg, Loop};
+use crate::analysis::{block_in, Loop};
 use crate::analysis::sext;
 use super::vec_build::{byte_gep, int_const, splat, width_128};
 use crate::analysis::AliasResult;
@@ -157,34 +157,33 @@ impl<E: Executor + Sync> Pass<E> for LoopVectorize {
     }
 }
 
-/// 逐个最内层循环试；改了一个就重算 CFG（新块、改了前置块）
+/// 逐个最内层循环试；改了一个就重算循环（新块、改了前置块）
 fn vectorize_region<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId, lanediv: bool) {
     if T::VECTOR_BITS == 0 {
         return;
     }
     let mut done: Vec<BlockId> = Vec::new();
     for _ in 0..64 {
-        let Some(cfg) = rw.analyses().cfg(r) else { return };
-        let lps = rw.analyses().loops(r);
+        let lps = rw.loops(r);
         let mut changed = false;
         for (i, l) in lps.iter().enumerate() {
             // 最内层：别的循环都不在它里面
             if lps.iter().enumerate().any(|(j, k)| j != i && k.body.len() < l.body.len() && l.contains(k.header)) {
                 continue;
             }
-            let hb = cfg.blocks[l.header];
+            let hb = l.header;
             if done.contains(&hb) {
                 continue;
             }
-            // 没有专门的前置块（进入块以 cond_br 结尾等）先补一个（同 LLVM 的 LoopSimplify），重算 CFG 再来
-            if ensure_preheader(rw, &cfg, l) {
+            // 没有专门的前置块（进入块以 cond_br 结尾等）先补一个（同 LLVM 的 LoopSimplify），重算循环再来
+            if ensure_preheader(rw, l) {
                 changed = true;
                 break;
             }
             done.push(hb);
-            mixed_mul_to_signed::<T>(rw, &cfg, l);
-            narrow_mul::<T>(rw, &cfg, l);
-            let plan = |mode: Mode| Plan::<T>::analyze(rw, func, &cfg, r, l, mode);
+            mixed_mul_to_signed::<T>(rw, l);
+            narrow_mul::<T>(rw, l);
+            let plan = |mode: Mode| Plan::<T>::analyze(rw, func, r, l, mode);
             if let Some(plan) = plan(Mode::Vector).or_else(|| lanediv.then(|| plan(Mode::Lanes))?).or_else(|| plan(Mode::Scalar)) {
                 // 次数是小常量、整个展开也不大的循环留给 llvm-loop-unroll 整个展开（同 LLVM：完全展开在循环向量化之前）；
                 // 向量化后它成了向量循环 + 余数循环，展开不了，数组也就留在栈上（sha1 的 `words = [0u32; 16]` 与填它的循环）
@@ -283,22 +282,20 @@ struct Plan<'w, T> {
 }
 
 impl<'w, T: ISelTarget> Plan<'w, T> {
-    #[allow(clippy::too_many_arguments)]
-    fn analyze(rw: &PassRewriter<'w, '_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, mode: Mode) -> Option<Self> {
+    fn analyze(rw: &PassRewriter<'w, '_>, func: OpId, r: RegionId, l: &Loop, mode: Mode) -> Option<Self> {
         let (ssa, ctx) = (rw.ssa(), rw.ctx());
         let widen = rw.behaviors().widen();
         let scalar = mode == Mode::Scalar;
-        let [latch] = l.latches[..] else { return None };
-        let pre = l.entering(cfg)?;
-        let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[pre]);
+        let [lb] = l.latches[..] else { return None };
+        let pb = l.entering?;
+        let hb = l.header;
         // 前置块只经一条 `llvm.br` 进循环头
         let pt = ssa.block(pb).last_op()?;
         let init = ssa.op(pt).get::<llvm::BrOp>().filter(|b| b.dest == hb)?.dest_operands;
         // 循环头：cond_br 一边进循环体，一边出循环
         let ht = ssa.block(hb).last_op()?;
         let cb = ssa.op(ht).get::<llvm::CondBrOp>()?;
-        let inside = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-        let (body0, stay_true) = match (inside(cb.true_dest), inside(cb.false_dest)) {
+        let (body0, stay_true) = match (l.contains(cb.true_dest), l.contains(cb.false_dest)) {
             (true, false) => (cb.true_dest, true),
             (false, true) => (cb.false_dest, false),
             _ => return None,
@@ -1786,9 +1783,9 @@ fn mul_wide<T: ISelTarget>(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 /// 循环里 `sext(a: n 位) * zext(b: m 位)`（结果 w 位，n ≤ w/2、m < w/2；op_sext_zext 的 `i16 as i64 * u8 as i64`）：
 /// zext 那边改成 `sext(zext(b → w/2 位))`——零扩展到 w/2 位后最高位是 0，再符号扩展与直接零扩展相同——两边都成了从不超过一半宽的
 /// 符号扩展，按有符号加宽乘向量化（[`mul_wide`]，选指令 smull）。不向量化时 instcombine 把 `sext(zext x)` 折回 `zext x`
-fn mixed_mul_to_signed<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) {
+fn mixed_mul_to_signed<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, l: &Loop) {
     let ctx = rw.ctx();
-    let ops: Vec<OpId> = l.body.iter().flat_map(|&b| rw.ssa().block(cfg.blocks[b]).ops().collect::<Vec<_>>()).collect();
+    let ops: Vec<OpId> = l.body.iter().flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>()).collect();
     for o in ops {
         let Some(m) = rw.ssa().op(o).get::<llvm::MulOp>() else { continue };
         let Some(w) = wv(rw.ssa(), rw.ssa().op(o).results()[0]) else { continue };
@@ -1816,9 +1813,9 @@ fn mixed_mul_to_signed<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, 
 /// 循环里 `zext(a: m 位) * zext(b: m' 位)`（结果 w 位）、乘积装得进 n = 2·max(m, m') 位且 n < w：乘法改在 n 位上做再零扩展
 /// （同 LLVM 循环向量化的最小位宽分析）——两边从不超过 n/2 位零扩展来，按道宽 n/2 的加宽乘向量化（umull .8h），乘积再加宽加进
 /// 累加器（uaddw）。op_bounds 的 `d[i] as u64 * d[i + 3] as u64`：原来两边各扩成 u32 再 umlal 到 u64，每 16 字节 20 条
-fn narrow_mul<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) {
+fn narrow_mul<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, l: &Loop) {
     let ctx = rw.ctx();
-    let ops: Vec<OpId> = l.body.iter().flat_map(|&b| rw.ssa().block(cfg.blocks[b]).ops().collect::<Vec<_>>()).collect();
+    let ops: Vec<OpId> = l.body.iter().flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>()).collect();
     for o in ops {
         let Some(m) = rw.ssa().op(o).get::<llvm::MulOp>() else { continue };
         let Some(w) = wv(rw.ssa(), rw.ssa().op(o).results()[0]) else { continue };

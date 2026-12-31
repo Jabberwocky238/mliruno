@@ -14,7 +14,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{IdMap, OpId, RegionId, Traits, Ty, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -107,16 +107,15 @@ fn interior(ssa: &StaticSingleAssignment<'_>, v: ValueId, k: Kind, ty: Ty) -> Op
 
 fn reassociate_region(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
     let ctx = rw.ctx();
-    let Some(cfg) = rw.analyses().cfg(r) else { return };
     // 秩（同 LLVM BuildRankMap / getRank）：块按支配树先序给基础秩（每块隔 RANK_STEP），块参数取所在块的基础秩；不可移动的
     // 指令（读、调用、alloca、除法 / 取余、带 region 的 op）取基础秩 + 它们之间的次序；其余指令取操作数秩的最大值（至少是
     // 基础秩）+ 1（依赖的值越晚算出来秩越高：sha1 的 rotl(a) 依赖上一轮刚算出的 a，比依赖 b / c / d 的 f 高）
     let mut rank: IdMap<ValueId, u32> = IdMap::default();
-    let all: Vec<usize> = (0..cfg.blocks.len()).filter(|&b| cfg.reachable(b)).collect();
-    let order = cfg.dom_order(&all);
+    let dt = rw.dominators(r);
+    let mut order: Vec<BlockId> = dt.reverse_postorder().collect();
+    order.sort_unstable_by_key(|&b| dt.preorder(b));
     let mut base = 2u32;
-    for &bi in &order {
-        let b = cfg.blocks[bi];
+    for &b in &order {
         for &a in rw.ssa().block(b).args() {
             rank.insert(a, base);
         }
@@ -160,8 +159,8 @@ fn reassociate_region(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
     };
     // 树根
     let mut roots: Vec<OpId> = Vec::new();
-    for &bi in &order {
-        for o in rw.ssa().block(cfg.blocks[bi]).ops() {
+    for &b in &order {
+        for o in rw.ssa().block(b).ops() {
             let Some((k, _, _)) = kind_of(rw.ssa(), o) else { continue };
             let res = rw.ssa().op(o).results()[0];
             let ty = rw.ssa().value(res).ty();

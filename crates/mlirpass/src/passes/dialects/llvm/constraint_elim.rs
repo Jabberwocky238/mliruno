@@ -49,8 +49,7 @@ impl<E: Executor + Sync> Pass<E> for ConstraintElimination {
         }
         let rng = IntRanges::analyze(rw.behaviors(), rw.ssa(), op);
         for r in rw.ssa().op(op).regions().to_vec() {
-            let Some(cfg) = rw.analyses().cfg(r) else { continue };
-            let decided = decide_by_constraints(rw.ssa(), &cfg, &rng);
+            let decided = decide_by_constraints(&rw.dominators(r), &rng);
             for (o, k) in decided {
                 let res = rw.ssa().op(o).results()[0];
                 let c = rw.llvm_const_bits(ctx, 1, u64::from(k), At::Before(o));

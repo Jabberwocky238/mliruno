@@ -21,7 +21,7 @@ use mlirformat::dialects::llvm;
 use mlircontext::{Def, StaticSingleAssignment};
 
 use crate::consts::case_values;
-use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
+use crate::behaviors::uniform_block_args;
 use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -461,32 +461,31 @@ fn reaches_users(ssa: &StaticSingleAssignment<'_>, succ: BlockId, defined: &[Val
     false
 }
 
-fn thread_const(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
-    if let Some((Known::Const(c), t, f)) = thread(ssa, succ, operands) {
+fn thread_const(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    if let Some((Known::Const(c), t, f)) = thread(rw.ssa(), succ, operands) {
         return if c & 1 == 1 { t } else { f };
     }
-    thread_const_wide(ssa, memo, succ, operands)
+    thread_const_wide(rw, succ, operands)
 }
 
 /// 同 [`thread_const`]，但块里可有 ptrtoint / sext / add / sub / and / or / select，块参数与结果可在块外用（改道后本块仍支配
 /// 那些用处，见 [`reaches_users`]）——Option<&T> 的空指针判别（sha1 的 iter_mut().enumerate()：到头时传空指针给下一块判空，
 /// 另一路还用这个指针）。只用于条件定为常量的线程化，且同 LLVM JumpThreading 不跨循环头：本块或新去向是循环头时不做
 /// （否则带常量的边能绕着循环反复改道，a5f6ef6d6 不带这条守卫时编 probe sort.rs 吃到 150G）
-fn thread_const_wide(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn thread_const_wide(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    let ssa = rw.ssa();
     let t = ssa.block(succ).last_op()?;
     let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     // 先求条件（只沿条件的定义链走，多数时候算不出常量就停），再扫整块看是不是都是纯运算：两个都是纯判断、都得成立，
     // 先后不影响结果；大块上每条边都先整块扫一遍很贵（regex_lite instcombine 里 thread_const_wide 自身 6.6%）
     let Known::Const(c) = eval(ssa, succ, operands, cb_cond)? else { return None };
     let defined = pure_defs(ssa, succ, t)?;
-    // 循环头判断要从入口走一遍，放在便宜的检查之后（都是纯判断，先后不影响结果）
-    if loop_header(ssa, memo, succ) {
-        return None;
-    }
     let (dest, ops) = if c & 1 == 1 { (cb_t, cb_t_ops.to_vec()) } else { (cb_f, cb_f_ops.to_vec()) };
-    if dest == succ || loop_header(ssa, memo, dest) {
+    // 循环头判断可能要建支配树，放在便宜的检查之后（都是纯判断，先后不影响结果）
+    if dest == succ || loop_header(rw, succ) || loop_header(rw, dest) {
         return None;
     }
+    let ssa = rw.ssa();
     let mapped = ops
         .iter()
         .map(|&v| match ssa.value(v).def() {
@@ -514,10 +513,10 @@ fn forward_then_thread(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &
     let Known::Const(c) = eval(ssa, succ, operands, cb_cond)? else { return None };
     let defined = pure_defs(ssa, succ, t)?;
     let (k, dest) = if c & 1 == 1 { (0, cb_t) } else { (1, cb_f) };
-    let memo = rw.dom_memo();
-    if dest == succ || cb_t == cb_f || ssa.block(dest).preds().len() != 1 || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
+    if dest == succ || cb_t == cb_f || ssa.block(dest).preds().len() != 1 || loop_header(rw, succ) || loop_header(rw, dest) {
         return None;
     }
+    let ssa = rw.ssa();
     let args = ssa.block(succ).args().to_vec();
     let mut used = Vec::new();
     for &v in &defined {
@@ -552,7 +551,7 @@ fn forward_then_thread(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &
     if !rw.set_branch_operands(t, k, ops) {
         return None;
     }
-    thread_const_wide(rw.ssa(), rw.dom_memo(), succ, operands)
+    thread_const_wide(rw, succ, operands)
 }
 
 /// 按边上已知的条件化简 select：`s = select c, x, y` 所在块以 `cond_br c` 结束时，`s` 的用处若只能从假边到达
@@ -747,7 +746,7 @@ const DUP_LIMIT: usize = 12;
 /// hex 解码（GenericShunt::next）里 Option<Result> 判别的汇合块：一条入边传常量判别式，块里按它 select 出要传的值
 fn thread_dup(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let ssa = rw.ssa();
-    // 便宜的检查在前：loop_header 要从入口走一遍控制流图，放到最后（每次 cond_br 规则线程化不成都会来问）
+    // 便宜的检查在前：loop_header 可能要建支配树，放到最后（每次 cond_br 规则线程化不成都会来问）
     let t = ssa.block(succ).last_op()?;
     let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     let defined = pure_defs(ssa, succ, t)?;
@@ -760,10 +759,10 @@ fn thread_dup(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &[ValueId]
     }
     let Known::Const(c) = eval(ssa, succ, operands, cb_cond)? else { return None };
     let (dest, dops) = if c & 1 == 1 { (cb_t, cb_t_ops.to_vec()) } else { (cb_f, cb_f_ops.to_vec()) };
-    let memo = rw.dom_memo();
-    if dest == succ || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
+    if dest == succ || loop_header(rw, succ) || loop_header(rw, dest) {
         return None;
     }
+    let ssa = rw.ssa();
     let r = ssa.block(succ).parent()?;
     let ops: Vec<OpId> = ssa.block(succ).ops().filter(|&o| o != t).collect();
     let nb = rw.add_block(r);
@@ -779,40 +778,27 @@ fn thread_dup(rw: &mut RuleRewriter<'_, '_>, succ: BlockId, operands: &[ValueId]
     Some((nb, Vec::new()))
 }
 
-/// `b` 是循环头：有驱动给的支配关系缓存时按它判（见 [`DomFacts::loop_header`]）；没有时（不在 canonicalize 驱动里的
-/// Rewriter）从入口做一遍有上限的遍历，不现建整份支配关系
-fn loop_header(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
-    if let Some(m) = memo
-        && let Some(r) = ssa.block(b).parent()
-        && let Some(f) = m.get(ssa, r)
-        && let Some(h) = f.loop_header(ssa, b)
-    {
-        return h;
-    }
-    let preds: HashSet<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
-    if preds.contains(&b) {
+/// 判循环头时不经过它从入口走得到的块数上限，超过就当作是（见 [`loop_header`]）
+const LOOP_WALK: usize = 1024;
+
+/// `b` 是循环头：有回边进来，即某个前驱块被它支配；自环、有前驱的入口块也算，有从入口走不到的前驱时也当作是。
+/// 不经过它从入口走得到的块超过 [`LOOP_WALK`] 个时当作是；不在 region 里的块也当作是
+fn loop_header(rw: &mut RuleRewriter<'_, '_>, b: BlockId) -> bool {
+    let ssa = rw.ssa();
+    let from = |ssa: &StaticSingleAssignment<'_>, u: &mlircontext::Use| ssa.op(u.op).parent_block();
+    if ssa.block(b).preds().iter().any(|u| from(ssa, u) == Some(b)) {
         return true;
     }
-    let Some(entry) = ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) else { return true };
-    if entry == b {
-        return !preds.is_empty();
+    let Some(r) = ssa.block(b).parent() else { return true };
+    if ssa.block(b).index() == 0 {
+        return ssa.block(b).preds().iter().any(|u| from(ssa, u).is_some());
     }
-    // 不经过 b 从入口走得到的块
-    let mut seen: HashSet<BlockId> = HashSet::new();
-    let mut work = alloc::vec![entry];
-    while let Some(x) = work.pop() {
-        if x == b || !seen.insert(x) {
-            continue;
-        }
-        if seen.len() > DomFacts::LOOP_WALK {
-            return true;
-        }
-        if let Some(l) = ssa.block(x).last_op() {
-            work.extend(ssa.op(l).successors().iter().copied());
-        }
+    let dt = rw.dominators(r);
+    // 不经过 b 从入口走得到的块 = 走得到的块去掉 b 的支配子树（b 走不到时就是全部走得到的块）
+    if dt.reverse_postorder().len() - dt.subtree_len(b) > LOOP_WALK {
+        return true;
     }
-    // 有前驱走不到 → 它被 b 支配 → 那条边是回边
-    preds.iter().any(|p| !seen.contains(p))
+    dt.ir().block(b).preds().iter().filter_map(|u| from(dt.ir(), u)).any(|p| !dt.reachable(p) || dt.dominates(b, p))
 }
 
 /// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
@@ -1051,9 +1037,9 @@ impl<'a> Rule<'a> for CondBr {
         let f = collapse(ssa, r.false_dest, &r.false_dest_operands);
         // 某条去向传常量、后继的条件因此确定：直接跳到后继的去向
         let parent = ssa.op(op).parent_block();
-        let memo = rw.dom_memo();
-        let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_const(ssa, memo, r.true_dest, &r.true_dest_operands)).flatten());
-        let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_const(ssa, memo, r.false_dest, &r.false_dest_operands)).flatten());
+        let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_const(rw, r.true_dest, &r.true_dest_operands)).flatten());
+        let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_const(rw, r.false_dest, &r.false_dest_operands)).flatten());
+        let ssa = rw.ssa();
         let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_switch(ssa, r.true_dest, &r.true_dest_operands)).flatten());
         let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_switch(ssa, r.false_dest, &r.false_dest_operands)).flatten());
         // 去向用着后继的块参数挡住了改道：先转发再改道（一次只做一边）
@@ -1136,7 +1122,7 @@ const SPECULATE_BUDGET: usize = 4;
 
 /// `cond_br` 的一臂 `arm`（传入 `operands`）：只有这一条入边、没有 region 的纯运算不超过 [`SPECULATE_BUDGET`] 条、以 `llvm.br` 结尾时，
 /// 给出（这些运算，跳去的块，传给它的值）
-fn speculable_arm(rw: &RuleRewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<(Vec<OpId>, BlockId, Vec<ValueId>)> {
+fn speculable_arm(rw: &mut RuleRewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<(Vec<OpId>, BlockId, Vec<ValueId>)> {
     let ssa = rw.ssa();
     if arm == here || ssa.block(arm).preds().len() != 1 {
         return None;
@@ -1151,13 +1137,8 @@ fn speculable_arm(rw: &RuleRewriter<'_, '_>, arm: BlockId, here: BlockId) -> Opt
     // 按条数 5 条超额，外层分支留着（随机数据误预测多）
     // 只在臂跳回循环头（目标块在本块之前：回边）时放宽——循环里投机掉分支省的是每圈的误预测；循环外的直线代码照旧按条数
     // （统筹 A/B：不分场合放宽时 branchy 快 7.6%，ryu format64 / hexrt 循环外多出 9 / 10 条，慢 8.4% / 6.7%）
-    // 回边：去向是包含本块的自然循环的头（去向支配本块；只看块的先后不可靠，见 deee9ba42）。只在按条数超额时才建 CFG 查
-    let back_edge = || {
-        let Some(r) = ssa.block(arm).parent() else { return false };
-        // 用驱动的支配关系缓存；没有时自己算一份
-        let own = DomMemo::default();
-        rw.dom_memo().unwrap_or(&own).get(ssa, r).is_some_and(|f| f.dominates(br.dest, here))
-    };
+    // 回边：去向是包含本块的自然循环的头（去向支配本块；只看块的先后不可靠，见 deee9ba42）。只在按条数超额时才查支配树
+    let region = ssa.block(arm).parent();
     // 除法 / 取余不投机（同 LLVM：TTI 给 fdiv / sdiv / udiv / srem / urem / frem 的代价是 TCC_Expensive，超过 FoldTwoEntryPHINode /
     // SpeculativelyExecuteBB 的阈值）：两臂各一条 fdiv 合成 select 时两条都算，延迟十几拍串在路上。libm atan 的
     // `if ix < 0x3fe60000 { (2x - 1) / (2 + x) } else { (x - 1) / (x + 1) }` 原来两条 fdiv 再 fcsel
@@ -1169,8 +1150,8 @@ fn speculable_arm(rw: &RuleRewriter<'_, '_>, arm: BlockId, here: BlockId) -> Opt
         return None;
     }
     let strict_cost = ssa.block(arm).ops().take_while(|&o| o != t).count();
-    // 建 CFG 之前先排掉无论回边与否都做不了的臂（下面的循环里同样会失败）：运算总数超过 2 × 预算、扩展 / 截断 / 位转换以外的
-    // 超过预算、有带 region 或不纯的运算。纯判断换序，结果不变；免得大函数上每次都重建 CFG（regex parse_inner 的 instcombine）
+    // 查支配树之前先排掉无论回边与否都做不了的臂（下面的循环里同样会失败）：运算总数超过 2 × 预算、扩展 / 截断 / 位转换以外的
+    // 超过预算、有带 region 或不纯的运算。纯判断换序，结果不变；免得大函数上每次都重建支配树（regex parse_inner 的 instcombine）
     if strict_cost > SPECULATE_BUDGET {
         let cast = |o: OpId| ssa.op(o).is::<llvm::ZExtOp>() || ssa.op(o).is::<llvm::TruncOp>() || ssa.op(o).is::<llvm::BitcastOp>();
         let ops: Vec<OpId> = ssa.block(arm).ops().take_while(|&o| o != t).collect();
@@ -1181,7 +1162,8 @@ fn speculable_arm(rw: &RuleRewriter<'_, '_>, arm: BlockId, here: BlockId) -> Opt
             return None;
         }
     }
-    let free_casts = strict_cost > SPECULATE_BUDGET && back_edge();
+    let free_casts = strict_cost > SPECULATE_BUDGET && region.is_some_and(|r| rw.dominators(r).dominates(br.dest, here));
+    let ssa = rw.ssa();
     let mut body = Vec::new();
     let mut cost = 0usize;
     for o in ssa.block(arm).ops() {
@@ -1406,28 +1388,29 @@ impl<'a> Rule<'a> for Switch {
                 dw = dw.zip(c.weight).map(|(a, b)| a + b);
                 continue;
             }
-            if let Some((d, ops)) = collapse(ssa, c.dest, &c.operands) {
+            if let Some((d, ops)) = collapse(rw.ssa(), c.dest, &c.operands) {
                 (c.dest, c.operands) = (d, ops);
                 changed = true;
             }
             // 这条边传的常量定下了去向末尾 cond_br 的条件：直接接到 cond_br 的去向（同 cond_br 的线程化）
-            if let Some((d, ops)) = (Some(c.dest) != own).then(|| thread_const(ssa, rw.dom_memo(), c.dest, &c.operands)).flatten() {
+            if let Some((d, ops)) = (Some(c.dest) != own).then(|| thread_const(rw, c.dest, &c.operands)).flatten() {
                 (c.dest, c.operands) = (d, ops);
                 changed = true;
             }
             kept.push(c);
         }
-        let mut default = match collapse(ssa, r.default_destination, &r.default_operands) {
+        let mut default = match collapse(rw.ssa(), r.default_destination, &r.default_operands) {
             Some(x) => {
                 changed = true;
                 x
             }
             None => (r.default_destination, r.default_operands.clone()),
         };
-        if let Some(x) = (Some(default.0) != own).then(|| thread_const(ssa, rw.dom_memo(), default.0, &default.1)).flatten() {
+        if let Some(x) = (Some(default.0) != own).then(|| thread_const(rw, default.0, &default.1)).flatten() {
             default = x;
             changed = true;
         }
+        let ssa = rw.ssa();
         // 默认分支走不到（只有 `llvm.unreachable`）：各分支跳同一块、参数要么相同要么就是分支值时直接跳过去，
         // 否则最后一个分支当默认分支
         if is_unreachable(ssa, default.0) && !kept.is_empty() {
@@ -1541,6 +1524,76 @@ mod tests {
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         PassManager::new().add(InstCombine::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
+    }
+
+    /// 判循环头：`src` 里第一个函数的各块，按次序；`cut` 块的终结符先删掉
+    fn loop_heads(src: &str, cut: Option<usize>) -> Vec<bool> {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare(&mut ctx);
+        let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        crate::analysis::Shared::over(&mut ssa, &ds, &crate::Behaviors::upstream(&ds), |rw| {
+            let f = rw.ssa().block(rw.ssa().cfg().top()).first_op().unwrap();
+            let blocks = rw.ssa().region(rw.ssa().op(f).regions()[0]).blocks().to_vec();
+            let mut rw = rw.tracked();
+            let heads = |rw: &mut crate::RuleRewriter<'_, '_>| blocks.iter().map(|&b| super::loop_header(rw, b)).collect::<Vec<_>>();
+            let before = heads(&mut rw);
+            let Some(c) = cut else { return before };
+            let t = rw.ssa().block(blocks[c]).last_op().unwrap();
+            rw.erase(t);
+            heads(&mut rw)
+        })
+    }
+
+    /// 回边的去向、自环、有走不到的前驱的块是循环头，其余不是；改了控制流再问，答的是改过之后的
+    #[test]
+    fn loop_header_cases() {
+        let src = "llvm.func @f(%c: i1) {
+  llvm.br ^bb1
+^bb1:
+  llvm.cond_br %c, ^bb2, ^bb3
+^bb2:
+  llvm.br ^bb3
+^bb3:
+  llvm.return
+^bb4:
+  llvm.br ^bb5
+^bb5:
+  llvm.br ^bb3
+}
+";
+        assert_eq!(loop_heads(src, None), [false, false, false, true, false, true]);
+        assert_eq!(loop_heads(src, Some(5)), [false, false, false, false, false, true], "bb3 的前驱都走得到了");
+        assert_eq!(loop_heads(src, Some(1)), [false, false, false, true, false, true], "bb2 没有前驱了");
+        let src = "llvm.func @f(%c: i1) {
+  llvm.br ^bb1
+^bb1:
+  llvm.cond_br %c, ^bb2, ^bb3
+^bb2:
+  llvm.cond_br %c, ^bb2, ^bb1
+^bb3:
+  llvm.return
+}
+";
+        assert_eq!(loop_heads(src, None), [false, true, true, false]);
+        assert_eq!(loop_heads(src, Some(2)), [false, false, false, false]);
+    }
+
+    /// 不经过它从入口走得到的块超过 [`LOOP_WALK`](super::LOOP_WALK) 个时当作是循环头，刚好这么多个时不是
+    #[test]
+    fn loop_header_walk_limit() {
+        for (n, want) in [(super::LOOP_WALK, false), (super::LOOP_WALK + 1, true)] {
+            // n 块的链，末块之后是要问的块
+            let mut src = alloc::string::String::from("llvm.func @f() {\n");
+            for i in 1..=n {
+                src += &alloc::format!("  llvm.br ^bb{i}\n^bb{i}:\n");
+            }
+            src += "  llvm.return\n}\n";
+            assert_eq!(loop_heads(&src, None).last(), Some(&want), "{n}");
+        }
     }
 
     /// serde_json 跳空白：switch 的缺省边给只有这一个前驱的块传常量 true，块里 `xor %arg, true` 再分支：块参数换成常量后

@@ -14,18 +14,17 @@ use mlircontext::StaticSingleAssignment;
 use super::OneShotAnalyzer;
 use super::{Failure, OneShotConfig};
 use crate::behaviors::ArgAttrs;
-use crate::{BufferAnalysis, OneShotState};
+use crate::{BufferAnalysis, OneShotState, PassRewriter};
 
 /// 模块级分析
 pub(crate) struct OneShotModule<'r, 'a> {
     ssa: &'r StaticSingleAssignment<'a>,
     pass: OneShotConfig<'r>,
-    ctx: &'r Context,
 }
 
 impl<'r, 'a> OneShotModule<'r, 'a> {
-    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
-        Self { ssa, pass, ctx }
+    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'a>, pass: OneShotConfig<'r>) -> Self {
+        Self { ssa, pass }
     }
 
     fn a<'s>(&'s self, state: Option<&'s OneShotState>) -> BufferAnalysis<'s, 'a> {
@@ -92,28 +91,29 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
     }
 
     /// 上游 `analyzeModuleOp`：返回分析结果与分析过函数体的函数
-    pub(crate) fn run(&self, ctx: &Context, module: OpId) -> Result<(OneShotState, Vec<OpId>), Failure> {
-        let (ordered, remaining) = self.ordered(ctx, module)?;
+    pub(crate) fn run(rw: &mut PassRewriter<'_, '_>, pass: OneShotConfig<'_>, ctx: &Context, module: OpId) -> Result<(OneShotState, Vec<OpId>), Failure> {
+        let (ordered, remaining) = OneShotModule::new(rw.ssa(), pass).ordered(ctx, module)?;
         let mut state = OneShotState::new();
         let mut analyzed = Vec::new();
         for f in ordered {
-            if !self.a(Some(&state)).allowed(f) {
+            if !OneShotModule::new(rw.ssa(), pass).a(Some(&state)).allowed(f) {
                 continue;
             }
             state.funcs_mut().start(f);
-            let mut an = OneShotAnalyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
+            let mut an = OneShotAnalyzer::new(rw, pass, ctx).with_state(state);
             an.run(ctx, f)?;
             state = an.into_state();
-            self.aliasing_args(ctx, f, &mut state)?;
-            self.arg_access(ctx, f, &mut state);
+            let m = OneShotModule::new(rw.ssa(), pass);
+            m.aliasing_args(ctx, f, &mut state)?;
+            m.arg_access(ctx, f, &mut state);
             state.funcs_mut().finish(f);
             analyzed.push(f);
         }
         for f in remaining {
-            if !self.a(Some(&state)).allowed(f) {
+            if !OneShotModule::new(rw.ssa(), pass).a(Some(&state)).allowed(f) {
                 continue;
             }
-            let mut an = OneShotAnalyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
+            let mut an = OneShotAnalyzer::new(rw, pass, ctx).with_state(state);
             an.run(ctx, f)?;
             state = an.into_state();
             analyzed.push(f);

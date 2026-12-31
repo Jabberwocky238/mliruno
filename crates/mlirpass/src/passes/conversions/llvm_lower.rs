@@ -15,7 +15,6 @@ use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, RegionId, Ty, ValueId
 use mlirformat::dialects::{func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::analysis::RegionDom;
 use crate::behaviors::LlvmTy;
 use crate::PassRewriter;
 
@@ -126,36 +125,36 @@ fn sink_cmps(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
 /// 优先当前块为头的循环里的（循环体，让循环出口去跳；按支配树判断），其次原来的次序；以 `llvm.unreachable` 结尾的冷块（panic 等）放到最后。
 /// 链断了就接原来次序里下一个还没排的块
 pub(super) fn layout_blocks(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
-    let ssa = rw.ssa();
-    let blocks = ssa.region(region).blocks().to_vec();
+    let blocks = rw.ssa().region(region).blocks().to_vec();
     let n = blocks.len();
     if n < 3 {
         return;
     }
-    let g = RegionDom::new(ssa, region);
-    let (index, succs, dom) = (|b: BlockId| g.index(b), &g.succs, &g.tree);
+    let dt = rw.dominators(region);
+    let ssa = dt.ir();
+    let index = |b: BlockId| ssa.block(b).index();
     let cold: Vec<bool> = blocks.iter().map(|&b| ssa.block(b).ops().last().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>())).collect();
     // `llvm.invoke` 的正常后继：选出来的调用靠落空返回，须紧接在后（见各目标的 `invoke`）
     let normal: Vec<Option<usize>> = blocks
         .iter()
-        .map(|&b| ssa.block(b).ops().last().and_then(|t| ssa.op(t).get::<llvm::InvokeOp>()).and_then(|i| index(i.normal_dest)))
+        .map(|&b| ssa.block(b).ops().last().and_then(|t| ssa.op(t).get::<llvm::InvokeOp>()).map(|i| index(i.normal_dest)))
         .collect();
     // 只能排在 invoke 所在块紧后面的块（正常去向）：链断了另起时不选它们，等 invoke 所在块排好再接上
     let mut follows = alloc::vec![false; n];
     for s in normal.iter().flatten() {
         follows[*s] = true;
     }
-    // 循环只在块不太多的函数里看（超过 2000 块的照原来次序接）
-    let preds = g.preds();
+    let preds = |b: usize| ssa.block(blocks[b]).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).map(index);
+    // 循环只在块不太多的函数里看（超过 2000 块的照原来次序接）。
     // 以 `b` 为头的循环里的块（受 `b` 支配的块跳回 `b`，从它们逆着边走到 `b` 为止）记成 `inside[x] == b`；不是循环头为 `false`
     let mut inside = alloc::vec![usize::MAX; n];
     let mark_loop = |b: usize, inside: &mut [usize]| -> bool {
-        let mut stack: Vec<usize> = preds[b].iter().copied().filter(|&p| dom.dominates(b, p)).collect();
+        let mut stack: Vec<usize> = preds(b).filter(|&p| dt.dominates(blocks[b], blocks[p])).collect();
         let found = !stack.is_empty();
         inside[b] = b;
         while let Some(x) = stack.pop() {
             if core::mem::replace(&mut inside[x], b) != b {
-                stack.extend_from_slice(&preds[x]);
+                stack.extend(preds(x));
             }
         }
         found
@@ -168,7 +167,7 @@ pub(super) fn layout_blocks(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
     while let Some(b) = cur {
         placed[b] = true;
         order.push(b);
-        let cands: Vec<usize> = succs[b].iter().copied().filter(|&s| !placed[s] && !cold[s]).collect();
+        let cands: Vec<usize> = ssa.block(blocks[b]).successors().iter().map(|&s| index(s)).filter(|&s| !placed[s] && !cold[s]).collect();
         let looping = if n <= 2000 && cands.len() > 1 && mark_loop(b, &mut inside) { cands.iter().copied().find(|&s| inside[s] == b) } else { None };
         cur = normal[b]
             .filter(|&s| !placed[s])

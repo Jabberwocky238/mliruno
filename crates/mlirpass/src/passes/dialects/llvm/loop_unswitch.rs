@@ -12,13 +12,13 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use super::range_split::outside;
-use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
+use super::range_split::{dom_order, outside};
+use mlircontext::{BlockId, DominatorTree, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment, Use};
 
-use crate::analysis::{Cfg, Loop};
+use crate::analysis::Loop;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Branches, Pass, PassError, PassRewriter};
 
@@ -71,10 +71,9 @@ impl<E: Executor + Sync> Pass<E> for LoopUnswitch {
 }
 
 fn unswitch_one(rw: &mut PassRewriter<'_, '_>, r: RegionId, cloned: &mut usize) -> bool {
-    let Some(cfg) = rw.analyses().cfg(r) else { return false };
-    let lps = rw.analyses().loops(r);
+    let lps = rw.loops(r);
     for l in lps.iter() {
-        if try_trivial(rw, &cfg, &l) || try_partial(rw, &cfg, &l) {
+        if try_trivial(rw, l) || try_partial(rw, l) {
             return true;
         }
     }
@@ -82,7 +81,7 @@ fn unswitch_one(rw: &mut PassRewriter<'_, '_>, r: RegionId, cloned: &mut usize) 
         return false;
     }
     for l in lps.iter() {
-        if try_clone(rw, r, &cfg, &l) {
+        if try_clone(rw, r, l) {
             *cloned += 1;
             return true;
         }
@@ -91,10 +90,9 @@ fn unswitch_one(rw: &mut PassRewriter<'_, '_>, r: RegionId, cloned: &mut usize) 
 }
 
 /// 循环里定义的值（块参数、op 结果）在循环外有直接的用处（拆开后出口多了前驱，这些值不再支配用处）
-fn live_outs(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
-    let out = |v: mlircontext::ValueId| ssa.value(v).uses().iter().any(|u| ssa.op(u.op).parent_block().and_then(|x| cfg.index(x)).is_none_or(|x| !l.contains(x)));
-    l.body.iter().any(|&bi| {
-        let b = cfg.blocks[bi];
+fn live_outs(ssa: &StaticSingleAssignment<'_>, l: &Loop) -> bool {
+    let out = |v: mlircontext::ValueId| ssa.value(v).uses().iter().any(|u| ssa.op(u.op).parent_block().is_none_or(|x| !l.contains(x)));
+    l.body.iter().any(|&b| {
         ssa.block(b).args().iter().any(|&a| out(a)) || ssa.block(b).ops().any(|o| ssa.op(o).results().iter().any(|&v| out(v)))
     })
 }
@@ -107,37 +105,32 @@ struct LiveOut {
 }
 
 /// 复制前给循环外的用处排好去处（见 [`LiveOut`]）；有用处不被这样的出口支配时为 `None`
-fn plan_live_outs(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, branches: Branches<'_>) -> Option<Vec<LiveOut>> {
+fn plan_live_outs(dt: &DominatorTree<&mut StaticSingleAssignment<'_>>, l: &Loop, branches: Branches<'_>) -> Option<Vec<LiveOut>> {
+    let ssa = dt.ir();
     // 专用出口：循环外、有前驱在循环里、前驱都在循环里且都是分支
-    let mut exits: Vec<usize> = Vec::new();
-    for &bi in &l.body {
-        let t = ssa.block(cfg.blocks[bi]).last_op()?;
-        for &sb in ssa.op(t).successors() {
-            let si = cfg.index(sb)?;
-            if !l.contains(si) && !exits.contains(&si) {
-                exits.push(si);
+    let mut exits: Vec<BlockId> = Vec::new();
+    for &b in &l.body {
+        let t = ssa.block(b).last_op()?;
+        for &s in ssa.op(t).successors() {
+            if !l.contains(s) && !exits.contains(&s) {
+                exits.push(s);
             }
         }
     }
-    let dedicated = |e: usize| {
-        cfg.preds[e].iter().all(|&p| l.contains(p))
-            && ssa.block(cfg.blocks[e]).preds().iter().all(|u| branches.is_branch(ssa, u.op))
-    };
+    let dedicated = |e: BlockId| ssa.block(e).preds().iter().all(|u| ssa.op(u.op).parent_block().is_some_and(|p| l.contains(p)) && branches.is_branch(ssa, u.op));
     let mut out: Vec<LiveOut> = Vec::new();
-    for &bi in &l.body {
-        let b = cfg.blocks[bi];
+    for &b in &l.body {
         let vals: Vec<ValueId> = ssa.block(b).args().iter().copied().chain(ssa.block(b).ops().flat_map(|o| ssa.op(o).results().to_vec())).collect();
         for v in vals {
             for u in ssa.value(v).uses() {
-                let ub = ssa.op(u.op).parent_block().and_then(|x| cfg.index(x))?;
+                let ub = ssa.op(u.op).parent_block().filter(|&x| ssa.block(x).parent() == Some(dt.region()))?;
                 if l.contains(ub) {
                     continue;
                 }
-                let &e = exits.iter().find(|&&e| cfg.dominates(e, ub))?;
-                if !dedicated(e) {
+                let &exit = exits.iter().find(|&&e| dt.dominates(e, ub))?;
+                if !dedicated(exit) {
                     return None;
                 }
-                let exit = cfg.blocks[e];
                 match out.iter_mut().find(|x| x.v == v && x.exit == exit) {
                     Some(x) => x.uses.push(*u),
                     None => out.push(LiveOut { v, exit, uses: alloc::vec![*u] }),
@@ -149,33 +142,32 @@ fn plan_live_outs(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, branche
 }
 
 /// 入口块（以只跳循环头的 `llvm.br` 结束）的终结符
-fn preheader_br(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option<OpId> {
-    let e = l.entering(cfg)?;
-    let t = ssa.block(cfg.blocks[e]).last_op()?;
-    ssa.op(t).get::<llvm::BrOp>().filter(|b| b.dest == cfg.blocks[l.header]).map(|_| t)
+fn preheader_br(ssa: &StaticSingleAssignment<'_>, l: &Loop) -> Option<OpId> {
+    let t = ssa.block(l.entering?).last_op()?;
+    ssa.op(t).get::<llvm::BrOp>().filter(|b| b.dest == l.header).map(|_| t)
 }
 
 /// 条件 `c` 循环不变：在循环外定义，或由循环里一个没有内存效应的 op 从循环外的值算出（LLVM 先由 LICM 提出去；
 /// 这里拆的时候把它挪到入口）。后者给出那个 op
-fn invariant_cond(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId) -> Option<Option<OpId>> {
-    if outside(ssa, cfg, l, c) {
+fn invariant_cond(ssa: &StaticSingleAssignment<'_>, l: &Loop, c: ValueId) -> Option<Option<OpId>> {
+    if outside(ssa, l, c) {
         return Some(None);
     }
     let d = ssa.value(c).defining_op()?;
     let op = ssa.op(d);
-    (ssa.ctx().has_trait(op.data(), Traits::NO_MEMORY_EFFECT) && op.regions().is_empty() && op.operands().iter().all(|&x| outside(ssa, cfg, l, x))).then_some(Some(d))
+    (ssa.ctx().has_trait(op.data(), Traits::NO_MEMORY_EFFECT) && op.regions().is_empty() && op.operands().iter().all(|&x| outside(ssa, l, x))).then_some(Some(d))
 }
 
 /// 循环里按循环不变条件分支的 `llvm.cond_br`（条件不是常量，两边去不同的块）：（终结符，分支，要挪到入口的条件 op）
-fn invariant_branches(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Vec<(OpId, llvm::CondBrOp, Option<OpId>)> {
+fn invariant_branches(ssa: &StaticSingleAssignment<'_>, l: &Loop) -> Vec<(OpId, llvm::CondBrOp, Option<OpId>)> {
     let mut out = Vec::new();
-    for &bi in &l.body {
-        let Some(t) = ssa.block(cfg.blocks[bi]).last_op() else { continue };
+    for &b in &l.body {
+        let Some(t) = ssa.block(b).last_op() else { continue };
         let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
         if cb.true_dest == cb.false_dest || ssa.const_u64(cb.condition).is_some() {
             continue;
         }
-        let Some(hoist) = invariant_cond(ssa, cfg, l, cb.condition) else { continue };
+        let Some(hoist) = invariant_cond(ssa, l, cb.condition) else { continue };
         out.push((t, cb, hoist));
     }
     out
@@ -189,26 +181,26 @@ fn hoist_cond(rw: &mut PassRewriter<'_, '_>, d: Option<OpId>, pt: OpId) {
 }
 
 /// 平凡情形（见模块说明）
-fn try_trivial(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) -> bool {
+fn try_trivial(rw: &mut PassRewriter<'_, '_>, l: &Loop) -> bool {
     let ssa = rw.ssa();
-    let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
-    if live_outs(ssa, cfg, l) {
+    let Some(pt) = preheader_br(ssa, l) else { return false };
+    if live_outs(ssa, l) {
         return false;
     }
-    let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-    for (t, cb, hoist) in invariant_branches(ssa, cfg, l) {
+    let in_loop = |b: BlockId| l.contains(b);
+    for (t, cb, hoist) in invariant_branches(ssa, l) {
         let (exit_true, stay) = match (in_loop(cb.true_dest), in_loop(cb.false_dest)) {
             (false, true) => (true, (cb.false_dest, cb.false_dest_operands.clone())),
             (true, false) => (false, (cb.true_dest, cb.true_dest_operands.clone())),
             _ => continue,
         };
         let (exit, exit_ops) = if exit_true { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
-        if !exit_ops.iter().all(|&v| outside(ssa, cfg, l, v)) {
+        if !exit_ops.iter().all(|&v| outside(ssa, l, v)) {
             continue;
         }
         // 从头沿唯一后继走到分支所在块，路上没有副作用
         let Some(tb) = ssa.op(t).parent_block() else { continue };
-        let mut b = cfg.blocks[l.header];
+        let mut b = l.header;
         let mut ok = false;
         for _ in 0..8 {
             let pure = ssa.block(b).ops().all(|o| o == t || ssa.op(o).is::<llvm::BrOp>() || side_effect_free(ssa, o));
@@ -248,7 +240,7 @@ fn try_trivial(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) -> bool {
 }
 
 /// `c` 是 and（`and_tree` 为真）/ or 树时，叶子里循环不变的条件（见 [`invariant_cond`]）：（条件，要挪到入口的 op）
-fn invariant_leaf(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId, and_tree: bool, depth: u32) -> Option<(ValueId, Option<OpId>)> {
+fn invariant_leaf(ssa: &StaticSingleAssignment<'_>, l: &Loop, c: ValueId, and_tree: bool, depth: u32) -> Option<(ValueId, Option<OpId>)> {
     let ctx = ssa.ctx();
     let d = ssa.value(c).defining_op()?;
     let (a, b) = if and_tree {
@@ -262,11 +254,11 @@ fn invariant_leaf(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: Valu
         if ctx.scalar_int_width(ssa.value(x).ty()) != Some(1) || ssa.const_u64(x).is_some() {
             continue;
         }
-        if let Some(h) = invariant_cond(ssa, cfg, l, x) {
+        if let Some(h) = invariant_cond(ssa, l, x) {
             return Some((x, h));
         }
         if depth > 0
-            && let Some(r) = invariant_leaf(ssa, cfg, l, x, and_tree, depth - 1)
+            && let Some(r) = invariant_leaf(ssa, l, x, and_tree, depth - 1)
         {
             return Some(r);
         }
@@ -280,17 +272,16 @@ fn invariant_leaf(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: Valu
 /// （deflate find_match 的探测环：头先按剩余探测次数出去，出口同一块同一组实参）时，入口改成先按 `inv` 判，循环里的 `inv`
 /// 全换成常量。所有出口实参都在循环外定义。deflate 的 `match_len - 1 >= 258` 在探测环里不变（LLVM 提到环外），
 /// 原来每次探测都 `cmp; cset; and`
-fn try_partial(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) -> bool {
+fn try_partial(rw: &mut PassRewriter<'_, '_>, l: &Loop) -> bool {
     let ssa = rw.ssa();
     let ctx = rw.ctx();
-    let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
-    if live_outs(ssa, cfg, l) {
+    let Some(pt) = preheader_br(ssa, l) else { return false };
+    if live_outs(ssa, l) {
         return false;
     }
-    let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
+    let in_loop = |b: BlockId| l.contains(b);
     let branches = rw.behaviors().branch();
-    for &bi in &l.body {
-        let tb = cfg.blocks[bi];
+    for &tb in &l.body {
         let Some(t) = ssa.block(tb).last_op() else { continue };
         let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
         if cb.true_dest == cb.false_dest {
@@ -302,12 +293,12 @@ fn try_partial(rw: &mut PassRewriter<'_, '_>, cfg: &Cfg, l: &Loop) -> bool {
             (false, true) => (false, cb.true_dest, cb.true_dest_operands.clone()),
             _ => continue,
         };
-        if !exit_ops.iter().all(|&v| outside(ssa, cfg, l, v)) {
+        if !exit_ops.iter().all(|&v| outside(ssa, l, v)) {
             continue;
         }
-        let Some((inv, hoist)) = invariant_leaf(ssa, cfg, l, cb.condition, and_tree, 3) else { continue };
+        let Some((inv, hoist)) = invariant_leaf(ssa, l, cb.condition, and_tree, 3) else { continue };
         // 从头走到分支所在块：每块没有副作用，只有一个后继在循环里，其余后继都跳同一个出口、实参相同
-        let mut b = cfg.blocks[l.header];
+        let mut b = l.header;
         let mut ok = false;
         for _ in 0..8 {
             if !ssa.block(b).ops().all(|o| side_effect_free(ssa, o) || ssa.block(b).last_op() == Some(o)) {
@@ -374,18 +365,18 @@ fn side_effect_free(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 /// 非平凡情形（见模块说明）
-fn try_clone(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+fn try_clone(rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop) -> bool {
     let ssa = rw.ssa();
-    let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
-    let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-    let branches = invariant_branches(ssa, cfg, l);
+    let Some(pt) = preheader_br(ssa, l) else { return false };
+    let in_loop = |b: BlockId| l.contains(b);
+    let branches = invariant_branches(ssa, l);
     let Some((t, _, hoist)) = branches.iter().find(|(_, cb, _)| in_loop(cb.true_dest) && in_loop(cb.false_dest)).cloned() else { return false };
     // 大小、能否复制；循环外用到的循环值都要能经专用出口的块参数接
     let branches = rw.behaviors().branch();
-    let Some(plan) = plan_live_outs(ssa, cfg, l, branches) else { return false };
+    let Some(plan) = plan_live_outs(&rw.dominators(r), l, branches) else { return false };
+    let ssa = rw.ssa();
     let mut size = 0usize;
-    for &bi in &l.body {
-        let b = cfg.blocks[bi];
+    for &b in &l.body {
         for o in ssa.block(b).ops() {
             for x in ssa.op(o).preorder() {
                 size += 1;
@@ -410,12 +401,12 @@ fn try_clone(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) ->
     if size > MAX_OPS {
         return false;
     }
-    let hb = cfg.blocks[l.header];
+    let hb = l.header;
     // 条件 op 先挪到入口（之后复制循环时它已不在循环里）
     hoist_cond(rw, hoist, pt);
     // 复制循环（按支配顺序：用到的值先复制进映射）
     let mut map = Mapping::new();
-    let blocks: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|bi| cfg.blocks[bi]).collect();
+    let blocks = dom_order(rw, r, l);
     for &blk in &blocks {
         let nb = rw.add_block(r);
         map.map_block(blk, nb);

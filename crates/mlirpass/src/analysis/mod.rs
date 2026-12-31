@@ -11,7 +11,7 @@
 //!
 //! | 文件夹 | 回答 |
 //! |---|---|
-//! | `dominance` | 块图、支配树、跨 region 支配、支配边界 |
+//! | `dominance` | 支配树之外的一层：跨 region 支配、LLVM 约定的支配次序 |
 //! | `loops` | 自然循环：循环体、回边、出口、嵌套；归纳变量的查询 |
 //! | `loop_memory` | 循环里写了什么、读能不能提出去 |
 //! | `block_order`、`block_sccs`、`reachability` | 块的后序 / 逆后序、强连通分量、走不走得到 |
@@ -82,14 +82,14 @@ pub(crate) use capture::{symbol_ref_name, ParamCapture};
 pub(crate) use const_eval::{eval_op, sext};
 pub(crate) use const_prop::{ConstProp, Lat, Reach};
 pub(crate) use constraints::decide_by_constraints;
-pub(crate) use dominance::{BlockDominance, DfsDom, Frontiers, RegionDom};
+pub(crate) use dominance::{llvm_dominates, llvm_subtrees};
 pub(crate) use equivalence::{ops_equivalent, BlockNumbering, RegionEquivalence};
 pub(crate) use induction_ranges::InductionRanges;
 pub use int_ranges::{IntRangeOptions, IntRanges};
 pub(crate) use live_values::{LiveValues, RegionLive};
 pub(crate) use liveness::{live_through, BlockLiveness, LiveBlocks};
 pub(crate) use loop_memory::LoopMemory;
-pub(crate) use loops::{block_in, edge_operands, loops, natural_loops, nest, offset_from, pointer_exit, ptr_offset, Backedges, Cfg, Flow, Loop};
+pub(crate) use loops::{block_in, edge_operands, loops, natural_loops, nest, offset_from, pointer_exit, ptr_offset, Backedges, Loop};
 pub(crate) use one_shot::{Failure, OneShotAnalyzer, OneShotConfig, OneShotModule};
 pub(crate) use reachability::Reachable;
 pub(crate) use region_captures::{region_postorder, used_values_defined_above};

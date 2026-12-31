@@ -25,7 +25,7 @@ use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::vec_build::int_const;
 
-use crate::analysis::{Cfg, Loop};
+use crate::analysis::Loop;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -78,8 +78,16 @@ struct Check {
 }
 
 /// `v` 在循环 `l` 外定义（或是循环外块的参数）
-pub(super) fn outside(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, v: ValueId) -> bool {
-    ssa.value(v).block().and_then(|b| cfg.index(b)).is_some_and(|i| !l.contains(i))
+pub(super) fn outside(ssa: &StaticSingleAssignment<'_>, l: &Loop, v: ValueId) -> bool {
+    ssa.value(v).block().is_some_and(|b| ssa.block(b).parent() == ssa.block(l.header).parent() && !l.contains(b))
+}
+
+/// 循环 `l`（在 region `r` 里）的块按支配树先序排：定义总在使用之前
+pub(super) fn dom_order(rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop) -> Vec<BlockId> {
+    let dt = rw.dominators(r);
+    let mut blocks = l.body.clone();
+    blocks.sort_unstable_by_key(|&b| dt.preorder(b));
+    blocks
 }
 
 /// `cond_br` 的条件留在循环里时是 `x <u m`：（x, m）。`stay_true` 是留在循环里的那边是不是真分支
@@ -106,21 +114,14 @@ fn offset_of(ssa: &StaticSingleAssignment<'_>, x: ValueId, iv: ValueId) -> Optio
 
 /// 在 region `r` 里分一个循环；分了返回真
 fn split_one(rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
-    let Some(cfg) = rw.analyses().cfg(r) else { return false };
-    let lps = rw.analyses().loops(r);
-    for l in lps.iter() {
-        if try_split(rw, r, &cfg, &l) {
-            return true;
-        }
-    }
-    false
+    rw.loops(r).iter().any(|l| try_split(rw, r, l))
 }
 
-fn try_split(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+fn try_split(rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop) -> bool {
     let ssa = rw.ssa();
     let ctx = rw.ctx();
-    let Some(entering) = l.entering(cfg) else { return false };
-    let (hb, pb) = (cfg.blocks[l.header], cfg.blocks[entering]);
+    let Some(pb) = l.entering else { return false };
+    let hb = l.header;
     let Some(pt) = ssa.block(pb).last_op() else { return false };
     if ssa.op(pt).get::<llvm::BrOp>().is_none_or(|b| b.dest != hb) {
         return false;
@@ -128,23 +129,21 @@ fn try_split(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) ->
     // 头：iv <u n
     let Some(ht) = ssa.block(hb).last_op() else { return false };
     let Some(hc) = ssa.op(ht).get::<llvm::CondBrOp>() else { return false };
-    let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-    let stay_true = match (in_loop(hc.true_dest), in_loop(hc.false_dest)) {
+    let stay_true = match (l.contains(hc.true_dest), l.contains(hc.false_dest)) {
         (true, false) => true,
         (false, true) => false,
         _ => return false,
     };
     let Some((iv, n)) = below(ssa, hc.condition, stay_true) else { return false };
     let args = ssa.block(hb).args().to_vec();
-    if !args.contains(&iv) || !outside(ssa, cfg, l, n) {
+    if !args.contains(&iv) || !outside(ssa, l, n) {
         return false;
     }
     let Some(w) = ctx.scalar_int_width(ssa.value(iv).ty()) else { return false };
     // 大小，以及各侧出口
     let mut size = 0usize;
     let mut checks: Vec<Check> = Vec::new();
-    for &bi in &l.body {
-        let b = cfg.blocks[bi];
+    for &b in &l.body {
         for o in ssa.block(b).ops() {
             size += ssa.op(o).preorder().count();
         }
@@ -153,17 +152,17 @@ fn try_split(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) ->
         }
         let Some(t) = ssa.block(b).last_op() else { return false };
         let succs = ssa.op(t).successors().to_vec();
-        if succs.iter().all(|&s| in_loop(s)) {
+        if succs.iter().all(|&s| l.contains(s)) {
             continue;
         }
         let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() else { return false };
-        let stay = match (in_loop(cb.true_dest), in_loop(cb.false_dest)) {
+        let stay = match (l.contains(cb.true_dest), l.contains(cb.false_dest)) {
             (true, false) => 0,
             (false, true) => 1,
             _ => return false,
         };
         let Some((x, m)) = below(ssa, cb.condition, stay == 0) else { return false };
-        if !outside(ssa, cfg, l, m) || ssa.value(m).ty() != ssa.value(iv).ty() {
+        if !outside(ssa, l, m) || ssa.value(m).ty() != ssa.value(iv).ty() {
             return false;
         }
         let Some(k) = offset_of(ssa, x, iv) else { return false };
@@ -199,7 +198,7 @@ fn try_split(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) ->
     // 复制循环
     let mut map = Mapping::new();
     // 按支配顺序复制：用到的值先在定义它的块里复制、进了映射（回边上传的 iv + 1 在前面的块里算）
-    let blocks: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|bi| cfg.blocks[bi]).collect();
+    let blocks = dom_order(rw, r, l);
     for &blk in &blocks {
         let nb = rw.add_block(r);
         map.map_block(blk, nb);
@@ -259,7 +258,7 @@ mod tests {
         PassManager::new().add(RangeCheckSplit::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         // 复制出来的主循环要支配正确（回边上传的值是复制品，不是原循环里的）
         let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
-        crate::Verifier::new().verify(&ctx, &ssa, top).unwrap();
+        crate::Verifier::new().verify(&ctx, &mut ssa, top).unwrap();
         PassManager::new().add(InstCombine::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }

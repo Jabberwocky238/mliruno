@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{At, Attr, BlockId, Context, ControlFlowGraph, Lend, Loan, Mapping, Op, OpId, Operation, RegionId, Slot, StaticSingleAssignment, Sym, Ty, Use, ValueId};
+use mlircontext::{At, Attr, BlockId, Context, ControlFlowGraph, DominatorTree, Lend, Loan, Mapping, Op, OpId, Operation, RegionId, Slot, StaticSingleAssignment, Sym, Ty, Use, ValueId};
 use mlirformat::Dialects;
 
 /// 一处改动：规则驱动据此决定哪些 op 要再看一遍
@@ -85,6 +85,11 @@ impl<'s, 'a, L> Rewriter<'s, 'a, L> {
     /// 值的类型的结构：经 `Context` 的驻留表借出，不占着 IR，改过 IR 之后照样能用。比较类型用句柄（`ty_id`）
     pub fn ty_of(&self, v: ValueId) -> Ty {
         self.ssa.value(v).ty()
+    }
+
+    /// region `r` 的支配树：存在图里，控制流变了才重建。树在时不能改 IR，经它的 `ir()` 照常读；要用的先查好，再改
+    pub fn dominators(&mut self, r: RegionId) -> DominatorTree<&mut StaticSingleAssignment<'a>> {
+        self.ssa.dominators(r)
     }
 
     /// 取可写的 IR：所有改动都从这里过

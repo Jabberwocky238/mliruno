@@ -570,7 +570,8 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
         self.save_return_address(ctx, &regs, entry);
         split_edges(self.rw, self.isa, self.region)?;
         let regs = self.isa.regs_in(self.ssa(), self.rw.behaviors().roles(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.rw.behaviors())?;
+        let behaviors = self.rw.behaviors();
+        let prog = Prog::new(&self.rw.dominators(self.region), self.isa, &regs, behaviors)?;
         let env = regs.env::<I>(&self.isa.tuples());
         let retry = self.isa.addr_scratch().map(|(c, n, limit)| (regs.without(c, n).env::<I>(&self.isa.tuples()), limit, self.used));
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, .. } = self;
@@ -719,7 +720,10 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
         if n < 3 {
             return;
         }
-        let loops: Vec<(BlockId, BTreeSet<BlockId>)> = natural_loops(self.ssa(), self.region);
+        let loops: Vec<(BlockId, BTreeSet<BlockId>)> = {
+            let dt = self.rw.dominators(self.region);
+            natural_loops(dt.ir().cfg(), &dt)
+        };
         // 单前驱、无条件跳走的边块（拆边放的拷贝与搬运）
         let edge_blocks: BTreeSet<BlockId> = blocks
             .iter()
@@ -774,15 +778,18 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
     fn sink_edge_copies(&mut self, ctx: &Context) {
         let roles = self.rw.behaviors().roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
-        // 没有边可挪（空函数进来 `natural_loops` 的支配树会 panic）
+        // 没有边可挪
         if blocks.len() < 2 {
             return;
         }
+        let loops = {
+            let dt = self.rw.dominators(self.region);
+            natural_loops(dt.ir().cfg(), &dt)
+        };
         let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let at = |x: BlockId| index.get(&x).copied();
         let reg = |v: ValueId| self.isa.reg_of(ctx, self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
         // 真的回边：去向是包含前驱的自然循环的头（排在前面的块不一定是循环头）
-        let loops = natural_loops(self.ssa(), self.region);
         let back = |x: BlockId, dest: BlockId| loops.iter().any(|(h, l)| *h == dest && l.contains(&x));
         let mut done: Vec<(Vec<OpId>, OpId, usize, BlockId, BlockId)> = Vec::new();
         // 各物理寄存器活进的块（头一次要用时算；挪动都在循环之后做，算好的一直有效）

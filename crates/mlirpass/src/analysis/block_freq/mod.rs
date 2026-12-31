@@ -11,10 +11,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId};
-use mlircontext::StaticSingleAssignment;
-
-use moremath::DomTree;
+use mlircontext::{BlockId, ControlFlowGraph, DominatorTree, OpId, StaticSingleAssignment};
 
 /// 去向不返回的块的权重（相对普通后继的 1 000）
 const COLD_WEIGHT: u64 = 1;
@@ -29,11 +26,10 @@ pub(crate) struct BlockFreq {
 }
 
 impl BlockFreq {
-    /// `blocks`：region 的块（下标即 `succs` 里的编号，至少一块）；`is_ret(t)`：终结符 `t` 是返回；`weights(t, i)`：终结符 `t` 第 `i` 个后继的权重（没有为 `None`）
-    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId], succs: &[Vec<usize>], is_ret: impl Fn(OpId) -> bool, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
+    /// `dt`：这个 region 的支配树；`blocks`：region 的块（下标即 `succs` 里的编号，入口在前，至少一块）；`is_ret(t)`：终结符 `t` 是返回；`weights(t, i)`：终结符 `t` 第 `i` 个后继的权重（没有为 `None`）
+    pub(crate) fn new<S: AsRef<ControlFlowGraph>>(ssa: &StaticSingleAssignment<'_>, dt: &DominatorTree<S>, blocks: &[BlockId], succs: &[Vec<usize>], is_ret: impl Fn(OpId) -> bool, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
         let n = blocks.len();
-        let dom = DomTree::new(succs, 0);
-        let dominates = |a: usize, b: usize| -> bool { a == b || dom.dominates(a, b) };
+        let dominates = |a: usize, b: usize| -> bool { a == b || dt.dominates(blocks[a], blocks[b]) };
         let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (b, ss) in succs.iter().enumerate() {
             for &s in ss {
@@ -61,7 +57,7 @@ impl BlockFreq {
         let mut body_of: Vec<Option<BTreeSet<usize>>> = vec![None; n];
         for (b, ss) in succs.iter().enumerate() {
             for &h in ss {
-                if !dom.reachable(b) || !dominates(h, b) {
+                if !dt.reachable(blocks[b]) || !dominates(h, b) {
                     continue;
                 }
                 let body = body_of[h].get_or_insert_with(|| BTreeSet::from([h]));

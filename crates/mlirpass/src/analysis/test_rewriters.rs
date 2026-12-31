@@ -133,25 +133,30 @@ fn nothing_is_collected_without_a_log() {
     assert_eq!(deaf, plain);
 }
 
-/// 分析缓存：控制流没变就给同一份（只改 op 内容不作废），变了就重算、旧的那份内容不变
+/// 循环的缓存：控制流没变就给同一份（只改 op 内容不作废），变了就重算、旧的那份内容不变；支配树同样按控制流版本更新
 #[test]
 fn analyses_follow_control_flow() {
     let (_, ()) = on_fresh(|_, ds, b, ssa| {
         Shared::over(ssa, ds, b, |rw| {
             let f = rw.ssa().block(rw.ssa().cfg().top()).first_op().unwrap();
             let r = rw.ssa().op(f).regions()[0];
-            let (cfg, loops) = (rw.analyses().cfg(r).unwrap(), rw.analyses().loops(r));
-            let entry = rw.ssa().region(r).blocks()[0];
+            let blocks = rw.ssa().region(r).blocks().to_vec();
+            assert!(rw.dominators(r).dominates(blocks[0], blocks[1]) && !rw.dominators(r).dominates(blocks[1], blocks[0]));
+            let loops = rw.loops(r);
+            assert!(loops.is_empty());
             // 只改内容：同一份
-            let first = rw.ssa().block(entry).first_op().unwrap();
+            let first = rw.ssa().block(blocks[0]).first_op().unwrap();
             rw.edit_op(first, |o, ctx| o.set_attr(ctx.sym("test.mark"), ctx.attr(mlircontext::AttrData::Unit)));
-            assert!(alloc::rc::Rc::ptr_eq(&cfg, &rw.analyses().cfg(r).unwrap()) && alloc::rc::Rc::ptr_eq(&loops, &rw.analyses().loops(r)));
-            // 加一个块：重算
-            let n = cfg.blocks.len();
-            rw.add_block(r);
-            let now = rw.analyses().cfg(r).unwrap();
-            assert!(!alloc::rc::Rc::ptr_eq(&cfg, &now));
-            assert_eq!((cfg.blocks.len(), now.blocks.len()), (n, n + 1));
+            assert!(alloc::rc::Rc::ptr_eq(&loops, &rw.loops(r)));
+            // 入口跳回自己：多一个自环，别的块走不到了
+            let t = rw.ssa().block(blocks[0]).last_op().unwrap();
+            for i in 0..rw.ssa().op(t).successors().len() {
+                rw.set_successor(t, i, blocks[0]);
+            }
+            let now = rw.loops(r);
+            assert!(loops.is_empty() && !alloc::rc::Rc::ptr_eq(&loops, &now));
+            assert!(now.len() == 1 && now[0].header == blocks[0] && now[0].contains(blocks[0]) && !now[0].contains(blocks[1]) && now[0].exits.is_empty());
+            assert!(!rw.dominators(r).reachable(blocks[1]));
         })
     });
 }

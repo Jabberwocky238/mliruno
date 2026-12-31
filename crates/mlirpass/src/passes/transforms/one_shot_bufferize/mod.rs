@@ -116,9 +116,9 @@ impl<'p, 's, 'a> Run<'p, '_, 's, 'a> {
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
-                OneShotModule::new(self.ssa(), self.config(), self.rw.ctx()).run(ctx, root)?
+                OneShotModule::run(self.rw, self.config(), ctx, root)?
             } else {
-                let mut an = OneShotAnalyzer::new(self.ssa(), self.config(), self.rw.ctx());
+                let mut an = OneShotAnalyzer::new(self.rw, self.config(), ctx);
                 an.run(ctx, root)?;
                 (an.into_state(), alloc::vec![root])
             };
@@ -153,7 +153,7 @@ impl<'p, 's, 'a> Run<'p, '_, 's, 'a> {
     /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
     fn bufferize_module(&mut self, module: OpId) -> Result<(), Failure> {
         let ctx = self.rw.ctx();
-        let (mut funcs, remaining) = OneShotModule::new(self.ssa(), self.config(), self.rw.ctx()).ordered(ctx, module)?;
+        let (mut funcs, remaining) = OneShotModule::new(self.ssa(), self.config()).ordered(ctx, module)?;
         funcs.extend(remaining);
         let options = &self.pass.options;
         for f in funcs {
@@ -176,7 +176,7 @@ impl<'p, 's, 'a> Run<'p, '_, 's, 'a> {
             }
             self.bufferize_op(o)?;
         }
-        for f in OneShotModule::new(self.ssa(), self.config(), self.rw.ctx()).funcs(module) {
+        for f in OneShotModule::new(self.ssa(), self.config()).funcs(module) {
             let Some(mut fo) = self.ssa().op(f).get::<func::FuncOp>() else { continue };
             let mut attrs = ArgAttrs::new(&mut fo);
             let removed = attrs.remove(ctx, "bufferization.buffer_layout") | attrs.remove(ctx, "bufferization.writable");
@@ -195,7 +195,7 @@ impl<'p, 's, 'a> Run<'p, '_, 's, 'a> {
         if ssa.region(fo.body).blocks().is_empty() {
             return;
         }
-        let returns = OneShotModule::new(ssa, self.config(), self.rw.ctx()).returns(f);
+        let returns = OneShotModule::new(ssa, self.config()).returns(f);
         let Some(&first) = returns.first() else { return };
         // 上游 `unpackCast`：不从无秩转成有秩的转换
         let unpack = |v: ValueId| match ssa.value(v).defining::<memref::CastOp>() {
@@ -236,7 +236,7 @@ impl<'p, 's, 'a> Run<'p, '_, 's, 'a> {
     /// 返回处 `__equivalent_func_args__ = [与各返回值等价的参数下标，没有为 -1]`
     fn annotate_funcs(&mut self, module: OpId, state: &OneShotState) {
         let ctx = self.rw.ctx();
-        let m = OneShotModule::new(self.ssa(), self.config(), self.rw.ctx());
+        let m = OneShotModule::new(self.ssa(), self.config());
         let mut equivalents: Vec<(OpId, Vec<i64>)> = Vec::new();
         let mut funcs: Vec<(OpId, func::FuncOp)> = Vec::new();
         for f in m.funcs(module) {

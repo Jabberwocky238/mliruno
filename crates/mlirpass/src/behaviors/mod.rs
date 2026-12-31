@@ -48,7 +48,7 @@ pub(crate) use fold::strides_and_offset;
 pub use combine::{Combine, Combiner, Combines};
 pub use partition::{IteratorType, Partition, Partitioner, Partitions, SharedPartition, Sharding, trivially_shardable};
 pub use promote::{Access, Allocation, PromotableRegion, Promotes, SlotAccess};
-pub(crate) use rewrite::{BufferOrigin, DomFacts, DomMemo, ExtractStridedMetadataConstants, concat_maps, groups_attr, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
+pub(crate) use rewrite::{BufferOrigin, ExtractStridedMetadataConstants, concat_maps, groups_attr, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
 pub(crate) use rewrite::op_rule;
 pub use rewrite::{Rule, RuleTable};
 pub use tracked::{RuleRewriter, WithBehaviors};

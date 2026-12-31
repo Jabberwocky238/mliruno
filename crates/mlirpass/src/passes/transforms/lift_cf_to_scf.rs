@@ -20,7 +20,7 @@ use mlirformat::{ApInt, Const};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::analysis::{BlockSccs, DfsDom};
+use crate::analysis::{BlockSccs, llvm_dominates, llvm_subtrees};
 use crate::behaviors::{CfCase, cf_case_bits, cf_cases, make_cf_switch};
 use crate::{Branches, Pass, PassRewriter, PassError};
 
@@ -453,6 +453,14 @@ impl Lift<'_, '_, '_> {
         Ok((latch, repeat, exit))
     }
 
+    /// `blocks` 里各块支不支配 `b` 的各个前驱（次序同 [`Self::preds`]）
+    fn dominating(&mut self, blocks: &[BlockId], b: BlockId) -> Vec<Vec<bool>> {
+        let from: Vec<BlockId> = self.preds(b).iter().map(|p| p.from).collect();
+        let r = self.ssa().block(b).parent().expect("块在 region 里");
+        let dt = self.rw.dominators(r);
+        blocks.iter().map(|&x| from.iter().map(|&p| llvm_dominates(&dt, x, p)).collect()).collect()
+    }
+
     /// 循环里定义、循环外使用的值改经循环头参数（迭代值）带出；返回闩块传回循环头的值（上游 `transformToReduceLoop`）
     fn reduce_loop(&mut self, header: BlockId, exit: BlockId, blocks: &[BlockId]) -> Vec<ValueId> {
         let latch = self.preds(exit)[0].from;
@@ -460,6 +468,8 @@ impl Lift<'_, '_, '_> {
         let (he, ee) = (Edge { from: latch, index: hi }, Edge { from: latch, index: ei });
         let mut header_ops = self.edge_ops(he);
         let header_region = self.ssa().block(header).parent();
+        // 只加块参数、改实参，控制流不变：先把各前驱受哪些块支配查好
+        let covered = self.dominating(blocks, latch);
         let block_of = |ssa: &StaticSingleAssignment<'_>, op: OpId| ssa.op(op).parent_block();
         for &arg in &header_ops.clone() {
             let t = self.ty(arg);
@@ -476,8 +486,7 @@ impl Lift<'_, '_, '_> {
         }
         let latch_prior = self.args(latch);
         let header_prior = self.args(header);
-        let dom = DfsDom::new(self.ssa(), header);
-        for &lb in blocks {
+        for (&lb, covered) in blocks.iter().zip(&covered) {
             let mut values = if lb == latch {
                 latch_prior.clone()
             } else if lb == header {
@@ -511,10 +520,10 @@ impl Lift<'_, '_, '_> {
                             self.add_arg(header, t);
                             let mut argument = v;
                             let vblock = self.ssa().value(v).block();
-                            if vblock != Some(latch) && self.preds(latch).iter().any(|p| !dom.dominates(lb, p.from)) {
+                            if vblock != Some(latch) && covered.iter().any(|&c| !c) {
                                 argument = self.add_arg(latch, t);
-                                for p in self.preds(latch) {
-                                    let x = if dom.dominates(lb, p.from) { v } else { self.undef(t) };
+                                for (p, &c) in self.preds(latch).into_iter().zip(covered) {
+                                    let x = if c { v } else { self.undef(t) };
                                     let mut ops = self.edge_ops(p);
                                     ops.push(x);
                                     self.set_edge_ops(p, ops);
@@ -570,19 +579,14 @@ impl Lift<'_, '_, '_> {
             self.rw.erase_blocks(&[s]);
             return Ok(vec![entry]);
         }
-        let dom = DfsDom::new(self.ssa(), entry);
-        let mut not_cont = vec![entry];
-        let mut regions: Vec<Vec<BlockId>> = vec![Vec::new(); succs.len()];
-        for (list, &s) in regions.iter_mut().zip(&succs) {
-            let p = self.preds(s);
-            if p.len() != 1 || p[0].from != entry {
-                continue;
-            }
-            for b in dom.subtree(s) {
-                list.push(b);
-                not_cont.push(b);
-            }
-        }
+        // 只从 `entry` 进的后继连同它支配的块各成一支；别的后继那一支是空的
+        let alone = |&s: &BlockId| matches!(self.preds(s)[..], [p] if p.from == entry);
+        let roots: Vec<BlockId> = succs.iter().copied().filter(alone).collect();
+        let r = self.ssa().block(entry).parent().expect("块在 region 里");
+        let dt = self.rw.dominators(r);
+        let mut trees = llvm_subtrees(dt.ir().cfg(), &dt, &roots).into_iter();
+        let regions: Vec<Vec<BlockId>> = succs.iter().map(|s| if roots.contains(s) { trees.next().unwrap_or_default() } else { Vec::new() }).collect();
+        let not_cont: Vec<BlockId> = core::iter::once(entry).chain(regions.iter().flatten().copied()).collect();
         let mut cont_edges = Vec::new();
         let mut post_dominates = true;
         let mut none_continues = true;

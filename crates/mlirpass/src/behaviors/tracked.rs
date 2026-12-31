@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
 
-use super::rewrite::{BranchMap, DomMemo};
+use super::rewrite::BranchMap;
 use super::Behaviors;
 use crate::rewriter::{Change, Listen, Rewriter};
 
@@ -28,8 +28,6 @@ pub struct Tracked<'s> {
     branch_map: Option<(OpId, Option<BranchMap>)>,
     /// 转换开始前就有的 `builtin.unrealized_conversion_cast`（升序）：物化时不复用（同 MLIR：转换驱动只复用自己物化的）
     old_casts: &'s [OpId],
-    /// 驱动给的支配关系缓存（见 [`DomMemo`]）；没有时规则自己现算
-    dom_memo: Option<&'s DomMemo>,
     /// 规则导出开着时：生效的规则的类型名、"旧值的使用全部改成新值"的记录；关着时不记
     trace: Option<Trace>,
 }
@@ -43,7 +41,7 @@ pub(crate) struct Trace {
 
 impl<'s> Tracked<'s> {
     pub(crate) fn new(behaviors: &'s Behaviors) -> Self {
-        Self { behaviors, log: Vec::new(), branch_map: None, old_casts: &[], dom_memo: None, trace: None }
+        Self { behaviors, log: Vec::new(), branch_map: None, old_casts: &[], trace: None }
     }
 }
 
@@ -105,17 +103,6 @@ impl<'s, 'a> RuleRewriter<'s, 'a> {
         if let Some(t) = &mut self.listener_mut().trace {
             t.fired = Some(name);
         }
-    }
-
-    /// 带上驱动的支配关系缓存（见 [`DomMemo`]）
-    pub(crate) fn with_dom_memo(mut self, m: &'s DomMemo) -> Self {
-        self.listener_mut().dom_memo = Some(m);
-        self
-    }
-
-    /// 驱动给的支配关系缓存
-    pub(crate) fn dom_memo(&self) -> Option<&'s DomMemo> {
-        self.listener().dom_memo
     }
 
     /// 转换用：`old`（升序）是转换开始前就有的转换，物化时不复用

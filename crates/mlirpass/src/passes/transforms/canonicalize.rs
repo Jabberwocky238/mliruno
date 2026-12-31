@@ -137,7 +137,6 @@ impl<E: Executor + Sync> Pass<E> for Canonicalize {
             reachable: false,
             inert: Vec::new(),
             order: Vec::new(),
-            dom: crate::behaviors::DomMemo::default(),
             touched: false,
             simplify_clean: false,
         };
@@ -234,8 +233,6 @@ struct Driver<'p> {
     inert: Vec<u8>,
     /// 每轮开头要过一遍的 op 的缓冲，各轮共用
     order: Vec<OpId>,
-    /// 规则共用的支配关系（见 [`crate::behaviors::DomMemo`]）：IR 的控制流版本变了才重算
-    dom: crate::behaviors::DomMemo,
     /// 本轮开头的预扫描合并或挪动过常量（改了 IR，但不算规则的改动）
     touched: bool,
     /// 上一次区域化简什么也没改，之后 IR 也没变：这时再化简一次也不会改（同一份 IR 上的化简是确定的），可以不跑
@@ -306,7 +303,7 @@ impl Driver<'_> {
             }
             let pass = self.pass;
             // 折叠与规则共用一个记改动的改写器（没有改动就不分配）
-            let mut tracked = rw.tracked().with_dom_memo(&self.dom);
+            let mut tracked = rw.tracked();
             // 常量不折叠（否则会无休止地折叠、物化），但照样试改写规则
             if pass.fold && !tracked.ctx().has_trait(tracked.ssa().op(o).data(), Traits::CONSTANT_LIKE) {
                 match tracked.behaviors().fold().fold(&mut tracked, o) {
@@ -322,7 +319,7 @@ impl Driver<'_> {
                             changed = true;
                             continue;
                         }
-                        tracked = rw.tracked().with_dom_memo(&self.dom);
+                        tracked = rw.tracked();
                     }
                 }
             }

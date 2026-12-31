@@ -137,7 +137,7 @@ fn pool_load(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 /// `users` 里在块 `blk` 中（直接在块里，不看嵌套 region）的、最靠前的那个
-fn first_use_in(ssa: &StaticSingleAssignment<'_>, blk: mlircontext::BlockId, users: impl Iterator<Item = OpId>) -> Option<OpId> {
+fn first_use_in(ssa: &StaticSingleAssignment<'_>, blk: BlockId, users: impl Iterator<Item = OpId>) -> Option<OpId> {
     let mut best: Option<OpId> = None;
     for o in users {
         if ssa.op(o).parent_block() != Some(blk) {
@@ -169,12 +169,12 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
         }
         for r in ssa.op(op).regions().to_vec() {
             split_switch_edges(rw, r);
-            let Some(cfg) = rw.analyses().cfg(r) else { continue };
-            let lps = rw.analyses().loops(r);
-            let (inner, parent) = nest(&cfg, &lps);
+            let Some(&entry) = rw.ssa().region(r).blocks().first() else { continue };
+            let lps = rw.loops(r);
+            let (inner, parent) = nest(&lps);
             // 含 `b` 不含 `home` 的最里层循环：沿嵌套树从 `b` 的最里层循环往外找
-            let escape = |b: usize, home: usize| {
-                let mut k = inner[b];
+            let escape = |b: BlockId, home: BlockId| {
+                let mut k = inner.get(&b).copied();
                 while let Some(i) = k {
                     if !lps[i].contains(home) {
                         return Some(i);
@@ -189,85 +189,87 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
             // 循环里定义的常量（之后的 pass 就地造的，如 llvm-div-by-constant 在除法处放的魔数）
             // 先挪到入口块首，再按下面的规则复制 / 提到循环外；原来只提定义在循环外的，循环里的每圈重做（kern::json 的
             // `% 44` 魔数 mov + 三条 movk 与 44、0x1000000 在 1677 万圈的环里每圈都装）。只挪没有 operand 的（不挪常量池的读）
-            if let Some(&entry) = cfg.blocks.first()
-            {
-                let in_loop: Vec<OpId> = cfg
-                    .blocks
-                    .iter()
-                    .filter(|&&b| cfg.index(b).is_some_and(|k| inner[k].is_some()))
-                    .flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>())
-                    .filter(|&o| cheap(rw.ssa(), o) && rw.ssa().op(o).operands().is_empty())
-                    .collect();
-                for c in in_loop {
-                    rw.move_to(c, mlircontext::At::Start(entry));
-                }
+            let ssa = rw.ssa();
+            let looped = ssa.region(r).blocks().iter().filter(|&b| inner.contains_key(b));
+            let in_loop: Vec<OpId> = looped.flat_map(|&b| ssa.block(b).ops()).filter(|&o| cheap(ssa, o) && ssa.op(o).operands().is_empty()).collect();
+            for c in in_loop {
+                rw.move_to(c, At::Start(entry));
             }
-            let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(rw.ssa(), o)).collect();
+            // 先看着支配树给每个常量排好副本放哪，再动手改：复制、挪动一个常量不改变别的常量的用处和所在的块
+            let dt = rw.dominators(r);
+            let ssa = dt.ir();
+            let blocks = ssa.region(r).blocks();
+            let consts: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops()).filter(|&o| cheap(ssa, o)).collect();
             // 各循环要提出去的常量个数（按常量计，一个常量在一个循环里只算一次）
             let mut hoisted = alloc::vec![0usize; lps.len()];
             for &c in &consts {
                 // 小整数（|c| < 4096）多半直接编进用处的立即数（移位量、add / sub / cmp 的 12 位立即数），不占寄存器，不算：
                 // itoa 的 u64 循环里 1、2、4、11、19、999 等十来个小常量把 10000 / 5243 / 100 也挤进了循环每圈重做
-                if small_int(rw.ssa(), c) {
+                if small_int(ssa, c) {
                     continue;
                 }
-                let Some(home) = rw.ssa().op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                let Some(home) = ssa.op(c).parent_block() else { continue };
                 let mut seen: Vec<usize> = Vec::new();
-                for u in rw.ssa().value(rw.ssa().op(c).results()[0]).uses() {
-                    let Some(b) = rw.ssa().op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                for u in ssa.value(ssa.op(c).results()[0]).uses() {
+                    let Some(b) = ssa.op(u.op).parent_block() else { continue };
                     if let Some(i) = escape(b, home).filter(|i| !seen.contains(i)) {
                         seen.push(i);
                         hoisted[i] += 1;
                     }
                 }
             }
+            // （常量，它所在的块，各份副本放在哪个块、给哪些使用）
+            let mut plans: Vec<(OpId, BlockId, Vec<(BlockId, Vec<(OpId, usize)>)>)> = Vec::with_capacity(consts.len());
             for c in consts {
                 // 整数常量在提出太多常量的循环里就地复制
-                let stay_in = reg_int(rw.ssa(), c);
-                let Some(home) = rw.ssa().op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
-                let res = rw.ssa().op(c).results()[0];
+                let stay_in = reg_int(ssa, c);
+                let Some(home) = ssa.op(c).parent_block() else { continue };
+                let res = ssa.op(c).results()[0];
                 // 每个使用放副本的块：使用所在的块，在不含 home 的循环里时退到循环头的直接支配者
+                // 按块的序号存：下面取出的次序由它定
                 let mut by_block: IdMap<usize, Vec<(OpId, usize)>> = IdMap::default();
-                for u in rw.ssa().value(res).uses() {
-                    let Some(mut b) = rw.ssa().op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
-                    if !cfg.reachable(b) {
+                for u in ssa.value(res).uses() {
+                    let Some(mut b) = ssa.op(u.op).parent_block() else { continue };
+                    if !dt.reachable(b) {
                         continue;
                     }
                     while let Some(i) = escape(b, home) {
                         if stay_in && hoisted[i] > HOIST_LIMIT {
                             break;
                         }
-                        let Some(d) = cfg.idom(lps[i].header) else { break };
+                        let Some(d) = dt.idom(lps[i].header) else { break };
                         b = d;
                     }
                     if b != home {
-                        by_block.entry(b).or_default().push((u.op, u.index as usize));
+                        by_block.entry(ssa.block(b).index()).or_default().push((u.op, u.index as usize));
                     }
                 }
-                // 保持 by_block 原来的次序（开关关着时产物逐字节不变）
-                let mut groups: Vec<(usize, Vec<(OpId, usize)>)> = by_block.into_iter().collect();
-                let dear = rw.ssa().op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(ctx.attr_data(k.value), AttrData::Int { .. } | AttrData::WideInt { .. })) && !stay_in;
+                let mut groups: Vec<(BlockId, Vec<(OpId, usize)>)> = by_block.into_iter().map(|(i, uses)| (blocks[i], uses)).collect();
+                let dear = ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(ctx.attr_data(k.value), AttrData::Int { .. } | AttrData::WideInt { .. })) && !stay_in;
                 if dear && groups.len() >= 2 {
                     // 各用处块（与 home 里剩下的用处）的最近公共支配者
-                    let left_home = rw.ssa().value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();
+                    let left_home = ssa.value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();
                     let mut ncd = groups[0].0;
-                    let others: Vec<usize> = groups[1..].iter().map(|g| g.0).chain(left_home.then_some(home)).collect();
+                    let others: Vec<BlockId> = groups[1..].iter().map(|g| g.0).chain(left_home.then_some(home)).collect();
                     for y in others {
-                        while !cfg.dominates(ncd, y) {
-                            let Some(d) = cfg.idom(ncd) else { break };
+                        while !dt.dominates(ncd, y) {
+                            let Some(d) = dt.idom(ncd) else { break };
                             ncd = d;
                         }
                     }
                     if ncd == home {
                         // 原来那份就支配所有用处：不复制
                         groups.clear();
-                    } else if cfg.dominates(ncd, groups[0].0) {
+                    } else if dt.dominates(ncd, groups[0].0) {
                         let all: Vec<(OpId, usize)> = groups.drain(..).flat_map(|g| g.1).collect();
                         groups.push((ncd, all));
                     }
                 }
-                for (b, uses) in groups {
-                    let blk = cfg.blocks[b];
+                plans.push((c, home, groups));
+            }
+            for (c, home, groups) in plans {
+                let res = rw.ssa().op(c).results()[0];
+                for (blk, uses) in groups {
                     // 放在本块里第一个用处前（用处都在更里层的循环里时放块首）：活跃区间从用处才开始
                     let first = first_use_in(rw.ssa(), blk, uses.iter().map(|&(o, _)| o));
                     let at = first.or_else(|| rw.ssa().block(blk).first_op()).map_or(At::End(blk), At::Before);
@@ -282,9 +284,8 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
                 } else {
                     // 留在本块的：挪到本块里第一个用处前（同 LLVM 在用处旁物化）。sha256 的 64 个轮常量全在函数开头物化、
                     // 活到各自那一轮，展开后一个块里同时活着 89 个值（60 个是常量），寄存器分配大量溢出
-                    let blk = cfg.blocks[home];
                     let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
-                    if let Some(f) = first_use_in(rw.ssa(), blk, users.into_iter()) {
+                    if let Some(f) = first_use_in(rw.ssa(), home, users.into_iter()) {
                         if rw.ssa().op(c).is_before(f) && rw.ssa().op(c).next() != Some(f) {
                             rw.move_before(c, f);
                         }

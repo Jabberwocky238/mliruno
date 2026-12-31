@@ -2,7 +2,7 @@
 
 English | [中文](README.zh-CN.md)
 
-The IR transformation layer of mliruno; depends on `mlircontext`, `mlirformat`, `moremath` and the
+The IR transformation layer of mliruno; depends on `mlircontext`, `mlirformat` and the
 register allocator `unoalloc`. It covers IR
 transformations of any shape.
 
@@ -37,9 +37,9 @@ One run:
 4. When the IR changes, the cache decides by version number whether a result still holds; passes declare nothing.
 
 Complexity:
-- Take the control-flow graph and loops from `rw.analyses()`: one cache per function, shared by neighbouring per-function passes, reused while control flow is unchanged. Compute other analyses once per function and query many times; never search the graph again for each op or call site.
+- Take loops from `rw.loops(region)`: one cache per function, shared by neighbouring per-function passes, reused while control flow is unchanged. Compute other analyses once per function and query many times; never search the graph again for each op or call site.
 - Use `IdSet` / `IdMap` for membership and lookup, not `Vec::contains`.
 - Update incrementally when the change determines the new result. `Inline` computes the blocks on a cycle once per function (`BlockSccs::looped`); whether an inlined call is in a loop follows from the call site and the call's original block in the callee.
-- Analyses of control flow alone can compare `cfg_version` to see whether they still hold (see `DomMemo`).
+- Dominance comes from `rw.dominators(region)`; the tree lives in the graph and is rebuilt only when control flow changes. The IR cannot be edited while the tree is held, so ask first, then edit.
 
 The x86, aarch64 and riscv instruction selection, scheduling and register allocation are behind the features `dialect-x86`, `dialect-aarch64` and `dialect-riscv`, all off by default.

@@ -84,8 +84,8 @@ impl<E: Executor + Sync> Pass<E> for IndVarSimplify {
                     break;
                 }
             }
-            let Some(cfg) = rw.analyses().cfg(r) else { continue };
-            let decided = InductionRanges::new(rw.ssa(), &cfg, r, rw.behaviors().branch()).decide(ctx);
+            let (lps, branches) = (rw.loops(r), rw.behaviors().branch());
+            let decided = InductionRanges::new(&rw.dominators(r), &lps, branches).decide(ctx);
             for (o, k) in decided {
                 let res = rw.ssa().op(o).results()[0];
                 let ty = rw.ssa().value(res).ty();
@@ -103,14 +103,12 @@ impl IndVarSimplify {
     /// 常数 C、进入值都是常量（相差 d）或是同一个值（d = 0）时，b 恒等于 a + d（模 2^w 精确，回绕也成立）：b 的用处换成
     /// a + d，之后 b 没人用、由区域化简删掉。bench 的 input()（Range 的下标与 Vec 的写入位置每圈都加 1）：每圈少一次 add、一个寄存器
     fn merge_ivs(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
+        let lps = rw.loops(r);
         let ssa = rw.ssa();
         let ctx = rw.ctx();
-        let Some(cfg) = rw.analyses().cfg(r) else { return false };
-        let lps = rw.analyses().loops(r);
         for l in lps.iter() {
-            let [latch] = l.latches[..] else { continue };
-            let Some(entering) = l.entering(&cfg) else { continue };
-            let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
+            let ([lb], Some(pb)) = (&l.latches[..], l.entering) else { continue };
+            let (hb, lb) = (l.header, *lb);
             let Some((_, _, init)) = edge_operands(ssa, rw.behaviors().branch(), pb, hb) else { continue };
             let Some((_, _, next)) = edge_operands(ssa, rw.behaviors().branch(), lb, hb) else { continue };
             let args = ssa.block(hb).args().to_vec();
@@ -275,28 +273,27 @@ impl IndVarSimplify {
     /// 范围分析能从出口分支的另一侧得到 `i < c0 + N / s`（切片迭代器 `chunks_exact` + `enumerate` 里的下标越界检查）。
     /// 改了返回真（CFG 要重算）
     fn lftr(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
-        let ssa = rw.ssa();
-        let ctx = rw.ctx();
-        let Some(cfg) = rw.analyses().cfg(r) else { return false };
-        let lps = rw.analyses().loops(r);
+        let lps = rw.loops(r);
+        let (ctx, branches) = (rw.ctx(), rw.behaviors().branch());
+        let dt = rw.dominators(r);
+        let ssa = dt.ir();
         for l in lps.iter() {
-            let [latch] = l.latches[..] else { continue };
-            let Some(entering) = l.entering(&cfg) else { continue };
-            let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-            let Some((_, _, init)) = edge_operands(ssa, rw.behaviors().branch(), pb, hb) else { continue };
-            let Some((_, _, next)) = edge_operands(ssa, rw.behaviors().branch(), lb, hb) else { continue };
+            let ([lb], Some(pb)) = (&l.latches[..], l.entering) else { continue };
+            let (hb, lb) = (l.header, *lb);
+            let Some((_, _, init)) = edge_operands(ssa, branches, pb, hb) else { continue };
+            let Some((_, _, next)) = edge_operands(ssa, branches, lb, hb) else { continue };
             let args = ssa.block(hb).args().to_vec();
             if init.len() != args.len() || next.len() != args.len() {
                 continue;
             }
             for &e in &l.body {
-                if !cfg.dominates(e, latch) {
+                if !dt.dominates(e, lb) {
                     continue;
                 }
-                let Some(term) = ssa.block(cfg.blocks[e]).last_op() else { continue };
+                let Some(term) = ssa.block(e).last_op() else { continue };
                 let Some(br) = ssa.op(term).get::<llvm::CondBrOp>() else { continue };
-                let in_t = cfg.index(br.true_dest).is_some_and(|t| l.contains(t));
-                let in_f = cfg.index(br.false_dest).is_some_and(|f| l.contains(f));
+                let in_t = l.contains(br.true_dest);
+                let in_f = l.contains(br.false_dest);
                 if in_t == in_f {
                     continue;
                 }

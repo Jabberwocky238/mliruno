@@ -24,13 +24,13 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{BlockId, IdSet, OpId, RegionId, Traits, ValueId, AttrData};
+use mlircontext::{BlockId, DominatorTree, IdSet, OpId, RegionId, Traits, ValueId, AttrData};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{Mapping, StaticSingleAssignment, Use};
 
-use crate::analysis::{block_in, edge_operands, offset_from, pointer_exit, Cfg, Loop};
+use crate::analysis::{block_in, edge_operands, offset_from, pointer_exit, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{InstCombine, Pass, PassError, PassRewriter};
 
@@ -226,17 +226,17 @@ fn sim_eval(ssa: &StaticSingleAssignment<'_>, v: ValueId, args: &[ValueId], env:
 
 /// 归纳变量不是仿射的计数循环：计数出口的比较两边、及它们用到的头参数在回边上的新值，都能由常量初值经纯整数运算算出时，
 /// 逐圈算出第几圈走出口（同 LLVM 的 computeExitCountExhaustively）；`max` 圈内不出去或算不出为 `None`
-#[allow(clippy::too_many_arguments)]
-fn simulate(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId], init: &[ValueId], next: &[ValueId], max: u64) -> Option<u64> {
+fn simulate(dt: &DominatorTree<&mut StaticSingleAssignment<'_>>, l: &Loop, latch: BlockId, args: &[ValueId], init: &[ValueId], next: &[ValueId], max: u64) -> Option<u64> {
+    let ssa = dt.ir();
     let ctx = ssa.ctx();
     for &e in &l.body {
-        if !cfg.dominates(e, latch) {
+        if !dt.dominates(e, latch) {
             continue;
         }
-        let Some(term) = ssa.block(cfg.blocks[e]).last_op() else { continue };
+        let Some(term) = ssa.block(e).last_op() else { continue };
         let Some(br) = ssa.op(term).get::<llvm::CondBrOp>() else { continue };
-        let in_t = cfg.index(br.true_dest).is_some_and(|t| l.contains(t));
-        let in_f = cfg.index(br.false_dest).is_some_and(|f| l.contains(f));
+        let in_t = l.contains(br.true_dest);
+        let in_f = l.contains(br.false_dest);
         if in_t == in_f {
             continue;
         }
@@ -270,8 +270,8 @@ fn simulate(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, latch: usize,
 
 /// 整数归纳变量 `iv` 在循环 `l` 里只用作 `getelementptr` 的动态下标（基址一路经 gep 追到 `llvm.alloca`）、
 /// 自身的比较与加常量（计数），且至少当过一次下标
-fn indexes_stack(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
-    let in_loop = |o: OpId| ssa.op(o).parent_block().and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+fn indexes_stack(ssa: &StaticSingleAssignment<'_>, l: &Loop, iv: ValueId) -> bool {
+    let in_loop = |o: OpId| ssa.op(o).parent_block().is_some_and(|b| l.contains(b));
     let on_stack = |mut p: ValueId| {
         for _ in 0..16 {
             let Some(d) = ssa.value(p).defining_op() else { return false };
@@ -307,18 +307,32 @@ fn ptr_walks_stack(ssa: &StaticSingleAssignment<'_>, a: ValueId, init: ValueId, 
     g.base == a && g.dynamic_indices.is_empty() && crate::analysis::root_alloca(ssa, init).is_some()
 }
 
+/// `b` 的前驱，按块在 region 里的次序，不重复
+fn preds(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Vec<BlockId> {
+    let mut v: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+    v.sort_unstable_by_key(|&p| ssa.block(p).index());
+    v.dedup();
+    v
+}
+
+/// 循环体按支配树的先序排（先定义后使用）
+fn dom_order(dt: &DominatorTree<&mut StaticSingleAssignment<'_>>, l: &Loop) -> Vec<BlockId> {
+    let mut v = l.body.clone();
+    v.sort_by_key(|&b| dt.preorder(b));
+    v
+}
+
 /// 从 `x` 出发走得到 `l` 里的块
-fn reaches_loop(cfg: &Cfg, x: usize, l: &Loop) -> bool {
-    let mut seen = alloc::vec![false; cfg.blocks.len()];
+fn reaches_loop(ssa: &StaticSingleAssignment<'_>, x: BlockId, l: &Loop) -> bool {
+    let mut seen = IdSet::default();
     let mut stack = alloc::vec![x];
     while let Some(b) = stack.pop() {
         if l.contains(b) {
             return true;
         }
-        if core::mem::replace(&mut seen[b], true) {
-            continue;
+        if seen.insert(b) {
+            stack.extend(ssa.block(b).successors());
         }
-        stack.extend(cfg.succs[b].iter().copied());
     }
     false
 }
@@ -332,39 +346,29 @@ fn pointer_counted(ssa: &StaticSingleAssignment<'_>, cmp: &llvm::ICmpOp, args: &
 impl<E: Executor + Sync> LoopUnroll<E> {
     /// 展开 region `r` 里一个可展开的循环（里层先）；展开了返回真
     fn unroll_one(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>) -> bool {
-        let Some(cfg) = rw.analyses().cfg(r) else { return false };
-        let lps = rw.analyses().loops(r);
-        for l in lps.iter() {
-            if rejected.contains(&cfg.blocks[l.header]) {
-                continue;
-            }
-            if self.try_unroll(exec, rw, func, r, &cfg, &l, rejected) {
-                return true;
-            }
-        }
-        false
+        rw.loops(r).iter().any(|l| !rejected.contains(&l.header) && self.try_unroll(exec, rw, func, r, l, rejected))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn try_unroll(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, rejected: &mut IdSet<BlockId>) -> bool {
-        let ssa = rw.ssa();
-        let [latch] = l.latches[..] else { return false };
-        let Some(entering) = l.entering(cfg) else { return false };
-        let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
-        let Some((_, _, init)) = edge_operands(ssa, rw.behaviors().branch(), pb, hb) else { return false };
-        let Some((_, _, next)) = edge_operands(ssa, rw.behaviors().branch(), lb, hb) else { return false };
+    fn try_unroll(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId, l: &Loop, rejected: &mut IdSet<BlockId>) -> bool {
+        let ([lb], Some(pb)) = (&l.latches[..], l.entering) else { return false };
+        let (hb, lb) = (l.header, *lb);
+        let branches = rw.behaviors().branch();
+        let dt = rw.dominators(r);
+        let ssa = dt.ir();
+        let Some((_, _, init)) = edge_operands(ssa, branches, pb, hb) else { return false };
+        let Some((_, _, next)) = edge_operands(ssa, branches, lb, hb) else { return false };
         let args = ssa.block(hb).args().to_vec();
         if init.len() != args.len() || next.len() != args.len() {
             return false;
         }
-        let c = self.counted(ssa, cfg, l, latch, &args, &init, &next);
+        let c = self.counted(&dt, l, lb, &args, &init, &next);
         // 不是仿射归纳变量时逐圈求值（同 LLVM computeExitCountExhaustively）：bsearch 的 size = size - size / 2
         let iters = match &c {
             Some(c) => c.iterations(self.max_trip),
-            None => simulate(ssa, cfg, l, latch, &args, &init, &next, self.max_trip),
+            None => simulate(&dt, l, lb, &args, &init, &next, self.max_trip),
         };
         let Some(iters) = iters else { return false };
-        let Some(size) = copy_size(ssa, cfg, l) else { return false };
+        let Some(size) = copy_size(ssa, l) else { return false };
         let total = usize::try_from(iters).map_or(usize::MAX, |n| n.saturating_mul(size));
         // 逐圈求值数出的圈数只在展开后不超过直接展开的门限时用（不试算、不按栈访问放宽）：放宽后 serde_json 的代码量涨了 10 倍
         if c.is_none() && total > self.threshold {
@@ -374,38 +378,38 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         // 这份收益 instcombine 试算看不到，同 LLVM 完全展开时对 alloca 的放宽（展开后能提升的栈访问算作省掉的代价）：
         // 上限放到试展开上限的 STACK_FACTOR 倍，直接展开。matmul4 的 i 循环（里面 j、k 已展开）约 900 个 op，原来被 600 挡住
         // 或者有一个指针归纳变量从栈上数组出发、每圈按常量偏移走（sha1 / sha256 填消息字 W[16] 的 iter_mut()）：展开后地址都是常量
-        let stack = c.as_ref().and_then(|c| c.iv).is_some_and(|i| indexes_stack(ssa, cfg, l, args[i])) || (0..args.len()).any(|j| ptr_walks_stack(ssa, args[j], init[j], next[j]));
+        let stack = c.as_ref().and_then(|c| c.iv).is_some_and(|i| indexes_stack(ssa, l, args[i])) || (0..args.len()).any(|j| ptr_walks_stack(ssa, args[j], init[j], next[j]));
         if total > if stack { self.trial_threshold.saturating_mul(STACK_FACTOR) } else { self.trial_threshold } {
             return false;
         }
-        if total > self.threshold && !stack && !self.folds(exec, rw, func, r, cfg, l, latch, iters) {
+        let order = dom_order(&dt, l);
+        if total > self.threshold && !stack && !self.folds(exec, rw, func, r, l, &order, iters) {
             rejected.insert(hb);
             return false;
         }
-        if !self.route_live_outs(rw, r, cfg, l) {
+        if !self.route_live_outs(rw, r, l) {
             return false;
         }
-        self.expand(rw, r, cfg, l, hb, lb, iters);
+        self.expand(rw, r, l, &order, iters);
         true
     }
 
-    /// 在函数的副本上展开、跑 instcombine：不比原来大
+    /// 在函数的副本上展开、跑 instcombine：不比原来大。`order` 是循环体的复制次序（见 [`dom_order`]）
     #[allow(clippy::too_many_arguments)]
-    fn folds(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, latch: usize, iters: u64) -> bool {
+    fn folds(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId, l: &Loop, order: &[BlockId], iters: u64) -> bool {
         let ssa = rw.ssa();
         let Some(ri) = ssa.op(func).regions().iter().position(|&x| x == r) else { return false };
         let before = ssa.op(func).preorder().count();
         let mut map = Mapping::new();
         let copy = rw.clone_detached(func, &mut map);
         let r2 = rw.ssa().op(copy).regions()[ri];
-        // 副本的块与原来的一一对应、次序相同：循环的块号照用
-        let ok = match rw.analyses().cfg(r2) {
-            Some(cfg2) if cfg2.blocks.len() == cfg.blocks.len() && self.route_live_outs(rw, r2, &cfg2, l) => {
-                let (hb, lb) = (cfg2.blocks[l.header], cfg2.blocks[latch]);
-                self.expand(rw, r2, &cfg2, l, hb, lb, iters);
-                self.combine.run(exec, rw, copy).is_ok()
-            }
-            _ => false,
+        // 副本的块与原来的一一对应、次序相同，循环与复制次序也是
+        let (lps, header) = (rw.loops(r2), map.block(l.header));
+        let l2 = lps.iter().find(|x| x.header == header).expect("副本里有同一个循环");
+        let ok = self.route_live_outs(rw, r2, l2) && {
+            let order: Vec<BlockId> = order.iter().map(|&b| map.block(b)).collect();
+            self.expand(rw, r2, l2, &order, iters);
+            self.combine.run(exec, rw, copy).is_ok()
         };
         let after = rw.ssa().op(copy).preorder().count();
         rw.erase(copy);
@@ -414,17 +418,17 @@ impl<E: Executor + Sync> LoopUnroll<E> {
     }
 
     /// 找归纳变量与计数出口
-    #[allow(clippy::too_many_arguments)]
-    fn counted(&self, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId], init: &[ValueId], next: &[ValueId]) -> Option<Counted> {
+    fn counted(&self, dt: &DominatorTree<&mut StaticSingleAssignment<'_>>, l: &Loop, latch: BlockId, args: &[ValueId], init: &[ValueId], next: &[ValueId]) -> Option<Counted> {
+        let ssa = dt.ir();
         let ctx = ssa.ctx();
         for &e in &l.body {
-            if !cfg.dominates(e, latch) {
+            if !dt.dominates(e, latch) {
                 continue;
             }
-            let Some(term) = ssa.block(cfg.blocks[e]).last_op() else { continue };
+            let Some(term) = ssa.block(e).last_op() else { continue };
             let Some(br) = ssa.op(term).get::<llvm::CondBrOp>() else { continue };
-            let in_t = cfg.index(br.true_dest).is_some_and(|t| l.contains(t));
-            let in_f = cfg.index(br.false_dest).is_some_and(|f| l.contains(f));
+            let in_t = l.contains(br.true_dest);
+            let in_f = l.contains(br.false_dest);
             if in_t == in_f {
                 continue;
             }
@@ -450,16 +454,17 @@ impl<E: Executor + Sync> LoopUnroll<E> {
     }
 
     /// 循环外直接用到的循环里的值改由出口块的块参数传出；做不到返回假（IR 没动）
-    fn route_live_outs(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
-        let ssa = rw.ssa();
+    fn route_live_outs(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop) -> bool {
         let branches = rw.behaviors().branch();
-        let exits = l.exits(cfg);
-        // （值，所在块，出口，循环外的用处）
-        let mut plan: Vec<(ValueId, usize, usize, Vec<Use>)> = Vec::new();
+        let dt = rw.dominators(r);
+        let ssa = dt.ir();
+        // 各出口与它的前驱
+        let exits: Vec<(BlockId, Vec<BlockId>)> = l.exits.iter().map(|&x| (x, preds(ssa, x))).collect();
+        // （值，第几个出口，循环外的用处）
+        let mut plan: Vec<(ValueId, usize, Vec<Use>)> = Vec::new();
         for &b in &l.body {
-            let blk = cfg.blocks[b];
-            let mut defs: Vec<ValueId> = ssa.block(blk).args().to_vec();
-            for o in ssa.block(blk).ops() {
+            let mut defs: Vec<ValueId> = ssa.block(b).args().to_vec();
+            for o in ssa.block(b).ops() {
                 defs.extend_from_slice(ssa.op(o).results());
             }
             for v in defs {
@@ -467,15 +472,15 @@ impl<E: Executor + Sync> LoopUnroll<E> {
                 // 各自是一个出口，同一个下标传给好几个
                 let mut by_exit: Vec<(usize, Vec<Use>)> = Vec::new();
                 for u in ssa.value(v).uses() {
-                    let Some(ub) = block_in(ssa, u.op, r).and_then(|x| cfg.index(x)) else { return false };
+                    let Some(ub) = block_in(ssa, u.op, r) else { return false };
                     if l.contains(ub) {
                         continue;
                     }
                     // 支配这个用处的出口里最近的那个（其余的都支配它）：外层循环的头也是出口、支配整个外层循环体，
                     // 不能把越界检查 panic 块里的用处算到它头上（xxh3 accumulate_512 的 lane 循环因此展开不了）
-                    let mut doms = exits.iter().copied().filter(|&x| cfg.dominates(x, ub));
+                    let mut doms = (0..exits.len()).filter(|&x| dt.dominates(exits[x].0, ub));
                     let Some(first) = doms.next() else { return false };
-                    let x = doms.fold(first, |best, y| if cfg.dominates(best, y) { y } else { best });
+                    let x = doms.fold(first, |best, y| if dt.dominates(exits[best].0, exits[y].0) { y } else { best });
                     match by_exit.iter_mut().find(|(e, _)| *e == x) {
                         Some((_, us)) => us.push(*u),
                         None => by_exit.push((x, alloc::vec![*u])),
@@ -483,32 +488,33 @@ impl<E: Executor + Sync> LoopUnroll<E> {
                 }
                 for (x, outside) in by_exit {
                     // 出口的前驱：在循环里的（定义要支配它），或被出口支配的（如出口自己是另一个循环的头，传新参数自己）
-                    if cfg.preds[x].iter().any(|&p| if l.contains(p) { !cfg.dominates(b, p) } else { !cfg.dominates(x, p) }) {
+                    let (xb, from) = &exits[x];
+                    if from.iter().any(|&p| !dt.dominates(if l.contains(p) { b } else { *xb }, p)) {
                         return false;
                     }
                     // 有后一种前驱时，从出口回不到这个循环（否则绕回来时值已变）
-                    if cfg.preds[x].iter().any(|&p| !l.contains(p)) && reaches_loop(cfg, x, l) {
+                    if from.iter().any(|&p| !l.contains(p)) && reaches_loop(ssa, *xb, l) {
                         return false;
                     }
-                    plan.push((v, b, x, outside));
+                    plan.push((v, x, outside));
                 }
             }
         }
         // 先确认各出口边都能改操作数
-        for (_, _, x, _) in &plan {
-            for &p in &cfg.preds[*x] {
-                let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
+        for (_, x, _) in &plan {
+            for &p in &exits[*x].1 {
+                let Some(term) = ssa.block(p).last_op() else { return false };
                 if !branches.is_branch(ssa, term) {
                     return false;
                 }
             }
         }
-        for (v, _, x, outside) in plan {
-            let xb = cfg.blocks[x];
+        for (v, x, outside) in plan {
+            let (xb, from) = (exits[x].0, &exits[x].1);
             let ty = rw.ssa().value(v).ty();
             let a = rw.add_arg(xb, ty);
-            for &p in &cfg.preds[x] {
-                let term = rw.ssa().block(cfg.blocks[p]).last_op().expect("checked");
+            for &p in from {
+                let term = rw.ssa().block(p).last_op().expect("checked");
                 let slots: Vec<usize> = rw.ssa().op(term).successors().iter().enumerate().filter(|&(_, &s)| s == xb).map(|(i, _)| i).collect();
                 let pass = if l.contains(p) { v } else { a };
                 for i in slots {
@@ -526,23 +532,22 @@ impl<E: Executor + Sync> LoopUnroll<E> {
 
     /// 在 region `r` 里剥一个循环的第一圈（见模块说明）；剥了返回真
     fn peel_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
-        let Some(cfg) = rw.analyses().cfg(r) else { return false };
         // 里层在前：循环体里有前面某个循环的头时不是最里层
         let mut heads = IdSet::default();
-        rw.analyses().loops(r).iter().any(|l| {
-            let innermost = l.body.iter().all(|&b| !heads.contains(&cfg.blocks[b]));
-            heads.insert(cfg.blocks[l.header]);
-            innermost && self.try_peel(rw, r, &cfg, l)
+        rw.loops(r).iter().any(|l| {
+            let innermost = l.body.iter().all(|b| !heads.contains(b));
+            heads.insert(l.header);
+            innermost && self.try_peel(rw, r, l)
         })
     }
 
-    fn try_peel(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    fn try_peel(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop) -> bool {
         let ssa = rw.ssa();
-        let [latch] = l.latches[..] else { return false };
-        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let [lb] = l.latches[..] else { return false };
+        let hb = l.header;
         let args = ssa.block(hb).args().to_vec();
         let Some((_, _, next)) = edge_operands(ssa, rw.behaviors().branch(), lb, hb).filter(|e| e.2.len() == args.len()) else { return false };
-        let in_loop = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+        let in_loop = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().is_some_and(|b| l.contains(b));
         let entries: Vec<Use> = ssa.block(hb).preds().iter().copied().filter(|u| !in_loop(ssa, u.op)).collect();
         // 第 j 个参数：回边传常量，有入口传的不是它，循环里又拿它与常量比（或直接当分支条件）
         let decides = |j: usize| {
@@ -554,10 +559,13 @@ impl<E: Executor + Sync> LoopUnroll<E> {
                     in_loop(ssa, u.op) && (o.get::<llvm::ICmpOp>().is_some_and(|c| ssa.const_u64(c.rhs).is_some()) || (u.index == 0 && (o.is::<llvm::CondBrOp>() || o.is::<llvm::SwitchOp>())))
                 })
         };
-        if !(0..args.len()).any(decides) || copy_size(rw.ssa(), cfg, l).is_none_or(|n| n > PEEL_MAX_OPS) || !self.route_live_outs(rw, r, cfg, l) {
+        if !(0..args.len()).any(decides) || copy_size(ssa, l).is_none_or(|n| n > PEEL_MAX_OPS) {
             return false;
         }
-        let order: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|b| cfg.blocks[b]).collect();
+        let order = dom_order(&rw.dominators(r), l);
+        if !self.route_live_outs(rw, r, l) {
+            return false;
+        }
         let map = copy_blocks(rw, r, &order);
         // 第一圈那份的别名域标记去掉：两份是不同的圈，noalias 参数各是各的，留着同一个编号会互相当成不重叠
         for &b in &order {
@@ -587,14 +595,13 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         true
     }
 
-    /// 复制循环体：共 `iters` 份（原来的算第 0 份）
-    #[allow(clippy::too_many_arguments)]
-    fn expand(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop, hb: BlockId, lb: BlockId, iters: u64) {
-        let order: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|b| cfg.blocks[b]).collect();
+    /// 按 `order`（见 [`dom_order`]）复制只有一条回边的循环的循环体：共 `iters` 份（原来的算第 0 份）
+    fn expand(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop, order: &[BlockId], iters: u64) {
+        let (hb, lb) = (l.header, l.latches[0]);
         let mut heads: Vec<BlockId> = alloc::vec![hb];
         let mut latches: Vec<BlockId> = alloc::vec![lb];
         for _ in 1..iters {
-            let map = copy_blocks(rw, r, &order);
+            let map = copy_blocks(rw, r, order);
             heads.push(map.block(hb));
             latches.push(map.block(lb));
         }
@@ -619,9 +626,8 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         // 进循环的块以 switch 等结尾时 simplify-cfg 不换，第一份的计数判断（i = 0 < 3）就留到了最后（deflate find_match 的
         // `for _ in 0..3`）
         {
-            let entering = l.entering(cfg).map(|e| cfg.blocks[e]);
             for (k, &h) in heads.iter().enumerate() {
-                let from = if k == 0 { entering } else { latches.get(k - 1).copied() };
+                let from = if k == 0 { l.entering } else { latches.get(k - 1).copied() };
                 let Some(from) = from else { continue };
                 let Some((_, _, ins)) = edge_operands(rw.ssa(), rw.behaviors().branch(), from, h) else { continue };
                 for (a, v) in rw.ssa().block(h).args().to_vec().into_iter().zip(ins) {
@@ -646,10 +652,10 @@ const RUNTIME_MAX_OPS: usize = 40;
 const PEEL_MAX_OPS: usize = 75;
 
 /// 循环里的 op 数；有不能复制的 op 时为 `None`
-fn copy_size(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option<usize> {
+fn copy_size(ssa: &StaticSingleAssignment<'_>, l: &Loop) -> Option<usize> {
     let mut size = 0usize;
     for &b in &l.body {
-        for o in ssa.block(cfg.blocks[b]).ops() {
+        for o in ssa.block(b).ops() {
             for x in ssa.op(o).preorder() {
                 size += 1;
                 if ssa.op(x).get::<llvm::CallOp>().is_some_and(|c| c.noduplicate || c.convergent) {
@@ -658,7 +664,7 @@ fn copy_size(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option<us
                 // 展开出口在循环外的 invoke 不复制（SPEC 12.22，同 loop-unswitch 31b9e9f53）：各圈的 invoke 共用同一个
                 // 落地块，aarch64 选指令的落地块直接取那一条 invoke 的 x0 / x1。plotters 的 draw_mesh（criterion）
                 if let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
-                    && cfg.index(inv.unwind_dest).is_none_or(|i| !l.contains(i))
+                    && !l.contains(inv.unwind_dest)
                 {
                     return None;
                 }
@@ -707,35 +713,22 @@ fn runtime_disabled(a: &Option<llvm::LoopAnnotation>) -> bool {
 impl<E: Executor + Sync> LoopUnroll<E> {
     /// 在 region `r` 里按运行时次数展开一个循环；展开了返回真
     fn runtime_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, done: &mut IdSet<BlockId>) -> bool {
-        let Some(cfg) = rw.analyses().cfg(r) else { return false };
-        let lps = rw.analyses().loops(r);
-        for l in lps.iter() {
-            let hb = cfg.blocks[l.header];
-            if done.contains(&hb) {
-                continue;
-            }
-            if self.try_runtime(rw, r, &cfg, &l) {
-                done.insert(hb);
-                return true;
-            }
-        }
-        false
+        rw.loops(r).iter().any(|l| !done.contains(&l.header) && self.try_runtime(rw, r, l) && done.insert(l.header))
     }
 
     /// 见模块说明"按运行时次数展开"
-    fn try_runtime(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    fn try_runtime(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop) -> bool {
         let ssa = rw.ssa();
         let ctx = rw.ctx();
         use mlircontext::At;
         if l.body.len() != 2 {
             return false;
         }
-        let [latch] = l.latches[..] else { return false };
-        if latch == l.header {
+        let ([lb], Some(pb)) = (&l.latches[..], l.entering) else { return false };
+        let (hb, lb) = (l.header, *lb);
+        if lb == hb {
             return false;
         }
-        let Some(entering) = l.entering(cfg) else { return false };
-        let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
         // 入口：`llvm.br ^头(init)`；回边：`llvm.br ^头(next)`；头：`llvm.cond_br c, ^体, ^出口`（去体那边不带参数）
         let Some(pt) = ssa.block(pb).last_op() else { return false };
         let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>().filter(|b| b.dest == hb) else { return false };

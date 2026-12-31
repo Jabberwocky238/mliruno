@@ -18,7 +18,7 @@ use unoalloc::RegClass;
 use super::regalloc::{Config, Cursor, Isa, bodies, ops, sp_class, split_edges};
 use super::simplify_regions::erase_unreachable_blocks;
 use super::target_pass::{Step, TargetPass};
-use crate::analysis::{natural_loops, AfterCall, CallFacts, LiveBlocks, RegionDom};
+use crate::analysis::{natural_loops, AfterCall, CallFacts, LiveBlocks};
 use crate::PassRewriter;
 
 /// 寄存器分配之前的机器层优化
@@ -221,8 +221,6 @@ impl<I: Isa> Pre<'_, '_, '_, '_, I> {
     fn iv_rebase(&mut self) {
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let edges = self.in_edges();
-        // 块下标、后继、支配树（改 v 定义块之外的用处要用）
-        let g = RegionDom::new(self.ssa(), self.region);
         for &h in &blocks[1..] {
             let Some(ins) = edges.get(&h) else { continue };
             for i in 0..self.ssa().block(h).args().len() {
@@ -238,36 +236,36 @@ impl<I: Isa> Pre<'_, '_, '_, '_, I> {
                     let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
                     let Some(at) = ops.iter().position(|&o| o == d) else { continue };
                     // 从 h 出发、不经 b 能走到的块：这些块里 p 可能已是新一圈的值、v 还是上一圈的
+                    let dt = self.rw.dominators(self.region);
+                    let ssa = dt.ir();
                     let outside = |ub: BlockId| -> bool {
-                        let (Some(bi), Some(hi), Some(ui)) = (g.index(b), g.index(h), g.index(ub)) else { return false };
-                        if !g.tree.strictly_dominates(bi, ui) {
+                        if !dt.properly_dominates(b, ub) {
                             return false;
                         }
-                        let mut seen = vec![false; g.succs.len()];
-                        let mut work = vec![hi];
+                        let mut seen = vec![false; blocks.len()];
+                        let mut work = vec![h];
                         while let Some(x) = work.pop() {
-                            if x == bi || seen[x] {
+                            if x == b || core::mem::replace(&mut seen[ssa.block(x).index()], true) {
                                 continue;
                             }
-                            seen[x] = true;
-                            if x == ui {
+                            if x == ub {
                                 return false;
                             }
-                            work.extend(g.succs[x].iter().copied());
+                            work.extend_from_slice(ssa.block(x).successors());
                         }
                         true
                     };
                     let mut later = Vec::new();
                     let mut ok = true;
-                    for u in self.ssa().value(p).uses() {
+                    for u in ssa.value(p).uses() {
                         if u.op == d {
                             continue;
                         }
-                        let same_ty = self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty() == self.ssa().value(p).ty());
+                        let same_ty = ssa.op(u.op).results().iter().all(|&r| ssa.value(r).ty() == ssa.value(p).ty());
                         match ops.iter().position(|&o| o == u.op) {
                             Some(j) if j < at => {}
                             Some(_) if same_ty => later.push(u.op),
-                            None if same_ty && self.ssa().op(u.op).parent_block().is_some_and(outside) =>
+                            None if same_ty && ssa.op(u.op).parent_block().is_some_and(outside) =>
                             {
                                 later.push(u.op)
                             }
@@ -585,10 +583,11 @@ impl<I: Isa> Pre<'_, '_, '_, '_, I> {
     }
 
     /// 不含调用的循环（同一个头的回边合并）：（块，唯一进入前驱——它只跳循环头时才有）；外层在前（一个块取包含它的最大的那个）
-    fn quiet_loops(&self) -> Vec<QuietLoop> {
+    fn quiet_loops(&mut self) -> Vec<QuietLoop> {
         let roles = self.rw.behaviors().roles();
         let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-        for (h, l) in natural_loops(self.ssa(), self.region) {
+        let dt = self.rw.dominators(self.region);
+        for (h, l) in natural_loops(dt.ir().cfg(), &dt) {
             by_head.entry(h).or_default().extend(l);
         }
         let mut quiet = Vec::new();

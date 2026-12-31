@@ -8,21 +8,20 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId};
 use mlircontext::{Def, StaticSingleAssignment};
 
-use crate::analysis::BlockDominance;
 use super::OneShotConfig;
-use crate::{BufferAnalysis, Heuristic, OneShotState, Traversal};
+use crate::{BufferAnalysis, Heuristic, OneShotState, PassRewriter, Traversal};
 
-/// 一次原地分析
-pub(crate) struct OneShotAnalyzer<'r, 'a> {
-    ssa: &'r StaticSingleAssignment<'a>,
+/// 一次原地分析：不改 IR，可写地借着是为了取支配树
+pub(crate) struct OneShotAnalyzer<'r, 's, 'a> {
+    rw: &'r mut PassRewriter<'s, 'a>,
     pass: OneShotConfig<'r>,
     ctx: &'r Context,
     state: OneShotState,
 }
 
-impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
-    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
-        Self { ssa, pass, ctx, state: OneShotState::new() }
+impl<'r, 's, 'a> OneShotAnalyzer<'r, 's, 'a> {
+    pub(crate) fn new(rw: &'r mut PassRewriter<'s, 'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
+        Self { rw, pass, ctx, state: OneShotState::new() }
     }
 
     /// 接着已有的分析结果分析（缓冲化函数边界时逐个函数分析）
@@ -31,8 +30,12 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         self
     }
 
+    fn ssa(&self) -> &StaticSingleAssignment<'a> {
+        self.rw.ssa()
+    }
+
     fn a(&self) -> BufferAnalysis<'_, 'a> {
-        BufferAnalysis::new(self.ssa, self.pass.options, self.pass.behaviors).with_state(&self.state)
+        BufferAnalysis::new(self.ssa(), self.pass.options, self.pass.behaviors).with_state(&self.state)
     }
 
     pub(crate) fn into_state(self) -> OneShotState {
@@ -41,12 +44,12 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
 
     /// 上游 `bufferization::analyzeOp`：先把必须原地的定下，检查前提，再逐 op 分析、求等价类、找内容未定义的使用
     pub(crate) fn run(&mut self, ctx: &Context, root: OpId) -> Result<(), Failure> {
-        let all = self.ssa.op(root).preorder().collect::<Vec<_>>();
+        let all = self.ssa().op(root).preorder().collect::<Vec<_>>();
         for &o in &all {
-            let n = self.ssa.op(o).operands().len();
+            let n = self.ssa().op(o).operands().len();
             for i in 0..n {
                 let a = self.a();
-                if a.handler(o).is_none() || !BufferAnalysis::is_tensor(ctx, self.ssa.value(self.ssa.op(o).operands()[i]).ty()) || !a.must_in_place(o, i) {
+                if a.handler(o).is_none() || !BufferAnalysis::is_tensor(ctx, self.ssa().value(self.ssa().op(o).operands()[i]).ty()) || !a.must_in_place(o, i) {
                     continue;
                 }
                 self.set_in_place(ctx, o, i);
@@ -55,8 +58,8 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         self.check_assumptions(ctx, &all)?;
         let ops = self.order(ctx, root);
         for o in ops {
-            for i in 0..self.ssa.op(o).operands().len() {
-                if !BufferAnalysis::is_tensor(ctx, self.ssa.value(self.ssa.op(o).operands()[i]).ty()) {
+            for i in 0..self.ssa().op(o).operands().len() {
+                if !BufferAnalysis::is_tensor(ctx, self.ssa().value(self.ssa().op(o).operands()[i]).ty()) {
                     continue;
                 }
                 let conflict = self.write_to_non_writable(ctx, o, i, false) || self.raw_conflict(ctx, o, i, false);
@@ -79,14 +82,14 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
 
     fn set_in_place(&mut self, ctx: &Context, op: OpId, i: usize) {
         let aliases: Vec<ValueId> = self.a().aliases(ctx, op, i).iter().map(|x| x.value).collect();
-        let v = self.ssa.op(op).operands()[i];
+        let v = self.ssa().op(op).operands()[i];
         self.state.set_in_place(op, i, v, &aliases);
     }
 
     /// 分析顺序（上游 `analyzeOp` 的启发式）
     fn order(&self, ctx: &Context, root: OpId) -> Vec<OpId> {
         let a = self.a();
-        let post: Vec<OpId> = self.ssa.op(root).postorder();
+        let post: Vec<OpId> = self.ssa().op(root).postorder();
         match self.pass.options.heuristic {
             Heuristic::BottomUpFromTerminators => self.bottom_up_from_terminators(ctx, root),
             Heuristic::TopDown => post.into_iter().filter(|&o| a.tensor_semantics(ctx, o)).collect(),
@@ -113,15 +116,15 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         let a = self.a();
         let table = self.pass.behaviors.region();
         let mut seen: Vec<OpId> = Vec::new();
-        for term in self.ssa.op(root).postorder() {
-            if !table.is_terminator(self.ssa, term) || seen.contains(&term) {
+        for term in self.ssa().op(root).postorder() {
+            if !table.is_terminator(self.ssa(), term) || seen.contains(&term) {
                 continue;
             }
             seen.push(term);
             let region = self.region_of(term);
-            let mut work: Vec<ValueId> = self.ssa.op(term).operands().iter().copied().filter(|&v| BufferAnalysis::is_tensor(ctx, self.ssa.value(v).ty()) && matches!(self.ssa.value(v).def(), Def::Result(..))).collect();
+            let mut work: Vec<ValueId> = self.ssa().op(term).operands().iter().copied().filter(|&v| BufferAnalysis::is_tensor(ctx, self.ssa().value(v).ty()) && matches!(self.ssa().value(v).def(), Def::Result(..))).collect();
             while let Some(v) = work.pop() {
-                let Def::Result(d, _) = self.ssa.value(v).def() else { continue };
+                let Def::Result(d, _) = self.ssa().value(v).def() else { continue };
                 if seen.contains(&d) {
                     continue;
                 }
@@ -130,8 +133,8 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
                     continue;
                 }
                 for x in a.aliasing_operands(ctx, v) {
-                    let w = self.ssa.op(x.op).operands()[x.index];
-                    if BufferAnalysis::is_tensor(ctx, self.ssa.value(w).ty()) && matches!(self.ssa.value(w).def(), Def::Result(..)) {
+                    let w = self.ssa().op(x.op).operands()[x.index];
+                    if BufferAnalysis::is_tensor(ctx, self.ssa().value(w).ty()) && matches!(self.ssa().value(w).def(), Def::Result(..)) {
                         work.push(w);
                     }
                 }
@@ -139,7 +142,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         }
         let mut out = seen.clone();
         // 上游按反向迭代器的后序（块、op 都倒着走，正是先序整个翻过来）补上其余有张量语义的 op
-        let mut rest: Vec<OpId> = self.ssa.op(root).preorder().collect();
+        let mut rest: Vec<OpId> = self.ssa().op(root).preorder().collect();
         rest.reverse();
         for o in rest {
             if !seen.contains(&o) && a.tensor_semantics(ctx, o) {
@@ -156,21 +159,21 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
             if a.handler(o).is_none() {
                 continue;
             }
-            if let Some(t) = self.ssa.op(o).get::<mlirformat::dialects::bufferization::ToTensorOp>()
+            if let Some(t) = self.ssa().op(o).get::<mlirformat::dialects::bufferization::ToTensorOp>()
                 && !t.restrict
-                && self.ssa.value(self.ssa.op(o).results()[0]).has_uses()
+                && self.ssa().value(self.ssa().op(o).results()[0]).has_uses()
             {
                 return Err(Failure::at(o, String::from("'bufferization.to_tensor' op to_tensor ops without `restrict` are not supported by One-Shot Analysis")));
             }
-            for i in 0..self.ssa.op(o).operands().len() {
-                if !BufferAnalysis::is_tensor(ctx, self.ssa.value(self.ssa.op(o).operands()[i]).ty()) {
+            for i in 0..self.ssa().op(o).operands().len() {
+                if !BufferAnalysis::is_tensor(ctx, self.ssa().value(self.ssa().op(o).operands()[i]).ty()) {
                     continue;
                 }
                 if self.raw_conflict(ctx, o, i, true) {
-                    return Err(Failure::at(o, alloc::format!("'{}' op not bufferizable under the given constraints: cannot avoid RaW conflict", self.ssa.op(o).name())));
+                    return Err(Failure::at(o, alloc::format!("'{}' op not bufferizable under the given constraints: cannot avoid RaW conflict", self.ssa().op(o).name())));
                 }
                 if self.state.in_place(o, i) && self.write_to_non_writable(ctx, o, i, true) {
-                    return Err(Failure::at(o, alloc::format!("'{}' op not bufferizable under the given constraints: would write to read-only buffer", self.ssa.op(o).name())));
+                    return Err(Failure::at(o, alloc::format!("'{}' op not bufferizable under the given constraints: would write to read-only buffer", self.ssa().op(o).name())));
                 }
             }
         }
@@ -181,7 +184,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     fn aliasing_reads(&self, ctx: &Context, root: ValueId, out: &mut Vec<(OpId, usize)>) {
         let a = self.a();
         for v in self.state.aliases_of(root) {
-            for u in self.ssa.value(v).uses() {
+            for u in self.ssa().value(v).uses() {
                 let (op, i) = (u.op, u.index as usize);
                 let read = a.reads(op, i) || (!a.writes(op, i) && a.aliases(ctx, op, i).iter().any(|x| a.value_read(ctx, x.value)));
                 if read && !out.contains(&(op, i)) {
@@ -195,7 +198,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     fn aliasing_in_place_writes(&self, root: ValueId, out: &mut Vec<(OpId, usize)>) {
         let a = self.a();
         for v in self.state.aliases_of(root) {
-            for u in self.ssa.value(v).uses() {
+            for u in self.ssa().value(v).uses() {
                 let (op, i) = (u.op, u.index as usize);
                 if a.writes(op, i) && self.state.in_place(op, i) && !out.contains(&(op, i)) {
                     out.push((op, i));
@@ -205,10 +208,10 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     }
 
     /// 上游 `wouldCreateReadAfterWriteInterference`
-    fn raw_conflict(&self, ctx: &Context, op: OpId, i: usize, consistency_only: bool) -> bool {
+    fn raw_conflict(&mut self, ctx: &Context, op: OpId, i: usize, consistency_only: bool) -> bool {
         let a = self.a();
         let (mut reads, mut writes) = (Vec::new(), Vec::new());
-        let v = self.ssa.op(op).operands()[i];
+        let v = self.ssa().op(op).operands()[i];
         self.aliasing_reads(ctx, v, &mut reads);
         self.aliasing_in_place_writes(v, &mut writes);
         for x in a.aliases(ctx, op, i) {
@@ -224,7 +227,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     /// 上游 `wouldCreateWriteToNonWritableBuffer`
     fn write_to_non_writable(&self, ctx: &Context, op: OpId, i: usize, consistency_only: bool) -> bool {
         let a = self.a();
-        let v = self.ssa.op(op).operands()[i];
+        let v = self.ssa().op(op).operands()[i];
         let aliases = a.aliases(ctx, op, i);
         let mut found = !consistency_only && a.writes(op, i);
         if !found {
@@ -243,9 +246,9 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     }
 
     /// 上游 `hasReadAfterWriteInterference`
-    fn interference(&self, ctx: &Context, reads: &[(OpId, usize)], writes: &[(OpId, usize)]) -> bool {
-        let a = self.a();
+    fn interference(&mut self, ctx: &Context, reads: &[(OpId, usize)], writes: &[(OpId, usize)]) -> bool {
         if self.pass.options.check_parallel_regions && !reads.is_empty() {
+            let a = self.a();
             for &w in writes {
                 let defs = a.find_reverse(ctx, w, &|v| a.value_writes(v), Traversal::default(), None);
                 let wr = self.region_of(w.0);
@@ -257,7 +260,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
             }
         }
         for &r in reads {
-            let defs = a.definitions(ctx, r.0, r.1);
+            let defs = self.a().definitions(ctx, r.0, r.1);
             if defs.is_empty() {
                 continue;
             }
@@ -267,9 +270,10 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
                     if self.happens_before(read_op, write_op) || r == w || self.mutually_exclusive(read_op, write_op) {
                         continue;
                     }
+                    let a = self.a();
                     if read_op == write_op
                         && a.handler(read_op).is_some_and(|h| h.elementwise(&a, read_op, &[r.1, w.1]))
-                        && (self.equivalent_in_chain(ctx, r, self.ssa.op(w.0).operands()[w.1]) || self.equivalent_in_chain(ctx, w, self.ssa.op(r.0).operands()[r.1]))
+                        && (self.equivalent_in_chain(ctx, r, self.ssa().op(w.0).operands()[w.1]) || self.equivalent_in_chain(ctx, w, self.ssa().op(r.0).operands()[r.1]))
                     {
                         continue;
                     }
@@ -277,6 +281,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
                 if self.non_conflicting_subsets(ctx, r, w) {
                     continue;
                 }
+                let a = self.a();
                 if a.handler(read_op).is_some_and(|h| h.not_conflicting(&a, read_op, r, w)) {
                     continue;
                 }
@@ -284,7 +289,8 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
                     continue;
                 }
                 for &d in &defs {
-                    match self.ssa.value(d).def() {
+                    let def = self.ssa().value(d).def();
+                    match def {
                         Def::Result(def_op, _) => {
                             if self.happens_before(write_op, def_op) || self.proper_ancestor(def_op, write_op) {
                                 continue;
@@ -297,7 +303,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
                         }
                         Def::Forward(_) => continue,
                     }
-                    let aliases = a.aliases(ctx, w.0, w.1);
+                    let aliases = self.a().aliases(ctx, w.0, w.1);
                     if aliases.len() == 1 && aliases[0].value == d {
                         continue;
                     }
@@ -313,16 +319,16 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     fn matches_insert_destination(&self, ctx: &Context, start: (OpId, usize), insert: OpId) -> bool {
         let a = self.a();
         let Some((_, dest)) = a.subset_insertion(insert) else { return false };
-        let dest = self.ssa.op(insert).operands()[dest];
+        let dest = self.ssa().op(insert).operands()[dest];
         if a.whole_destination(insert) {
-            let matching = |v: ValueId| matches!(self.ssa.value(v).def(), Def::Result(..)) && self.state.equivalent(dest, v);
+            let matching = |v: ValueId| matches!(self.ssa().value(v).def(), Def::Result(..)) && self.state.equivalent(dest, v);
             return a.find_reverse(ctx, start, &matching, Traversal::default(), None).into_iter().all(matching);
         }
         let Some(slice) = a.subset(insert) else { return false };
         let matching = |v: ValueId| {
-            let Def::Result(x, _) = self.ssa.value(v).def() else { return false };
+            let Def::Result(x, _) = self.ssa().value(v).def() else { return false };
             let Some(src) = a.subset_extraction(x) else { return false };
-            self.state.equivalent(dest, self.ssa.op(x).operands()[src]) && a.subset(x).is_some_and(|s| s.same(&slice, self.ssa))
+            self.state.equivalent(dest, self.ssa().op(x).operands()[src]) && a.subset(x).is_some_and(|s| s.same(&slice, self.ssa()))
         };
         a.find_reverse(ctx, start, &matching, Traversal::default(), None).into_iter().all(matching)
     }
@@ -342,8 +348,8 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         }
         if let Some((src, dest)) = a.subset_insertion(w.0) {
             // 插入把同样的数据写回原处
-            let read = self.ssa.op(r.0).operands()[r.1];
-            if w.1 == dest && self.state.equivalent(read, self.ssa.op(w.0).operands()[src]) && self.matches_insert_destination(ctx, (w.0, src), w.0) {
+            let read = self.ssa().op(r.0).operands()[r.1];
+            if w.1 == dest && self.state.equivalent(read, self.ssa().op(w.0).operands()[src]) && self.matches_insert_destination(ctx, (w.0, src), w.0) {
                 return true;
             }
         }
@@ -358,23 +364,24 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
 
     /// 上游 `equivalenceAnalysis`
     fn equivalence(&mut self, ctx: &Context, root: OpId) {
-        let ops: Vec<OpId> = self.ssa.op(root).postorder().into_iter().filter(|&o| self.ssa.op(o).results().iter().any(|&v| BufferAnalysis::is_tensor(ctx, self.ssa.value(v).ty()))).collect();
+        let ssa = self.rw.ssa();
+        let ops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).results().iter().any(|&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty()))).collect();
         for o in ops {
             if self.a().handler(o).is_none() {
                 continue;
             }
-            for &r in self.ssa.op(o).results() {
-                if !BufferAnalysis::is_tensor(ctx, self.ssa.value(r).ty()) {
+            for &r in ssa.op(o).results() {
+                if !BufferAnalysis::is_tensor(ctx, ssa.value(r).ty()) {
                     continue;
                 }
                 let aliases = self.a().aliasing_operands(ctx, r);
-                let Some(first) = aliases.first().map(|x| self.ssa.op(x.op).operands()[x.index]) else { continue };
+                let Some(first) = aliases.first().map(|x| ssa.op(x.op).operands()[x.index]) else { continue };
                 let mut all = true;
                 let mut done = false;
                 for x in &aliases {
                     let equiv = x.relation == crate::Relation::Equivalent;
                     let in_place = self.state.in_place(x.op, x.index);
-                    let operand = self.ssa.op(x.op).operands()[x.index];
+                    let operand = ssa.op(x.op).operands()[x.index];
                     if equiv && in_place && x.definite {
                         self.state.union_equivalent(r, operand);
                         done = true;
@@ -400,11 +407,11 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
                 if a.handler(o).is_none() {
                     continue;
                 }
-                for &r in self.ssa.op(o).results() {
-                    if !BufferAnalysis::is_tensor(ctx, self.ssa.value(r).ty()) {
+                for &r in self.ssa().op(o).results() {
+                    if !BufferAnalysis::is_tensor(ctx, self.ssa().value(r).ty()) {
                         continue;
                     }
-                    let uses = self.ssa.value(r).uses();
+                    let uses = self.ssa().value(r).uses();
                     let Some(u) = uses.first() else { continue };
                     if a.definitions(ctx, u.op, u.index as usize).is_empty() {
                         out.extend(uses.iter().map(|u| (u.op, u.index as usize)));
@@ -420,27 +427,27 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     // ---- 结构查询 ----
 
     fn region_of(&self, op: OpId) -> Option<RegionId> {
-        self.ssa.block(self.ssa.op(op).parent_block()?).parent()
+        self.ssa().block(self.ssa().op(op).parent_block()?).parent()
     }
 
     /// 值所在的 region（结果：定义 op 所在；块参数：块所在）
     fn value_region(&self, v: ValueId) -> Option<RegionId> {
-        match self.ssa.value(v).def() {
+        match self.ssa().value(v).def() {
             Def::Result(o, _) => self.region_of(o),
-            Def::Arg(b, _) => self.ssa.block(b).parent(),
+            Def::Arg(b, _) => self.ssa().block(b).parent(),
             Def::Forward(_) => None,
         }
     }
 
     /// region 的父 region
     fn parent_region(&self, r: RegionId) -> Option<RegionId> {
-        self.region_of(self.ssa.region(r).parent()?)
+        self.region_of(self.ssa().region(r).parent()?)
     }
 
     /// region 在父 op 里的序号
     fn region_index(&self, r: RegionId) -> Option<(OpId, usize)> {
-        let p = self.ssa.region(r).parent()?;
-        Some((p, self.ssa.op(p).regions().iter().position(|&x| x == r)?))
+        let p = self.ssa().region(r).parent()?;
+        Some((p, self.ssa().op(p).regions().iter().position(|&x| x == r)?))
     }
 
     fn is_repetitive(&self, r: RegionId) -> bool {
@@ -471,7 +478,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
 
     /// `anc` 是 `op` 的严格外层 op
     fn proper_ancestor(&self, anc: OpId, op: OpId) -> bool {
-        self.ssa.op(op).ancestors().any(|p| p == anc)
+        self.ssa().op(op).ancestors().any(|p| p == anc)
     }
 
     fn ancestor_or_self(&self, anc: OpId, op: OpId) -> bool {
@@ -486,17 +493,17 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
 
     /// `op` 自身或外层 op 中位于 region `r` 的那个
     fn region_ancestor(&self, op: OpId, r: RegionId) -> Option<OpId> {
-        core::iter::once(op).chain(self.ssa.op(op).ancestors()).find(|&o| self.region_of(o) == Some(r))
+        core::iter::once(op).chain(self.ssa().op(op).ancestors()).find(|&o| self.region_of(o) == Some(r))
     }
 
     /// `op` 自身或外层 op 在块 `b` 里
     fn ancestor_in_block(&self, op: OpId, b: BlockId) -> bool {
-        core::iter::once(op).chain(self.ssa.op(op).ancestors()).any(|o| self.ssa.op(o).parent_block() == Some(b))
+        core::iter::once(op).chain(self.ssa().op(op).ancestors()).any(|o| self.ssa().op(o).parent_block() == Some(b))
     }
 
     /// 块的后继
     fn succs(&self, b: BlockId) -> Vec<BlockId> {
-        self.ssa.block(b).ops().last().map(|t| self.ssa.op(t).successors().to_vec()).unwrap_or_default()
+        self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().to_vec()).unwrap_or_default()
     }
 
     /// 从 `from` 经后继能走到 `to`，不经过 `except`（上游 `Block::isReachable`）
@@ -519,16 +526,11 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         false
     }
 
-    /// 块 `a` 支配块 `b`（同一 region）
-    fn block_dominates(&self, a: BlockId, b: BlockId) -> bool {
-        BlockDominance::new(self.ssa).dominates(a, b)
-    }
-
     /// `a` 严格支配 `b`（外层 op 算支配内部；图 region 里同块的都算）（MLIR `DominanceInfo::properlyDominates`）
-    fn properly_dominates(&self, a: OpId, b: OpId) -> bool {
-        let Some(ba) = self.ssa.op(a).parent_block() else { return false };
+    fn properly_dominates(&mut self, a: OpId, b: OpId) -> bool {
+        let Some(ba) = self.ssa().op(a).parent_block() else { return false };
         // 图 region 里同块的 op 不分先后，互相支配（连自身也算）
-        let graph = self.ssa.block(ba).parent_op().is_some_and(|p| self.ctx.has_trait(self.ssa.op(p).data(), Traits::HAS_ONLY_GRAPH_REGION));
+        let graph = self.ssa().block(ba).parent_op().is_some_and(|p| self.ctx.has_trait(self.ssa().op(p).data(), Traits::HAS_ONLY_GRAPH_REGION));
         if a == b {
             return graph;
         }
@@ -537,15 +539,15 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         if b2 == a {
             return true;
         }
-        let Some(bb) = self.ssa.op(b2).parent_block() else { return false };
+        let Some(bb) = self.ssa().op(b2).parent_block() else { return false };
         if ba == bb {
-            return graph || self.ssa.op(a).is_before(b2);
+            return graph || self.ssa().op(a).is_before(b2);
         }
-        self.block_dominates(ba, bb)
+        self.rw.block_dominates(ba, bb)
     }
 
     /// 上游 `happensBefore`
-    fn happens_before(&self, a: OpId, b: OpId) -> bool {
+    fn happens_before(&mut self, a: OpId, b: OpId) -> bool {
         let mut x = Some(a);
         while let Some(o) = x {
             if self.proper_ancestor(o, b) {
@@ -554,7 +556,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
             if self.properly_dominates(o, b) {
                 return true;
             }
-            x = self.ssa.op(o).parent_op();
+            x = self.ssa().op(o).parent_op();
         }
         false
     }
@@ -562,15 +564,15 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
     /// 上游 `insideMutuallyExclusiveRegions`：在同一个 region 分支 op 的不同 region 里，且两个 region 互相到不了
     fn mutually_exclusive(&self, a: OpId, b: OpId) -> bool {
         let mut child = a;
-        for p in self.ssa.op(a).ancestors() {
+        for p in self.ssa().op(a).ancestors() {
             if self.ancestor_or_self(p, b) {
                 let ra = self.region_of(child);
-                let rb = self.ssa.op(p).regions().iter().copied().find(|&r| self.region_ancestor(b, r).is_some());
+                let rb = self.ssa().op(p).regions().iter().copied().find(|&r| self.region_ancestor(b, r).is_some());
                 let (Some(ra), Some(rb)) = (ra, rb) else { return false };
                 if ra == rb {
                     return false;
                 }
-                let idx = |r: RegionId| self.ssa.op(p).regions().iter().position(|&x| x == r).unwrap_or(0);
+                let idx = |r: RegionId| self.ssa().op(p).regions().iter().position(|&x| x == r).unwrap_or(0);
                 let a2 = self.a();
                 return !a2.region_reaches(p, idx(ra), idx(rb)) && !a2.region_reaches(p, idx(rb), idx(ra));
             }
@@ -596,7 +598,7 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
                 r_read = next;
             }
             if let Some(x) = r_read
-                && let Some(p) = self.ssa.region(x).parent()
+                && let Some(p) = self.ssa().region(x).parent()
                 && self.ancestor_or_self(p, write.0)
             {
                 return false;
@@ -606,10 +608,10 @@ impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
         if self.region_of(read.0) != self.region_of(write.0) {
             return true;
         }
-        let (Some(rb), Some(wb)) = (self.ssa.op(read.0).parent_block(), self.ssa.op(write.0).parent_block()) else { return true };
+        let (Some(rb), Some(wb)) = (self.ssa().op(read.0).parent_block(), self.ssa().op(write.0).parent_block()) else { return true };
         for &d in defs {
-            let db = match self.ssa.value(d).def() {
-                Def::Result(o, _) => self.ssa.op(o).parent_block(),
+            let db = match self.ssa().value(d).def() {
+                Def::Result(o, _) => self.ssa().op(o).parent_block(),
                 Def::Arg(b, _) => Some(b),
                 Def::Forward(_) => None,
             };

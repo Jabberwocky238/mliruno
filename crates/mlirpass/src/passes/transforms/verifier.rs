@@ -11,13 +11,12 @@
 use crate::consts::Signature;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, OpId, RegionId, Traits, Ty};
+use mlircontext::{Attr, AttrData, Context, IdMap, OpId, Traits, Ty};
 use mlirformat::dialects::{func, llvm, memref};
 use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::{SymbolOp, SymbolTables, Table, VerifyMsg, Printer};
-
-use crate::analysis::RegionDom;
 
 /// 校验失败：出错的 op 与原因（同 MLIR 的 `emitOpError`，带 `'<op 名>' op ` 前缀）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,35 +53,35 @@ impl Verifier {
         Self::default()
     }
 
-    /// 校验 `root` 内部的全部 op（前序），报第一个错误
-    pub fn verify(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Result<(), VerifyError> {
-        let mut run = Run { ctx, ssa, symbols: &self.symbols, tables: SymbolTables::new(), position: IdMap::default(), trees: IdMap::default() };
-        for op in ssa.op(root).preorder() {
-            run.op(op).map_err(|m| VerifyError { op, message: VerifyMsg::from(m).line(ssa.op(op).name()) })?;
+    /// 校验 `root` 内部的全部 op（前序），报第一个错误。不改 IR，可写地借着是为了取支配树
+    pub fn verify(&self, ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), VerifyError> {
+        let mut run = Run { ctx, ssa, symbols: &self.symbols, tables: SymbolTables::new(), position: IdMap::default() };
+        let all: Vec<OpId> = run.ssa.op(root).preorder().collect();
+        for op in all {
+            run.op(op).map_err(|m| VerifyError { op, message: VerifyMsg::from(m).line(run.ssa.op(op).name()) })?;
         }
         Ok(())
     }
 }
 
-/// 一次校验：缓存 op 在块里的序号、各 region 的支配树与符号表
+/// 一次校验：缓存 op 在块里的序号与符号表
 struct Run<'v, 's, 'a> {
     ctx: &'v Context,
-    ssa: &'s StaticSingleAssignment<'a>,
+    ssa: &'s mut StaticSingleAssignment<'a>,
     symbols: &'v Table<dyn SymbolOp>,
     tables: SymbolTables,
     /// op 在所在块里的序号（按块第一次用到时整块编号）
     position: IdMap<OpId, u32>,
-    /// region 的块序号与支配树
-    trees: IdMap<RegionId, RegionDom>,
 }
 
 impl Run<'_, '_, '_> {
     fn op(&mut self, op: OpId) -> Result<(), String> {
         // 同 MLIR：不可达的块里的 op 不查操作数的支配（可以引用自己，如 `%a = arith.addi %a, %c`）
-        let ssa = self.ssa;
-        let unreachable = ssa.op(op).parent_block().and_then(|b| Some((ssa.block(b).parent()?, b))).is_some_and(|(r, b)| !self.reachable(r, b));
-        let operands = if unreachable { &[][..] } else { ssa.op(op).operands() };
-        for (i, &v) in operands.iter().enumerate() {
+        let ssa = &*self.ssa;
+        let unreachable = ssa.op(op).parent_block().and_then(|b| Some((ssa.block(b).parent()?, b))).is_some_and(|(r, b)| !self.ssa.dominators(r).reachable(b));
+        let n = if unreachable { 0 } else { self.ssa.op(op).operands().len() };
+        for i in 0..n {
+            let v = self.ssa.op(op).operands()[i];
             if !self.dominates(v, op) {
                 return Err(format!("operand #{i} does not dominate this use"));
             }
@@ -92,7 +91,7 @@ impl Run<'_, '_, '_> {
 
     /// 值 `v` 支配它在 `user` 上的使用
     fn dominates(&mut self, v: mlircontext::ValueId, user: OpId) -> bool {
-        let ssa = self.ssa;
+        let ssa = &*self.ssa;
         let (def_block, def_op) = match ssa.value(v).def() {
             Def::Result(d, _) => match ssa.op(d).parent_block() {
                 Some(b) => (b, Some(d)),
@@ -117,7 +116,8 @@ impl Run<'_, '_, '_> {
                 _ => true,
             };
         }
-        self.block_dominates(region, def_block, user_block)
+        let dt = self.ssa.dominators(region);
+        !dt.reachable(user_block) || dt.dominates(def_block, user_block)
     }
 
     fn position_of(&mut self, op: OpId) -> u32 {
@@ -129,25 +129,6 @@ impl Run<'_, '_, '_> {
             self.position.insert(o, i as u32);
         }
         self.position.get(&op).copied().unwrap_or(0)
-    }
-
-    /// region `r` 里块 `b` 从入口可达
-    fn reachable(&mut self, r: RegionId, b: BlockId) -> bool {
-        let t = self.tree(r);
-        t.index(b).is_none_or(|i| t.tree.reachable(i))
-    }
-
-    /// region `r` 的块与支配树（第一次用到时建）
-    fn tree(&mut self, r: RegionId) -> &RegionDom {
-        let ssa = self.ssa;
-        self.trees.entry(r).or_insert_with(|| RegionDom::new(ssa, r))
-    }
-
-    /// region `r` 里块 `a` 支配块 `b`；`b` 不可达时算支配
-    fn block_dominates(&mut self, r: RegionId, a: BlockId, b: BlockId) -> bool {
-        let t = self.tree(r);
-        let (Some(ia), Some(ib)) = (t.index(a), t.index(b)) else { return false };
-        !t.tree.reachable(ib) || t.tree.dominates(ia, ib)
     }
 
     /// 符号引用
@@ -207,7 +188,7 @@ impl Run<'_, '_, '_> {
     /// 在离 `from` 最近的符号表里找；符号表 op 本身是 `from` 时从它外层找（同 MLIR：符号引用从使用者的父表起查）
     fn lookup(&mut self, from: OpId, name: &str) -> Option<OpId> {
         let start = self.ssa.op(from).parent_op()?;
-        self.tables.lookup_near(self.ctx, self.symbols, self.ssa, start, name)
+        self.tables.lookup_near(self.ctx, self.symbols, &*self.ssa, start, name)
     }
 
     /// 符号引用的最后一段（`@a::@b` 的 `b`）
@@ -240,9 +221,9 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
-        let ssa = StaticSingleAssignment::new(&mut cfg);
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
-        Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))
+        Verifier::new().verify(&ctx, &mut ssa, top).map_err(|e| String::from(e.message()))
     }
 
     /// 同 MLIR：不可达的块里可以引用自己（上游 Dialect/Arith/canonicalize.mlir @unreachable）

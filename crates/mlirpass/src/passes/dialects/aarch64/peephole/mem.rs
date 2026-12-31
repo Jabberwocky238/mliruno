@@ -8,7 +8,6 @@ use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 use crate::PassRewriter;
-use crate::analysis::RegionDom;
 use crate::Branches;
 
 /// 分配前的后变址（同 LLVM 在寄存器分配之前合成）：`ldr* rt, [a]` / `str* v, [a]` 之后同一块里的 `a' = add a, #k`
@@ -18,9 +17,6 @@ use crate::Branches;
 pub(super) fn post_index(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
     let ctx = rw.ctx();
     use mlirformat::dialects::aarch64 as a64;
-    // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
-    // rust-analyzer hir-ty 两千块的函数一个就 300 秒
-    let dom = RegionDom::new(rw.ssa(), region);
     for b in rw.ssa().region(region).blocks().to_vec() {
         let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
         for (i, &o) in ops.iter().enumerate() {
@@ -73,14 +69,6 @@ pub(super) fn post_index(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
                     a
                 }
             };
-            // 除了读和加，基址的别的使用者都支配这次读（同块在前，或在支配它的块里，如循环头的 `cmp p, end`）：它们读的是
-            // 旧值，读之后旧值只有加用（同 LLVM 的 `ldrb w, [x0], #1` 配 `cmp x0, x1`）。回写与基址 tied，万一旧值之后还活着
-            // 寄存器分配会先拷贝，不会错，只是不划算
-            let before = |u: &OpId| dom.op_properly_dominates(rw.ssa(), *u, o);
-            let ok = uses.iter().all(|u| *u == o || *u == a || before(u));
-            if !ok || uses.iter().filter(|&&u| u == a).count() != 1 {
-                continue;
-            }
             let k = if let Some(x) = rw.ssa().op(a).get::<AddImm>() {
                 match (x.rn == base, x.imm, x.lsl12, x.rd.num) {
                     (true, Lo12::Imm(k), false, None) => Some((k, x.rd)),
@@ -94,6 +82,17 @@ pub(super) fn post_index(rw: &mut PassRewriter<'_, '_>, region: RegionId) {
             let Some((k, wb)) = k else { continue };
             // 基址是虚拟的通用寄存器（不是 sp / 固定寄存器）
             if !(-256..=255).contains(&k) || Gpr::from_type(ctx, rw.ssa().value(base).ty()).ok().is_none_or(|g| g.num.is_some() || !g.wide) {
+                continue;
+            }
+            // 除了读和加，基址的别的使用者都支配这次读（同块在前，或在支配它的块里，如循环头的 `cmp p, end`）：它们读的是
+            // 旧值，读之后旧值只有加用（同 LLVM 的 `ldrb w, [x0], #1` 配 `cmp x0, x1`）。回写与基址 tied，万一旧值之后还活着
+            // 寄存器分配会先拷贝，不会错，只是不划算
+            // 问支配树放在最后：前面删过 op，树可能要重建
+            if uses.iter().filter(|&&u| u == a).count() != 1 {
+                continue;
+            }
+            let dt = rw.dominators(region);
+            if !uses.iter().all(|&u| u == o || u == a || dt.op_properly_dominates(u, o)) {
                 continue;
             }
             let upd = rw.ssa().op(a).results()[0];

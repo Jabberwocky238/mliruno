@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, DominatorTree, OpId, RegionId, ValueId};
 use mlircontext::StaticSingleAssignment;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
@@ -230,7 +230,9 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors) -> Result<Self, String> {
+    /// `dt`：要分配的 region 的支配树
+    pub(super) fn new<I: Isa>(dt: &DominatorTree<&mut StaticSingleAssignment<'_>>, isa: &I, regs: &RegFile, behaviors: &Behaviors) -> Result<Self, String> {
+        let (ssa, region) = (dt.ir(), dt.region());
         let roles = behaviors.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
@@ -364,7 +366,7 @@ impl Prog {
                 p.blocks[s.index()].preds.push(Block::new(bi));
             }
         }
-        p.freq = p.block_freqs(ssa, roles);
+        p.freq = p.block_freqs(dt, roles);
         let freq: BTreeMap<BlockId, f32> = p.blocks.iter().map(|b| b.id).zip(p.freq.iter().copied()).collect();
         let prefer = copy_hints(ssa, region, isa, regs, behaviors, &freq);
         p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
@@ -392,7 +394,8 @@ impl Prog {
     }
 
     /// 各块的相对频率（[`BlockFreq`]）：分支权重取选指令挂在条件跳转上的 [`WEIGHTS`](crate::behaviors::WEIGHTS)
-    fn block_freqs(&self, ssa: &StaticSingleAssignment<'_>, roles: Roles<'_>) -> Vec<f32> {
+    fn block_freqs(&self, dt: &DominatorTree<&mut StaticSingleAssignment<'_>>, roles: Roles<'_>) -> Vec<f32> {
+        let ssa = dt.ir();
         let ctx = ssa.ctx();
         let ids: Vec<BlockId> = self.blocks.iter().map(|b| b.id).collect();
         let succs: Vec<Vec<usize>> = self.blocks.iter().map(|b| b.succs.iter().map(|s| s.index()).collect()).collect();
@@ -403,7 +406,7 @@ impl Prog {
             let w = Const::ints_of(ctx, ssa.op(t).data().attr(ssa.ctx(), crate::behaviors::WEIGHTS)?)?;
             w.get(i).map(|&x| x.max(0) as u64)
         };
-        let bf = BlockFreq::new(ssa, &ids, &succs, |t| roles.is_ret(ssa, t), weights);
+        let bf = BlockFreq::new(ssa, dt, &ids, &succs, |t| roles.is_ret(ssa, t), weights);
         (0..ids.len()).map(|k| bf.relative(k) as f32).collect()
     }
 

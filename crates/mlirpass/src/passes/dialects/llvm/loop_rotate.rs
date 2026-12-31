@@ -25,7 +25,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment, Use};
 
-use crate::analysis::{block_in, edge_operands, offset_from, ptr_offset, Cfg, Loop};
+use crate::analysis::{block_in, edge_operands, offset_from, ptr_offset, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -110,15 +110,15 @@ impl<E: Executor + Sync> Pass<E> for LoopRotate {
 /// 两种用处：循环外、被 q 所在块支配的 op，就地在它前面算；回边终结符出口那一侧的实参，拆出一个出口块来算
 /// （sort 分区循环的 gap 指针 `p + 8` 只在出口用，原来每圈都算）
 fn exit_uses_via_next(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
-    let ssa = rw.ssa();
-    let Some(cfg) = rw.analyses().cfg(r) else { return };
+    let (lps, ctx) = (rw.loops(r), rw.ctx());
+    let dt = rw.dominators(r);
+    let ssa = dt.ir();
     // 循环外的用处：（使用者，第几个操作数，v，q，K - C）；出口边：（循环头，回边块的序号，回边终结符，出口那侧第几个实参，v，q，K - C）
     let mut outside: Vec<(OpId, usize, ValueId, ValueId, i64)> = Vec::new();
     let mut edges: Vec<(BlockId, usize, OpId, Vec<(usize, ValueId, ValueId, i64)>)> = Vec::new();
-    let lps = rw.analyses().loops(r);
     for l in lps.iter() {
-        let [latch] = l.latches[..] else { continue };
-        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let [lb] = l.latches[..] else { continue };
+        let hb = l.header;
         let Some(t) = ssa.block(lb).last_op() else { continue };
         // 出口那侧的实参在终结符操作数里从第几个起、有几个（出口在循环外时）
         let (next, exit) = if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
@@ -126,8 +126,7 @@ fn exit_uses_via_next(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         } else if let Some((next, exit_true)) = latch_split(ssa, t, hb) {
             let cb = ssa.op(t).get::<llvm::CondBrOp>().expect("latch_split 认过");
             let (x, from, n) = if exit_true { (cb.true_dest, 1, cb.true_dest_operands.len()) } else { (cb.false_dest, 1 + next.len(), cb.false_dest_operands.len()) };
-            let out = cfg.index(x).is_some_and(|x| !l.contains(x));
-            (next, if out { from..from + n } else { 0..0 })
+            (next, if l.contains(x) { 0..0 } else { from..from + n })
         } else {
             continue;
         };
@@ -137,19 +136,19 @@ fn exit_uses_via_next(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         }
         let mut edge = Vec::new();
         for (&p, &q) in args.iter().zip(&next) {
-            let Some(c) = const_step(rw.ctx(), ssa, q, p).filter(|&c| c != 0) else { continue };
-            let Some(qb) = ssa.value(q).defining_op().and_then(|d| ssa.op(d).parent_block()).and_then(|b| cfg.index(b)) else { continue };
+            let Some(c) = const_step(ctx, ssa, q, p).filter(|&c| c != 0) else { continue };
+            let Some(qb) = ssa.value(q).defining_op().and_then(|d| ssa.op(d).parent_block()) else { continue };
             // p 自己，与 p 加常量、循环里只当读写地址用（选指令时并进寻址）的值
             let derived = ssa.value(p).uses().iter().filter_map(|u| ssa.op(u.op).results().first().copied()).filter(|&v| v != q);
             for v in core::iter::once(p).chain(derived) {
-                let Some(d) = const_step(rw.ctx(), ssa, v, p).and_then(|k| k.checked_sub(c)).filter(|&d| i32::try_from(d).is_ok()) else { continue };
+                let Some(d) = const_step(ctx, ssa, v, p).and_then(|k| k.checked_sub(c)).filter(|&d| i32::try_from(d).is_ok()) else { continue };
                 let uses = ssa.value(v).uses();
                 let (mut out, mut on_edge, mut needed) = (Vec::new(), Vec::new(), false);
                 for u in uses {
                     let i = u.index as usize;
-                    match ssa.op(u.op).parent_block().and_then(|b| cfg.index(b)) {
+                    match ssa.op(u.op).parent_block().filter(|&b| ssa.block(b).parent() == Some(r)) {
                         Some(ub) if !l.contains(ub) => {
-                            if cfg.dominates(qb, ub) {
+                            if dt.dominates(qb, ub) {
                                 out.push((u.op, i, v, q, d));
                             }
                         }
@@ -167,7 +166,7 @@ fn exit_uses_via_next(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
             }
         }
         if !edge.is_empty() {
-            edges.push((hb, latch, t, edge));
+            edges.push((hb, ssa.block(lb).index(), t, edge));
         }
     }
     let mut stale: Vec<ValueId> = Vec::new();
@@ -243,17 +242,16 @@ fn erase_unused(rw: &mut PassRewriter<'_, '_>, mut vs: Vec<ValueId>) {
 
 /// 头上没人用的块参数去掉（归纳变量合并之后剩下的）：不去掉的话每圈仍要算出它的下一个值
 fn drop_unused_args(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
-    let Some(cfg) = rw.analyses().cfg(r) else { return };
-    let lps = rw.analyses().loops(r);
+    let lps = rw.loops(r);
     for l in lps.iter() {
-        let ([latch], Some(pre)) = (&l.latches[..], l.entering(&cfg)) else { continue };
-        let hb = cfg.blocks[l.header];
+        let ([latch], Some(pre)) = (&l.latches[..], l.entering) else { continue };
+        let hb = l.header;
         for k in (0..rw.ssa().block(hb).args().len()).rev() {
             let ssa = rw.ssa();
             if ssa.value(ssa.block(hb).args()[k]).has_uses() {
                 continue;
             }
-            let ends = [pre, *latch].map(|b| ssa.block(cfg.blocks[b]).last_op());
+            let ends = [pre, *latch].map(|b| ssa.block(b).last_op());
             let [Some(pt), Some(lt)] = ends else { break };
             let next = latch_split(ssa, lt, hb).map(|(n, _)| n).or_else(|| ssa.op(lt).get::<llvm::BrOp>().map(|b| b.dest_operands));
             let (Some(next), true) = (next, ssa.op(pt).is::<llvm::BrOp>()) else { break };
@@ -269,9 +267,9 @@ fn drop_unused_args(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
 /// 减 1 与比较合成 subs（同 LLVM LSR 让出口比较用 IV.next）。hashbrown reserve_rehash 的计数器：`sub x5, x3, #1; cmp x3, #1;
 /// b.eq; mov x3, x5` → `subs; b.eq`
 fn cmp_via_next(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
-    let ssa = rw.ssa();
     let ctx = rw.ctx();
-    let Some(cfg) = rw.analyses().cfg(r) else { return };
+    let dt = rw.dominators(r);
+    let ssa = dt.ir();
     let mut todo: Vec<(OpId, OpId, u64)> = Vec::new();
     for &b in ssa.region(r).blocks() {
         for o in ssa.block(b).ops() {
@@ -292,7 +290,7 @@ fn cmp_via_next(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
             let Some(other) = uses.iter().map(|u| u.op).find(|&u| u != o) else { continue };
             let Some(ob) = ssa.op(other).parent_block() else { continue };
             let same = ob == b;
-            if !same && !matches!((cfg.index(ob), cfg.index(b)), (Some(x), Some(y)) if cfg.dominates(x, y)) {
+            if !same && !dt.dominates(ob, b) {
                 continue;
             }
             let k = if let Some(a) = ssa.op(other).get::<llvm::AddOp>() {
@@ -340,18 +338,17 @@ fn cmp_via_next(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
 /// 原 gep 的用处换成 p。同一 (base, inv, 元素类型) 的 gep 共用一个 p。之后读写的地址就是头参数本身，选指令能合成后变址
 /// （ldr / str [p], #stride），i 若只剩退出判断再交给向下数。新 gep 不带 inbounds / nuw（回边上最后一圈可能越过末尾一个元素之外）
 fn ptr_iv(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+    let lps = rw.loops(r);
     let ssa = rw.ssa();
     let ctx = rw.ctx();
-    let Some(cfg) = rw.analyses().cfg(r) else { return };
     // 每个循环：（前置块终结符，回边块终结符，头，i 的入口值，各组（gep 模板，inv，要换的 gep 们））。只在 i 除了自增之外的用处
     // 全部能换成指针时做（之后 i 只剩退出判断，交给向下数）——换一部分、i 还留着别的用处时只是多一个归纳变量（aarch64 的
     // [base, i, lsl #k] 寻址本来就不要额外指令）
     type Group = (llvm::GEPOp, Option<ValueId>, Vec<OpId>);
     let mut todo: Vec<(OpId, OpId, BlockId, ValueId, Vec<Group>)> = Vec::new();
-    let lps = rw.analyses().loops(r);
     for l in lps.iter() {
-        let [latch] = l.latches[..] else { continue };
-        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let [lb] = l.latches[..] else { continue };
+        let hb = l.header;
         let Some(lt) = ssa.block(lb).last_op() else { continue };
         let next: Vec<ValueId> = if let Some(br) = ssa.op(lt).get::<llvm::BrOp>() {
             if br.dest != hb { continue }
@@ -361,8 +358,7 @@ fn ptr_iv(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         } else {
             continue;
         };
-        let Some(pre) = l.entering(&cfg) else { continue };
-        let pb = cfg.blocks[pre];
+        let Some(pb) = l.entering else { continue };
         let Some(pt) = ssa.block(pb).last_op() else { continue };
         let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
         let args = ssa.block(hb).args().to_vec();
@@ -370,11 +366,11 @@ fn ptr_iv(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
             continue;
         }
         let outside = |v: ValueId| match ssa.value(v).def() {
-            mlircontext::Def::Result(d, _) => block_in(ssa, d, r).and_then(|b| cfg.index(b)).is_some_and(|b| !l.contains(b)),
-            mlircontext::Def::Arg(b, _) => cfg.index(b).is_none_or(|b| !l.contains(b)),
+            mlircontext::Def::Result(d, _) => block_in(ssa, d, r).is_some_and(|b| !l.contains(b)),
+            mlircontext::Def::Arg(b, _) => !l.contains(b),
             mlircontext::Def::Forward(_) => false,
         };
-        let in_loop = |o: OpId| block_in(ssa, o, r).and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+        let in_loop = |o: OpId| block_in(ssa, o, r).is_some_and(|b| l.contains(b));
         // v 的用处全是能换的 gep（单个动态下标 v、基址在循环外）时给出它们；only_geps：只看 gep 用处（v 是 i 本身时，
         // 它的加法用处由外面分别处理）
         let geps_of = |v: ValueId, only_geps: bool| -> Option<Vec<(OpId, llvm::GEPOp)>> {
@@ -548,17 +544,15 @@ fn drop_header_arg(rw: &mut PassRewriter<'_, '_>, pt: OpId, lt: OpId, hb: BlockI
 fn drop_lockstep(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
     let ctx = rw.ctx();
     loop {
+        let lps = rw.loops(r);
         let ssa = rw.ssa();
-        let Some(cfg) = rw.analyses().cfg(r) else { return };
         let mut job = None;
-        let lps = rw.analyses().loops(r);
         'l: for l in lps.iter() {
-            let [latch] = l.latches[..] else { continue };
-            let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+            let [lb] = l.latches[..] else { continue };
+            let hb = l.header;
             let Some(lt) = ssa.block(lb).last_op() else { continue };
             let Some((next, _)) = latch_split(ssa, lt, hb) else { continue };
-            let Some(pre) = l.entering(&cfg) else { continue };
-            let Some(pt) = ssa.block(cfg.blocks[pre]).last_op() else { continue };
+            let Some(pt) = l.entering.and_then(|b| ssa.block(b).last_op()) else { continue };
             let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
             let args = ssa.block(hb).args().to_vec();
             if pbr.dest != hb || pbr.dest_operands.len() != args.len() || next.len() != args.len() {
@@ -584,8 +578,8 @@ fn drop_lockstep(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
                     continue;
                 }
                 let in_l = |v: ValueId| match ssa.value(v).def() {
-                    mlircontext::Def::Result(d, _) => block_in(ssa, d, r).and_then(|x| cfg.index(x)).is_some_and(|x| l.contains(x)),
-                    mlircontext::Def::Arg(x, _) => cfg.index(x).is_some_and(|x| l.contains(x)),
+                    mlircontext::Def::Result(d, _) => block_in(ssa, d, r).is_some_and(|x| l.contains(x)),
+                    mlircontext::Def::Arg(x, _) => l.contains(x),
                     mlircontext::Def::Forward(_) => true,
                 };
                 let Some(&ki) = ivs.iter().find(|&&k| k != kb && ((ic.lhs == next[k] && !in_l(ic.rhs)) || (ic.rhs == next[k] && !in_l(ic.lhs)))) else { continue };
@@ -614,14 +608,13 @@ fn drop_lockstep(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
 /// 向下数的等号形状：头参数 i、回边上 q = i + 1、`q == n` 时出去（n 在循环外）、i 只给 q 用、q 只给判断与回边实参用时，改成
 /// c₀ = n − i₀、q = c − 1、`q == 0` 时出去。模 2⁶⁴ 下 i + 1 == n ⟺ (n − i) − 1 == 0，不需要守卫。减 1 挪到判断紧前（合成 subs）
 fn count_down_eq(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+    let lps = rw.loops(r);
     let ssa = rw.ssa();
     let ctx = rw.ctx();
-    let Some(cfg) = rw.analyses().cfg(r) else { return };
     let mut todo: Vec<(OpId, usize, ValueId, ValueId, OpId, OpId, bool)> = Vec::new();
-    let lps = rw.analyses().loops(r);
     for l in lps.iter() {
-        let [latch] = l.latches[..] else { continue };
-        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let [lb] = l.latches[..] else { continue };
+        let hb = l.header;
         let Some(lt) = ssa.block(lb).last_op() else { continue };
         let Some((next, exit_true)) = latch_split(ssa, lt, hb) else { continue };
         let Some(cb) = ssa.op(lt).get::<llvm::CondBrOp>() else { continue };
@@ -632,8 +625,8 @@ fn count_down_eq(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
             continue;
         }
         let outside = |v: ValueId| match ssa.value(v).def() {
-            mlircontext::Def::Result(d, _) => block_in(ssa, d, r).and_then(|b| cfg.index(b)).is_some_and(|b| !l.contains(b)),
-            mlircontext::Def::Arg(b, _) => cfg.index(b).is_none_or(|b| !l.contains(b)),
+            mlircontext::Def::Result(d, _) => block_in(ssa, d, r).is_some_and(|b| !l.contains(b)),
+            mlircontext::Def::Arg(b, _) => !l.contains(b),
             mlircontext::Def::Forward(_) => false,
         };
         let (q, n) = if outside(ic.rhs) { (ic.lhs, ic.rhs) } else if outside(ic.lhs) { (ic.rhs, ic.lhs) } else { continue };
@@ -652,8 +645,7 @@ fn count_down_eq(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         if !ssa.value(q).uses().iter().all(|u| u.op == ic_op || u.op == lt) {
             continue;
         }
-        let Some(pre) = l.entering(&cfg) else { continue };
-        let Some(pt) = ssa.block(cfg.blocks[pre]).last_op() else { continue };
+        let Some(pt) = l.entering.and_then(|b| ssa.block(b).last_op()) else { continue };
         let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
         if pbr.dest != hb || pbr.dest_operands.len() != args.len() {
             continue;
@@ -707,15 +699,14 @@ fn count_down_eq(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
 /// 回边实参与循环外用时：头参数改成趟数 c₀ = r₀ >> log₂K、q = c − 1、判 `q != 0`，循环外 q 的用处换成前置块里算的
 /// r₀ & (K − 1)。每圈 `sub; cmp #K; b.hs` 变成 `subs; b.ne`（向量化循环的 div32_const / fconv 等，同 LLVM）
 fn count_down_rem(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
+    let lps = rw.loops(r);
     let ssa = rw.ssa();
     let ctx = rw.ctx();
-    let Some(cfg) = rw.analyses().cfg(r) else { return };
     // （前置块终结符，头参数号，r₀，K，q，退出比较，循环外 q 的用处）
     let mut todo: Vec<(OpId, usize, ValueId, u64, OpId, OpId, Vec<(OpId, usize)>)> = Vec::new();
-    let lps = rw.analyses().loops(r);
     for l in lps.iter() {
-        let [latch] = l.latches[..] else { continue };
-        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let [lb] = l.latches[..] else { continue };
+        let hb = l.header;
         let Some(t) = ssa.block(lb).last_op() else { continue };
         let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
         if cb.true_dest != hb || cb.false_dest == hb || ssa.value(cb.condition).uses().len() != 1 {
@@ -742,7 +733,7 @@ fn count_down_rem(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
             continue;
         }
         // q 的用处：退出判断、回边实参，其余都在循环外
-        let in_loop = |o: OpId| block_in(ssa, o, r).and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+        let in_loop = |o: OpId| block_in(ssa, o, r).is_some_and(|b| l.contains(b));
         let mut outside = Vec::new();
         let mut ok = true;
         for u in ssa.value(q).uses() {
@@ -759,8 +750,7 @@ fn count_down_rem(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
             continue;
         }
         // 前置块只 br 进头；往上经只转交的块到真边进来的 `r₀ >=u K`
-        let Some(pre) = l.entering(&cfg) else { continue };
-        let pb = cfg.blocks[pre];
+        let Some(pb) = l.entering else { continue };
         let Some(pt) = ssa.block(pb).last_op() else { continue };
         let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
         if pbr.dest != hb || pbr.dest_operands.len() != args.len() {
@@ -853,24 +843,18 @@ enum Via {
 
 impl LoopRotate {
     fn rotate_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, rotated: &mut IdSet<BlockId>) -> bool {
-        let Some(cfg) = rw.analyses().cfg(r) else { return false };
-        let lps = rw.analyses().loops(r);
-        for l in lps.iter() {
-            if !rotated.contains(&cfg.blocks[l.header]) && self.try_rotate(rw, r, &cfg, &l, rotated) {
-                return true;
-            }
-        }
-        false
+        rw.loops(r).iter().any(|l| !rotated.contains(&l.header) && self.try_rotate(rw, r, l, rotated))
     }
 
-    fn try_rotate(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &Loop, rotated: &mut IdSet<BlockId>) -> bool {
-        let ssa = rw.ssa();
-        let [latch] = l.latches[..] else { return false };
-        if latch == l.header {
+    fn try_rotate(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, l: &Loop, rotated: &mut IdSet<BlockId>) -> bool {
+        let ([lb], Some(pb)) = (&l.latches[..], l.entering) else { return false };
+        let (hb, lb) = (l.header, *lb);
+        if lb == hb {
             return false;
         }
-        let Some(entering) = l.entering(cfg) else { return false };
-        let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
+        let branches = rw.behaviors().branch();
+        let dt = rw.dominators(r);
+        let ssa = dt.ir();
         // P、L 都以只跳 H 的 llvm.br 结束。以只有一边去 H 的 llvm.cond_br 结束（L：循环体末尾判断出口，serde_json 的 SWAR，
         // 找到转义字符就出；P：剥出来的第一圈，末尾同样判断出口）的，其余条件都满足时先把这条边拆出一个只有 `br H(..)` 的块，
         // 下一轮就是普通的了
@@ -881,26 +865,22 @@ impl LoopRotate {
                 return Some((br, None));
             }
             let t = ssa.block(b).last_op().filter(|&t| ssa.op(t).get::<llvm::CondBrOp>().is_some_and(|c| (c.true_dest == hb) != (c.false_dest == hb)))?;
-            let (_, _, ops) = edge_operands(ssa, rw.behaviors().branch(), b, hb)?;
+            let (_, _, ops) = edge_operands(ssa, branches, b, hb)?;
             Some((llvm::BrOp { dest: hb, dest_operands: ops, ..Default::default() }, Some(t)))
         };
         let (Some((lbr, lsplit)), Some((pbr, psplit))) = (into(lb), into(pb)) else { return false };
-        if cfg.preds[l.header].len() != 2 {
+        if ssa.block(hb).preds().len() != 2 {
             return false;
         }
         let Some(hterm) = ssa.block(hb).last_op() else { return false };
         let Some(cond) = ssa.op(hterm).get::<llvm::CondBrOp>() else { return false };
-        let (t_in, f_in) = (cfg.index(cond.true_dest).is_some_and(|b| l.contains(b)), cfg.index(cond.false_dest).is_some_and(|b| l.contains(b)));
+        let (t_in, f_in) = (l.contains(cond.true_dest), l.contains(cond.false_dest));
         if t_in == f_in {
             return false;
         }
         let (body, exit) = if t_in { (cond.true_dest, cond.false_dest) } else { (cond.false_dest, cond.true_dest) };
-        let (Some(bi), Some(xi)) = (cfg.index(body), cfg.index(exit)) else { return false };
-        if body == exit || cfg.preds[bi] != [l.header] {
-            return false;
-        }
-        // 出口块只有 H 一个前驱（先拆出口边试过，无收益）
-        if cfg.preds[xi] != [l.header] {
+        // B、X 都只有 H 一个前驱（出口先拆边试过，无收益）
+        if [body, exit].iter().any(|&b| ssa.block(b).preds().len() != 1) {
             return false;
         }
         // 头里的 op：不多、能复制
@@ -925,13 +905,13 @@ impl LoopRotate {
         for &v in &defs {
             let (mut ub_uses, mut ux_uses) = (Vec::new(), Vec::new());
             for u in ssa.value(v).uses() {
-                let Some(ub) = block_in(ssa, u.op, r).and_then(|x| cfg.index(x)) else { return false };
-                if ub == l.header {
+                let Some(ub) = block_in(ssa, u.op, r) else { return false };
+                if ub == hb {
                     continue;
                 }
-                if cfg.dominates(bi, ub) {
+                if dt.dominates(body, ub) {
                     ub_uses.push(*u);
-                } else if cfg.dominates(xi, ub) {
+                } else if dt.dominates(exit, ub) {
                     ux_uses.push(*u);
                 } else {
                     return false;
@@ -970,7 +950,7 @@ impl LoopRotate {
             }
         }
         // 2. 在 P、L 各复制一份 H（参数换成各自传来的值；回边上的值可能刚换成了 B 的参数，重新取）
-        let next = edge_operands(rw.ssa(), rw.behaviors().branch(), lb, hb).map_or_else(|| lbr.dest_operands.clone(), |(_, _, v)| v);
+        let next = edge_operands(rw.ssa(), branches, lb, hb).map_or_else(|| lbr.dest_operands.clone(), |(_, _, v)| v);
         for (blk, vals) in [(pb, init), (lb, next)] {
             let old = rw.ssa().block(blk).last_op().expect("ends in llvm.br");
             let mut map = Mapping::new();
@@ -983,7 +963,6 @@ impl LoopRotate {
             let t = rw.clone(hterm, &mut map, At::Before(old));
             rw.erase(old);
             // 追加传给 B / X 的新参数
-            let branches = rw.behaviors().branch();
             let succs = rw.ssa().op(t).successors().to_vec();
             for (i, s) in succs.into_iter().enumerate() {
                 let w = if s == body { Via::Body } else { Via::Exit };

@@ -9,10 +9,8 @@
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{OpId, RegionId};
-use mlircontext::{At, StaticSingleAssignment};
+use mlircontext::{At, BlockId, OpId, RegionId};
 
-use crate::analysis::BlockDominance;
 use crate::behaviors::MemEffects;
 use crate::{Pass, PassError, PassRewriter};
 
@@ -37,7 +35,7 @@ impl ControlFlowSink {
                 if ssa.op(def).parent_block().and_then(|b| ssa.block(b).parent()) == Some(region) {
                     continue;
                 }
-                if self.users_dominated(rw.ssa(), def, entry) && rw.dialects().is_free(rw.ctx(), rw.ssa(), def) {
+                if self.users_dominated(rw, def, entry) && rw.dialects().is_free(rw.ctx(), rw.ssa(), def) {
                     rw.move_to(def, At::Start(entry));
                     stack.push(def);
                 }
@@ -46,9 +44,10 @@ impl ControlFlowSink {
     }
 
     /// 上游 `allUsersDominatedBy`：`def` 的每个使用所在的块都被 `entry` 支配
-    fn users_dominated(&self, ssa: &StaticSingleAssignment<'_>, def: OpId, entry: mlircontext::BlockId) -> bool {
-        let dom = BlockDominance::new(ssa);
-        ssa.op(def).results().iter().flat_map(|&r| ssa.value(r).uses()).all(|u| ssa.op(u.op).parent_block().is_some_and(|b| dom.dominates(entry, b)))
+    fn users_dominated(&self, rw: &mut PassRewriter<'_, '_>, def: OpId, entry: BlockId) -> bool {
+        let ssa = rw.ssa();
+        let at: Vec<Option<BlockId>> = ssa.op(def).results().iter().flat_map(|&r| ssa.value(r).uses()).map(|u| ssa.op(u.op).parent_block()).collect();
+        at.into_iter().all(|b| b.is_some_and(|b| rw.block_dominates(entry, b)))
     }
 }
 

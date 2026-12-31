@@ -21,7 +21,6 @@ use functable::Executor;
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, ValueId};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::analysis::Frontiers;
 use crate::behaviors::Access;
 use crate::{Branches, Pass, PassError, PassRewriter, Promotes};
 
@@ -63,9 +62,50 @@ impl<E: Executor + Sync> Pass<E> for Mem2Reg {
     }
 }
 
-/// 各 region 的控制流（第一次用到时算；块的个数或入口变了时重算），以及块里 op 的次序（[`in_block_order`]）
+/// 各 region 的 [`Shape`]（第一次用到时问；块的个数或入口变了时重问），以及块里 op 的次序（[`in_block_order`]）
 #[derive(Default)]
-struct Cfgs(BTreeMap<RegionId, Frontiers>, IdMap<OpId, u32>);
+struct Cfgs(BTreeMap<RegionId, Shape>, IdMap<OpId, u32>);
+
+/// 一个 region 里提升要用的支配关系，动 IR 之前向支配树问好。提升不改块与后继，各槽共用这一份：每个槽都会删 op，
+/// 逐槽问树就要逐槽重建，代价是槽数 × 函数大小
+struct Shape {
+    blocks: Vec<BlockId>,
+    /// 走得到的块（在 `blocks` 里的序号），按改写时走的次序：支配者在前，同一块直接支配的里靠后的先走；
+    /// 连同直接支配者在这张表里的位置（入口没有）
+    walk: Vec<(usize, Option<usize>)>,
+    /// 各块走不走得到
+    reachable: Vec<bool>,
+    /// 支配边界
+    frontiers: IdMap<BlockId, Vec<BlockId>>,
+}
+
+impl Shape {
+    fn new(rw: &mut PassRewriter<'_, '_>, region: RegionId) -> Self {
+        let dt = rw.dominators(region);
+        let ssa = dt.ir();
+        let blocks = ssa.region(region).blocks().to_vec();
+        let mut walk = Vec::with_capacity(blocks.len());
+        let mut todo: Vec<(BlockId, Option<usize>)> = blocks.first().map(|&b| (b, None)).into_iter().collect();
+        while let Some((b, up)) = todo.pop() {
+            let at = walk.len();
+            walk.push((ssa.block(b).index(), up));
+            todo.extend(dt.children(b).map(|c| (c, Some(at))));
+        }
+        let reachable = blocks.iter().map(|&b| dt.reachable(b)).collect();
+        Self { walk, reachable, frontiers: dt.frontiers(), blocks }
+    }
+
+    /// 块 `b` 的序号；不在里面的为 `None`。只认块、不认 region：带子 region 的 op 换成新 op 时块会搬到新 region 去
+    fn index(&self, ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Option<usize> {
+        let i = ssa.block(b).index();
+        (self.blocks.get(i) == Some(&b)).then_some(i)
+    }
+
+    /// 第 `i` 块的前驱的序号，可以有重复
+    fn preds<'x>(&'x self, ssa: &'x StaticSingleAssignment<'_>, i: usize) -> impl Iterator<Item = usize> + 'x {
+        ssa.block(self.blocks[i]).preds().iter().filter_map(|u| self.index(ssa, ssa.op(u.op).parent_block()?))
+    }
+}
 
 /// `ops`（都在块 `b` 里）按块里的次序排好、去重。次序一次运行里每块只编一次、各槽共用（op 的 id 不复用，提升只删 op、
 /// 不挪 op，已编的次序一直对）；有缓存里没有的（新建的）op 时重编这一块。编译速度：原来每个槽都把它出现的块从头扫到尾，
@@ -85,13 +125,13 @@ impl Cfgs {
         Self::default()
     }
 
-    fn get(&mut self, ssa: &StaticSingleAssignment<'_>, region: RegionId) -> &Frontiers {
-        let blocks = ssa.region(region).blocks();
+    /// 备好 `region` 的 [`Shape`]
+    fn ready(&mut self, rw: &mut PassRewriter<'_, '_>, region: RegionId) {
+        let blocks = rw.ssa().region(region).blocks();
         let stale = self.0.get(&region).is_none_or(|c| c.blocks.len() != blocks.len() || c.blocks.first() != blocks.first());
         if stale {
-            self.0.insert(region, Frontiers::new(ssa, region));
+            self.0.insert(region, Shape::new(rw, region));
         }
-        &self.0[&region]
     }
 }
 
@@ -99,9 +139,7 @@ impl Cfgs {
 struct RegionPlan {
     /// 要加块参数的块
     phi: Vec<bool>,
-    /// 里面有槽的读写、分配或要处理的区域 op 的块（改写时只扫这些块的 op）
-    busy: Vec<bool>,
-    /// 各块里会起作用的 op（槽的使用者、分配、要处理的区域 op、冷逃逸），按块里的次序；不忙的块为空。别的 op 在两处
+    /// 各块里会起作用的 op（槽的使用者、分配、要处理的区域 op、冷逃逸），按块里的次序；没有的块为空，改写时跳过。别的 op 在两处
     /// 逐块扫描里都直接跳过，只扫这些结果相同
     ops: Vec<Vec<OpId>>,
 }
@@ -183,7 +221,7 @@ struct Promoter<'b> {
 impl Promoter<'_> {
     /// 提升分配 op `alloc` 的槽；不可提升时什么都不改，返回 `false`
     fn promote_one(&self, rw: &mut PassRewriter<'_, '_>, alloc: OpId, cfgs: &mut Cfgs) -> bool {
-        let Some(plan) = self.plan(rw.ssa(), alloc, cfgs) else { return false };
+        let Some(plan) = self.plan(rw, alloc, cfgs) else { return false };
         let entry = cfgs.0[&plan.root].blocks[0];
         let Some(init) = self.promote.default_value(&mut rw.tracked(), alloc, At::Start(entry), plan.elem) else { return false };
         let mut at_end = BTreeMap::new();
@@ -271,7 +309,8 @@ impl Promoter<'_> {
         Some(nested)
     }
 
-    fn plan(&self, ssa: &StaticSingleAssignment<'_>, alloc: OpId, cfgs: &mut Cfgs) -> Option<Plan> {
+    fn plan(&self, rw: &mut PassRewriter<'_, '_>, alloc: OpId, cfgs: &mut Cfgs) -> Option<Plan> {
+        let ssa = rw.ssa();
         let (slot, elem) = self.promote.slot(ssa, alloc)?;
         let home = ssa.op(alloc).parent_block()?;
         let root = ssa.block(home).parent()?;
@@ -310,9 +349,9 @@ impl Promoter<'_> {
         let mut dead = Vec::new();
         let mut regions = BTreeMap::new();
         for r in core::iter::once(root).chain(nested.keys().copied()) {
-            cfgs.get(ssa, r);
+            cfgs.ready(rw, r);
             let (cfg, order) = (&cfgs.0[&r], &mut cfgs.1);
-            regions.insert(r, self.plan_region(ssa, cfg, order, alloc, slot, &nested, &escapes, &mut dead)?);
+            regions.insert(r, self.plan_region(rw.ssa(), cfg, order, alloc, slot, &nested, &escapes, &mut dead)?);
         }
         Some(Plan { alloc, slot, elem, root, regions, nested, dead, discard, escapes })
     }
@@ -330,15 +369,14 @@ impl Promoter<'_> {
 
     /// 一个 region 的合流点（剪枝的 SSA）。只扫有槽的读写、分配或要处理的区域 op 的块（由槽的使用者等找出），其余块不看
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
-    fn plan_region(&self, ssa: &StaticSingleAssignment<'_>, cfg: &Frontiers, order: &mut IdMap<OpId, u32>, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
+    fn plan_region(&self, ssa: &StaticSingleAssignment<'_>, cfg: &Shape, order: &mut IdMap<OpId, u32>, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
         let blocks = &cfg.blocks;
         let n = blocks.len();
         // 要扫的块：槽的使用者、分配、持有要处理的子 region 的 op 所在的（本 region 的）块；连同块里这些 op 本身
         let mut busy = vec![false; n];
         let mut rel: Vec<Vec<OpId>> = vec![Vec::new(); n];
         let mut mark = |o: OpId| {
-            if let Some(&i) = ssa.op(o).parent_block().and_then(|b| cfg.index.get(&b)) {
+            if let Some(i) = ssa.op(o).parent_block().and_then(|b| cfg.index(ssa, b)) {
                 busy[i] = true;
                 rel[i].push(o);
             }
@@ -367,20 +405,20 @@ impl Promoter<'_> {
                 let (reads, writes) = if o == alloc {
                     (false, true)
                 } else if let Some(has) = self.region_op(ssa, o, nested) {
-                    if cfg.idom[i].is_none() {
+                    if !cfg.reachable[i] {
                         return None;
                     }
                     (true, has)
                 } else if escapes.contains(&o) {
                     // 冷逃逸：要用到逃逸前的当前值，算一次读（不可达块里的不会有：cold_escape 要求所在块在本 region）
-                    if cfg.idom[i].is_none() {
+                    if !cfg.reachable[i] {
                         return None;
                     }
                     (true, false)
                 } else {
                     let acc = if ssa.op(o).operands().contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
                     let Some(acc @ (Access::Load(_) | Access::Store(_) | Access::Read)) = acc else { continue };
-                    if cfg.idom[i].is_none() {
+                    if !cfg.reachable[i] {
                         dead.push((o, acc));
                         continue;
                     }
@@ -398,7 +436,7 @@ impl Promoter<'_> {
         let mut live = load_first.clone();
         let mut work: Vec<usize> = busy_blocks.iter().copied().filter(|&i| live[i]).collect();
         while let Some(s) = work.pop() {
-            for &p in &cfg.preds[s] {
+            for p in cfg.preds(ssa, s) {
                 if !live[p] && !stores[p] {
                     live[p] = true;
                     work.push(p);
@@ -406,11 +444,10 @@ impl Promoter<'_> {
             }
         }
         // 迭代支配边界（只留入口处活着的）
-        let df = &cfg.df;
         let mut phi = vec![false; n];
         let mut work: Vec<usize> = busy_blocks.iter().copied().filter(|&i| stores[i]).collect();
         while let Some(d) = work.pop() {
-            for &f in &df[d] {
+            for f in cfg.frontiers.get(&blocks[d]).into_iter().flatten().map(|&f| ssa.block(f).index()) {
                 if !phi[f] && live[f] {
                     phi[f] = true;
                     work.push(f);
@@ -419,8 +456,8 @@ impl Promoter<'_> {
         }
         // 给加参数的块传参的前驱都得能改（只看加参数的块的前驱）
         for f in (0..n).filter(|&f| phi[f]) {
-            for &i in &cfg.preds[f] {
-                if cfg.idom[i].is_none() {
+            for i in cfg.preds(ssa, f) {
+                if !cfg.reachable[i] {
                     continue;
                 }
                 let t = ssa.block(blocks[i]).last_op()?;
@@ -429,7 +466,7 @@ impl Promoter<'_> {
                 }
             }
         }
-        Some(RegionPlan { phi, busy, ops: rel })
+        Some(RegionPlan { phi, ops: rel })
     }
 
     /// 沿支配树改写 region `r`：读换成当前值，写更新当前值；遇到子 region 要处理的区域 op 先交给它把值传进去，
@@ -441,41 +478,16 @@ impl Promoter<'_> {
         let cfg = &cfgs.0[&r];
         let n = cfg.blocks.len();
         let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| rw.add_arg(cfg.blocks[i], plan.elem))).collect();
-        let children = &cfg.children;
-        // 只走"有关"的块（编译速度：原来每个槽都沿整棵支配树走一遍、逐块看终结符，代价是槽数 × 块数——rust-analyzer 的
-        // symbols::prefill 8 万 op 上 mem2reg 要 491 s）：槽的使用者 / 分配 / 区域 op 所在的块、加参数的块、给加参数的块传参的
-        // 前驱，连同它们在支配树上的祖先。别的块不改 IR、也不改往下传的当前值，跳过整棵无关子树后，有关块的访问次序不变，
-        // 产物逐字节相同。有子 region 时不剪（finalize_region 要用各块出口处的值 `at_end`）
-        let keep: Option<Vec<bool>> = plan.nested.is_empty().then(|| {
-            let mut keep = vec![false; n];
-            let mark = |mut i: usize, keep: &mut Vec<bool>| {
-                while !keep[i] {
-                    keep[i] = true;
-                    match cfg.idom[i] {
-                        Some(p) if p != i => i = p,
-                        _ => break,
-                    }
-                }
-            };
-            for i in 0..n {
-                if rp.busy[i] || rp.phi[i] {
-                    mark(i, &mut keep);
-                }
-                if rp.phi[i] {
-                    for &p in &cfg.preds[i] {
-                        mark(p, &mut keep);
-                    }
-                }
-            }
-            keep
-        });
-        // （块序号，进入时的当前值）；分配之前没有当前值
-        let mut stack: Vec<(usize, Option<ValueId>)> = vec![(0, entry)];
-        while let Some((i, mut cur)) = stack.pop() {
+        // 给加参数的块传参的前驱：只有它们的终结符要改（逐块看终结符，槽多、块多时很慢）
+        let mut feeds = vec![false; n];
+        for i in (0..n).filter(|&i| rp.phi[i]) {
+            cfg.preds(rw.ssa(), i).for_each(|p| feeds[p] = true);
+        }
+        // 走过的各块出口处的当前值；分配之前没有当前值
+        let mut ends: Vec<Option<ValueId>> = Vec::with_capacity(cfg.walk.len());
+        for &(i, up) in &cfg.walk {
             let b = cfg.blocks[i];
-            if let Some(a) = args[i] {
-                cur = Some(a);
-            }
+            let mut cur = args[i].or_else(|| up.map_or(entry, |p| ends[p]));
             // 没有槽的读写、分配与区域 op 的块不用逐个看；忙的块只看会起作用的 op（plan_region 按块里的次序排好）
             let ops: Vec<OpId> = rp.ops[i].clone();
             for o in ops {
@@ -523,14 +535,18 @@ impl Promoter<'_> {
                     Some(Access::Discard | Access::Forward(_)) | None => {}
                 }
             }
-            if let Some(c) = cur {
+            ends.push(cur);
+            // 只有子 region 里的出口值有用（[`Promotes::finalize_region`] 取）
+            if !plan.nested.is_empty()
+                && let Some(c) = cur
+            {
                 at_end.insert(b, c);
             }
             // 后继里加了参数的：分支补上传出的当前值
-            if let Some(t) = rw.ssa().block(b).last_op() {
+            if let Some(t) = rw.ssa().block(b).last_op().filter(|_| feeds[i]) {
                 let targets: Vec<BlockId> = rw.ssa().op(t).successors().to_vec();
-                for (k, s) in targets.iter().enumerate() {
-                    let Some(&si) = cfg.index.get(s) else { continue };
+                for (k, &s) in targets.iter().enumerate() {
+                    let Some(si) = cfg.index(rw.ssa(), s) else { continue };
                     if !rp.phi[si] {
                         continue;
                     }
@@ -540,37 +556,32 @@ impl Promoter<'_> {
                     debug_assert!(ok, "mem2reg：改不了 `{}` 传给后继的实参", rw.ssa().op(t).name());
                 }
             }
-            for &c in &children[i] {
-                if keep.as_ref().is_none_or(|k| k[c]) {
-                    stack.push((c, cur));
-                }
-            }
         }
         args_out.push((r, args));
     }
 
     /// 删掉没用的合流参数（MLIR `MemorySlotPromoter::removeUnusedItems`）：参数只被传给别的同样没用的合流参数
     /// （前驱分支的最后一个实参）、或根本没人用时，连同各前驱传来的实参一起删；"没用"沿分支传播，取最大不动点
-    fn prune(&self, rw: &mut PassRewriter<'_, '_>, plan: &Frontiers, args: &[Option<ValueId>]) {
-        let n = plan.blocks.len();
+    fn prune(&self, rw: &mut PassRewriter<'_, '_>, shape: &Shape, args: &[Option<ValueId>]) {
+        let n = shape.blocks.len();
         let mut dead: Vec<bool> = args.iter().map(Option::is_some).collect();
         // 块 `i` 的终结符传给各个加了参数的后继的最后一个实参：（后继序号，实参）
         let ssa = rw.ssa();
         let forwards = |i: usize| -> Vec<(usize, ValueId)> {
-            let Some(t) = ssa.block(plan.blocks[i]).last_op() else { return Vec::new() };
+            let Some(t) = ssa.block(shape.blocks[i]).last_op() else { return Vec::new() };
             let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
             targets
                 .iter()
                 .enumerate()
                 .filter_map(|(k, s)| {
-                    let si = *plan.index.get(s)?;
+                    let si = shape.index(ssa, *s)?;
                     args[si]?;
                     Some((si, *self.branch.operands(ssa, t, k)?.last()?))
                 })
                 .collect()
         };
         // 只有加了参数的块的前驱才可能给它们传实参：只看这些块（原来每个槽都扫全函数的块，大函数上槽数 × 块数）
-        let mut srcs: Vec<usize> = (0..n).filter(|&i| args[i].is_some()).flat_map(|i| plan.preds[i].iter().copied()).collect();
+        let mut srcs: Vec<usize> = (0..n).filter(|&i| args[i].is_some()).flat_map(|i| shape.preds(ssa, i)).collect();
         srcs.sort_unstable();
         srcs.dedup();
         let fw: Vec<Vec<(usize, ValueId)>> = srcs.iter().map(|&j| forwards(j)).collect();
@@ -594,10 +605,10 @@ impl Promoter<'_> {
         }
         // 先去掉前驱传来的实参，再删参数
         for &j in &srcs {
-            let Some(t) = rw.ssa().block(plan.blocks[j]).last_op() else { continue };
+            let Some(t) = rw.ssa().block(shape.blocks[j]).last_op() else { continue };
             let targets: Vec<BlockId> = rw.ssa().op(t).successors().to_vec();
-            for (k, s) in targets.iter().enumerate() {
-                let Some(&si) = plan.index.get(s) else { continue };
+            for (k, &s) in targets.iter().enumerate() {
+                let Some(si) = shape.index(rw.ssa(), s) else { continue };
                 if args[si].is_none() || !dead[si] {
                     continue;
                 }
@@ -609,7 +620,7 @@ impl Promoter<'_> {
         }
         for i in 0..n {
             if args[i].is_some() && dead[i] {
-                let b = plan.blocks[i];
+                let b = shape.blocks[i];
                 let last = rw.ssa().block(b).args().len() - 1;
                 rw.erase_block_args(b, &[last]);
             }

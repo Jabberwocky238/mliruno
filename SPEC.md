@@ -52,11 +52,11 @@
 | `unoalloc` | 无 |
 | `mlircontext` | 无 |
 | `mlirformat` | `mlircontext`、functable |
-| `mlirpass` | `mlirformat`、`mlircontext`、`unoalloc`、functable、moremath |
+| `mlirpass` | `mlirformat`、`mlircontext`、`unoalloc`、functable |
 | `mlirtarget` | `mlirformat`、`mlircontext`、functable（与 `mlirpass` 同层，**不依赖** `mlirpass`） |
 | `mliruno` | 除 `unoalloc` 外的以上各 crate（聚合导出）；命令行工具另用 functable |
 
-functable 与 moremath 是仓库外的库（crates.io）：前者提供执行器与函数指针表，后者只有 mlirpass 用它的支配树 `DomTree`。这里只列架构上要紧的依赖，不列其他第三方库。
+functable 是仓库外的库（crates.io），提供执行器与函数指针表。这里只列架构上要紧的依赖，不列其他第三方库。
 
 ## 5. mlircontext
 
@@ -175,7 +175,9 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 #### 结构
 
-- 代码在 `mlircontext`：图 `ControlFlowGraph`（`cfg.rs`）、use-def `StaticSingleAssignment`（`ssa.rs`）、`DominatorTree`（`dt.rs`）。mlirpass 迁移之前仍用旧的 `SsaCfg`，下文的 `SsaCfg` 即两者合称。
+- 代码在 `mlircontext`：图 `ControlFlowGraph`（`cfg.rs`）、use-def `StaticSingleAssignment`（`ssa.rs`）、`DominatorTree`（`dt.rs`）。下文的 `SsaCfg` 即图与 use-def 两者合称。
+- 支配树同 SSA 的写法：结构体只拿着 IR 的 `&mut`，树存在图里、记着控制流版本，没有或版本变了才重建。`ssa.dominators(region)` / `rw.dominators(region)` 给出；
+  树在时不能改 IR，经 `ir()` 照常读。所以 pass **先把要用的答案查好，再改 IR**，不留整张图的旧快照。全仓只此一份支配树。
 - operation / value / block / region 各存一张按段分配 id 的表（`Slab`），互相用 id（`OpId`、`ValueId`、`BlockId`、
   `RegionId`）引用。
 - **use-def 存在 `SsaCfg` 里、由 `SsaCfg` 维护**：
@@ -621,12 +623,12 @@ mlirpass/src/
 - **依赖单向**：`src/*.rs` ← `behaviors` ← `analysis` ← `passes`，下层不引用上层（`tests/layers.rs` 扫描源码守着；`lib.rs`、`pass.rs` 是对外接口，不受此限）；按 op 不同的部分写成行为，分析只查行为表。
 - 从 IR 算出事实的都放这里，只有一个 pass 用的也一样；"打算怎么改"的计划、改写过程中的状态留在那个 pass 里。
 - **结果跨 pass 复用**：每份借出的子 IR（通常是一个函数）一份 `Analyses`，相邻的按函数 pass 共用，跑完就丢，不跨线程、不加锁。
-  - `rw.analyses().cfg(region)`、`.loops(region)`：有效就给现成的，失效才重算；交出 `Rc`，pass 拿着旧结果继续改 IR 与自己在开头算一次相同。
+  - `rw.loops(region)`：有效就给现成的，失效才重算；支配树不在这里，它存在图里（`rw.dominators(region)`）。交出 `Rc`，pass 拿着旧结果继续改 IR 与自己在开头算一次相同。
   - 按版本号判断失效，pass 不声明"保留了哪些分析"：比 `ssa.cfg().version()`，所以只收只看控制流的分析。
     debug 构建命中时重算一遍比对，不一致就 panic。
   - 每种分析一个固定字段；加一种之前先量编译速度，没变快的不加（别名试过：七成重复，但算一次很便宜，缓存后没有变快）。只被一个 pass 用一次的不进缓存，跨函数的（调用图、符号）由模块级 pass 自己算。
 - pass 自己的工作表、计划仍归 pass；不在每个 op / 调用点上重搜图。三层怎么配合见 `crates/mlirpass/README.zh-CN.md`。
-- 行为自己要用的留在 `behaviors`：副作用查询 `MemEffects`、改写驱动的支配缓存 `DomFacts`、缓冲化分析 `BufferAnalysis`、已知位 `KnownMap`、机器指令的角色 `MachineOp` / `Roles`。
+- 行为自己要用的留在 `behaviors`：副作用查询 `MemEffects`、缓冲化分析 `BufferAnalysis`、已知位 `KnownMap`、机器指令的角色 `MachineOp` / `Roles`。
 
 ## 8. mlirtarget
 
@@ -873,10 +875,9 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 - 用例：根包 `tests/jit_exit.rs`（加法溢出、循环中途退出、前提失效；macOS aarch64、Linux x86-64 本机执行，
   Linux riscv64 在 qemu-user 里执行）与 `crates/mlirtarget/tests/code_cache.rs`。
 
-## 9. moremath
+## 9. functable
 
-moremath 是独立仓库（<https://github.com/Jabberwocky238/moremath>），不属于本 workspace，`mliruno` 也不导出它。
-只有 mlirpass 依赖它，用支配树 `DomTree`。执行器 `MultiThreadExecutor`（用法见 7.1）与函数指针表（6.3）在 functable。
+mliruno 不依赖 moremath（支配树在 mlircontext）。执行器 `MultiThreadExecutor`（用法见 7.1）与函数指针表（6.3）在 functable。
 
 ## 10. 命令行工具与 rustc 后端
 

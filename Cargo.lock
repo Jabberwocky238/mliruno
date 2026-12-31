@@ -239,7 +239,6 @@ dependencies = [
  "libm",
  "mlircontext",
  "mlirformat",
- "moremath",
  "smallvec",
  "unoalloc",
 ]
@@ -264,26 +263,6 @@ dependencies = [
  "mlirformat",
  "mlirpass",
  "mlirtarget",
-]
-
-[[package]]
-name = "moremath"
-version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b98ab71e919c39efb26f13ef27029a6afccec4822cf2c74cf8792ed75fad8de"
-dependencies = [
- "moremath-macros",
-]
-
-[[package]]
-name = "moremath-macros"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ad3900286b16fe6c80f688d493158a4aa7e57043ba8284f89d9afa7c1af5cc0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]

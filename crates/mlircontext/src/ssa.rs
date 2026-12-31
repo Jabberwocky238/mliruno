@@ -14,7 +14,7 @@ use functable::Executor;
 
 use crate::cfg::{Slab, gone};
 use crate::{
-    At, AttrData, BlockId, BlockRef, ControlFlowGraph, Fork, IdSet, Ids, Context, Lend, LendError, Loan, Mapping, Mismatch, Op, OpId, OpRef, Operation, Part,
+    At, AttrData, BlockId, BlockRef, ControlFlowGraph, DominatorTree, Fork, IdSet, Ids, Context, Lend, LendError, Loan, Mapping, Mismatch, Op, OpId, OpRef, Operation, Part,
     RegionId, RegionRef, Resource, Sym, Ty, Use, ValueId,
 };
 
@@ -118,7 +118,7 @@ impl Table {
 /// 静态单赋值：控制流图上的定义与使用。
 ///
 /// ```
-/// use mlircontext::{Context, ControlFlowGraph, DominatorTree, Operation, StaticSingleAssignment, Ty};
+/// use mlircontext::{Context, ControlFlowGraph, Operation, StaticSingleAssignment, Ty};
 ///
 /// let mut cfg = ControlFlowGraph::new(&Context::new());
 /// let r = cfg.create_region();
@@ -127,9 +127,10 @@ impl Table {
 /// let v = ssa.op(a).results()[0];
 /// ssa.create(Operation::default().with_operand(v));
 ///
-/// // 支配树引用同一张图；它活着时 `ssa` 只能读
-/// let dt = DominatorTree::new(ssa.cfg(), r);
-/// assert!(ssa.value(v).uses().len() == 1 && dt.region() == r);
+/// assert!(ssa.value(v).uses().len() == 1);
+///
+/// // 支配树引用着它；树活着时不能改图，读经 `ir()`
+/// assert!(ssa.dominators(r).region() == r);
 /// ```
 ///
 /// 引用着图时，图不能从别处改：
@@ -176,6 +177,16 @@ impl<'c> StaticSingleAssignment<'c> {
     /// 它引用的控制流图，只读
     #[inline]
     pub fn cfg(&self) -> &ControlFlowGraph {
+        self.cfg
+    }
+
+    /// `region` 的支配树，引用着它：树在时不能改图，经 [`DominatorTree::ir`] 照常读
+    pub fn dominators(&mut self, region: RegionId) -> DominatorTree<&mut Self> {
+        DominatorTree::over(self, region)
+    }
+
+    /// 给支配树存树用；经它不得改 IR，表会对不上
+    pub(crate) fn graph(&mut self) -> &mut ControlFlowGraph {
         self.cfg
     }
 
@@ -871,7 +882,7 @@ mod tests {
     use alloc::vec;
 
     use super::*;
-    use crate::{Attr, Context, DominatorTree, Slot};
+    use crate::{Attr, Context, Slot};
 
     type Ssa<'c> = StaticSingleAssignment<'c>;
 
@@ -1158,7 +1169,7 @@ mod tests {
         ssa.op_mut(t).update(&Add { a: vec![y], tys: vec![Ty::I32], succ: vec![p, q], ..Default::default() }).unwrap();
         check(&ssa);
         assert_eq!((ssa.block(b).successors(), ssa.block(q).preds()), (&[p, q][..], &[Use { op: t, index: 1 }][..]));
-        assert!(DominatorTree::new(ssa.cfg(), r).dominates(b, q) && ssa.op(s).exists());
+        assert!(ssa.dominators(r).dominates(b, q) && ssa.op(s).exists());
     }
 
     #[test]

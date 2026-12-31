@@ -27,13 +27,12 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, DominatorTree, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-
-use crate::analysis::{block_in, Cfg};
+use crate::analysis::block_in;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -43,7 +42,7 @@ const MAX_DUP: usize = 6;
 /// 按代价计（[`MAX_DUP`] 只计折不成常量的）时合流块运算总数的上限
 const MAX_DUP_TOTAL: usize = 32;
 
-/// 每个 region 至多做几次（每次改完重算 CFG）
+/// 每个 region 至多做几次（每次改完重取支配树与循环）
 const MAX_THREADS: usize = 64;
 
 /// 已定条件的事实往支配树上找几层
@@ -144,25 +143,57 @@ fn known(ssa: &StaticSingleAssignment<'_>, cond: ValueId, facts: &[(ValueId, boo
     })
 }
 
-/// 走块 `pi` 的终结符 `pt` 的第 `slot` 个后继这条边时已定的条件：这条边自己的（`cond_br` 两个去向不同时），
-/// 以及支配 `pi` 的边的（块 t 只有一个前驱 d、d 以 `cond_br` 分两个去向、t 支配 `pi`），往上至多 [`FACT_DEPTH`] 层
-fn edge_facts(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, pi: usize, pt: OpId, slot: usize) -> Vec<(ValueId, bool)> {
+/// 块 `b` 的前驱，按块在 region 里的次序，不重复
+fn preds(ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Vec<BlockId> {
+    let mut v: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+    v.sort_unstable_by_key(|&p| ssa.block(p).index());
+    v.dedup();
+    v
+}
+
+/// 块 `e` 有前驱，而且都是 `b`
+fn only_from(ssa: &StaticSingleAssignment<'_>, e: BlockId, b: BlockId) -> bool {
+    let preds = ssa.block(e).preds();
+    !preds.is_empty() && preds.iter().all(|u| ssa.op(u.op).parent_block() == Some(b))
+}
+
+/// 去可跳过的块的一条路（[`JumpThreading::thread_known`] 用）：改控制流之前从支配树上查好的答案
+struct Way {
+    /// 来源块与它的终结符
+    from: BlockId,
+    term: OpId,
+    /// 支配 `from` 的边（d → t，t 只有 d 一个前驱），由近到远
+    guards: Vec<(BlockId, BlockId)>,
+    /// 改去那里会添一条回边的块
+    back: Vec<BlockId>,
+}
+
+/// 支配块 `p` 的边（d → t，t 只有 d 一个前驱），由近到远，往上至多 [`FACT_DEPTH`] 层。走过这样的 t 才到得了 `p`；
+/// 沿直接支配者往上时，t 就是下面那个块
+fn guards(dt: &DominatorTree<&mut StaticSingleAssignment<'_>>, p: BlockId) -> Vec<(BlockId, BlockId)> {
+    let up = |t: BlockId| dt.idom(t).map(|d| (d, t));
+    core::iter::successors(up(p), |&(d, _)| up(d)).take(FACT_DEPTH).filter(|&(d, t)| only_from(dt.ir(), t, d)).collect()
+}
+
+/// 不可约：有一条边往回走（按逆后序），去向却不支配来源
+fn irreducible(dt: &DominatorTree<&mut StaticSingleAssignment<'_>>) -> bool {
+    let at: IdMap<BlockId, usize> = dt.reverse_postorder().enumerate().map(|(i, b)| (b, i)).collect();
+    dt.reverse_postorder().any(|b| dt.ir().block(b).successors().iter().any(|&s| at[&s] <= at[&b] && !dt.dominates(s, b)))
+}
+
+/// 走 `way` 的终结符的第 `slot` 个后继这条边时已定的条件：这条边自己的（`cond_br` 两个去向不同时），
+/// 以及支配来源块的边的（[`Way::guards`]）
+fn edge_facts(ssa: &StaticSingleAssignment<'_>, way: &Way, slot: usize) -> Vec<(ValueId, bool)> {
+    let pt = way.term;
     let mut facts = Vec::new();
     let two_way = |o: OpId| ssa.op(o).get::<llvm::CondBrOp>().filter(|c| c.true_dest != c.false_dest);
     if let Some(c) = two_way(pt) {
         facts.push((c.condition, ssa.op(pt).successors().get(slot) == Some(&c.true_dest)));
     }
-    let mut n = pi;
-    for _ in 0..FACT_DEPTH {
-        let Some(d) = cfg.idom(n).filter(|&d| d != n) else { break };
-        if let Some(c) = ssa.block(cfg.blocks[d]).last_op().and_then(two_way) {
-            for (dest, truth) in [(c.true_dest, true), (c.false_dest, false)] {
-                if cfg.index(dest).is_some_and(|t| cfg.preds[t] == [d] && cfg.dominates(t, n)) {
-                    facts.push((c.condition, truth));
-                }
-            }
+    for &(d, t) in &way.guards {
+        if let Some(c) = ssa.block(d).last_op().and_then(two_way).filter(|c| c.true_dest == t || c.false_dest == t) {
+            facts.push((c.condition, c.true_dest == t));
         }
-        n = d;
     }
     facts
 }
@@ -296,59 +327,75 @@ impl JumpThreading {
     /// 事实按改之前的控制流图取——跳过的块不定义块外用到的值，每条走得到的路只是少经过几个这样的块，原来成立的条件照样成立
     fn thread_known(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         let branches = rw.behaviors().branch();
-        let Some(cfg) = rw.analyses().cfg(r) else { return };
-        let headers: Vec<usize> = rw.analyses().loops(r).iter().map(|l| l.header).collect();
-        // 能跳过的块：没有块参数，只有结果不出块的纯运算，末尾是两个去向不同的 cond_br（不是循环头、不跳回自己）
-        let skippable = |ssa: &StaticSingleAssignment<'_>, bi: usize| -> Option<llvm::CondBrOp> {
-            let b = cfg.blocks[bi];
-            let term = ssa.block(b).last_op()?;
-            let cb = ssa.op(term).get::<llvm::CondBrOp>()?;
-            let inside = |o: OpId| o == term || (cheap(ssa, o) && ssa.op(o).results().iter().all(|&v| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b))));
-            let ok = bi != 0
-                && !headers.contains(&bi)
-                && ssa.block(b).args().is_empty()
-                && cb.true_dest != cb.false_dest
-                && cb.true_dest != b
-                && cb.false_dest != b
-                && ssa.block(b).len() <= MAX_DUP + 1
-                && ssa.block(b).ops().all(inside);
-            ok.then_some(cb)
+        let headers: IdSet<BlockId> = rw.loops(r).iter().map(|l| l.header).collect();
+        let dt = rw.dominators(r);
+        let ssa = dt.ir();
+        let blocks = ssa.region(r).blocks();
+        // 能跳过的块，改去向影响不到的条件：没有块参数，只有纯运算，末尾是 cond_br，不是循环头
+        let plain: IdSet<BlockId> = blocks
+            .iter()
+            .skip(1)
+            .copied()
+            .filter(|&b| {
+                let block = ssa.block(b);
+                block.last_op().is_some_and(|t| ssa.op(t).is::<llvm::CondBrOp>() && block.ops().all(|o| o == t || cheap(ssa, o)))
+                    && block.len() <= MAX_DUP + 1
+                    && block.args().is_empty()
+                    && !headers.contains(&b)
+            })
+            .collect();
+        // 跳过的都不是循环头，也不跳进循环头：只有不可约的图里，这样走下去还会走回支配来源的块
+        // （可约的图里，一圈中逆后序最小的块必是循环头）
+        let tangled = !plain.is_empty() && irreducible(&dt);
+        let back = |p: BlockId| -> Vec<BlockId> {
+            let lands = |d: BlockId| ssa.block(d).preds().iter().any(|u| ssa.op(u.op).parent_block().is_some_and(|x| plain.contains(&x)));
+            core::iter::successors(dt.idom(p), |&d| dt.idom(d)).filter(|&d| lands(d)).collect()
         };
-        for bi in 1..cfg.blocks.len() {
-            if !cfg.reachable(bi) || skippable(rw.ssa(), bi).is_none() {
+        let way = |from: BlockId| -> Option<Way> {
+            let term = ssa.block(from).last_op().filter(|&t| (ssa.op(t).is::<llvm::BrOp>() || ssa.op(t).is::<llvm::CondBrOp>()) && branches.is_branch(ssa, t))?;
+            Some(Way { from, term, guards: guards(&dt, from), back: if tangled { back(from) } else { Vec::new() } })
+        };
+        let ways: Vec<(BlockId, Vec<Way>)> = blocks
+            .iter()
+            .filter(|&b| plain.contains(b) && dt.reachable(*b))
+            .map(|&b| (b, preds(ssa, b).into_iter().filter(|&p| p != b && dt.reachable(p)).filter_map(way).collect()))
+            .collect();
+        // 能跳过的块：另外要结果不出块，两个去向不同、都不是自己。前面的改动会影响这些，用时现查
+        let skippable = |ssa: &StaticSingleAssignment<'_>, b: BlockId| -> Option<llvm::CondBrOp> {
+            if !plain.contains(&b) {
+                return None;
+            }
+            let cb = ssa.op(ssa.block(b).last_op()?).get::<llvm::CondBrOp>()?;
+            let inside = |o: OpId| ssa.op(o).results().iter().all(|&v| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b)));
+            (cb.true_dest != cb.false_dest && cb.true_dest != b && cb.false_dest != b && ssa.block(b).ops().all(inside)).then_some(cb)
+        };
+        for (b, ways) in ways {
+            if skippable(rw.ssa(), b).is_none() {
                 continue;
             }
-            let b = cfg.blocks[bi];
-            for &pi in &cfg.preds[bi] {
-                if pi == bi || !cfg.reachable(pi) {
-                    continue;
-                }
-                let Some(pt) = rw.ssa().block(cfg.blocks[pi]).last_op() else { continue };
-                if !rw.ssa().op(pt).is::<llvm::BrOp>() && !rw.ssa().op(pt).is::<llvm::CondBrOp>() {
-                    continue;
-                }
-                if !branches.is_branch(rw.ssa(), pt) {
-                    continue;
-                }
+            for way in ways {
+                let pt = way.term;
                 let slots: Vec<usize> = rw.ssa().op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
                 for slot in slots {
-                    let facts = edge_facts(rw.ssa(), &cfg, pi, pt, slot);
+                    let facts = edge_facts(rw.ssa(), &way, slot);
                     if facts.is_empty() {
                         continue;
                     }
                     // 顺着已定的条件往下走，停在第一个定不下的块
-                    let (mut at, mut operands) = (bi, None);
+                    let (mut at, mut operands) = (b, None);
                     for _ in 0..MAX_HOPS {
                         let Some(cb) = skippable(rw.ssa(), at) else { break };
                         let Some(taken) = known(rw.ssa(), cb.condition, &facts) else { break };
                         let (s, ops) = if taken { (cb.true_dest, cb.true_dest_operands) } else { (cb.false_dest, cb.false_dest_operands) };
                         // 不进循环头、不添回边（同第一种形状）
-                        let Some(si) = cfg.index(s).filter(|&si| si != pi && !headers.contains(&si) && !cfg.dominates(si, pi)) else { break };
-                        (at, operands) = (si, Some(ops));
+                        if s == way.from || headers.contains(&s) || way.back.contains(&s) {
+                            break;
+                        }
+                        (at, operands) = (s, Some(ops));
                     }
                     if let Some(ops) = operands {
                         rw.set_branch_operands(pt, slot, ops);
-                        rw.set_successor(pt, slot, cfg.blocks[at]);
+                        rw.set_successor(pt, slot, at);
                     }
                 }
             }
@@ -359,11 +406,13 @@ impl JumpThreading {
     /// 不复制、不删块；每条入边每过一个块只看它那至多 [`MAX_DUP_TOTAL`] 条运算
     fn forward_folded(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         let branches = rw.behaviors().branch();
-        let Some(cfg) = rw.analyses().cfg(r) else { return };
-        let headers: IdSet<BlockId> = rw.analyses().loops(r).iter().map(|l| cfg.blocks[l.header]).collect();
+        let headers: IdSet<BlockId> = rw.loops(r).iter().map(|l| l.header).collect();
+        let blocks = rw.ssa().region(r).blocks();
         // 能越过的块（不是入口、不是循环头，后继也不是：不改循环的入边和回边）
-        let skippable: IdSet<BlockId> = (1..cfg.blocks.len())
-            .map(|i| cfg.blocks[i])
+        let skippable: IdSet<BlockId> = blocks
+            .iter()
+            .skip(1)
+            .copied()
             .filter(|&b| {
                 let Some(term) = rw.ssa().block(b).last_op() else { return false };
                 let inside = |o: OpId| o == term || (cheap(rw.ssa(), o) && rw.ssa().op(o).results().iter().all(|&v| rw.ssa().value(v).uses().iter().all(|u| rw.ssa().op(u.op).parent_block() == Some(b))));
@@ -378,8 +427,10 @@ impl JumpThreading {
             })
             .collect();
         // 能按入边复制的返回块（没有后继，里面的值不会在块外用）
-        let returns: IdSet<BlockId> = (1..cfg.blocks.len())
-            .map(|i| cfg.blocks[i])
+        let returns: IdSet<BlockId> = blocks
+            .iter()
+            .skip(1)
+            .copied()
             .filter(|&b| {
                 let block = rw.ssa().block(b);
                 block.last_op().is_some_and(|t| rw.ssa().op(t).is::<llvm::ReturnOp>())
@@ -389,9 +440,13 @@ impl JumpThreading {
             })
             .collect();
         let mut copies: BTreeMap<(BlockId, Vec<Folded>), BlockId> = BTreeMap::new();
-        for (bi, &b) in cfg.blocks.iter().enumerate().filter(|(_, b)| skippable.contains(b) || returns.contains(b)) {
-            for &pi in cfg.preds[bi].iter().filter(|&&pi| cfg.reachable(pi)) {
-                let Some(pt) = rw.ssa().block(cfg.blocks[pi]).last_op() else { continue };
+        // 各块走得到的前驱，改之前记下
+        let dt = rw.dominators(r);
+        let targets = dt.ir().region(r).blocks().iter().filter(|&b| skippable.contains(b) || returns.contains(b));
+        let targets: Vec<(BlockId, Vec<BlockId>)> = targets.map(|&b| (b, preds(dt.ir(), b).into_iter().filter(|&p| dt.reachable(p)).collect())).collect();
+        for (b, froms) in targets {
+            for from in froms {
+                let Some(pt) = rw.ssa().block(from).last_op() else { continue };
                 if !rw.ssa().op(pt).is::<llvm::BrOp>() && !rw.ssa().op(pt).is::<llvm::CondBrOp>() {
                     continue;
                 }
@@ -435,15 +490,12 @@ impl JumpThreading {
     /// 找一处能做的做掉；做了返回真
     fn thread_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
         let branches = rw.behaviors().branch();
-        let Some(cfg) = rw.analyses().cfg(r) else { return false };
         // 不穿过循环头（同 LLVM JumpThreading 的 LoopHeaders）：进循环的前驱传常量初值时会复制循环头、剥出一圈，
         // 循环形状坏了展开 / 向量化就认不出（ops::matmul4 的读 19 → 62）
-        let headers: Vec<usize> = rw.analyses().loops(r).iter().map(|l| l.header).collect();
-        for bi in 1..cfg.blocks.len() {
-            if !cfg.reachable(bi) || headers.contains(&bi) {
-                continue;
-            }
-            let b = cfg.blocks[bi];
+        let headers: IdSet<BlockId> = rw.loops(r).iter().map(|l| l.header).collect();
+        let dt = rw.dominators(r);
+        let blocks: Vec<BlockId> = dt.ir().region(r).blocks().iter().skip(1).copied().filter(|b| dt.reachable(*b) && !headers.contains(b)).collect();
+        for b in blocks {
             let Some(term) = rw.ssa().block(b).last_op() else { continue };
             let Some(cb) = rw.ssa().op(term).get::<llvm::CondBrOp>() else { continue };
             if cb.true_dest == cb.false_dest || cb.true_dest == b || cb.false_dest == b {
@@ -468,8 +520,7 @@ impl JumpThreading {
             // 前驱也可以是 cond_br / switch 的某一条边（逐个槽位穿），条件是 `块参数 == x`、
             // 这条边传进来的正是 x 时直接定（不要求常量）——inflate::core::decompress 回拷的三路汇合：只有一条边传进来的判别值
             // 等于比较的那个值，走到 memmove，那条路上长度是常量 4
-            for &pi in &cfg.preds[bi] {
-                let p = cfg.blocks[pi];
+            for p in preds(rw.ssa(), b) {
                 let Some(pt) = rw.ssa().block(p).last_op() else { continue };
                 let is_br = rw.ssa().op(pt).is::<llvm::BrOp>();
                 // 边模式只认 cond_br 的边，前驱不能是 B 自己（自环边：复制的块又用 B 里的值，修补不对，libm 寄存器分配
@@ -498,7 +549,7 @@ impl JumpThreading {
                     // 穿过两个块（同 LLVM threadThroughTwoBasicBlocks）：B 的分支与块参数无关、一边是
                     // 直接 unreachable 的块（越界 / 溢出的 panic），另一边 C 只有 B 一个前驱、C 的分支由 B 的块参数定——hex decode
                     // 的判别值合流块后面先查一次 enumerate 计数溢出、再判判别值
-                    if self.thread_two(rw, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &incoming, &ops, &env) {
+                    if self.thread_two(rw, r, &headers, pt, b, &cb, &args, &incoming, &ops, &env) {
                         return true;
                     }
                     continue;
@@ -511,12 +562,10 @@ impl JumpThreading {
                     continue;
                 }
                 let (s, t, s_ops) = if c & 1 == 1 { (cb.true_dest, cb.false_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.true_dest, cb.false_dest_operands.clone()) };
-                let Some(si) = cfg.index(s) else { continue };
-                if s == t || cfg.dominates(si, pi) {
+                if s == t || rw.dominators(r).dominates(s, p) {
                     continue;
                 }
-                let _ = t;
-                self.rewrite(rw, r, (p, pt, slot), b, s, &s_ops, &args, &incoming, &ops);
+                self.rewrite(rw, r, (pt, slot), b, s, &s_ops, &args, &incoming, &ops);
                 return true;
                 }
             }
@@ -530,9 +579,8 @@ impl JumpThreading {
         &self,
         rw: &mut PassRewriter<'_, '_>,
         r: RegionId,
-        cfg: &Cfg,
-        headers: &[usize],
-        (p, pt, pi): (BlockId, OpId, usize),
+        headers: &IdSet<BlockId>,
+        pt: OpId,
         b: BlockId,
         cb: &llvm::CondBrOp,
         args: &[ValueId],
@@ -549,8 +597,7 @@ impl JumpThreading {
             return false;
         };
         let _ = cold_side;
-        let Some(ci) = cfg.index(c) else { return false };
-        if !c_ops_in.is_empty() || cfg.preds[ci] != [cfg.index(b).unwrap_or(usize::MAX)] || headers.contains(&ci) || c == b {
+        if !c_ops_in.is_empty() || !only_from(rw.ssa(), c, b) || headers.contains(&c) || c == b {
             return false;
         }
         let Some(ct) = rw.ssa().block(c).last_op() else { return false };
@@ -566,10 +613,9 @@ impl JumpThreading {
         }
         let (s, s_ops) = if k & 1 == 1 { (ccb.true_dest, ccb.true_dest_operands) } else { (ccb.false_dest, ccb.false_dest_operands) };
         // S 可以支配 P（S 是循环头、这条路回到循环开头：多出一条回边，SSA 修补照样处理环）
-        if s == c || s == b || cfg.index(s).is_none() {
+        if s == c || s == b {
             return false;
         }
-        let _ = pi;
         // B、C 里定义、在两块外有用处的值
         let outside = |ssa: &StaticSingleAssignment<'_>, defs: Vec<ValueId>| -> Vec<(ValueId, Vec<mlircontext::Use>)> {
             defs.into_iter()
@@ -600,16 +646,13 @@ impl JumpThreading {
         rw.create_at(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nc));
         rw.set_branch_operands(pt, 0, Vec::new());
         rw.set_successor(pt, 0, nb);
-        let _ = p;
         // SSA 修补
-        let Some(cfg2) = rw.analyses().cfg(r) else { return true };
-        for (defs, db, cb_) in [(bo, b, nb), (co, c, nc)] {
-            let (Some(di), Some(ni)) = (cfg2.index(db), cfg2.index(cb_)) else { continue };
+        for (defs, from, copy) in [(bo, b, nb), (co, c, nc)] {
             for (x, _) in defs {
-                let mut up = Updater { cfg: &cfg2, b: di, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
+                let mut up = Updater { r, b: from, nb: copy, x, xc: map.value(x), memo: IdMap::default(), poison: None };
                 let mut kept = Vec::new();
                 while let Some(u) = current_uses(rw.ssa(), x, r, &[b, c, nb, nc]).into_iter().find(|u| !kept.contains(&u.op)) {
-                    let Some(ub) = block_in(rw.ssa(), u.op, r).and_then(|q| cfg2.index(q)) else {
+                    let Some(ub) = block_in(rw.ssa(), u.op, r) else {
                         kept.push(u.op);
                         continue;
                     };
@@ -631,7 +674,7 @@ impl JumpThreading {
         &self,
         rw: &mut PassRewriter<'_, '_>,
         r: RegionId,
-        (_p, pt, slot): (BlockId, OpId, usize),
+        (pt, slot): (OpId, usize),
         b: BlockId,
         s: BlockId,
         s_ops: &[ValueId],
@@ -661,13 +704,11 @@ impl JumpThreading {
         rw.set_branch_operands(pt, slot, Vec::new());
         rw.set_successor(pt, slot, nb);
         // 3. SSA 修补
-        let Some(cfg) = rw.analyses().cfg(r) else { return };
-        let (Some(bi), Some(ni)) = (cfg.index(b), cfg.index(nb)) else { return };
         for (x, _) in outside {
-            let mut up = Updater { cfg: &cfg, b: bi, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
+            let mut up = Updater { r, b, nb, x, xc: map.value(x), memo: IdMap::default(), poison: None };
             let mut kept = Vec::new();
             while let Some(u) = current_uses(rw.ssa(), x, r, &[b, nb]).into_iter().find(|u| !kept.contains(&u.op)) {
-                let Some(ub) = block_in(rw.ssa(), u.op, r).and_then(|q| cfg.index(q)) else {
+                let Some(ub) = block_in(rw.ssa(), u.op, r) else {
                     kept.push(u.op);
                     continue;
                 };
@@ -696,22 +737,22 @@ fn replace_in(rw: &mut PassRewriter<'_, '_>, o: OpId, x: ValueId, v: ValueId) {
     }
 }
 
-/// 一个值在两个定义（B 里的原值 `x`、复制块里的 `xc`）下的 SSA 修补
-struct Updater<'u> {
-    cfg: &'u Cfg,
-    b: usize,
-    nb: usize,
+/// 一个值在两个定义（B 里的原值 `x`、复制块里的 `xc`）下的 SSA 修补。控制流已经改好，修补时不再动
+struct Updater {
+    r: RegionId,
+    b: BlockId,
+    nb: BlockId,
     x: ValueId,
     xc: ValueId,
     /// 块入口的值
-    memo: IdMap<usize, ValueId>,
+    memo: IdMap<BlockId, ValueId>,
     /// 两个定义都到不了的地方（函数入口）用的 poison（建在入口块开头，支配一切）
     poison: Option<ValueId>,
 }
 
-impl Updater<'_> {
+impl Updater {
     /// 块 `q` 末尾的值，是两个定义之一时
-    fn defined(&self, q: usize) -> Option<ValueId> {
+    fn defined(&self, q: BlockId) -> Option<ValueId> {
         if q == self.b {
             Some(self.x)
         } else {
@@ -720,7 +761,7 @@ impl Updater<'_> {
     }
 
     /// 块 `u` 入口的值；多个前驱汇合的块加块参数，接各前驱末尾的值
-    fn value_in(&mut self, rw: &mut PassRewriter<'_, '_>, u: usize) -> ValueId {
+    fn value_in(&mut self, rw: &mut PassRewriter<'_, '_>, u: BlockId) -> ValueId {
         let branches = rw.behaviors().branch();
         // 还没接上值的入边（汇合块，前驱），后进先出
         let mut edges = Vec::new();
@@ -730,12 +771,11 @@ impl Updater<'_> {
                 Some(v) => v,
                 None => self.reaching(rw, q, &mut edges),
             };
-            let (ub, qb) = (self.cfg.blocks[u], self.cfg.blocks[q]);
-            let Some(term) = rw.ssa().block(qb).last_op() else { continue };
+            let Some(term) = rw.ssa().block(q).last_op() else { continue };
             if !branches.is_branch(rw.ssa(), term) {
                 continue;
             }
-            let slots: Vec<usize> = rw.ssa().op(term).successors().iter().enumerate().filter(|&(_, &x)| x == ub).map(|(i, _)| i).collect();
+            let slots: Vec<usize> = rw.ssa().op(term).successors().iter().enumerate().filter(|&(_, &x)| x == u).map(|(i, _)| i).collect();
             for i in slots {
                 let mut ins = branches.operands(rw.ssa(), term, i).unwrap_or_default();
                 ins.push(v);
@@ -747,26 +787,25 @@ impl Updater<'_> {
 
     /// 到达块 `u` 入口的值：只有一个前驱就往上走，直到碰到定义、已知的块、函数入口或汇合块。汇合块在这里加块参数
     /// （先登记，环上不重复加），它的各条入边放进 `edges`
-    fn reaching(&mut self, rw: &mut PassRewriter<'_, '_>, mut u: usize, edges: &mut Vec<(usize, usize)>) -> ValueId {
-        let cfg = self.cfg;
+    fn reaching(&mut self, rw: &mut PassRewriter<'_, '_>, mut u: BlockId, edges: &mut Vec<(BlockId, BlockId)>) -> ValueId {
         let mut passed = Vec::new();
         let v = loop {
             if let Some(&v) = self.memo.get(&u) {
                 break v;
             }
-            match cfg.preds[u].as_slice() {
+            match preds(rw.ssa(), u)[..] {
                 [] => break self.poison(rw),
-                &[q] => {
+                [q] => {
                     passed.push(u);
                     // 走过的块比函数里的还多：在一个从入口走不到的环里绕圈，给哪个值都行
-                    if let Some(v) = self.defined(q).or_else(|| (passed.len() > cfg.blocks.len()).then_some(self.x)) {
+                    if let Some(v) = self.defined(q).or_else(|| (passed.len() > rw.ssa().region(self.r).blocks().len()).then_some(self.x)) {
                         break v;
                     }
                     u = q;
                 }
-                preds => {
+                ref preds => {
                     let ty = rw.ssa().value(self.x).ty();
-                    let a = rw.add_arg(cfg.blocks[u], ty);
+                    let a = rw.add_arg(u, ty);
                     self.memo.insert(u, a);
                     edges.extend(preds.iter().rev().map(|&q| (u, q)));
                     break a;
@@ -785,7 +824,7 @@ impl Updater<'_> {
             return p;
         }
         let ty = rw.ssa().value(self.x).ty();
-        let entry = self.cfg.blocks[0];
+        let entry = rw.ssa().region(self.r).blocks()[0];
         let p = rw.new_value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
         self.poison = Some(p);
         p

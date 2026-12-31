@@ -107,7 +107,7 @@ pub(crate) fn verify(src: &str) -> Result<(), String> {
     let ds = dialects();
     let ctx = context(&ds);
     let mut cfg = ds.parse((&exec(), &ctx), src).map_err(|e| format!("{e:?}"))?;
-    let ssa = StaticSingleAssignment::new(&mut cfg);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).ops().next().expect("有顶层 op");
-    mlirpass::Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))
+    mlirpass::Verifier::new().verify(&ctx, &mut ssa, top).map_err(|e| String::from(e.message()))
 }

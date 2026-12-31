@@ -1,25 +1,59 @@
 //! 支配树 [`DominatorTree`]：一个 region 里，从入口块走到 `b` 必经 `a`，就说 `a` 支配 `b`。
 //!
+//! 同 [`StaticSingleAssignment`]，它只引用着图，自己不存东西。树存在图里，记着建它时的控制流版本：
+//! 引用上图时没有、或版本变了才重建；它在时没人改得了图，所以不会过期。
+//!
 //! 直接支配者用 Semi-NCA（Georgiadis）一遍算出，再给树编一次先序 / 后序号，之后问支配是两次比较。
 //!
 //! 从入口走不到的块没有支配者，不支配别的块，也不被支配；不在这个 region 的块同样。
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
+use core::ops::Deref;
 
-use crate::{BlockId, ControlFlowGraph, IdMap, OpId, RegionId};
+use crate::{BlockId, ControlFlowGraph, IdMap, OpId, RegionId, StaticSingleAssignment};
 
 /// 没有：走不到的块，或还没编号
 const NONE: usize = usize::MAX;
 
-/// 一个 region 的支配树，由控制流图推出。引用着图，图改不了，所以不会过期；改了图就重建
-#[derive(Debug, Clone)]
-pub struct DominatorTree<'c> {
-    cfg: &'c ControlFlowGraph,
+/// 一个 region 的支配树，引用着 IR：`S` 为 `&mut ControlFlowGraph`，或带着它的 `&mut StaticSingleAssignment`
+/// （[`dominators`](crate::StaticSingleAssignment::dominators) 给出，经 [`ir`](Self::ir) 照常读值的定义与使用）。
+///
+/// 引用着图时，图不能从别处改：
+///
+/// ```compile_fail,E0499
+/// # use mlircontext::{Context, ControlFlowGraph, DominatorTree};
+/// # let mut cfg = ControlFlowGraph::new(&Context::new());
+/// # let r = cfg.create_region();
+/// let dt = DominatorTree::new(&mut cfg, r);
+/// cfg.create_block();
+/// dt.region();
+/// ```
+pub struct DominatorTree<S> {
+    ir: S,
     region: RegionId,
-    /// region 里的块，下标即序号，0 为入口
-    blocks: Vec<BlockId>,
-    index: IdMap<BlockId, usize>,
+    /// 树在 [`Trees::all`] 里的位置
+    at: usize,
+}
+
+impl<S: AsRef<ControlFlowGraph>> fmt::Debug for DominatorTree<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DominatorTree").field("region", &self.region).field("tree", self.tree()).finish_non_exhaustive()
+    }
+}
+
+/// 图里存着的各 region 的树，都是同一个控制流版本的
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Trees {
+    version: u64,
+    of: IdMap<RegionId, usize>,
+    all: Vec<Tree>,
+}
+
+/// 一棵树。块用在 region 里的序号表示，0 为入口
+#[derive(Debug, Clone)]
+struct Tree {
     /// 前驱：第 `i` 块的是 `preds.of(i)`，按前驱的序号；重复的边照留
     preds: Lists,
     /// 直接支配者；入口指向自己，走不到的为 [`NONE`]
@@ -63,25 +97,25 @@ impl Lists {
     }
 }
 
-impl<'c> DominatorTree<'c> {
+impl Tree {
     /// `region` 的支配树；region 没有块时是空的
-    pub fn new(cfg: &'c ControlFlowGraph, region: RegionId) -> Self {
-        let blocks = cfg.region(region).blocks().to_vec();
+    fn build(cfg: &ControlFlowGraph, region: RegionId) -> Self {
+        let blocks = cfg.region(region).blocks();
         let n = blocks.len();
-        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-        let succs: Vec<(usize, usize)> = blocks.iter().enumerate().flat_map(|(i, &b)| cfg.block(b).successors().iter().filter_map(|s| index.get(s)).map(move |&s| (i, s))).collect();
+        let within = |b: BlockId| cfg.block(b).parent() == Some(region);
+        let succs: Vec<(usize, usize)> = (0..n).flat_map(|i| cfg.block(blocks[i]).successors().iter().filter(|&&s| within(s)).map(move |&s| (i, cfg.block(s).index()))).collect();
         let preds = Lists::new(n, succs.iter().map(|&(a, b)| (b, a)));
         let walk = Walk::new(n, &Lists::new(n, succs.iter().copied()));
         let idom = walk.idoms(n, &preds);
         let kids = Lists::new(n, idom.iter().enumerate().skip(1).filter(|x| *x.1 != NONE).map(|(v, &d)| (d, v)));
-        let mut t = Self { cfg, region, blocks, index, preds, idom, rpo: walk.rpo, pre: vec![NONE; n], post: vec![NONE; n], depth: vec![0; n], kids };
+        let mut t = Self { preds, idom, rpo: walk.rpo, pre: vec![NONE; n], post: vec![NONE; n], depth: vec![0; n], kids };
         t.number();
         t
     }
 
     /// 给树编先序、后序号与深度
     fn number(&mut self) {
-        if self.blocks.is_empty() {
+        if self.idom.is_empty() {
             return;
         }
         let (mut pre, mut post) = (0, 0);
@@ -103,10 +137,54 @@ impl<'c> DominatorTree<'c> {
         }
     }
 
-    /// 它引用的控制流图
+}
+
+impl<'c> DominatorTree<&'c mut ControlFlowGraph> {
+    /// 引用着 `cfg`；图里还没有 `region` 在当前控制流版本下的树时建好
+    pub fn new(cfg: &'c mut ControlFlowGraph, region: RegionId) -> Self {
+        let at = Trees::ready(cfg, region);
+        Self { ir: cfg, region, at }
+    }
+}
+
+impl Trees {
+    /// 使 `cfg` 里有 `region` 在当前控制流版本下的树，给出它在 [`Trees::all`] 里的位置
+    fn ready(cfg: &mut ControlFlowGraph, region: RegionId) -> usize {
+        if cfg.trees.version != cfg.version() {
+            cfg.trees = Trees { version: cfg.version(), ..Trees::default() };
+        }
+        cfg.trees.of.get(&region).copied().unwrap_or_else(|| {
+            let tree = Tree::build(cfg, region);
+            let at = cfg.trees.all.len();
+            cfg.trees.all.push(tree);
+            cfg.trees.of.insert(region, at);
+            at
+        })
+    }
+}
+
+impl<'s, 'c> DominatorTree<&'s mut StaticSingleAssignment<'c>> {
+    /// 见 [`StaticSingleAssignment::dominators`]
+    pub(crate) fn over(ssa: &'s mut StaticSingleAssignment<'c>, region: RegionId) -> Self {
+        let at = Trees::ready(ssa.graph(), region);
+        Self { ir: ssa, region, at }
+    }
+}
+
+impl<S: AsRef<ControlFlowGraph>> DominatorTree<S> {
+
     #[inline]
-    pub fn cfg(&self) -> &'c ControlFlowGraph {
-        self.cfg
+    fn tree(&self) -> &Tree {
+        &self.ir.as_ref().trees.all[self.at]
+    }
+
+    /// 它引用的 IR，只读
+    #[inline]
+    pub fn ir(&self) -> &S::Target
+    where
+        S: Deref,
+    {
+        &self.ir
     }
 
     #[inline]
@@ -114,10 +192,17 @@ impl<'c> DominatorTree<'c> {
         self.region
     }
 
+    /// region 里的块，下标即序号
+    #[inline]
+    fn blocks(&self) -> &[BlockId] {
+        self.ir.as_ref().region(self.region).blocks()
+    }
+
     /// `b` 的序号，要走得到
     #[inline]
     fn at(&self, b: BlockId) -> Option<usize> {
-        self.index.get(&b).copied().filter(|&i| self.idom[i] != NONE)
+        let b = self.ir.as_ref().block(b);
+        (b.exists() && b.parent() == Some(self.region)).then(|| b.index()).filter(|&i| self.tree().idom[i] != NONE)
     }
 
     /// 从入口走得到 `b`
@@ -130,14 +215,14 @@ impl<'c> DominatorTree<'c> {
     #[inline]
     pub fn idom(&self, b: BlockId) -> Option<BlockId> {
         let i = self.at(b)?;
-        (i != 0).then(|| self.blocks[self.idom[i]])
+        (i != 0).then(|| self.blocks()[self.tree().idom[i]])
     }
 
     /// `a` 支配 `b`；走得到的块支配自己
     #[inline]
     pub fn dominates(&self, a: BlockId, b: BlockId) -> bool {
         let (Some(a), Some(b)) = (self.at(a), self.at(b)) else { return false };
-        self.pre[a] <= self.pre[b] && self.post[b] <= self.post[a]
+        self.tree().pre[a] <= self.tree().pre[b] && self.tree().post[b] <= self.tree().post[a]
     }
 
     /// `a` 支配 `b`，且不是同一块
@@ -150,61 +235,61 @@ impl<'c> DominatorTree<'c> {
     pub fn nearest_common(&self, a: BlockId, b: BlockId) -> Option<BlockId> {
         let (mut a, mut b) = (self.at(a)?, self.at(b)?);
         while a != b {
-            if self.depth[a] < self.depth[b] {
+            if self.tree().depth[a] < self.tree().depth[b] {
                 core::mem::swap(&mut a, &mut b);
             }
-            a = self.idom[a];
+            a = self.tree().idom[a];
         }
-        Some(self.blocks[a])
+        Some(self.blocks()[a])
     }
 
     /// 在树上的深度，入口为 0
     #[inline]
     pub fn depth(&self, b: BlockId) -> Option<usize> {
-        self.at(b).map(|i| self.depth[i])
+        self.at(b).map(|i| self.tree().depth[i])
     }
 
     /// 在树上的先序号：按它排，支配者总在前
     #[inline]
     pub fn preorder(&self, b: BlockId) -> Option<usize> {
-        self.at(b).map(|i| self.pre[i])
+        self.at(b).map(|i| self.tree().pre[i])
     }
 
     /// `b` 支配几块，含自己；走不到的为 0
     pub fn subtree_len(&self, b: BlockId) -> usize {
         // 比它先出去的，是比它先进来的去掉还没出去的祖先，再加上它的后代
-        self.at(b).map_or(0, |i| self.post[i] + self.depth[i] + 1 - self.pre[i])
+        self.at(b).map_or(0, |i| self.tree().post[i] + self.tree().depth[i] + 1 - self.tree().pre[i])
     }
 
     /// `b` 直接支配的块，按在 region 里的次序
     pub fn children(&self, b: BlockId) -> impl Iterator<Item = BlockId> + '_ {
-        self.at(b).into_iter().flat_map(|i| self.kids.of(i)).map(|&i| self.blocks[i])
+        self.at(b).into_iter().flat_map(|i| self.tree().kids.of(i)).map(|&i| self.blocks()[i])
     }
 
     /// 走得到的块，逆后序：入口在前，块总在支配它的块之后
     pub fn reverse_postorder(&self) -> impl ExactSizeIterator<Item = BlockId> + '_ {
-        self.rpo.iter().map(|&i| self.blocks[i])
+        self.tree().rpo.iter().map(|&i| self.blocks()[i])
     }
 
     /// 各块的支配边界：`x` 在 `b` 的边界里，是说 `b` 支配 `x` 的某个前驱，却不严格支配 `x`。放块参数时用。
     /// 只列边界不空的块
     pub fn frontiers(&self) -> IdMap<BlockId, Vec<BlockId>> {
         let mut out: IdMap<BlockId, Vec<BlockId>> = IdMap::default();
-        for &x in &self.rpo {
-            for &p in self.preds.of(x).iter().filter(|&&p| self.idom[p] != NONE) {
+        for &x in &self.tree().rpo {
+            for &p in self.tree().preds.of(x).iter().filter(|&&p| self.tree().idom[p] != NONE) {
                 let mut r = p;
                 // 入口没有直接支配者：爬到树根为止
-                while x == 0 || r != self.idom[x] {
-                    let df = out.entry(self.blocks[r]).or_default();
+                while x == 0 || r != self.tree().idom[x] {
+                    let df = out.entry(self.blocks()[r]).or_default();
                     // 同一个 `x` 是连着放的，看末尾就知道放过没有；放过则再往上也都放过
-                    if df.last() == Some(&self.blocks[x]) {
+                    if df.last() == Some(&self.blocks()[x]) {
                         break;
                     }
-                    df.push(self.blocks[x]);
+                    df.push(self.blocks()[x]);
                     if r == 0 {
                         break;
                     }
-                    r = self.idom[r];
+                    r = self.tree().idom[r];
                 }
             }
         }
@@ -214,7 +299,7 @@ impl<'c> DominatorTree<'c> {
     /// op `a` 严格支配 op `b`：同块时 `a` 在前，不同块时块支配。`a` 须直接在这个 region 里；`b` 可以在更里层，
     /// 在 `a` 里面也算
     pub fn op_properly_dominates(&self, a: OpId, b: OpId) -> bool {
-        let cfg = self.cfg;
+        let cfg = self.ir.as_ref();
         let block = |o: OpId| cfg.op(o).parent_block().filter(|&x| cfg.block(x).parent() == Some(self.region));
         let Some(home) = block(a) else { return false };
         // `b` 提到这一层来比
@@ -347,8 +432,9 @@ mod tests {
     }
 
     /// 逐项按定义核对
-    fn check(cfg: &ControlFlowGraph, r: RegionId) {
+    fn check(cfg: &mut ControlFlowGraph, r: RegionId) {
         let t = DominatorTree::new(cfg, r);
+        let cfg = t.ir();
         let blocks = cfg.region(r).blocks();
         let all = reach(cfg, blocks[0], None);
         let doms = |a: BlockId, b: BlockId| all.contains(&a) && all.contains(&b) && (a == b || !reach(cfg, blocks[0], Some(a)).contains(&b));
@@ -394,8 +480,8 @@ mod tests {
             &[&[]],
         ];
         for succs in cases {
-            let (cfg, r, _) = graph(succs);
-            check(&cfg, r);
+            let (mut cfg, r, _) = graph(succs);
+            check(&mut cfg, r);
         }
     }
 
@@ -411,8 +497,8 @@ mod tests {
         for _ in 0..300 {
             let n = 1 + next(9);
             let succs: Vec<Vec<usize>> = (0..n).map(|_| (0..next(4)).map(|_| next(n)).collect()).collect();
-            let (cfg, r, _) = graph(&succs.iter().map(|s| &s[..]).collect::<Vec<_>>());
-            check(&cfg, r);
+            let (mut cfg, r, _) = graph(&succs.iter().map(|s| &s[..]).collect::<Vec<_>>());
+            check(&mut cfg, r);
         }
     }
 
@@ -422,7 +508,7 @@ mod tests {
         let mut cfg = ControlFlowGraph::new(&Context::new());
         let r = cfg.create_region();
         let (_, _, b) = graph(&[&[]]);
-        let t = DominatorTree::new(&cfg, r);
+        let t = DominatorTree::new(&mut cfg, r);
         assert!(!t.reachable(b[0]) && !t.dominates(b[0], b[0]) && t.idom(b[0]).is_none() && t.reverse_postorder().len() == 0);
         assert_eq!((t.subtree_len(b[0]), t.children(b[0]).count(), t.frontiers().len()), (0, 0, 0));
     }
@@ -430,11 +516,11 @@ mod tests {
     #[test]
     fn rebuilt_after_an_edit() {
         let (mut cfg, r, b) = graph(&[&[1, 2], &[3], &[3], &[]]);
-        assert!(!DominatorTree::new(&cfg, r).dominates(b[1], b[3]));
+        assert!(!DominatorTree::new(&mut cfg, r).dominates(b[1], b[3]));
         // 入口只剩去块 1 的边
         let o = cfg.block(b[0]).last_op().unwrap();
         cfg.op_mut(o).set_successors(&[b[1]], &[1]);
-        let t = DominatorTree::new(&cfg, r);
+        let t = DominatorTree::new(&mut cfg, r);
         assert!(t.dominates(b[1], b[3]) && !t.reachable(b[2]) && t.region() == r);
     }
 
@@ -453,12 +539,33 @@ mod tests {
         let x = cfg.region_mut(inner_region).add_block();
         let inner = cfg.create(Operation::default());
         cfg.op_mut(inner).insert(At::End(x));
-        let t = DominatorTree::new(&cfg, r);
+        let t = DominatorTree::new(&mut cfg, r);
         let dom = |a, b| t.op_properly_dominates(a, b);
         assert!(dom(first, inner) && dom(outer, inner) && dom(first, side));
         assert!(!dom(inner, first), "a 不直接在这个 region 里");
         assert!(!dom(side, inner) && !dom(outer, first) && !dom(first, first));
-        let last = cfg.block(b[0]).last_op().unwrap();
+        let last = t.ir().block(b[0]).last_op().unwrap();
         assert!(dom(first, last) && !dom(last, first));
+    }
+
+    /// 树留在图里：只改内容时接着用，控制流变了才重建；各 region 各一棵，从 SSA 上取的是同一棵
+    #[test]
+    fn kept_in_the_graph() {
+        let (mut cfg, r, b) = graph(&[&[1, 2], &[3], &[3], &[]]);
+        let other = cfg.create_region();
+        let kept = |cfg: &ControlFlowGraph| cfg.trees.of.len();
+        assert_eq!(kept(&cfg), 0);
+        DominatorTree::new(&mut cfg, r);
+        DominatorTree::new(&mut cfg, other);
+        assert_eq!(kept(&cfg), 2);
+        let t = cfg.block(b[0]).last_op().unwrap();
+        cfg.op_mut(t).edit(|o, ctx| o.set_attr(ctx.sym("x"), ctx.attr(crate::AttrData::Unit)));
+        let mut ssa = StaticSingleAssignment::new(&mut cfg);
+        let dt = ssa.dominators(r);
+        assert!(dt.dominates(b[0], b[3]) && dt.ir().undefined().next().is_none(), "树在时照常读 SSA");
+        assert_eq!(kept(&cfg), 2, "控制流没变，两棵都还作数");
+        cfg.region_mut(r).add_block();
+        assert!(DominatorTree::new(&mut cfg, r).dominates(b[0], b[3]));
+        assert_eq!(kept(&cfg), 1, "控制流变了，旧的都不作数");
     }
 }

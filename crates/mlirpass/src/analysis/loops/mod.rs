@@ -1,5 +1,6 @@
-//! llvm 方言控制流图上的自然循环（循环优化共用）：块的前驱后继、支配关系、回边、循环体、入口边、出口。
-//! 块用 region 里的序号表示，0 为入口。
+//! 自然循环（循环优化共用）：头、回边、循环体、入口边、出口。块都用 `BlockId` 表示，支配关系从 `rw.dominators(region)` 来。
+//!
+//! [`Loop`] 是建它那一刻的答案：要用的先查好，再改 IR；改了控制流之后重新取。
 
 mod backedges;
 mod induction;
@@ -11,214 +12,110 @@ use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
-use mlircontext::StaticSingleAssignment;
-
-use moremath::DomTree;
+use mlircontext::{BlockId, ControlFlowGraph, DominatorTree, IdMap, IdSet, OpId, RegionId, StaticSingleAssignment, ValueId};
 
 use crate::Branches;
-
-/// 一个 region 的控制流图
-pub(crate) struct Cfg {
-    pub(crate) blocks: Vec<BlockId>,
-    pub(crate) succs: Vec<Vec<usize>>,
-    pub(crate) preds: Vec<Vec<usize>>,
-    /// 支配树（块序号）
-    dom: DomTree,
-    index: IdMap<BlockId, usize>,
-}
-
-/// 一个 region 的控制流图（按序号）：[`Cfg`] 与驱动缓存的 [`DomFacts`](crate::behaviors::DomFacts) 都能给；只看可达性的
-/// 地方对两者结果相同（DomFacts 的后继没去重，重复边不影响可达性）
-pub(crate) trait Flow {
-    fn len(&self) -> usize;
-    fn succs(&self, i: usize) -> &[usize];
-    fn preds(&self, i: usize) -> &[usize];
-    fn block(&self, i: usize) -> BlockId;
-}
-
-impl Flow for Cfg {
-    fn len(&self) -> usize {
-        self.blocks.len()
-    }
-    fn succs(&self, i: usize) -> &[usize] {
-        &self.succs[i]
-    }
-    fn preds(&self, i: usize) -> &[usize] {
-        &self.preds[i]
-    }
-    fn block(&self, i: usize) -> BlockId {
-        self.blocks[i]
-    }
-}
-
-impl Flow for crate::behaviors::DomFacts {
-    fn len(&self) -> usize {
-        crate::behaviors::DomFacts::len(self)
-    }
-    fn succs(&self, i: usize) -> &[usize] {
-        crate::behaviors::DomFacts::succs(self, i)
-    }
-    fn preds(&self, i: usize) -> &[usize] {
-        crate::behaviors::DomFacts::preds(self, i)
-    }
-    fn block(&self, i: usize) -> BlockId {
-        crate::behaviors::DomFacts::block(self, i)
-    }
-}
-
-impl Cfg {
-    pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, r: RegionId) -> Option<Self> {
-        let blocks = ssa.region(r).blocks().to_vec();
-        if blocks.is_empty() {
-            return None;
-        }
-        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-        let succs: Vec<Vec<usize>> = blocks
-            .iter()
-            .map(|&b| {
-                let mut v: Vec<usize> = ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|s| index.get(s).copied()).collect());
-                v.sort_unstable();
-                v.dedup();
-                v
-            })
-            .collect();
-        let mut preds = vec![Vec::new(); blocks.len()];
-        for (v, ss) in succs.iter().enumerate() {
-            for &s in ss {
-                preds[s].push(v);
-            }
-        }
-        let dom = DomTree::new(&succs[..], 0);
-        Some(Self { blocks, succs, preds, dom, index })
-    }
-
-    /// 块 `b` 的序号
-    pub(crate) fn index(&self, b: BlockId) -> Option<usize> {
-        self.index.get(&b).copied()
-    }
-
-    /// 从入口走得到
-    pub(crate) fn reachable(&self, b: usize) -> bool {
-        self.dom.reachable(b)
-    }
-
-    /// `b` 的直接支配者（入口和走不到的块为 `None`）
-    pub(crate) fn idom(&self, b: usize) -> Option<usize> {
-        self.dom.idom(b)
-    }
-
-    /// `a` 支配 `b`（都走得到）
-    pub(crate) fn dominates(&self, a: usize, b: usize) -> bool {
-        self.dom.dominates(a, b)
-    }
-
-    /// `blocks` 按支配树先序排好（先定义后使用）
-    pub(crate) fn dom_order(&self, blocks: &[usize]) -> Vec<usize> {
-        let mut v = blocks.to_vec();
-        v.sort_by_key(|&b| self.dom.preorder(b).unwrap_or(usize::MAX));
-        v
-    }
-}
-
-/// 块与边相同，支配树就相同
-impl PartialEq for Cfg {
-    fn eq(&self, o: &Self) -> bool {
-        self.blocks == o.blocks && self.succs == o.succs
-    }
-}
 
 /// 自然循环
 #[derive(PartialEq)]
 pub(crate) struct Loop {
-    pub(crate) header: usize,
-    /// 回边的起点
-    pub(crate) latches: Vec<usize>,
-    /// 循环里的块（含头），升序
-    pub(crate) body: Vec<usize>,
+    pub(crate) header: BlockId,
+    /// 回边的起点，按块在 region 里的次序
+    pub(crate) latches: Vec<BlockId>,
+    /// 循环里的块（含头），按块在 region 里的次序
+    pub(crate) body: Vec<BlockId>,
+    /// 从循环外进头的唯一前驱（只算走得到的）
+    pub(crate) entering: Option<BlockId>,
+    /// 出口：循环外、有循环里前驱的块，按块在 region 里的次序
+    pub(crate) exits: Vec<BlockId>,
+    /// 同 `body`，查有没有
+    inside: IdSet<BlockId>,
 }
 
 impl Loop {
-    pub(crate) fn contains(&self, b: usize) -> bool {
-        self.body.binary_search(&b).is_ok()
+    pub(crate) fn contains(&self, b: BlockId) -> bool {
+        self.inside.contains(&b)
+    }
+}
+
+/// 一个 region 里走得到的块之间的前驱（按序号，升序不重复）；算循环时临时用
+struct Preds<'r> {
+    blocks: &'r [BlockId],
+    of: Vec<Vec<usize>>,
+}
+
+impl<'r> Preds<'r> {
+    fn new<S: AsRef<ControlFlowGraph>>(cfg: &'r ControlFlowGraph, dt: &DominatorTree<S>) -> Self {
+        let blocks = cfg.region(dt.region()).blocks();
+        let mut of = vec![Vec::new(); blocks.len()];
+        for (i, &b) in blocks.iter().enumerate().filter(|x| dt.reachable(*x.1)) {
+            for &s in cfg.block(b).successors() {
+                let p: &mut Vec<usize> = &mut of[cfg.block(s).index()];
+                if p.last() != Some(&i) {
+                    p.push(i);
+                }
+            }
+        }
+        Self { blocks, of }
     }
 
-    /// 从循环外进头的唯一前驱
-    pub(crate) fn entering(&self, cfg: &Cfg) -> Option<usize> {
-        let mut outside = cfg.preds[self.header].iter().copied().filter(|&p| !self.contains(p) && cfg.reachable(p));
-        let p = outside.next()?;
-        outside.next().is_none().then_some(p)
-    }
-
-    /// 回边 `latch` → 头 这一条回边自己的循环体：头与不经过头能走到 `latch` 的（走得到的）块，升序。
-    /// 同一个头的各条回边分开算（寄存器分配的冷边外移按单条回边的循环判断）；[`Loop::body`] 是它们的并
-    pub(crate) fn latch_body(&self, cfg: &Cfg, latch: usize) -> Vec<usize> {
-        let mut seen = vec![false; cfg.blocks.len()];
-        seen[self.header] = true;
-        let mut body = vec![self.header];
-        let mut stack = vec![latch];
+    /// 头 `h` 与不经过它能走到 `from` 的块，升序。`mark` 按轮次 `round` 复用，不清零
+    fn body(&self, h: usize, from: &[usize], mark: &mut [usize], round: usize) -> Vec<usize> {
+        mark[h] = round;
+        let mut body = vec![h];
+        let mut stack = from.to_vec();
         while let Some(x) = stack.pop() {
-            if seen[x] {
+            if mark[x] == round {
                 continue;
             }
-            seen[x] = true;
+            mark[x] = round;
             body.push(x);
-            stack.extend(cfg.preds[x].iter().copied().filter(|&p| cfg.reachable(p) && !seen[p]));
+            stack.extend(self.of[x].iter().copied().filter(|&p| mark[p] != round));
         }
         body.sort_unstable();
         body
     }
 
-    /// 出口：循环外、有循环里前驱的块，升序
-    pub(crate) fn exits(&self, cfg: &Cfg) -> Vec<usize> {
-        let mut v: Vec<usize> = self.body.iter().flat_map(|&b| cfg.succs[b].iter().copied()).filter(|&s| !self.contains(s)).collect();
-        v.sort_unstable();
-        v.dedup();
-        v
+    /// 各循环头与它的回边起点
+    fn heads<S: AsRef<ControlFlowGraph>>(&self, dt: &DominatorTree<S>) -> Vec<(usize, Vec<usize>)> {
+        let latches = |h: usize| self.of[h].iter().copied().filter(|&p| dt.dominates(self.blocks[h], self.blocks[p])).collect::<Vec<_>>();
+        (0..self.blocks.len()).map(|h| (h, latches(h))).filter(|x| !x.1.is_empty()).collect()
     }
 }
 
-/// 全部自然循环，里层（块少）的在前。每个循环只走自己的块（标记数组按轮次复用，不按块数清零 / 扫描），
-/// 总代价是各循环体大小之和（dev 档的大函数头多、块多，按头 × 块数会卡死）
-pub(crate) fn loops(cfg: &Cfg) -> Vec<Loop> {
-    let n = cfg.blocks.len();
+/// 全部自然循环，里层（块少）的在前。每个循环只走自己的块，总代价是各循环体大小之和（dev 档的大函数头多、块多，
+/// 按头 × 块数会卡死）
+pub(crate) fn loops<S: AsRef<ControlFlowGraph>>(cfg: &ControlFlowGraph, dt: &DominatorTree<S>) -> Vec<Loop> {
+    let g = Preds::new(cfg, dt);
+    let mut mark = vec![usize::MAX; g.blocks.len()];
+    let name = |v: &[usize]| -> Vec<BlockId> { v.iter().map(|&i| g.blocks[i]).collect() };
     let mut out = Vec::new();
-    let mut mark = vec![usize::MAX; n];
-    for h in 0..n {
-        if !cfg.reachable(h) {
-            continue;
-        }
-        let latches: Vec<usize> = cfg.preds[h].iter().copied().filter(|&p| cfg.dominates(h, p)).collect();
-        if latches.is_empty() {
-            continue;
-        }
-        mark[h] = h;
-        let mut body = vec![h];
-        let mut stack = latches.clone();
-        while let Some(x) = stack.pop() {
-            if mark[x] == h {
-                continue;
-            }
-            mark[x] = h;
-            body.push(x);
-            stack.extend(cfg.preds[x].iter().copied().filter(|&p| cfg.reachable(p) && mark[p] != h));
-        }
-        body.sort_unstable();
-        out.push(Loop { header: h, latches, body });
+    for (h, latches) in g.heads(dt) {
+        let body = g.body(h, &latches, &mut mark, h);
+        let mut outside = g.of[h].iter().filter(|&&p| mark[p] != h);
+        let entering = match (outside.next(), outside.next()) {
+            (Some(&p), None) => Some(g.blocks[p]),
+            _ => None,
+        };
+        let mut exits: Vec<usize> = body.iter().flat_map(|&b| cfg.block(g.blocks[b]).successors()).map(|&s| cfg.block(s).index()).filter(|&s| mark[s] != h).collect();
+        exits.sort_unstable();
+        exits.dedup();
+        let body = name(&body);
+        out.push(Loop { header: g.blocks[h], latches: name(&latches), inside: body.iter().copied().collect(), body, entering, exits: name(&exits) });
     }
     out.sort_by_key(|l| l.body.len());
     out
 }
 
 /// 循环嵌套树（`lps` 是 [`loops`] 的结果）：每块所在的最里层循环，每个循环的直接外层循环（都是 `lps` 的下标）
-pub(crate) fn nest(cfg: &Cfg, lps: &[Loop]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
-    let mut inner = vec![None; cfg.blocks.len()];
+pub(crate) fn nest(lps: &[Loop]) -> (IdMap<BlockId, usize>, Vec<Option<usize>>) {
+    let mut inner: IdMap<BlockId, usize> = IdMap::default();
     let mut parent: Vec<Option<usize>> = vec![None; lps.len()];
     // 块少的先来：块第一次被认领的就是最里层；已被认领的块，把它所在那棵树的根挂到当前循环下
     for (i, l) in lps.iter().enumerate() {
         for &b in &l.body {
-            let Some(mut k) = inner[b] else {
-                inner[b] = Some(i);
+            let Some(&(mut k)) = inner.get(&b) else {
+                inner.insert(b, i);
                 continue;
             };
             while let Some(p) = parent[k] {
@@ -255,14 +152,19 @@ pub(crate) fn block_in(ssa: &StaticSingleAssignment<'_>, mut op: OpId, r: Region
     }
 }
 
-/// 各自然循环的（头，块）：同一个头的每条回边各算一个（[`Loop::latch_body`]）
-pub(crate) fn natural_loops(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Vec<(BlockId, BTreeSet<BlockId>)> {
-    let Some(cfg) = Cfg::new(ssa, region) else { return Vec::new() };
-    let mut out = Vec::new();
-    for l in loops(&cfg) {
-        for &b in &l.latches {
-            out.push((cfg.blocks[l.header], l.latch_body(&cfg, b).into_iter().map(|k| cfg.blocks[k]).collect()));
-        }
-    }
-    out
+/// 各自然循环的（头，块）：同一个头的每条回边各算一个（头与不经过头能走到这条回边起点的块）；寄存器分配的冷边外移按单条回边判断。
+/// 次序同 [`loops`]
+pub(crate) fn natural_loops<S: AsRef<ControlFlowGraph>>(cfg: &ControlFlowGraph, dt: &DominatorTree<S>) -> Vec<(BlockId, BTreeSet<BlockId>)> {
+    let g = Preds::new(cfg, dt);
+    let mut mark = vec![usize::MAX; g.blocks.len()];
+    let mut round = 0;
+    loops(cfg, dt)
+        .iter()
+        .flat_map(|l| l.latches.iter().map(|&b| (l.header, b)))
+        .map(|(h, b)| {
+            round += 1;
+            let body = g.body(cfg.block(h).index(), &[cfg.block(b).index()], &mut mark, round);
+            (h, body.into_iter().map(|i| g.blocks[i]).collect())
+        })
+        .collect()
 }

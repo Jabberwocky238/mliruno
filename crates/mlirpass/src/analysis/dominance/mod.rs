@@ -1,15 +1,8 @@
-//! 支配关系：
-//! - [`RegionDom`]：一个 region 的块图与支配树，按序号查；
-//! - [`BlockDominance`]：跨嵌套 region 的块 / op 支配；
-//! - [`Frontiers`]：支配边界；
-//! - [`DfsDom`]：子节点按 LLVM 编号排列的支配树。
+//! 支配关系里 [`DominatorTree`](mlircontext::DominatorTree)（`rw.dominators(region)`）没有的一层，自己不算支配：
+//! - `block`：跨嵌套 region 的块 / op 支配，是 [`Rewriter`](crate::rewriter::Rewriter) 上的方法；
+//! - `llvm`：LLVM 的约定——走不到的块受所有块支配（[`llvm_dominates`]）、子节点按 LLVM 的编号排（[`llvm_subtrees`]）。
 
 mod block;
-mod dfs;
-mod frontier;
-mod region;
+mod llvm;
 
-pub(crate) use block::BlockDominance;
-pub(crate) use dfs::DfsDom;
-pub(crate) use frontier::Frontiers;
-pub(crate) use region::RegionDom;
+pub(crate) use llvm::{llvm_dominates, llvm_subtrees};

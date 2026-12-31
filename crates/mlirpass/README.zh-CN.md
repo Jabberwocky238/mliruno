@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-mliruno 的 IR 变换层，依赖 `mlircontext`、`mlirformat`、`moremath` 与寄存器分配器 `unoalloc`。负责任意形态的 IR 变换。
+mliruno 的 IR 变换层，依赖 `mlircontext`、`mlirformat` 与寄存器分配器 `unoalloc`。负责任意形态的 IR 变换。
 
 - `Pass`：每个 pass 是一个结构体，在一个 op 上运行；`PassManager` 自身也是 `Pass`，可以嵌套。
 - 原生并行：`PassManager::nest` 让内层管线跑在某类子 op 上，这些子 op 借出成独立的 IR 交给执行器并行处理，
@@ -33,9 +33,9 @@ mliruno 的 IR 变换层，依赖 `mlircontext`、`mlirformat`、`moremath` 与�
 4. IR 变了，缓存按版本号自己判断还作不作数，pass 不用声明。
 
 复杂度：
-- 控制流图、循环从 `rw.analyses()` 取：每个函数一份缓存，相邻的按函数 pass 共用，控制流没变就给现成的。其余分析按函数算一次、反复查；不要在每个 op、每个调用点上重新搜一遍图。
+- 循环从 `rw.loops(region)` 取：每个函数一份缓存，相邻的按函数 pass 共用，控制流没变就给现成的。其余分析按函数算一次、反复查；不要在每个 op、每个调用点上重新搜一遍图。
 - 判重和查找用 `IdSet` / `IdMap`，不用 `Vec::contains`。
 - 改动能推出新结果时就增量更新。例：`Inline` 每个函数用 `BlockSccs::looped` 算一次哪些块在环里；内联进来的调用在不在环里，由调用点和它在被调者里的原块推出，不重算。
-- 只看控制流的分析可以用 `cfg_version` 判断还能不能用（见 `DomMemo`）。
+- 支配关系从 `rw.dominators(region)` 取：树存在图里，控制流变了才重建。树在时不能改 IR，所以先查好再改。
 
 x86、aarch64、riscv 的选指令、调度与寄存器分配由特性 `dialect-x86`、`dialect-aarch64`、`dialect-riscv` 开关，缺省都不开。

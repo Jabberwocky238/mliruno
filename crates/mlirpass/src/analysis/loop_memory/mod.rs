@@ -6,7 +6,7 @@ use mlircontext::{Context, OpId, Traits};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::{Access, AccessKind, AccessResource, Dialects};
 
-use super::{AliasResult, Cfg, FuncAlias, Loop};
+use super::{AliasResult, FuncAlias, Loop};
 use crate::PtrWidth;
 
 /// 判断读能不能提要用的
@@ -29,10 +29,10 @@ pub(crate) struct LoopWrites {
 }
 
 impl<P: PtrWidth> LoopMemory<'_, P> {
-    pub(crate) fn writes(&self, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> LoopWrites {
+    pub(crate) fn writes(&self, ssa: &StaticSingleAssignment<'_>, l: &Loop) -> LoopWrites {
         let mut w = LoopWrites { known: Vec::new(), unknown: false, blind: false, ordered: false };
         for &b in &l.body {
-            for o in ssa.block(cfg.blocks[b]).ops() {
+            for o in ssa.block(b).ops() {
                 for x in ssa.op(o).preorder() {
                     // 机器方言的普通跳转（条件 / 无条件 / 落空）只声明了终结符、没声明访存，但不读写内存；不算访存不明
                     // （尾调用等会调函数的终结符照旧算）
@@ -54,7 +54,7 @@ impl<P: PtrWidth> LoopMemory<'_, P> {
         w
     }
 
-    /// 读 `o` 提到循环外后读到的值不变、提前读不会出错。`always`：`o` 每次进循环都一定执行（见 [`always_runs`]），
+    /// 读 `o` 提到循环外后读到的值不变、提前读不会出错。`always`：`o` 每次进循环都一定执行，
     /// 地址证不出一定能访问也能提——原本就要读，只是提前到前置块
     pub(crate) fn load_hoistable(&self, ssa: &StaticSingleAssignment<'_>, o: OpId, w: &LoopWrites, always: bool) -> bool {
         if w.ordered {

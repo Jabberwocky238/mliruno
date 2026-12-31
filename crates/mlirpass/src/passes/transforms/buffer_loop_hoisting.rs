@@ -16,7 +16,7 @@ use mlircontext::{BlockId, OpId};
 use mlirformat::dialects::memref;
 use mlircontext::At;
 
-use crate::analysis::{BlockDominance, BufferAliases};
+use crate::analysis::BufferAliases;
 use crate::{Pass, PassError, PassRewriter};
 
 /// 把分配提出循环
@@ -67,7 +67,7 @@ fn hoist(rw: &mut PassRewriter<'_, '_>, op: OpId, mode: Mode) {
         v
     };
     for a in allocs {
-        let target = placement(&BufferAliases::new(rw.ssa(), rw.behaviors(), rw.ctx()), a, mode);
+        let target = placement(rw, a, mode);
         if let Some(before) = target {
             rw.move_to(a, At::Before(before));
         }
@@ -87,26 +87,26 @@ impl<E: Executor + Sync> Pass<E> for BufferLoopHoisting {
 }
 
 /// 分配 `a` 要挪到哪个 op 之前；不挪为 `None`
-fn placement(h: &BufferAliases<'_, '_>, a: OpId, mode: Mode) -> Option<OpId> {
-    let ssa = h.ssa;
-    let dom = BlockDominance::new(h.ssa);
-    let home = ssa.op(a).parent_block()?;
-    if !dom.reachable(home) {
+fn placement(rw: &mut PassRewriter<'_, '_>, a: OpId, mode: Mode) -> Option<OpId> {
+    let home = rw.ssa().op(a).parent_block()?;
+    let region = rw.ssa().block(home).parent()?;
+    if !rw.dominators(region).reachable(home) {
         return None;
     }
+    let ssa = rw.ssa();
     let v = ssa.op(a).results()[0];
     // 别名用处的公共支配块
     let mut blocks = alloc::vec![home];
-    for x in h.aliases(v) {
+    for x in BufferAliases::new(ssa, rw.behaviors(), rw.ctx()).aliases(v) {
         blocks.extend(ssa.value(x).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()));
         blocks.extend(ssa.value(x).block());
     }
-    let alias_dominator = dom.nearest_common(&blocks);
     // 动态大小等操作数所在块：取最里层的
+    let sizes: Vec<BlockId> = ssa.op(a).operands().iter().filter_map(|&o| ssa.value(o).block()).collect();
+    let alias_dominator = rw.nearest_common_dominator(&blocks);
     let mut dependency: Option<BlockId> = None;
-    for &o in ssa.op(a).operands() {
-        let Some(b) = ssa.value(o).block() else { continue };
-        if dependency.is_none_or(|d| dom.dominates(d, b)) {
+    for b in sizes {
+        if dependency.is_none_or(|d| rw.block_dominates(d, b)) {
             dependency = Some(b);
         }
     }
@@ -114,7 +114,7 @@ fn placement(h: &BufferAliases<'_, '_>, a: OpId, mode: Mode) -> Option<OpId> {
     let upper = match mode {
         Mode::Loop => dependency,
         Mode::Dominate => match (alias_dominator, dependency) {
-            (Some(d), Some(dep)) if dom.properly_dominates(d, dep) => Some(dep),
+            (Some(d), Some(dep)) if d != dep && rw.block_dominates(d, dep) => Some(dep),
             (d, None) => d,
             (d, _) => d,
         },
@@ -122,21 +122,24 @@ fn placement(h: &BufferAliases<'_, '_>, a: OpId, mode: Mode) -> Option<OpId> {
     let mut current = home;
     let mut placement = home;
     loop {
-        let Some(parent) = ssa.block(current).parent_op() else { break };
-        let Some(parent_block) = ssa.op(parent).parent_block() else { break };
-        if upper.is_some_and(|d| !dom.properly_dominates(d, current)) {
+        let Some(parent) = rw.ssa().block(current).parent_op() else { break };
+        let Some(parent_block) = rw.ssa().op(parent).parent_block() else { break };
+        if upper.is_some_and(|d| d == current || !rw.block_dominates(d, current)) {
             break;
         }
-        let idom = dom.idom(current);
-        if let Some(i) = idom.filter(|&i| dom.properly_dominates(parent_block, i)) {
+        let idom = rw.ssa().block(current).parent().and_then(|r| rw.dominators(r).idom(current));
+        if let Some(i) = idom.filter(|&i| parent_block != i && rw.block_dominates(parent_block, i)) {
             current = i;
             if mode == Mode::Dominate {
                 placement = i;
             }
             continue;
         }
+        // 别名用处的公共支配块支配循环所在块：缓冲区不只在这个循环里用
+        let escapes = mode == Mode::Loop && alias_dominator.is_some_and(|d| rw.block_dominates(d, parent_block));
+        let h = BufferAliases::new(rw.ssa(), rw.behaviors(), rw.ctx());
         let legal = match mode {
-            Mode::Loop => h.sequential_loop(parent) && !alias_dominator.is_some_and(|d| dom.dominates(d, parent_block)),
+            Mode::Loop => !escapes && h.sequential_loop(parent),
             Mode::Dominate => !h.is_loop(parent),
         };
         if !h.known_control_flow(parent) || !legal {
@@ -149,5 +152,6 @@ fn placement(h: &BufferAliases<'_, '_>, a: OpId, mode: Mode) -> Option<OpId> {
         return None;
     }
     // 落脚块里包住原位置的 op
+    let ssa = rw.ssa();
     core::iter::once(a).chain(ssa.op(a).ancestors()).find(|&o| ssa.op(o).parent_block() == Some(placement)).or_else(|| ssa.block(placement).last_op())
 }

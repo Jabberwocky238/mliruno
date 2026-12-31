@@ -33,7 +33,7 @@ use mlirformat::Access;
 
 use crate::consts::case_values;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::analysis::{clobbers, edge_operands, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, RegionDom};
+use crate::analysis::{clobbers, edge_operands, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc};
 use crate::{P64, Pass, PassError, PassRewriter, PtrWidth};
 
 /// 全局值编号：冗余读与分支条件传播
@@ -98,12 +98,17 @@ struct Func<'c, P> {
 
 impl<P: PtrWidth> Func<'_, P> {
     fn region(&mut self, rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId) {
-        if rw.ssa().region(r).blocks().is_empty() {
+        let dt = rw.dominators(r);
+        let blocks = &dt.ir().region(r).blocks().to_vec();
+        if blocks.is_empty() {
             return;
         }
-        let tree = RegionDom::new(rw.ssa(), r);
-        let (blocks, succs, dom) = (&tree.blocks, &tree.succs, &tree.tree);
-        self.bidx = tree.index.clone();
+        // 这里只换值、增删块里的 op，控制流不变：块序号、后继、支配树的子节点先查好（删 op 后再问树要重建）
+        let index = |b: BlockId| dt.ir().block(b).index();
+        let succs: &Vec<Vec<usize>> = &blocks.iter().map(|&b| dt.ir().block(b).successors().iter().map(|&s| index(s)).collect()).collect();
+        let children: Vec<Vec<usize>> = blocks.iter().map(|&b| dt.children(b).map(index).collect()).collect();
+        let reachable: Vec<bool> = blocks.iter().map(|&b| dt.reachable(b)).collect();
+        self.bidx = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
         let mut preds = vec![Vec::new(); blocks.len()];
         for (v, ss) in succs.iter().enumerate() {
             for &s in ss {
@@ -116,10 +121,10 @@ impl<P: PtrWidth> Func<'_, P> {
 
         // 1. 分支条件传播
         for b in 0..n {
-            if !dom.reachable(b) || preds[b].len() != 1 || b == 0 {
+            if !reachable[b] || preds[b].len() != 1 || b == 0 {
                 continue;
             }
-            self.propagate(rw, &tree, preds[b][0], b);
+            self.propagate(rw, r, blocks[preds[b][0]], blocks[b]);
         }
 
         // 2. 冗余读
@@ -127,7 +132,7 @@ impl<P: PtrWidth> Func<'_, P> {
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
             self.loads(rw, &mem, blocks[b], &mut known);
-            for &c in dom.children(b) {
+            for &c in &children[b] {
                 let mut k = known.clone();
                 if preds[c] != [b] && !k.is_empty() {
                     // 写的位置用到时现取：前面块里的读被换掉、删掉后，写的地址可能已改成替换的值（预先取的会指向删掉的值）。
@@ -165,7 +170,7 @@ impl<P: PtrWidth> Func<'_, P> {
         {
             let allocas: Vec<ValueId> = blocks.iter().flat_map(|&b| rw.ssa().block(b).ops().collect::<Vec<_>>()).filter(|&o| rw.ssa().op(o).is::<llvm::AllocaOp>()).map(|o| rw.ssa().op(o).results()[0]).collect();
             for a in allocas {
-                self.sink_store(rw, succs, &preds, &tree, a);
+                self.sink_store(rw, succs, &preds, a);
             }
         }
     }
@@ -177,7 +182,7 @@ impl<P: PtrWidth> Func<'_, P> {
     /// 值就是最后那次 S 写的），也没有 `a` 的生存期标记；从 C 走不回 S 所在块（之后不会再写，捕获出去的指针看到的一直是这个值），
     /// 也走不到任何一个捕获点（含 C 自己）：地址交出去以后槽可能已经被别人改过，在后一个捕获点前补写会冲掉它。
     /// 动了 IR 为真
-    fn sink_store(&self, rw: &mut PassRewriter<'_, '_>, succs: &[Vec<usize>], preds: &[Vec<usize>], tree: &RegionDom, a: ValueId) -> bool {
+    fn sink_store(&self, rw: &mut PassRewriter<'_, '_>, succs: &[Vec<usize>], preds: &[Vec<usize>], a: ValueId) -> bool {
         let mut store: Option<(OpId, llvm::StoreOp)> = None;
         let mut caps: Vec<OpId> = Vec::new();
         let mut lifetimes: Vec<OpId> = Vec::new();
@@ -202,7 +207,7 @@ impl<P: PtrWidth> Func<'_, P> {
         if caps.is_empty() {
             return false;
         }
-        let pos = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b));
+        let pos = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| self.bidx.get(&b).copied());
         let Some(sb) = pos(rw.ssa(), s) else { return false };
         let n = succs.len();
         // 从 S 所在块往后、不再进它能到的块
@@ -217,7 +222,7 @@ impl<P: PtrWidth> Func<'_, P> {
         }
         let def = match rw.ssa().value(sv.value).def() {
             mlircontext::Def::Result(d, _) => pos(rw.ssa(), d),
-            mlircontext::Def::Arg(b, _) => tree.index(b),
+            mlircontext::Def::Arg(b, _) => self.bidx.get(&b).copied(),
             mlircontext::Def::Forward(_) => return false,
         };
         for &c in &caps {
@@ -226,7 +231,7 @@ impl<P: PtrWidth> Func<'_, P> {
                 if !rw.ssa().op(s).is_before(c) {
                     return false;
                 }
-            } else if !(fwd[cb] && tree.dominates(sb, cb)) {
+            } else if !(fwd[cb] && rw.op_properly_dominates(s, c)) {
                 return false;
             }
             // S 到 C 的路上的块：fwd 里倒着走得到 C 的（不含 S 所在块）
@@ -592,10 +597,9 @@ impl<P: PtrWidth> Func<'_, P> {
         false
     }
 
-    /// 由 `from` 的终结符进入 `to`（`to` 只有这一个前驱）：把能确定的值换成常量
-    fn propagate(&mut self, rw: &mut PassRewriter<'_, '_>, tree: &RegionDom, from: usize, to: usize) {
+    /// 由 region `r` 的块 `pb` 的终结符进入 `tb`（`tb` 只有这一个前驱）：把能确定的值换成常量
+    fn propagate(&mut self, rw: &mut PassRewriter<'_, '_>, r: RegionId, pb: BlockId, tb: BlockId) {
         let ctx = self.ctx;
-        let (pb, tb) = (tree.blocks[from], tree.blocks[to]);
         let Some(term) = rw.ssa().block(pb).last_op() else { return };
         let mut facts: Vec<(ValueId, u64)> = Vec::new();
         if let Some(c) = rw.ssa().op(term).get::<llvm::CondBrOp>() {
@@ -656,7 +660,7 @@ impl<P: PtrWidth> Func<'_, P> {
         } else {
             return;
         }
-        // 已知的 i1 是 `xor x, true` 时 x 也已知；用已知 i1 作条件的 select 在 `to` 支配的地方换成
+        // 已知的 i1 是 `xor x, true` 时 x 也已知；用已知 i1 作条件的 select 在 `tb` 支配的地方换成
         // 选中的那一边（同 LLVM GVN propagateEquality + InstCombine 的支配条件 select）。base64 internal_decode：
         // `chunks_exact(32).next()` 的 (ptr, len) 是 `select some, 32, 0`，进了 Some 分支之后切片长度检查 `len >= 16` 仍按 select 算
         let mut i = 0;
@@ -675,7 +679,12 @@ impl<P: PtrWidth> Func<'_, P> {
             }
             i += 1;
         }
-        let dominated = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
+        // 值 `v` 的使用者里，所在的块受 `tb` 支配的
+        let dominated = |rw: &mut PassRewriter<'_, '_>, v: ValueId| -> Vec<OpId> {
+            let dt = rw.dominators(r);
+            let ssa = dt.ir();
+            ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| ssa.op(o).parent_block().is_some_and(|b| dt.dominates(tb, b))).collect()
+        };
         for &(v, k) in &facts {
             if ctx.scalar_int_width(rw.ssa().value(v).ty()) != Some(1) {
                 continue;
@@ -684,10 +693,10 @@ impl<P: PtrWidth> Func<'_, P> {
             for so in sels {
                 let Some(sel) = rw.ssa().op(so).get::<llvm::SelectOp>() else { continue };
                 let arm = if k & 1 == 1 { sel.true_value } else { sel.false_value };
-                let r = rw.ssa().op(so).results()[0];
-                let uses: Vec<OpId> = rw.ssa().value(r).uses().iter().map(|u| u.op).filter(|&o| dominated(rw.ssa(), o)).collect();
+                let res = rw.ssa().op(so).results()[0];
+                let uses = dominated(rw, res);
                 if !uses.is_empty() {
-                    rw.replace_uses_if(r, arm, |u| uses.contains(&u.op));
+                    rw.replace_uses_if(res, arm, |u| uses.contains(&u.op));
                 }
             }
         }
@@ -697,13 +706,11 @@ impl<P: PtrWidth> Func<'_, P> {
             }
             let ty = rw.ssa().value(v).ty();
             let Some(w) = ctx.scalar_int_width(ty) else { continue };
-            let dominated = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
-            if !rw.ssa().value(v).uses().iter().any(|u| dominated(rw.ssa(), u.op)) {
+            let uses = dominated(rw, v);
+            if uses.is_empty() {
                 continue;
             }
             let c = rw.llvm_const_bits(ctx, w, k, At::Start(tb));
-            let at = |ssa: &StaticSingleAssignment<'_>, o: OpId| o != ssa.value(c).defining_op().expect("constant") && dominated(ssa, o);
-            let uses: Vec<_> = rw.ssa().value(v).uses().iter().map(|u| u.op).filter(|&o| at(rw.ssa(), o)).collect();
             rw.replace_uses_if(v, c, |u| uses.contains(&u.op));
         }
     }

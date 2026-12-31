@@ -2014,9 +2014,10 @@ fn process((exec, ctx): (&Exec, &Context), o: &Options, (dialects, behaviors): (
     }
     let verifier = o.verify_ir.then(Verifier::new);
     // 全局校验：错误报在 op 的源位置上（新建的 op 没有源位置时不带位置）
-    let check = |ssa: &StaticSingleAssignment<'_>| -> Result<(), Failure> {
+    let check = |ssa: &mut StaticSingleAssignment<'_>| -> Result<(), Failure> {
         let Some(v) = &verifier else { return Ok(()) };
-        for root in ssa.block(ssa.cfg().top()).ops() {
+        let roots: Vec<_> = ssa.block(ssa.cfg().top()).ops().collect();
+        for root in roots {
             // op 自己的约束（op 定义里的 traits），再做全局校验
             if let Err((op, m)) = dialects.verify((exec, ctx), ssa, root) {
                 let message = m.line(ssa.op(op).name());
@@ -2040,7 +2041,7 @@ fn process((exec, ctx): (&Exec, &Context), o: &Options, (dialects, behaviors): (
         }
         Ok(())
     };
-    check(&ssa)?;
+    check(&mut ssa)?;
     let ran = (|| {
         for pm in build_pipeline(o)? {
             let t = std::time::Instant::now();
@@ -2065,7 +2066,7 @@ fn process((exec, ctx): (&Exec, &Context), o: &Options, (dialects, behaviors): (
         Ok::<(), Failure>(())
     })();
     ran?;
-    check(&ssa)?;
+    check(&mut ssa)?;
     if let (Some(emit), Some(machine)) = (o.emit, o.machine) {
         let t = std::time::Instant::now();
         let out = emit_machine((exec, ctx), emit, machine, dialects, &mut ssa)?;

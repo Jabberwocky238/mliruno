@@ -14,8 +14,6 @@ dialect-riscv = ["mlirformat/dialect-riscv"]
 [dependencies]
 mlirformat = "=0.17.0-stage.4"
 mlircontext = "=0.6.0-stage.5"
-# 仓库外的库（crates.io），只用它的支配树 `DomTree`
-moremath = { version = "=0.2.16", features = ["alloc"] }
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
 unoalloc = { version = "=0.1.5-stage.1", default-features = false }
 # 数学函数的常量折叠：纯 Rust，结果不随主机的 C 库变

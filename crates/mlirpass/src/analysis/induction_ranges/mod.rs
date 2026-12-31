@@ -5,13 +5,13 @@ use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId, Context};
+use mlircontext::{BlockId, Context, DominatorTree, IdMap, IdSet, OpId, ValueId};
 use mlirformat::ApInt;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::ConstQuery;
 
-use super::{block_in, edge_operands, loops, Cfg};
+use super::{block_in, edge_operands, Loop};
 use crate::Branches;
 use crate::behaviors::unsigned_predicate;
 
@@ -86,14 +86,13 @@ const DEPTH: u32 = 8;
 const GROWTH_DEPTH: u32 = 6;
 
 pub(crate) struct InductionRanges<'s, 'a> {
+    dt: &'s DominatorTree<&'s mut StaticSingleAssignment<'a>>,
     ssa: &'s StaticSingleAssignment<'a>,
-    cfg: &'s Cfg,
-    region: RegionId,
     branches: Branches<'s>,
-    /// 块序号 → 进它时成立的条件（`icmp` 的结果，真 / 假）：只有一个前驱、由 `cond_br` 的一边进来
+    /// 按块在 region 里的次序：进它时成立的条件（`icmp` 的结果，真 / 假）：只有一个前驱、由 `cond_br` 的一边进来
     edge: Vec<Option<(ValueId, bool)>>,
     /// 循环头 → （从外面进来的块，回边起点）
-    headers: IdMap<BlockId, (usize, Vec<usize>)>,
+    headers: IdMap<BlockId, (BlockId, &'s [BlockId])>,
     /// 归纳变量的范围（算过的）；算着的记在 `busy`
     ivs: IdMap<ValueId, Option<Range>>,
     /// 计数变量（每条回边都加同号常量、已证不回绕）→ 最小步长的绝对值
@@ -102,43 +101,42 @@ pub(crate) struct InductionRanges<'s, 'a> {
     /// `growth` 正在穿过的内层循环头块参数
     growing: IdSet<ValueId>,
     /// 算过的 `range(v, b, depth)`（不记的话条件链上层层递归是指数级的）
-    memo: BTreeMap<(ValueId, usize, u32), Option<Range>>,
+    memo: BTreeMap<(ValueId, BlockId, u32), Option<Range>>,
 }
 
 impl<'s, 'a> InductionRanges<'s, 'a> {
-    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, cfg: &'s Cfg, region: RegionId, branches: Branches<'s>) -> Self {
-        let edge = (0..cfg.blocks.len())
-            .map(|d| {
-                let [p] = cfg.preds[d].as_slice() else { return None };
-                let t = ssa.block(cfg.blocks[*p]).last_op()?;
-                let br = ssa.op(t).get::<llvm::CondBrOp>()?;
+    /// `lps` 是 `dt` 那个 region 的自然循环
+    pub(crate) fn new(dt: &'s DominatorTree<&'s mut StaticSingleAssignment<'a>>, lps: &'s [Loop], branches: Branches<'s>) -> Self {
+        let ssa = dt.ir();
+        let edge = ssa
+            .region(dt.region())
+            .blocks()
+            .iter()
+            .map(|&d| {
+                let [p] = ssa.block(d).preds() else { return None };
+                let br = ssa.op(p.op).get::<llvm::CondBrOp>()?;
                 if br.true_dest == br.false_dest || !ssa.value(br.condition).defining_op().is_some_and(|o| ssa.op(o).is::<llvm::ICmpOp>()) {
                     return None;
                 }
-                Some((br.condition, br.true_dest == cfg.blocks[d]))
+                Some((br.condition, br.true_dest == d))
             })
             .collect();
-        let mut headers = IdMap::default();
-        for l in loops(cfg) {
-            if let Some(e) = l.entering(cfg) {
-                headers.insert(cfg.blocks[l.header], (e, l.latches));
-            }
-        }
-        Self { ssa, cfg, region, branches, edge, headers, ivs: IdMap::default(), steps: IdMap::default(), busy: IdSet::default(), growing: IdSet::default(), memo: BTreeMap::new() }
+        let headers = lps.iter().filter_map(|l| Some((l.header, (l.entering?, &l.latches[..])))).collect();
+        Self { dt, ssa, branches, edge, headers, ivs: IdMap::default(), steps: IdMap::default(), busy: IdSet::default(), growing: IdSet::default(), memo: BTreeMap::new() }
     }
 
     /// 能定出结果的 `icmp`
     pub(crate) fn decide(mut self, ctx: &Context) -> Vec<(OpId, bool)> {
         let mut out = Vec::new();
-        for b in 0..self.cfg.blocks.len() {
-            if !self.cfg.reachable(b) {
+        let ssa = self.ssa;
+        for &b in ssa.region(self.dt.region()).blocks() {
+            if !self.dt.reachable(b) {
                 continue;
             }
-            let ops: Vec<OpId> = self.ssa.block(self.cfg.blocks[b]).ops().collect();
-            for o in ops {
-                let Some(c) = self.ssa.op(o).get::<llvm::ICmpOp>() else { continue };
-                let Some(w) = ctx.scalar_int_width(self.ssa.value(c.lhs).ty()) else { continue };
-                if self.ssa.const_u64(c.lhs).is_some() && self.ssa.const_u64(c.rhs).is_some() {
+            for o in ssa.block(b).ops() {
+                let Some(c) = ssa.op(o).get::<llvm::ICmpOp>() else { continue };
+                let Some(w) = ctx.scalar_int_width(ssa.value(c.lhs).ty()) else { continue };
+                if ssa.const_u64(c.lhs).is_some() && ssa.const_u64(c.rhs).is_some() {
                     continue;
                 }
                 if let Some(k) = self.overflow_check(ctx, c.predicate, c.lhs, c.rhs, w) {
@@ -195,9 +193,9 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     }
 
     /// 回边 `l → hb` 上 `next`（`= iv + c`，`c > 0`）的上界：由回边自己的条件给出
-    fn latch_bound(&mut self, ctx: &Context, l: usize, hb: BlockId, v: ValueId, next: ValueId, c: u64, init: Range, w: u32) -> Option<u64> {
+    fn latch_bound(&mut self, ctx: &Context, l: BlockId, hb: BlockId, v: ValueId, next: ValueId, c: u64, init: Range, w: u32) -> Option<u64> {
         let ssa = self.ssa;
-        let t = ssa.block(self.cfg.blocks[l]).last_op()?;
+        let t = ssa.block(l).last_op()?;
         let br = ssa.op(t).get::<llvm::CondBrOp>()?;
         if br.true_dest == br.false_dest || (br.true_dest != hb && br.false_dest != hb) {
             return None;
@@ -251,16 +249,16 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
             return None;
         }
         let j = j as usize;
-        if let Some((e, latches)) = self.headers.get(&b).cloned() {
+        if let Some(&(e, latches)) = self.headers.get(&b) {
             if !self.growing.insert(x) {
                 return None;
             }
             let r = (|| {
-                let init = edge_operands(ssa, self.branches, self.cfg.blocks[e], b)?.2.get(j).copied()?;
+                let init = edge_operands(ssa, self.branches, e, b)?.2.get(j).copied()?;
                 let g0 = self.growth(ctx, init, v, hb, depth - 1)?;
                 let mut m = 0u64;
-                for &l in &latches {
-                    let next = edge_operands(ssa, self.branches, self.cfg.blocks[l], b)?.2.get(j).copied()?;
+                for &l in latches {
+                    let next = edge_operands(ssa, self.branches, l, b)?.2.get(j).copied()?;
                     m = m.max(self.growth(ctx, next, x, b, depth - 1)?);
                 }
                 let t = self.trip_bound(ctx, b, x)?;
@@ -269,10 +267,15 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
             self.growing.remove(&x);
             return r;
         }
-        let bi = self.cfg.index(b)?;
+        if ssa.block(b).parent() != Some(self.dt.region()) {
+            return None;
+        }
+        // 逐个前驱求值会记下中间结果，次序固定为块的次序；有重边时 `edge_operands` 答不出
+        let mut preds: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+        preds.sort_unstable_by_key(|&p| ssa.block(p).index());
         let mut g = 0;
-        for p in self.cfg.preds[bi].clone() {
-            let op = edge_operands(ssa, self.branches, self.cfg.blocks[p], b)?.2.get(j).copied()?;
+        for p in preds {
+            let op = edge_operands(ssa, self.branches, p, b)?.2.get(j).copied()?;
             g = g.max(self.growth(ctx, op, v, hb, depth - 1)?);
         }
         Some(g)
@@ -297,17 +300,17 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     }
 
     /// 定义 `v` 的块（region 顶层）
-    fn def_block(&self, v: ValueId) -> Option<usize> {
-        let b = match self.ssa.value(v).def() {
-            Def::Result(o, _) => block_in(self.ssa, o, self.region)?,
-            Def::Arg(b, _) => b,
-            Def::Forward(_) => return None,
-        };
-        self.cfg.index(b)
+    fn def_block(&self, v: ValueId) -> Option<BlockId> {
+        let r = self.dt.region();
+        match self.ssa.value(v).def() {
+            Def::Result(o, _) => block_in(self.ssa, o, r),
+            Def::Arg(b, _) => (self.ssa.block(b).parent() == Some(r)).then_some(b),
+            Def::Forward(_) => None,
+        }
     }
 
     /// `v` 在块 `b` 里的范围；走不到时为 `None`
-    fn range(&mut self, ctx: &Context, v: ValueId, b: usize, depth: u32) -> Option<Range> {
+    fn range(&mut self, ctx: &Context, v: ValueId, b: BlockId, depth: u32) -> Option<Range> {
         let w = ctx.scalar_int_width(self.ssa.value(v).ty())?;
         if let Some(r) = self.memo.get(&(v, b, depth)) {
             return *r;
@@ -319,30 +322,30 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     }
 
     /// 支配链上的条件收窄 `r`
-    fn facts(&mut self, ctx: &Context, v: ValueId, b: usize, mut r: Range, w: u32, depth: u32) -> Option<Range> {
+    fn facts(&mut self, ctx: &Context, v: ValueId, b: BlockId, mut r: Range, w: u32, depth: u32) -> Option<Range> {
         let mut d = Some(b);
         while let Some(x) = d {
-            if let Some((cond, holds)) = self.edge[x] {
+            if let Some((cond, holds)) = self.edge[self.ssa.block(x).index()] {
                 let c = self.ssa.value(cond).defining::<llvm::ICmpOp>().expect("icmp");
                 let (p, other) = if c.lhs == v && c.rhs != v {
                     (c.predicate, c.rhs)
                 } else if c.rhs == v && c.lhs != v {
                     (c.predicate.swapped(), c.lhs)
                 } else {
-                    d = self.cfg.idom(x);
+                    d = self.dt.idom(x);
                     continue;
                 };
                 let p = if holds { p } else { p.inverse() };
                 let o = if depth == 0 { self.ssa.const_u64(other).map_or(Range::full(w), Range::one) } else { self.range(ctx, other, x, depth - 1)? };
                 r = narrow(r, p, o, w)?;
             }
-            d = self.cfg.idom(x);
+            d = self.dt.idom(x);
         }
         Some(r)
     }
 
     /// 按定义算的范围（不看 `v` 自己的支配条件）
-    fn base(&mut self, ctx: &Context, v: ValueId, b: usize, w: u32, depth: u32) -> Range {
+    fn base(&mut self, ctx: &Context, v: ValueId, b: BlockId, w: u32, depth: u32) -> Range {
         let full = Range::full(w);
         if let Some(k) = self.ssa.const_u64(v) {
             return Range::one(k);
@@ -420,9 +423,9 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     fn induction_uncached(&mut self, ctx: &Context, v: ValueId, w: u32) -> Option<Range> {
         let ssa = self.ssa;
         let Def::Arg(hb, j) = ssa.value(v).def() else { return None };
-        let (e, latches) = self.headers.get(&hb)?.clone();
+        let &(e, latches) = self.headers.get(&hb)?;
         let j = j as usize;
-        let init = edge_operands(ssa, self.branches, self.cfg.blocks[e], hb)?.2.get(j).copied()?;
+        let init = edge_operands(ssa, self.branches, e, hb)?.2.get(j).copied()?;
         let init_r = self.range(ctx, init, e, DEPTH - 1)?;
         let mut r = init_r;
         let max = ApInt::low_bits(u64::MAX, w);
@@ -432,8 +435,8 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         let mut unchecked = 0;
         // 累加器：回边上加的不是常量时，每次最多加多少
         let mut acc_step: Option<u64> = None;
-        for &l in &latches {
-            let next = edge_operands(ssa, self.branches, self.cfg.blocks[l], hb)?.2.get(j).copied()?;
+        for &l in latches {
+            let next = edge_operands(ssa, self.branches, l, hb)?.2.get(j).copied()?;
             let c = ssa.value(next).defining::<llvm::AddOp>().and_then(|a| if a.lhs == v { ssa.const_u64(a.rhs) } else if a.rhs == v { ssa.const_u64(a.lhs) } else { None });
             let Some(c) = c else {
                 // 累加器：回边上的值比 v 最多大多少
