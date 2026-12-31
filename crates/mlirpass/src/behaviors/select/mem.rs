@@ -8,9 +8,8 @@ use alloc::vec::Vec;
 use mlircontext::{AttrData, OpId, ValueId};
 use mlirformat::dialects::llvm;
 
-use super::{ISel, ISelTarget, Select, SelectRule};
+use super::{ISel, ISelTarget, LlvmTy, Select, SelectRule};
 use crate::RuleTable;
-use crate::layout::LlvmTy;
 
 /// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
 const DYNAMIC: i64 = i32::MIN as i64;

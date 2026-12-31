@@ -106,12 +106,13 @@ fn on_fresh<R>(f: impl FnOnce(&Context, &Dialects, &Behaviors, &mut StaticSingle
 #[test]
 fn same_ir_with_and_without_a_log() {
     let (before, ()) = on_fresh(|_, _, _, _| ());
-    let (plain, ()) = on_fresh(|ctx, ds, b, ssa| edits(&mut Rewriter::new(ssa, ctx, ds, Shared::new(b))));
-    let (logged, log) = on_fresh(|ctx, ds, b, ssa| {
-        let mut rw = Rewriter::new(ssa, ctx, ds, Shared::new(b));
-        let mut tracked = rw.tracked();
-        edits(&mut tracked);
-        tracked.into_log()
+    let (plain, ()) = on_fresh(|_, ds, b, ssa| Shared::over(ssa, ds, b, |rw| edits(rw)));
+    let (logged, log) = on_fresh(|_, ds, b, ssa| {
+        Shared::over(ssa, ds, b, |rw| {
+            let mut tracked = rw.tracked();
+            edits(&mut tracked);
+            tracked.into_log()
+        })
     });
     assert_eq!(plain, logged);
     assert_ne!(plain, before);
@@ -124,7 +125,33 @@ fn same_ir_with_and_without_a_log() {
 #[test]
 fn nothing_is_collected_without_a_log() {
     const { assert!(!Shared::ACTIVE) };
-    let (deaf, ()) = on_fresh(|ctx, ds, b, ssa| edits(&mut Rewriter::new(ssa, ctx, ds, Deaf(Shared::new(b)))));
-    let (plain, ()) = on_fresh(|ctx, ds, b, ssa| edits(&mut Rewriter::new(ssa, ctx, ds, Shared::new(b))));
+    let (deaf, ()) = on_fresh(|_, ds, b, ssa| Shared::over(ssa, ds, b, |rw| {
+        let shared = *rw.listener();
+        edits(&mut rw.relisten(Deaf(shared)));
+    }));
+    let (plain, ()) = on_fresh(|_, ds, b, ssa| Shared::over(ssa, ds, b, |rw| edits(rw)));
     assert_eq!(deaf, plain);
+}
+
+/// 分析缓存：控制流没变就给同一份（只改 op 内容不作废），变了就重算、旧的那份内容不变
+#[test]
+fn analyses_follow_control_flow() {
+    let (_, ()) = on_fresh(|_, ds, b, ssa| {
+        Shared::over(ssa, ds, b, |rw| {
+            let f = rw.ssa().block(rw.ssa().cfg().top()).first_op().unwrap();
+            let r = rw.ssa().op(f).regions()[0];
+            let (cfg, loops) = (rw.analyses().cfg(r).unwrap(), rw.analyses().loops(r));
+            let entry = rw.ssa().region(r).blocks()[0];
+            // 只改内容：同一份
+            let first = rw.ssa().block(entry).first_op().unwrap();
+            rw.edit_op(first, |o, ctx| o.set_attr(ctx.sym("test.mark"), ctx.attr(mlircontext::AttrData::Unit)));
+            assert!(alloc::rc::Rc::ptr_eq(&cfg, &rw.analyses().cfg(r).unwrap()) && alloc::rc::Rc::ptr_eq(&loops, &rw.analyses().loops(r)));
+            // 加一个块：重算
+            let n = cfg.blocks.len();
+            rw.add_block(r);
+            let now = rw.analyses().cfg(r).unwrap();
+            assert!(!alloc::rc::Rc::ptr_eq(&cfg, &now));
+            assert_eq!((cfg.blocks.len(), now.blocks.len()), (n, n + 1));
+        })
+    });
 }

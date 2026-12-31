@@ -22,7 +22,7 @@ use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
 use crate::passes::conversions::Cast;
 pub(super) use crate::passes::conversions::reg_class::{Class, is_mask, is_wide, wide_const};
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use crate::RuleRewriter;
 
 /// 一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）

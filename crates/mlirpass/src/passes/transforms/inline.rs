@@ -14,7 +14,7 @@
 //!   （被调者只读参数内存且对齐够时直接用原指针，必要时提高原 `llvm.alloca` 的对齐；上游 `handleByValArgument`）；被调者入口块里常量大小的 `llvm.alloca`
 //!   挪到调用者入口块开头，其余位置的 `llvm.alloca` 不内联（上游会加 stacksave/stackrestore）；`llvm.return` 改成 `llvm.br`。
 
-use mlirformat::dialects::llvm::LlvmFunc;
+use mlirformat::dialects::llvm::{DataLayout, LlvmArray, LlvmFunc, LlvmStruct, MlirDefaultLayout};
 use crate::consts::{ConstQuery, CtxBuild};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -28,8 +28,7 @@ use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 use mlirformat::{Linkage, SymbolVisibility, Const, Printer, ApInt};
 
 use crate::analysis::{Captures, eval_op, callable_body, callee_name, is_node, own_refs, refs_in, BlockSccs, CallGraph};
-use crate::layout::{size_align, MlirDefaultLayout};
-use crate::{Canonicalize, Pass, PassError, PassRewriter};
+use crate::{Canonicalize, P64, Pass, PassError, PassRewriter, PtrWidth};
 
 /// 方言里的 op 能内联到哪里（MLIR 各方言 `DialectInlinerInterface::isLegalToInline(Operation*, Region*)`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1044,13 +1043,10 @@ impl Inline {
         // 几个块参数：结构体块参数选指令放不进寄存器（async-std 的 futures_lite Unfold::poll_next）；后一半开头再拼回
         // 结构体（undef + insertvalue），之后 instcombine 把 extractvalue(insertvalue) 折掉
         let tys: Vec<Ty> = results.iter().map(|r| rw.ssa().value(*r).ty()).collect();
-        let split: Vec<Option<Vec<Ty>>> = tys
-            .iter()
-            .map(|t| match crate::layout::agg(ctx, *t) {
-                Some(crate::layout::Agg::Struct { fields, .. }) if is_llvm && !fields.is_empty() && fields.iter().all(|f| crate::layout::agg(ctx, *f).is_none()) => Some(fields),
-                _ => None,
-            })
-            .collect();
+        let fields_of = |t: Ty| LlvmStruct::of(t, ctx).and_then(|s| s.fields);
+        let scalar = |t: Ty| LlvmArray::of(t, ctx).is_none() && fields_of(t).is_none();
+        let split: Vec<Option<Vec<Ty>>> =
+            tys.iter().map(|t| if is_llvm { fields_of(*t).filter(|fs| !fs.is_empty() && fs.iter().all(|f| scalar(*f))) } else { None }).collect();
         for ((r, ty), fields) in results.iter().zip(tys).zip(&split) {
             let loc = value_loc(rw.ssa(), *r);
             match fields {
@@ -1218,7 +1214,7 @@ fn byval_plan(ssa: &StaticSingleAssignment<'_>, target: OpId) -> Option<Vec<ByVa
     for i in 0..all.len() {
         let Some(AttrData::Type(elem)) = arg_attr(ctx, &f.arg_attrs, i, "llvm.byval").map(|x| ctx.attr_data(x)) else { continue };
         let align = arg_attr(ctx, &f.arg_attrs, i, "llvm.align").and_then(|a| int_of(ctx, a)).unwrap_or(1);
-        let (size, abi) = size_align(ctx, &MlirDefaultLayout, *elem)?;
+        let (size, abi) = MlirDefaultLayout.size_align(ctx, *elem)?;
         out.push(ByVal { arg: i, elem: *elem, align, size, abi, read_only });
     }
     Some(out)
@@ -1707,7 +1703,7 @@ fn stack_alignment_bits(ssa: &StaticSingleAssignment<'_>, op: OpId) -> u64 {
 
 /// 上游 `hasLifetimeMarkers`：alloca（经 bitcast）已有 lifetime 标记
 fn has_lifetime_markers(ssa: &StaticSingleAssignment<'_>, alloca: OpId) -> bool {
-    crate::analysis::uses_of(ssa, ssa.op(alloca).results()[0], &crate::layout::LlvmLayout::<crate::layout::P64>::new()).iter().any(|u| matches!(u.kind, crate::analysis::UseKind::Lifetime))
+    crate::analysis::uses_of(ssa, ssa.op(alloca).results()[0], &P64::LAYOUT).iter().any(|u| matches!(u.kind, crate::analysis::UseKind::Lifetime))
 }
 
 /// 指针 `v` 已知的对齐；不够 `want` 时尽量提高（原 `llvm.alloca` 改对齐；缺省数据布局没有栈对齐上限）。

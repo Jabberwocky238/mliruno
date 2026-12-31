@@ -34,7 +34,7 @@
 - 整个 mliruno 是**并行计算优先**的架构。
 - 性能要求：单线程不要求比谁快；**多线程必须快于所有编译器**。
 - 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构：接口都接收执行器参数 `exec: &impl functable::Executor`
-  （任务里还要用它的加 `+ Sync`），写 trait，不写具体的执行器类型，放在第一个；同时要 `Context`（或 `PassCx`）的，两个打包成第一个参数
+  （任务里还要用它的加 `+ Sync`），写 trait，不写具体的执行器类型，放在第一个；同时要 `Context` 的，两个打包成第一个参数
   `(exec, ctx): (&impl Executor, &Context)`。直接在原签名上加这个参数，不另开 `_in` 之类的并行版本。要做成 `dyn` 的 trait 把执行器的类型放在
   trait 上：`Pass<E>`、`Target<E>`；实现写成 `impl<E: Executor + Sync> Pass<E> for ..`。
 - 只有入口（如命令行工具的 `main`）才建执行器，一路传下去；只要一个线程就 `MultiThreadExecutor::from(NonZeroUsize::MIN)`，它不起池线程。
@@ -561,18 +561,24 @@ mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的�
 pub trait Pass<E: Executor + Sync>: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }          // 只能跑在这个完整名字的 op 上，如 "func.func"
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError>;
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError>;
 }
 exec.scope(|s| for p in parts.iter_mut() { s.execute(move || work(p), None); });   // 同 thread::scope：返回时全部完成
 
 let pm = PassManager::on("func.func").add(Canonicalize).add(CommonSubexpressionElimination::new());   // 或 PassManager::new().nest("func.func", ..)
-pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
+let behaviors = Behaviors::upstream(&dialects);
+pm.run(&MultiThreadExecutor::default(), &dialects, &behaviors, &mut ssa)?;
 ```
 
 - 并行一律经 `scope`（`functable::Executor::scope`，作用如 `std::thread::scope`）：闭包里 `s.execute(任务, None)` 加任务，任务可借用调用方的东西，
   加入后随时可能开始跑，`scope` 返回时全部完成；任务里还可以再 `scope`（嵌套并行）。结果写进各任务自己的格子，返回后按次序取，
   任何线程数产物都相同。某个任务 panic 时其余的照样跑完，再在 `scope` 处抛出。
-- `PassCx`：只读环境，`Context` 与 `Dialects`。`PassManager` 存 `Vec<Box<dyn Pass>>`，可在运行时按名字组装流水线。
+- **改 IR 只有一条路：`Rewriter<'s, 'a, L>`**（`src/rewriter.rs`）。读用 `rw.ssa()`，改用它的方法；没有 `ssa_mut()` 一类后门，缺什么操作就补什么。
+  `L` 是改动的监听者（`Listen`），`Rewriter` 自己不知道有行为表和分析：
+  - `PassRewriter`（监听者 `Shared`，在 `analysis/`）：`Pass::run` 拿到的；不记改动，带着行为表与分析缓存。
+  - `RuleRewriter`（监听者 `Tracked`，在 `behaviors/`）：规则和行为方法拿到的；记改动给驱动看。pass 用 `rw.tracked()` 借出。
+  - 借出子 IR 时子 IR 有自己的缓存。
+- `PassManager` 存 `Vec<Box<dyn Pass>>`，可在运行时按名字组装流水线。
 - `PassManager` 按顺序在同一个 op 上跑各 pass；pass 的锚点与当前 op 对不上时报错，不静默跳过。
 - `nest(anchor, inner)`：对当前 op 的**直接子 op** 中名为 `anchor` 的每一个运行 `inner`。入口 `run` 把顶层块看作根，
   对其中符合本管线锚点的每个 op 运行。
@@ -588,19 +594,20 @@ pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa
 - **行为在 mlirpass 里定义和实现**，按行为组织，不按 op 组织：
   - 每个行为是一个 Rust trait（如 `Fold`、`Branch`、`RegionBranch`、`Allocation`、`Bufferize`、`Select`、`Partition`、`Rule`），按具体 op 结构体实现；
     op 结构体（mlirformat）不知道自己有哪些行为。
-  - **注册表只有一个泛型 `Table<H>`**（mlirformat）：完整 op 名 → 该 op 的实现。注册时就知道具体类型 `T`，
-    查询时取出 `T` 再调 `T` 的实现，没有向下转型。
-    存储与查找都在 `Table<H>`；各行为的 `XxxTable`（`FoldTable`、`RuleTable` 等）只包着它，加 `upstream()` 与该行为自己的查询。
-  - **注册只是一个操作**：`table.add::<Op>()`，不为登记写自由函数。外部扩展往表里登记更多 op。
-  - 行为表的归属只有两种：属于某个 **pass**（由 pass 结构体保存），或属于某个 **behavior**（`Behaviors` 组合几张表）。
-    `Rewriter` 等工具类型不转手代理行为查询（如"这个值是不是常量"归 fold 行为）。
+  - **op 的事实在一张表 `Behaviors` 里**：行是 op，列是行为，每列一个固定字段。注册时就知道具体类型 `T`，查询时取出 `T` 再调 `T` 的实现，
+    没有向下转型。按 op 编号查，编号来自建表用的 `Dialects`，只能配它用（流水线入口核对）；没有编号的 op 一律答"不知道"。
+    各列的查询方法在 `Copy` 的视图上（`behaviors.fold()` 给 `Folds`，依此类推）。
+  - 整条流水线共用一份 `Behaviors`，pass 只借用，不自己存。外部扩展在这一份上登记一次，所有 pass 都看得到。
+  - **注册只是一个操作**：`behaviors.op::<T>().fold().int_range()`，不为登记写自由函数。
+  - **改写规则归 pass**：`RuleTable` 由用规则的 pass 自带。目标的机器参数（调度的 `Model`、写入清高位、类型按几位整数推导）由目标给出，不进这张表。
+  - `Rewriter` 不转手代理行为查询（如"这个值是不是常量"归 fold 行为）。
 - 命名：结构体用全称（`DeadCodeElimination`、`CommonSubexpressionElimination`），文件名保留缩写（`dce.rs`、`cse.rs`）。
 - 副作用不是行为：由 op 定义声明的访存事实给出（12.17.1）。单个 op 独有的处理挂在 op 上，不做成行为（12.17.4-1″）。
 
 ```
 mlirpass/src/
+  rewriter.rs、consts.rs、ptr_width.rs      底层：改 IR 的唯一途径、建常量、指针宽度；不引用下面三层
   behaviors/<行为>/{mod.rs, <方言>.rs}      行为的定义、按方言的实现
-  layout/                                   类型的大小、对齐、字段偏移（behaviors、analysis 都用）
   analysis/                                 分析：从 IR 算出事实供 pass 查询（7.3）；别名层在 analysis/alias/（12.17.2）
   passes/manager.rs                         PassManager
   passes/transforms/                        通用变换；调度、寄存器分配、分配后窥孔
@@ -611,9 +618,14 @@ mlirpass/src/
 ### 7.3 分析（用户 2026-12-28 定）
 
 - `analysis/` 给出各种分析结构体，只读 IR，不改 IR。**一个分析一个文件夹**（`analysis/<分析>/mod.rs`，大的再拆文件），清单见 `analysis/mod.rs` 开头。
-- **依赖单向**：`behaviors` ← `analysis` ← `passes`。`behaviors` 不引用 `analysis`，`analysis` 不引用 `passes`；按 op 不同的部分写成行为，分析只查行为表。
+- **依赖单向**：`src/*.rs` ← `behaviors` ← `analysis` ← `passes`，下层不引用上层（`tests/layers.rs` 扫描源码守着；`lib.rs`、`pass.rs` 是对外接口，不受此限）；按 op 不同的部分写成行为，分析只查行为表。
 - 从 IR 算出事实的都放这里，只有一个 pass 用的也一样；"打算怎么改"的计划、改写过程中的状态留在那个 pass 里。
-- 缓存由用它的 pass 持有：按函数算一次、反复查，改了 IR 由 pass 作废或增量更新；不在每个 op / 调用点上重搜图。三层怎么配合见 `crates/mlirpass/README.zh-CN.md`。
+- **结果跨 pass 复用**：每份借出的子 IR（通常是一个函数）一份 `Analyses`，相邻的按函数 pass 共用，跑完就丢，不跨线程、不加锁。
+  - `rw.analyses().cfg(region)`、`.loops(region)`：有效就给现成的，失效才重算；交出 `Rc`，pass 拿着旧结果继续改 IR 与自己在开头算一次相同。
+  - 按版本号判断失效，pass 不声明"保留了哪些分析"：比 `ssa.cfg().version()`，所以只收只看控制流的分析。
+    debug 构建命中时重算一遍比对，不一致就 panic。
+  - 每种分析一个固定字段；加一种之前先量编译速度，没变快的不加（别名试过：七成重复，但算一次很便宜，缓存后没有变快）。只被一个 pass 用一次的不进缓存，跨函数的（调用图、符号）由模块级 pass 自己算。
+- pass 自己的工作表、计划仍归 pass；不在每个 op / 调用点上重搜图。三层怎么配合见 `crates/mlirpass/README.zh-CN.md`。
 - 行为自己要用的留在 `behaviors`：副作用查询 `MemEffects`、改写驱动的支配缓存 `DomFacts`、缓冲化分析 `BufferAnalysis`、已知位 `KnownMap`、机器指令的角色 `MachineOp` / `Roles`。
 
 ## 8. mlirtarget
@@ -893,8 +905,8 @@ moremath 是独立仓库（<https://github.com/Jabberwocky238/moremath>），不
 
 ## 11. 代码规矩
 
-- **定义 = 一个结构体 + 一个 trait；注册只是一个操作**（`table.add::<T>()`）。按 op / 类型分派的做成注册表，查询做成持有借用的 `Ref` 句柄或类型视图。
-- **方法写在定义该类型的 crate 里**，不给外部类型挂补丁式扩展 trait。pass 层查询 IR 的操作 trait（`ConstQuery`、`IrBuild`、`MemEffects` 等）是例外，只放公共查询。
+- **定义 = 一个结构体 + 一个 trait；注册只是一个操作**。按 op / 类型分派的做成注册表，查询做成持有借用的 `Ref` 句柄或类型视图。
+- **方法写在定义该类型的 crate 里**，不给外部类型挂补丁式扩展 trait。pass 层查询 IR 的操作 trait（`ConstQuery`、`MemEffects` 等）是例外，只放公共查询。
 - 一组函数总是传同样的借用时，把这些借用放进一个局部结构体，函数变成它的方法；不同情况各一个，不做大而全的工具类型。特殊结构体单独一个文件。
 - 自由函数：重复的、跨文件用的一律收成方法；只在一个文件里用的私有辅助函数保留。mlirformat 不导出自由函数。
 - **顶替，不新增**：新机制落地的同一提交删掉旧实现，不留两条路。行为只有一份答案：同一个问题不许各处各写一份。
@@ -1051,7 +1063,8 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 `mlirpass/src/analysis/alias/`，全仓库只此一份：
 
-- 布局在 `mlirpass/src/layout/`：trait `DataLayout`，实现 `LlvmLayout`（按指针宽度）与 `MlirDefaultLayout`（上游 `sroa` 用）。
+- 布局在 mlirformat 的 llvm 方言：trait `DataLayout`，实现 `LlvmLayout`（按指针位数）与 `MlirDefaultLayout`（上游 `sroa` 用）；字段偏移问 `LlvmStruct`，
+  字节偏移问 `GEPOp`。目标的指针宽度是 mlirpass 的 `PtrWidth`。
 - 地址分解、底层对象、用途遍历（`uses_of` / `root_alloca`）：看得穿 select 与块参数；偏移一律 `checked_*`，溢出即"不知道"。
 - 机器层地址 `machine.rs`：帧对象、全局量、加减立即数。
 - mliruno 专有 pass（`llvm-licm`、`gvn`、调度、向量化）读写之间问 `FuncAlias`；上游同名 pass 只读访存事实（12.3）。

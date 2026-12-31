@@ -27,15 +27,14 @@ use functable::Executor;
 use crate::consts::ConstQuery;
 use mlircontext::{AttrData, BlockId, Context, OpId, RegionId, Traits, Ty, ValueId};
 use mlirformat::ApInt;
-use mlirformat::dialects::llvm::{self, ICmpPredicate};
+use mlirformat::dialects::llvm::{self, DataLayout, ICmpPredicate};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Access;
 
 use crate::consts::case_values;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::analysis::{clobbers, edge_operands, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, RegionDom};
-use crate::layout::{PtrWidth, P64};
-use crate::{Pass, PassError, PassRewriter};
+use crate::{P64, Pass, PassError, PassRewriter, PtrWidth};
 
 /// 全局值编号：冗余读与分支条件传播
 /// 指针宽度是类型参数（[`P64`] / [`P32`]）
@@ -471,7 +470,7 @@ impl<P: PtrWidth> Func<'_, P> {
                         Some(g) if !in_chain(g.base) => {
                             let hargs = rw.ssa().block(hb).args().to_vec();
                             let size = match ctx.attr_data(g.elem_type) {
-                                AttrData::Type(t) => crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<P>::new(), *t),
+                                AttrData::Type(t) => P::LAYOUT.size_of(ctx, *t),
                                 _ => None,
                             };
                             let found = match (g.dynamic_indices.as_slice(), size) {
@@ -513,7 +512,7 @@ impl<P: PtrWidth> Func<'_, P> {
                                 if let Some(g2) = rw.ssa().value(a).defining::<llvm::GEPOp>()
                                     && g2.base == base
                                     && let [j] = g2.dynamic_indices.as_slice()
-                                    && matches!(ctx.attr_data(g2.elem_type), AttrData::Type(t) if crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<P>::new(), *t) == Some(sz))
+                                    && matches!(ctx.attr_data(g2.elem_type), AttrData::Type(t) if P::LAYOUT.size_of(ctx, *t) == Some(sz))
                                     && (crate::analysis::offset_from(rw.ssa(), *j, v) == Some(c) || crate::analysis::offset_from(rw.ssa(), v, *j) == Some(c.wrapping_neg()))
                                 {
                                     return true;
@@ -916,7 +915,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).add(InstCombine::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<P64>::new()).add(InstCombine::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 
@@ -973,7 +972,7 @@ llvm.func @f(%c: i1) {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(GlobalValueNumbering::<crate::layout::P64>::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<P64>::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         assert_eq!((got.matches("@g(%arg0)").count(), got.matches("call @g(").count()), (2, 3), "{got}");
     }
@@ -1010,7 +1009,7 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        let gvn = GlobalValueNumbering::<crate::layout::P64>::new();
+        let gvn = GlobalValueNumbering::<P64>::new();
         PassManager::new().add(gvn).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         let got = ds.print((&crate::test_exec(), &ctx), &ssa, false);
         let lines: Vec<&str> = got.lines().collect();

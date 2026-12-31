@@ -30,7 +30,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{Mapping, StaticSingleAssignment, Use};
 
-use crate::analysis::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
+use crate::analysis::{block_in, edge_operands, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{InstCombine, Pass, PassError, PassRewriter};
 
@@ -332,9 +332,9 @@ fn pointer_counted(ssa: &StaticSingleAssignment<'_>, cmp: &llvm::ICmpOp, args: &
 impl<E: Executor + Sync> LoopUnroll<E> {
     /// 展开 region `r` 里一个可展开的循环（里层先）；展开了返回真
     fn unroll_one(&self, exec: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>) -> bool {
-        let ssa = rw.ssa();
-        let Some(cfg) = Cfg::new(ssa, r) else { return false };
-        for l in loops(&cfg) {
+        let Some(cfg) = rw.analyses().cfg(r) else { return false };
+        let lps = rw.analyses().loops(r);
+        for l in lps.iter() {
             if rejected.contains(&cfg.blocks[l.header]) {
                 continue;
             }
@@ -399,7 +399,7 @@ impl<E: Executor + Sync> LoopUnroll<E> {
         let copy = rw.clone_detached(func, &mut map);
         let r2 = rw.ssa().op(copy).regions()[ri];
         // 副本的块与原来的一一对应、次序相同：循环的块号照用
-        let ok = match Cfg::new(rw.ssa(), r2) {
+        let ok = match rw.analyses().cfg(r2) {
             Some(cfg2) if cfg2.blocks.len() == cfg.blocks.len() && self.route_live_outs(rw, r2, &cfg2, l) => {
                 let (hb, lb) = (cfg2.blocks[l.header], cfg2.blocks[latch]);
                 self.expand(rw, r2, &cfg2, l, hb, lb, iters);
@@ -526,11 +526,10 @@ impl<E: Executor + Sync> LoopUnroll<E> {
 
     /// 在 region `r` 里剥一个循环的第一圈（见模块说明）；剥了返回真
     fn peel_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
-        let ssa = rw.ssa();
-        let Some(cfg) = Cfg::new(ssa, r) else { return false };
+        let Some(cfg) = rw.analyses().cfg(r) else { return false };
         // 里层在前：循环体里有前面某个循环的头时不是最里层
         let mut heads = IdSet::default();
-        loops(&cfg).iter().any(|l| {
+        rw.analyses().loops(r).iter().any(|l| {
             let innermost = l.body.iter().all(|&b| !heads.contains(&cfg.blocks[b]));
             heads.insert(cfg.blocks[l.header]);
             innermost && self.try_peel(rw, r, &cfg, l)
@@ -708,9 +707,9 @@ fn runtime_disabled(a: &Option<llvm::LoopAnnotation>) -> bool {
 impl<E: Executor + Sync> LoopUnroll<E> {
     /// 在 region `r` 里按运行时次数展开一个循环；展开了返回真
     fn runtime_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId, done: &mut IdSet<BlockId>) -> bool {
-        let ssa = rw.ssa();
-        let Some(cfg) = Cfg::new(ssa, r) else { return false };
-        for l in loops(&cfg) {
+        let Some(cfg) = rw.analyses().cfg(r) else { return false };
+        let lps = rw.analyses().loops(r);
+        for l in lps.iter() {
             let hb = cfg.blocks[l.header];
             if done.contains(&hb) {
                 continue;

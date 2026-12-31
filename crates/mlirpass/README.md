@@ -28,16 +28,16 @@ Dependencies go one way: `behaviors` ← `analysis` ← `passes`. Behaviors neve
 Where code belongs:
 - It differs per op: a behavior trait implemented per op struct when a family of ops shares it, a method of the op itself when only that op has it. Analyses and passes query the behavior tables; no long `match` over ops, no comparing op names as strings.
 - A fact computed from the IR: an analysis, one directory each, even when a single pass uses it. Check the list in `src/analysis/mod.rs` before writing a new one.
-- What to change and how far it got (plans, worklists, caches): the pass.
+- What to change and how far it got (plans, worklists): the pass.
 
 One run:
 1. The pipeline shares one behavior table (`Behaviors::upstream(&dialects)`; extensions register their own ops there); a pass borrows it from `rw.behaviors()`.
 2. The pass builds an analysis, which queries those tables where ops differ.
 3. The pass decides from the results, then changes the IR.
-4. The pass invalidates or updates the analyses that the change affects.
+4. When the IR changes, the cache decides by version number whether a result still holds; passes declare nothing.
 
 Complexity:
-- There is no global analysis manager: the pass that uses a result caches it and invalidates it. Compute once per function and query many times; never search the graph again for each op or call site.
+- Take the control-flow graph and loops from `rw.analyses()`: one cache per function, shared by neighbouring per-function passes, reused while control flow is unchanged. Compute other analyses once per function and query many times; never search the graph again for each op or call site.
 - Use `IdSet` / `IdMap` for membership and lookup, not `Vec::contains`.
 - Update incrementally when the change determines the new result. `Inline` computes the blocks on a cycle once per function (`BlockSccs::looped`); whether an inlined call is in a loop follows from the call site and the call's original block in the callee.
 - Analyses of control flow alone can compare `cfg_version` to see whether they still hold (see `DomMemo`).

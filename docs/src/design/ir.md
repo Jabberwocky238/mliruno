@@ -83,7 +83,7 @@ macro-generated `Op::state()` produce the `OperationState`.
 
 `traits(IsTerminator, NoMemoryEffect, ...)` on an op does **not** generate Rust trait impls. Trait
 names are string constants on `mlircontext::Traits`; the macro emits `Op::TRAITS`, and a misspelled
-name fails to compile. `Dialects::declare_traits(&mut ctx)` fills a per-op bitmap in the `Context`,
+name fails to compile. `Dialects::declare(&mut ctx)` fills a per-op bitmap in the `Context`,
 and `ctx.has_trait(op, Traits::IS_TERMINATOR)` is a table lookup.
 
 ## Context

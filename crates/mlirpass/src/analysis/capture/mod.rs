@@ -5,11 +5,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Context, TypeTrait};
 use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
-
-use crate::layout::is_llvm_ptr;
 
 /// 推到不变的轮数上限（调用链每深一层多一轮）
 const MAX_ROUNDS: usize = 8;
@@ -29,7 +27,7 @@ impl ParamCapture {
     /// `funcs`：有函数体的函数（op，名字，入口块参数）；`known`：各函数已经标了的
     pub(crate) fn solve(ssa: &StaticSingleAssignment<'_>, funcs: &[(OpId, String, Vec<ValueId>)], mut known: HashMap<String, Vec<bool>>) -> Self {
         let ctx = ssa.ctx();
-        let is_ptr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| is_llvm_ptr(ctx, ssa.value(v).ty());
+        let is_ptr = |ssa: &StaticSingleAssignment<'_>, v: ValueId| llvm::LlvmPtr::of(ssa.value(v).ty(), ctx).is_some();
         let mut changed_any = Vec::new();
         for _ in 0..MAX_ROUNDS {
             let mut changed = false;

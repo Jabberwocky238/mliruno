@@ -1,8 +1,9 @@
 use super::*;
 
-use mlircontext::{Attr, AttrData};
+use mlircontext::{Attr, AttrData, OpId, TypeTrait};
 
 use super::common::{position_attr, position_of};
+use crate::ConstQuery;
 
 /// `llvm.getelementptr flags? %base[idx, ..] attr-dict : (operand-types) -> res, elem-type`。
 /// 手写：上游格式里有 `custom<GEPIndices>`。常量下标写数，动态下标写值（`rawConstantIndices` 里记 `i32::MIN`）。
@@ -44,6 +45,43 @@ fn gep_flags_text(bits: i64) -> String {
         }
     }
     words.join("|")
+}
+
+impl GEPOp {
+    /// 相对基址的字节偏移（上游 `gepToByteOffset`）：下标是常量（动态下标是常量也算，按它自己的位宽取值）时算得出，
+    /// 负下标照算；溢出、字段下标越界、类型不认识为 `None`
+    pub fn byte_offset(&self, ssa: &StaticSingleAssignment<'_>, l: &dyn DataLayout) -> Option<i64> {
+        Self::offset(ssa, self.elem_type, self.raw_constant_indices, &self.dynamic_indices, l)
+    }
+
+    /// 同 [`Self::byte_offset`]，由 op 给出：直接读要用的几项，不转整个结构体；不是 `getelementptr` 为 `None`
+    pub fn byte_offset_of(ssa: &StaticSingleAssignment<'_>, op: OpId, l: &dyn DataLayout) -> Option<i64> {
+        Self::offset(ssa, Self::elem_type_of(ssa, op)?, Self::raw_constant_indices_of(ssa, op)?, Self::dynamic_indices_of(ssa, op)?, l)
+    }
+
+    fn offset(ssa: &StaticSingleAssignment<'_>, elem: Attr, raw: Attr, dynamic: &[ValueId], l: &dyn DataLayout) -> Option<i64> {
+        let ctx = ssa.ctx();
+        let AttrData::Type(elem) = ctx.attr_data(elem) else { return None };
+        let AttrData::DenseArray { values, .. } = ctx.attr_data(raw) else { return None };
+        let (mut cur, mut off, mut dynamic) = (*elem, 0i64, dynamic.iter());
+        for (i, &v) in values.iter().enumerate() {
+            let k = if v == DYNAMIC_INDEX { ssa.const_int(*dynamic.next()?)?.as_i64()? } else { v };
+            let step = if i > 0 && let Some(s) = LlvmStruct::of(cur, ctx) {
+                let i = usize::try_from(k).ok()?;
+                let at = *s.layout(ctx, l)?.offsets.get(i)?;
+                cur = *s.fields?.get(i)?;
+                i64::try_from(at).ok()?
+            } else {
+                // 第一个下标跨整个元素类型，之后进到数组里
+                if i > 0 {
+                    cur = LlvmArray::of(cur, ctx)?.elem;
+                }
+                k.checked_mul(i64::try_from(l.size_of(ctx, cur)?).ok()?)?
+            };
+            off = off.checked_add(step)?;
+        }
+        Some(off)
+    }
 }
 
 impl<'a> IRParse<'a> for GEPOp {

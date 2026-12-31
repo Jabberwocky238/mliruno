@@ -16,7 +16,7 @@ use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::passes::conversions::llvm_lower::{Leaf, leaf_value, leaves};
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit};
 use super::float::fbits_value;

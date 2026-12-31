@@ -13,7 +13,7 @@ use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 mod attrs;
 pub use attrs::{AccessGroup, AliasScope, AliasScopeDomain, BlockAddressAttr, BlockTagAttr, CConv, ConstantRange, DIExpression, DIFile, DIFlags, DILabel, DILocalVariable, DenormalFPEnv, DenormalModeKind, Dereferenceable, FastmathFlags, FramePointerKind, FunctionEntryCount, IntegerOverflowFlags, LoopAnnotation, LoopDistribute, LoopInterleave, LoopLICM, LoopPeeled, LoopPipeline, LoopUnroll, LoopUnrollAndJam, LoopUnswitch, LoopVectorize, MMRATag, MemoryEffects, ModFlagBehavior, ModRefInfo, ModuleFlag, PoisonAttr, ProfileCountType, TailCallKind, TargetFeatures, UWTableKind, UndefAttr, VScaleRange, VecTypeHint, ZeroAttr};
 mod types;
-pub use types::{LlvmArray, LlvmByte, LlvmFunc, LlvmLabel, LlvmMetadata, LlvmPpcFp128, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, LlvmX86Amx};
+pub use types::{DataLayout, LlvmArray, LlvmByte, LlvmFunc, LlvmLabel, LlvmLayout, LlvmMetadata, LlvmPpcFp128, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, LlvmX86Amx, MlirDefaultLayout, StructLayout};
 use crate::Linkage;
 
 #[mlir::dialect(

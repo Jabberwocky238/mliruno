@@ -120,7 +120,6 @@ pub trait Rule<'a>: Send + Sync {
 ```text
 mlirpass/src/
   behaviors/<behavior>/{mod.rs, <dialect>.rs}   definition, table, per-dialect impls
-  layout/                                       size, alignment and field offsets of types
   analysis/                                     dominance, loops, block frequency, integer ranges, aliasing
   passes/manager.rs                             PassManager
   passes/transforms/                            general transforms, scheduling, register allocation

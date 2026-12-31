@@ -16,7 +16,7 @@ use mlirformat::dialects::{func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::RegionDom;
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use crate::PassRewriter;
 
 /// 窄整数过调用边界时由产生它的一方（实参是调用方，返回值是被调方）做的扩展：参数属性 `llvm.zeroext` / `llvm.signext`。

@@ -5,7 +5,7 @@ use mlirformat::dialects::llvm;
 use mlircontext::StaticSingleAssignment;
 use mlirformat::ConstQuery;
 
-use crate::layout::{gep_offset, LlvmLayout, P64};
+use crate::{PtrWidth, P64};
 
 /// `v` 是 `base + C`（`llvm.add`，常量在哪边都行）时的 `C`；`v == base` 时为 0
 pub(crate) fn offset_from(ssa: &StaticSingleAssignment<'_>, v: ValueId, base: ValueId) -> Option<u64> {
@@ -30,7 +30,7 @@ pub(crate) fn ptr_offset(ssa: &StaticSingleAssignment<'_>, mut v: ValueId, base:
             return Some(off);
         }
         let g = ssa.value(v).defining::<llvm::GEPOp>()?;
-        off = off.checked_add(gep_offset(ssa, &g, &LlvmLayout::<P64>::new())?)?;
+        off = off.checked_add(g.byte_offset(ssa, &P64::LAYOUT)?)?;
         v = g.base;
     }
     None

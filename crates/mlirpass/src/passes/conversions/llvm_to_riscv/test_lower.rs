@@ -7,7 +7,7 @@ use mlirformat::Dialects;
 
 use super::LlvmToRiscv;
 use crate::analysis::Shared;
-use crate::{Behaviors, Pass, PassRewriter};
+use crate::{Behaviors, Pass};
 
 fn setup() -> (Context, Dialects) {
     let mut d = Dialects::new();
@@ -26,7 +26,7 @@ fn lower(src: &str) -> String {
     let mut ssa = StaticSingleAssignment::new(&mut cfg);
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();
     let b = Behaviors::upstream(&ds);
-    LlvmToRiscv::new().run(&crate::test_exec(), &mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&b)), top).unwrap();
+    Shared::over(&mut ssa, &ds, &b, |rw| LlvmToRiscv::new().run(&crate::test_exec(), rw, top)).unwrap();
     ds.print((&crate::test_exec(), &ctx), &ssa, false)
 }
 

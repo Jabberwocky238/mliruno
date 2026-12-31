@@ -70,7 +70,7 @@ ssa.op(op).is::<arith::AddI>();                        // 只问是哪个 op，�
 ## trait 是位
 
 op 上的 `traits(IsTerminator, NoMemoryEffect, ...)` **不会**生成 Rust trait 实现。trait 名是 `mlircontext::Traits` 上的字符串常量；
-宏生成 `Op::TRAITS`，名字写错编译不过。`Dialects::declare_traits(&mut ctx)` 在 `Context` 里填好每个 op 的位图，
+宏生成 `Op::TRAITS`，名字写错编译不过。`Dialects::declare(&mut ctx)` 在 `Context` 里填好每个 op 的位图，
 `ctx.has_trait(op, Traits::IS_TERMINATOR)` 就是查表。
 
 ## Context

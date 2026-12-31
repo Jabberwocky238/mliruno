@@ -24,7 +24,7 @@ dialects.add(dialect!(Arith));
 dialects.add(dialect!(Scf));
 
 let mut ctx = Context::new();
-dialects.declare_traits(&mut ctx);   // 填好 ctx.has_trait 用的 trait 位图
+dialects.declare(&mut ctx);   // 填好 ctx.has_trait 用的 trait 位图
 ```
 
 只注册需要的 op，查找更小，意外的 op 也会明确报错：

@@ -5,11 +5,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, IdSet, OpId, Ty, ValueId, Context};
-use mlirformat::dialects::llvm;
+use mlirformat::dialects::llvm::{self, DataLayout};
 use mlircontext::StaticSingleAssignment;
 
 use crate::consts::ConstQuery;
-use crate::layout::{gep_offset_of, DataLayout};
 
 /// 一处用处的用法
 #[derive(Debug, Clone)]
@@ -186,7 +185,7 @@ pub(crate) fn uses_of(ssa: &StaticSingleAssignment<'_>, p: ValueId, l: &dyn Data
         for u in ssa.value(v).uses() {
             let kind = kind_of(ssa, u.op, v);
             if let UseKind::Gep = kind {
-                let d = off.and_then(|o| o.checked_add(gep_offset_of(ssa, u.op, l)?));
+                let d = off.and_then(|o| o.checked_add(llvm::GEPOp::byte_offset_of(ssa, u.op, l)?));
                 work.push((ssa.op(u.op).results()[0], d));
             }
             out.push(PtrUse { op: u.op, ptr: v, off, kind });

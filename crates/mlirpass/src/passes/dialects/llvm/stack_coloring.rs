@@ -15,17 +15,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{AttrData, BlockId, IdMap, OpId, Ty, ValueId};
-use mlirformat::dialects::llvm;
+use mlircontext::{AttrData, BlockId, IdMap, OpId, Ty, TypeTrait, ValueId};
+use mlirformat::dialects::llvm::{self, DataLayout, LlvmLayout, LlvmPtr};
 use mlircontext::At;
 use mlirformat::ConstQuery;
 
 use crate::analysis::{slot_lifetimes, LiveSpan};
-use crate::layout::{is_llvm_ptr, LlvmLayout, PtrWidth, P64};
-use crate::{Pass, PassError, PassRewriter};
+use crate::{P64, Pass, PassError, PassRewriter, PtrWidth};
 
 /// 栈槽着色
-/// 指针宽度是类型参数（[`P64`] / [`P32`]）
+/// 指针宽度是类型参数（[`P64`] / [`P32`](crate::P32)）
 pub struct StackColoring<P = P64>(PhantomData<fn() -> P>);
 
 impl<P> Default for StackColoring<P> {
@@ -51,9 +50,8 @@ impl<P: PtrWidth, E: Executor + Sync> Pass<E> for StackColoring<P> {
 
     fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
         let funcs: Vec<OpId> = rw.ssa().op(op).preorder().filter(|&o| rw.ssa().op(o).is::<llvm::LLVMFuncOp>()).collect();
-        let layout = LlvmLayout::<P>::new();
         for f in funcs {
-            color(rw, f, &layout);
+            color(rw, f, P::LAYOUT);
         }
         Ok(())
     }
@@ -69,7 +67,7 @@ struct Slot {
     live: Vec<LiveSpan>,
 }
 
-fn color<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, f: OpId, layout: &LlvmLayout<P>) {
+fn color(rw: &mut PassRewriter<'_, '_>, f: OpId, layout: LlvmLayout) {
     let ctx = rw.ctx();
     let Some(&region) = rw.ssa().op(f).regions().first() else { return };
     let blocks: Vec<BlockId> = rw.ssa().region(region).blocks().to_vec();
@@ -88,7 +86,7 @@ fn color<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, f: OpId, layout: &LlvmLayou
     for o in rw.ssa().block(entry).ops().collect::<Vec<_>>() {
         let Some(a) = rw.ssa().op(o).get::<llvm::AllocaOp>() else { continue };
         let AttrData::Type(elem) = ctx.attr_data(a.elem_type) else { continue };
-        let (Some(n), Some((esize, ealign))) = (rw.ssa().const_int(a.array_size), crate::layout::size_align(ctx, layout, *elem)) else { continue };
+        let (Some(n), Some((esize, ealign))) = (rw.ssa().const_int(a.array_size), layout.size_align(ctx, *elem)) else { continue };
         let Some(n) = n.as_i64().and_then(|n| u64::try_from(n).ok()) else { continue };
         let align = a.alignment.and_then(|a| ctx.attr_data(a).as_i64()).map_or(ealign, |x| (x as u64).max(1));
         let ptr = rw.ssa().op(o).results()[0];
@@ -141,7 +139,7 @@ fn color<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, f: OpId, layout: &LlvmLayou
                     && g.base == p
                 {
                     work.push(rw.ssa().op(u.op).results()[0]);
-                } else if !rw.ssa().op(u.op).is::<llvm::LoadOp>() && !rw.ssa().op(u.op).is::<llvm::CallOp>() && rw.ssa().op(u.op).results().iter().any(|&r| is_llvm_ptr(ctx, rw.ssa().value(r).ty())) {
+                } else if !rw.ssa().op(u.op).is::<llvm::LoadOp>() && !rw.ssa().op(u.op).is::<llvm::CallOp>() && rw.ssa().op(u.op).results().iter().any(|&r| LlvmPtr::of(rw.ssa().value(r).ty(), ctx).is_some()) {
                     // 结果可能还是这块内存的地址（select 等）：不追，不合
                     ok[i] = false;
                 }

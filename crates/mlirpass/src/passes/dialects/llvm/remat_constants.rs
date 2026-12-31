@@ -20,7 +20,7 @@ use mlircontext::{AttrData, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::analysis::{loops, nest, Cfg};
+use crate::analysis::nest;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -169,8 +169,8 @@ impl<E: Executor + Sync> Pass<E> for RematerializeConstants {
         }
         for r in ssa.op(op).regions().to_vec() {
             split_switch_edges(rw, r);
-            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
-            let lps = loops(&cfg);
+            let Some(cfg) = rw.analyses().cfg(r) else { continue };
+            let lps = rw.analyses().loops(r);
             let (inner, parent) = nest(&cfg, &lps);
             // 含 `b` 不含 `home` 的最里层循环：沿嵌套树从 `b` 的最里层循环往外找
             let escape = |b: usize, home: usize| {

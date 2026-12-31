@@ -1154,14 +1154,9 @@ fn speculable_arm(rw: &RuleRewriter<'_, '_>, arm: BlockId, here: BlockId) -> Opt
     // 回边：去向是包含本块的自然循环的头（去向支配本块；只看块的先后不可靠，见 deee9ba42）。只在按条数超额时才建 CFG 查
     let back_edge = || {
         let Some(r) = ssa.block(arm).parent() else { return false };
-        // 驱动给了支配关系缓存时用它（同 Cfg::dominates：两块都走得到、先序区间包含），不再每次建 CFG
-        if let Some(m) = rw.dom_memo()
-            && let Some(f) = m.get(ssa, r)
-        {
-            return f.dominates(br.dest, here);
-        }
-        let Some(cfg) = crate::analysis::Cfg::new(ssa, r) else { return false };
-        matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
+        // 用驱动的支配关系缓存；没有时自己算一份
+        let own = DomMemo::default();
+        rw.dom_memo().unwrap_or(&own).get(ssa, r).is_some_and(|f| f.dominates(br.dest, here))
     };
     // 除法 / 取余不投机（同 LLVM：TTI 给 fdiv / sdiv / udiv / srem / urem / frem 的代价是 TCC_Expensive，超过 FoldTwoEntryPHINode /
     // SpeculativelyExecuteBB 的阈值）：两臂各一条 fdiv 合成 select 时两条都算，延迟十几拍串在路上。libm atan 的

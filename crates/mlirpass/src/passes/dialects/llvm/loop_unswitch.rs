@@ -18,7 +18,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Mapping, StaticSingleAssignment, Use};
 
-use crate::analysis::{loops, Cfg, Loop};
+use crate::analysis::{Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Branches, Pass, PassError, PassRewriter};
 
@@ -71,9 +71,9 @@ impl<E: Executor + Sync> Pass<E> for LoopUnswitch {
 }
 
 fn unswitch_one(rw: &mut PassRewriter<'_, '_>, r: RegionId, cloned: &mut usize) -> bool {
-    let ssa = rw.ssa();
-    let Some(cfg) = Cfg::new(ssa, r) else { return false };
-    for l in loops(&cfg) {
+    let Some(cfg) = rw.analyses().cfg(r) else { return false };
+    let lps = rw.analyses().loops(r);
+    for l in lps.iter() {
         if try_trivial(rw, &cfg, &l) || try_partial(rw, &cfg, &l) {
             return true;
         }
@@ -81,7 +81,7 @@ fn unswitch_one(rw: &mut PassRewriter<'_, '_>, r: RegionId, cloned: &mut usize) 
     if *cloned >= MAX_PER_FUNC {
         return false;
     }
-    for l in loops(&cfg) {
+    for l in lps.iter() {
         if try_clone(rw, r, &cfg, &l) {
             *cloned += 1;
             return true;

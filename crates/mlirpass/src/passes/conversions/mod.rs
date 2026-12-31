@@ -1021,8 +1021,7 @@ impl Split {
                 s.execute(move || {
                     let op = loan.op();
                     if let Ok(mut child) = loan.take() {
-                        let ctx = child.ctx().clone();
-                        let ran = Self::run_with(exec, pass, &mut PassRewriter::new(&mut StaticSingleAssignment::new(&mut child), &ctx, dialects, Shared::new(behaviors)), op, work);
+                        let ran = Shared::over(&mut StaticSingleAssignment::new(&mut child), dialects, behaviors, |rw| Self::run_with(exec, pass, rw, op, work));
                         *out = Some((child, ran));
                     }
                 }, None);

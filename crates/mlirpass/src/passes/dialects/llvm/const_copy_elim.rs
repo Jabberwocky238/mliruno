@@ -26,14 +26,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, TypeTrait, ValueId, Context};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
+use mlirformat::dialects::llvm::{DataLayout, LlvmPtr, LlvmStruct};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{decompose, uses_of, UseKind};
-use crate::layout::{agg, is_llvm_ptr, size_align, struct_layout, Agg, LlvmLayout, P64};
-use crate::{Pass, PassError, PassRewriter};
+use crate::{P64, Pass, PassError, PassRewriter, PtrWidth};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
 #[derive(Default)]
@@ -80,9 +80,8 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
     if matches!(gl.linkage, Lk::Weak | Lk::WeakOdr | Lk::Linkonce | Lk::LinkonceOdr | Lk::Common | Lk::AvailableExternally | Lk::ExternWeak) {
         return out;
     }
-    let Some(Agg::Struct { packed: true, fields }) = agg(ctx, gl.global_type) else { return out };
-    let l = LlvmLayout::<P64>::new();
-    let Some(lay) = struct_layout(&fields, true, |f| size_align(ctx, &l, *f)) else { return out };
+    let Some(st) = LlvmStruct::of(gl.global_type, ctx).filter(|s| s.packed) else { return out };
+    let (Some(lay), Some(fields)) = (st.layout(ctx, &P64::LAYOUT), st.fields) else { return out };
     let Some(&b) = ssa.region(gl.initializer).blocks().first() else { return out };
     let Some(ret) = ssa.block(b).last_op().and_then(|t| ssa.op(t).get::<llvm::ReturnOp>()) else { return out };
     let Some(&last) = ret.arg.first() else { return out };
@@ -93,7 +92,7 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
         let AttrData::DenseArray { values, .. } = ctx.attr_data(iv.position) else { return Vec::new() };
         let [i] = &values[..] else { return Vec::new() };
         let Some(i) = usize::try_from(*i).ok().filter(|&i| i < fields.len()) else { return Vec::new() };
-        if seen.insert(i) && is_llvm_ptr(ctx, fields[i]) {
+        if seen.insert(i) && LlvmPtr::of(fields[i], ctx).is_some() {
             if let Some(f) = ssa.value(iv.value).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)) {
                 out.push((lay.offsets[i] as i64, f));
             }
@@ -129,7 +128,7 @@ fn devirtualize(rw: &mut PassRewriter<'_, '_>, all: &[OpId]) {
         let ssa = rw.ssa();
         let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { continue };
         let res = ssa.op(o).results()[0];
-        if !is_llvm_ptr(ctx, ssa.value(res).ty()) {
+        if LlvmPtr::of(ssa.value(res).ty(), ctx).is_none() {
             continue;
         }
         let (base, off) = decompose(ssa, addr);
@@ -250,7 +249,7 @@ fn fold_table_compares(rw: &mut PassRewriter<'_, '_>, all: &[OpId]) {
         let Some((k, vals)) = tables.get(&t) else { continue };
         let TypeData::Integer { width: lw, .. } = ctx.ty_data(ssa.value(x).ty()) else { continue };
         let esize = match ctx.attr_data(g.elem_type) {
-            AttrData::Type(et) => crate::layout::size_of(ctx, &LlvmLayout::<P64>::new(), *et),
+            AttrData::Type(et) => P64::LAYOUT.size_of(ctx, *et),
             _ => None,
         };
         if *lw != *k || g.dynamic_indices.len() != 1 || esize != Some(u64::from(k / 8).max(1)) || k % 8 != 0 {
@@ -332,7 +331,7 @@ impl<E: Executor + Sync> Pass<E> for ConstantCopyElim {
             let (mut copies, mut lifetimes) = (Vec::new(), Vec::new());
             let mut global: Option<(String, ValueId)> = None;
             let mut ok = true;
-            for u in uses_of(rw.ssa(), root, &LlvmLayout::<P64>::new()) {
+            for u in uses_of(rw.ssa(), root, &P64::LAYOUT) {
                 match u.kind {
                     UseKind::Copy { dst: true, other, len, volatile: false, moved: false, .. } if u.ptr == root => {
                         let src = rw.ssa().value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(ctx, g.global_name));

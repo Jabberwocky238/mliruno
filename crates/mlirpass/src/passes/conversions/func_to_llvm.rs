@@ -27,7 +27,6 @@ use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::{LlvmTypes, Split, cast_to, llvm_struct, positions, retype_arg};
-use crate::layout::is_llvm_ptr;
 use crate::{Pass, PassError, PassRewriter};
 
 /// func → llvm
@@ -439,7 +438,7 @@ impl FuncToLlvm {
                 let to = t.convert(ctx, old);
                 match by_val_ref(ctx, f, i) {
                     // 改成指针，值等签名转换完了再读出来
-                    Some(pointee) if !is_llvm_ptr(ctx, to) => {
+                    Some(pointee) if llvm::LlvmPtr::of(to, ctx).is_none() => {
                         rw.set_type(*a, t.ptr(ctx));
                         by_ref.push((*a, old, t.convert(ctx, pointee)));
                     }
@@ -514,7 +513,7 @@ impl FuncToLlvm {
             let before = inputs.len();
             self.expand_input(ctx, pass, *t, bare, &mut inputs)?;
             // 同 MLIR `convertFunctionSignatureImpl`：`llvm.byval` / `llvm.byref` 参数转成一项又不是指针的，改成指针
-            if inputs.len() == before + 1 && by_val_ref(ctx, f, i).is_some() && !is_llvm_ptr(ctx, inputs[before]) {
+            if inputs.len() == before + 1 && by_val_ref(ctx, f, i).is_some() && llvm::LlvmPtr::of(inputs[before], ctx).is_none() {
                 inputs[before] = self.types.ptr(ctx);
             }
             arg_counts.push(inputs.len() - before);

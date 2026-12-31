@@ -19,7 +19,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::Executor;
-use mlircontext::{AttrData, OpId, RegionId, Traits, ValueId};
+use mlircontext::{AttrData, OpId, RegionId, Traits, TypeTrait, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -28,7 +28,7 @@ use mlircontext::At;
 use crate::analysis::InductionRanges;
 use super::vec_build::{byte_gep, int_const};
 
-use crate::analysis::{edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
+use crate::analysis::{edge_operands, offset_from, pointer_exit, ptr_offset};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -84,7 +84,7 @@ impl<E: Executor + Sync> Pass<E> for IndVarSimplify {
                     break;
                 }
             }
-            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
+            let Some(cfg) = rw.analyses().cfg(r) else { continue };
             let decided = InductionRanges::new(rw.ssa(), &cfg, r, rw.behaviors().branch()).decide(ctx);
             for (o, k) in decided {
                 let res = rw.ssa().op(o).results()[0];
@@ -105,8 +105,9 @@ impl IndVarSimplify {
     fn merge_ivs(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
         let ssa = rw.ssa();
         let ctx = rw.ctx();
-        let Some(cfg) = Cfg::new(ssa, r) else { return false };
-        for l in loops(&cfg) {
+        let Some(cfg) = rw.analyses().cfg(r) else { return false };
+        let lps = rw.analyses().loops(r);
+        for l in lps.iter() {
             let [latch] = l.latches[..] else { continue };
             let Some(entering) = l.entering(&cfg) else { continue };
             let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
@@ -166,7 +167,7 @@ impl IndVarSimplify {
             }
             // 指针版的滞后形状：a 每圈前进 c 字节，b 回边上传 a + K 字节、进入值 init_b = init_a + (K - c)：b 恒等于 gep a[K - c]
             // （core::slice::sort 的 partition：gap 指针总是落后 lst 一个元素，单独占一个寄存器、回边上还要一次复制）。
-            let is_ptr = |v: ValueId| crate::layout::is_llvm_ptr(ctx, ssa.value(v).ty());
+            let is_ptr = |v: ValueId| llvm::LlvmPtr::of(ssa.value(v).ty(), ctx).is_some();
             let pstep: Vec<Option<i64>> = (0..args.len()).map(|j| if is_ptr(args[j]) { ptr_offset(ssa, next[j], args[j]).filter(|&c| c != 0) } else { None }).collect();
             for i in 0..args.len() {
                 let Some(c) = pstep[i] else { continue };
@@ -276,8 +277,9 @@ impl IndVarSimplify {
     fn lftr(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
         let ssa = rw.ssa();
         let ctx = rw.ctx();
-        let Some(cfg) = Cfg::new(ssa, r) else { return false };
-        for l in loops(&cfg) {
+        let Some(cfg) = rw.analyses().cfg(r) else { return false };
+        let lps = rw.analyses().loops(r);
+        for l in lps.iter() {
             let [latch] = l.latches[..] else { continue };
             let Some(entering) = l.entering(&cfg) else { continue };
             let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);

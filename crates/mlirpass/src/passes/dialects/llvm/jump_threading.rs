@@ -33,7 +33,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 
-use crate::analysis::{block_in, loops, Cfg};
+use crate::analysis::{block_in, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -296,8 +296,8 @@ impl JumpThreading {
     /// 事实按改之前的控制流图取——跳过的块不定义块外用到的值，每条走得到的路只是少经过几个这样的块，原来成立的条件照样成立
     fn thread_known(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         let branches = rw.behaviors().branch();
-        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
-        let headers: Vec<usize> = loops(&cfg).iter().map(|l| l.header).collect();
+        let Some(cfg) = rw.analyses().cfg(r) else { return };
+        let headers: Vec<usize> = rw.analyses().loops(r).iter().map(|l| l.header).collect();
         // 能跳过的块：没有块参数，只有结果不出块的纯运算，末尾是两个去向不同的 cond_br（不是循环头、不跳回自己）
         let skippable = |ssa: &StaticSingleAssignment<'_>, bi: usize| -> Option<llvm::CondBrOp> {
             let b = cfg.blocks[bi];
@@ -359,8 +359,8 @@ impl JumpThreading {
     /// 不复制、不删块；每条入边每过一个块只看它那至多 [`MAX_DUP_TOTAL`] 条运算
     fn forward_folded(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) {
         let branches = rw.behaviors().branch();
-        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
-        let headers: IdSet<BlockId> = loops(&cfg).iter().map(|l| cfg.blocks[l.header]).collect();
+        let Some(cfg) = rw.analyses().cfg(r) else { return };
+        let headers: IdSet<BlockId> = rw.analyses().loops(r).iter().map(|l| cfg.blocks[l.header]).collect();
         // 能越过的块（不是入口、不是循环头，后继也不是：不改循环的入边和回边）
         let skippable: IdSet<BlockId> = (1..cfg.blocks.len())
             .map(|i| cfg.blocks[i])
@@ -435,10 +435,10 @@ impl JumpThreading {
     /// 找一处能做的做掉；做了返回真
     fn thread_one(&self, rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
         let branches = rw.behaviors().branch();
-        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return false };
+        let Some(cfg) = rw.analyses().cfg(r) else { return false };
         // 不穿过循环头（同 LLVM JumpThreading 的 LoopHeaders）：进循环的前驱传常量初值时会复制循环头、剥出一圈，
         // 循环形状坏了展开 / 向量化就认不出（ops::matmul4 的读 19 → 62）
-        let headers: Vec<usize> = loops(&cfg).iter().map(|l| l.header).collect();
+        let headers: Vec<usize> = rw.analyses().loops(r).iter().map(|l| l.header).collect();
         for bi in 1..cfg.blocks.len() {
             if !cfg.reachable(bi) || headers.contains(&bi) {
                 continue;
@@ -602,7 +602,7 @@ impl JumpThreading {
         rw.set_successor(pt, 0, nb);
         let _ = p;
         // SSA 修补
-        let Some(cfg2) = Cfg::new(rw.ssa(), r) else { return true };
+        let Some(cfg2) = rw.analyses().cfg(r) else { return true };
         for (defs, db, cb_) in [(bo, b, nb), (co, c, nc)] {
             let (Some(di), Some(ni)) = (cfg2.index(db), cfg2.index(cb_)) else { continue };
             for (x, _) in defs {
@@ -661,7 +661,7 @@ impl JumpThreading {
         rw.set_branch_operands(pt, slot, Vec::new());
         rw.set_successor(pt, slot, nb);
         // 3. SSA 修补
-        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
+        let Some(cfg) = rw.analyses().cfg(r) else { return };
         let (Some(bi), Some(ni)) = (cfg.index(b), cfg.index(nb)) else { return };
         for (x, _) in outside {
             let mut up = Updater { cfg: &cfg, b: bi, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };

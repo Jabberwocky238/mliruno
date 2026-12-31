@@ -404,7 +404,7 @@ func.func @f() -> i32 {
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let behaviors = crate::Behaviors::upstream(&ds);
-        let cse = || eliminate(&mut PassRewriter::new(&mut ssa, &ctx, &ds, crate::Shared::new(&behaviors)), f, &IdSet::default());
+        let cse = || crate::Shared::over(&mut ssa, &ds, &behaviors, |rw| eliminate(rw, f, &IdSet::default()));
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, cse).unwrap().join().unwrap());
         assert_eq!(ds.print((&crate::test_exec(), &ctx), &ssa, false).matches("arith.addi").count(), 1);
     }

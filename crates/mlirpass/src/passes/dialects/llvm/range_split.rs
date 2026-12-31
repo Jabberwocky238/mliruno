@@ -25,7 +25,7 @@ use mlircontext::{At, Mapping, StaticSingleAssignment};
 
 use super::vec_build::int_const;
 
-use crate::analysis::{loops, Cfg, Loop};
+use crate::analysis::{Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -106,9 +106,9 @@ fn offset_of(ssa: &StaticSingleAssignment<'_>, x: ValueId, iv: ValueId) -> Optio
 
 /// 在 region `r` 里分一个循环；分了返回真
 fn split_one(rw: &mut PassRewriter<'_, '_>, r: RegionId) -> bool {
-    let ssa = rw.ssa();
-    let Some(cfg) = Cfg::new(ssa, r) else { return false };
-    for l in loops(&cfg) {
+    let Some(cfg) = rw.analyses().cfg(r) else { return false };
+    let lps = rw.analyses().loops(r);
+    for l in lps.iter() {
         if try_split(rw, r, &cfg, &l) {
             return true;
         }

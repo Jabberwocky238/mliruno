@@ -102,7 +102,6 @@ pub trait Rule<'a>: Send + Sync {
 ```text
 mlirpass/src/
   behaviors/<行为>/{mod.rs, <方言>.rs}      定义、注册表、按方言的实现
-  layout/                                   类型的大小、对齐、字段偏移
   analysis/                                 支配、循环、块频率、整数范围、别名
   passes/manager.rs                         PassManager
   passes/transforms/                        通用变换、调度、寄存器分配

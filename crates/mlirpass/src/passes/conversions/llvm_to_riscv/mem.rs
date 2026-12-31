@@ -18,7 +18,7 @@ use crate::passes::conversions::Cast;
 use super::abi::frame_depth;
 use super::agg;
 use super::emit::{Class, Emit, fits12};
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use crate::{RuleRewriter, Rule, RuleTable};
 
 /// `addi` 的源 `rs1` 可以直接当访存基址：虚拟寄存器、`sp`（帧对象）、`x0`。别的物理寄存器是入口块里实参拷贝的源

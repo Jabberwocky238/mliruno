@@ -4,9 +4,11 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, Ty, TypeData, ValueId};
 use mlircontext::StaticSingleAssignment;
+use mlirformat::Shaped;
+use mlirformat::dialects::llvm::DataLayout;
 
 use super::{decompose, root_alloca, uses_of, UseKind};
-use crate::layout::{fixed_vector, size_of, LlvmLayout, PtrWidth, P64};
+use crate::{PtrWidth, P64};
 
 /// 槽上的一次读写：相对槽的偏移、类型、字节数
 type SlotUse = (Option<i64>, Ty, Option<u64>);
@@ -21,12 +23,11 @@ impl SlotUses {
     fn of<P: PtrWidth>(&mut self, ssa: &StaticSingleAssignment<'_>, slot: OpId) -> &[SlotUse] {
         let ctx = ssa.ctx();
         self.slots.entry(slot).or_insert_with(|| {
-            let l = LlvmLayout::<P>::new();
-            uses_of(ssa, ssa.op(slot).results()[0], &l)
+            uses_of(ssa, ssa.op(slot).results()[0], &P::LAYOUT)
                 .into_iter()
                 .filter_map(|u| match u.kind {
                     UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => {
-                        let n = size_of(ctx, &l, ty);
+                        let n = P::LAYOUT.size_of(ctx, ty);
                         Some((u.off, ty, n))
                     }
                     _ => None,
@@ -40,7 +41,7 @@ impl SlotUses {
         let ctx = ssa.ctx();
         let (base, off) = decompose(ssa, p);
         let root = root_alloca(ssa, base)?;
-        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && fixed_vector(ctx, *t).is_some()).map(|(_, t, _)| *t)
+        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && Shaped::fixed_vector(*t, ctx).is_some()).map(|(_, t, _)| *t)
     }
 
     /// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写

@@ -24,7 +24,7 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::riscv::{self, Lo12, RiscvPsabi};
 
 use crate::passes::conversions::llvm_lower::leaves;
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use super::emit::{Class, Emit, fits12};
 
 /// 各值的各部分换成调用约定的分类

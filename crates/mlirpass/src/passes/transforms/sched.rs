@@ -33,7 +33,7 @@ use unoalloc::RegClass;
 use crate::analysis::live_through;
 use crate::analysis::{AliasResult, FuncAlias, MemLoc};
 use crate::behaviors::MemEffects;
-use crate::layout::P64;
+use crate::P64;
 use crate::behaviors::{Branches, Roles};
 use crate::PassRewriter;
 

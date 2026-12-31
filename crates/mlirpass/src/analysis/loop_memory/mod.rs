@@ -7,7 +7,7 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::{Access, AccessKind, AccessResource, Dialects};
 
 use super::{AliasResult, Cfg, FuncAlias, Loop};
-use crate::layout::PtrWidth;
+use crate::PtrWidth;
 
 /// 判断读能不能提要用的
 pub(crate) struct LoopMemory<'m, P> {

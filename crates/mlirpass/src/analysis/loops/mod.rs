@@ -121,7 +121,15 @@ impl Cfg {
     }
 }
 
+/// 块与边相同，支配树就相同
+impl PartialEq for Cfg {
+    fn eq(&self, o: &Self) -> bool {
+        self.blocks == o.blocks && self.succs == o.succs
+    }
+}
+
 /// 自然循环
+#[derive(PartialEq)]
 pub(crate) struct Loop {
     pub(crate) header: usize,
     /// 回边的起点

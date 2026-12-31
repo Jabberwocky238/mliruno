@@ -26,12 +26,12 @@ use functable::Executor;
 use mlircontext::{AttrData, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::{ApInt, Shaped, Const, Scalar};
 use mlirformat::ConstQuery;
-use mlirformat::dialects::llvm::{self, ICmpPredicate, IntegerOverflowFlags, LlvmPtr, LlvmArray};
+use mlirformat::dialects::llvm::{self, DataLayout, ICmpPredicate, IntegerOverflowFlags, LlvmPtr, LlvmArray};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::vec_build::width_128;
 use crate::analysis::sext;
-use crate::{Canonicalize, Pass, PassError, Rule, RuleTable, PassRewriter, RuleRewriter};
+use crate::{Canonicalize, P64, Pass, PassError, PtrWidth, Rule, RuleTable, PassRewriter, RuleRewriter};
 
 /// llvm 方言的窥孔化简
 pub struct InstCombine {
@@ -333,7 +333,7 @@ fn byte_gep(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(ValueId, Va
     let g = ssa.value(p).defining::<llvm::GEPOp>()?;
     let [i] = g.dynamic_indices.as_slice() else { return None };
     let AttrData::Type(t) = ctx.attr_data(g.elem_type) else { return None };
-    (crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<crate::layout::P64>::new(), *t) == Some(1)).then_some((g.base, *i))
+    (P64::LAYOUT.size_of(ctx, *t) == Some(1)).then_some((g.base, *i))
 }
 
 /// `p` = `getelementptr base[n]`，只有一个下标：（基址，下标，元素字节数，带不带 `nuw`）
@@ -344,7 +344,7 @@ fn scaled_gep(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(ValueId, 
     if values.len() != 1 {
         return None;
     }
-    let s = crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<crate::layout::P64>::new(), *t)?;
+    let s = P64::LAYOUT.size_of(ctx, *t)?;
     Some((g.base, *n, s, g.no_wrap_flags.and_then(|a| ctx.attr_data(a).as_i64()).is_some_and(|b| b & 4 != 0)))
 }
 
@@ -879,7 +879,7 @@ impl<'a> Rule<'a> for SplatOfExtract {
         if ssa.value(ext.vector).ty() != r.res {
             return false;
         }
-        let lanes = crate::layout::fixed_vector(ctx, r.res).map_or(0, |(n, _)| n);
+        let lanes = Shaped::fixed_vector(r.res, ctx).map_or(0, |(n, _)| n);
         if k >= lanes {
             return false;
         }
@@ -905,7 +905,7 @@ impl<'a> Rule<'a> for InsertChainSplat {
         if ssa.value(res).uses().iter().any(|u| ssa.op(u.op).get::<llvm::InsertElementOp>().is_some_and(|i| i.vector == res)) {
             return false;
         }
-        let Some(n) = crate::layout::fixed_vector(ctx, r.res).map(|(n, _)| n as usize) else { return false };
+        let Some(n) = Shaped::fixed_vector(r.res, ctx).map(|(n, _)| n as usize) else { return false };
         if n < 2 {
             return false;
         }
@@ -2279,7 +2279,7 @@ impl<'a> Rule<'a> for GepSplitConst {
             return false;
         }
         let AttrData::Type(t) = ctx.attr_data(r.elem_type) else { return false };
-        let Some(size) = crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<crate::layout::P64>::new(), *t) else { return false };
+        let Some(size) = P64::LAYOUT.size_of(ctx, *t) else { return false };
         // 元素 1 / 2 / 4 / 8 字节时访存本来就能用按宽度缩放的寄存器下标（`ldr w, [x, i, lsl #2]`），不用单独算地址；拆了反而
         // 多一个活得更久的地址（miniz decompress 的字节数组多出 add + 溢出）。只拆没有这种寻址的（create_run 的 16 字节）
         if matches!(size, 1 | 2 | 4 | 8) {

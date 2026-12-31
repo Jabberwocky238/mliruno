@@ -81,10 +81,12 @@ impl<E: Executor + Sync> PassManager<E> {
         if !behaviors.matches(dialects) {
             return Err(PassError::new("pass-manager", String::from("行为表不是按这一份 Dialects 建的")));
         }
-        let ctx = ssa.ctx().clone();
-        let rw = &mut PassRewriter::new(ssa, &ctx, dialects, Shared::new(behaviors));
+        Shared::over(ssa, dialects, behaviors, |rw| self.run_at_top(exec, rw))
+    }
+
+    fn run_at_top(&self, exec: &E, rw: &mut PassRewriter<'_, '_>) -> Result<(), PassError> {
         let top = rw.ssa().cfg().top();
-        if self.anchor.is_none() && self.needs_symbol_table() && rw.ssa().block(top).ops().any(|o| !ctx.has_trait(rw.ssa().op(o).data(), Traits::SYMBOL_TABLE)) {
+        if self.anchor.is_none() && self.needs_symbol_table() && rw.ssa().block(top).ops().any(|o| !rw.ctx().has_trait(rw.ssa().op(o).data(), Traits::SYMBOL_TABLE)) {
             return self.run_in_implicit_module(exec, rw);
         }
         let ops: Vec<OpId> = rw.ssa().block(top).ops().filter(|&o| self.anchor.as_deref().is_none_or(|a| matches_anchor(rw.ssa(), o, a))).collect();
@@ -290,8 +292,7 @@ pub(super) fn run_each<E: Executor + Sync>(exec: &E, pass: &dyn Pass<E>, rw: &mu
                 s.execute(move || {
                     let op = loan.op();
                     *out = Some(loan.take().map(|mut child| {
-                        let ctx = child.ctx().clone();
-                        let ran = pass.run(exec, &mut PassRewriter::new(&mut StaticSingleAssignment::new(&mut child), &ctx, dialects, Shared::new(behaviors)), op);
+                        let ran = Shared::over(&mut StaticSingleAssignment::new(&mut child), dialects, behaviors, |rw| pass.run(exec, rw, op));
                         (child, ran)
                     }));
                 }, None);
@@ -445,7 +446,7 @@ func.func @h() -> i32 {
             let mut ssa = StaticSingleAssignment::new(&mut cfg);
             let ran = AtomicUsize::new(0);
             let ops: Vec<OpId> = ssa.block(ssa.cfg().top()).ops().collect();
-            let run = core::panic::AssertUnwindSafe(|| run_each(&exec, &Trap(&ran), &mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&b)), ops));
+            let run = core::panic::AssertUnwindSafe(|| Shared::over(&mut ssa, &ds, &b, |rw| run_each(&exec, &Trap(&ran), rw, ops)));
             let panic = std::panic::catch_unwind(run).unwrap_err();
             assert_eq!(panic.downcast_ref::<&str>(), Some(&"在 @f 上出错"), "threads = {threads}");
             assert_eq!(ran.into_inner(), 2, "threads = {threads}");
@@ -471,7 +472,7 @@ func.func @h() -> i32 {
         let f = ssa.block(ssa.cfg().top()).first_op().unwrap();
         let ret = ssa.block(ssa.region(ssa.op(f).regions()[0]).blocks()[0]).last_op().unwrap();
         let pm = PassManager::new().add(DeadConstants);
-        let err = Pass::run(&pm, &crate::test_exec(), &mut PassRewriter::new(&mut ssa, &ctx, &ds, Shared::new(&b)), ret).unwrap_err();
+        let err = Shared::over(&mut ssa, &ds, &b, |rw| Pass::run(&pm, &crate::test_exec(), rw, ret)).unwrap_err();
         assert_eq!(err.pass(), "dead-constants");
     }
 

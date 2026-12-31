@@ -155,7 +155,7 @@ dialects.add(dialect!(Builtin));
 dialects.add(dialect!(Func));
 dialects.add(MyDspDialect::all());
 let mut ctx = Context::new();
-dialects.declare_traits(&mut ctx);
+dialects.declare(&mut ctx);
 ```
 
 Now `uno-opt`-style tools built on these `Dialects` parse and print `mydsp.*`, and `ctx.has_trait`

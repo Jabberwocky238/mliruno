@@ -13,7 +13,7 @@ use super::llvm_lower::{leaf_value, leaves, var_fixed};
 use super::reg_class::{Class, is_wide};
 use super::{Cast, retype_arg};
 use crate::behaviors::ISel;
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use crate::{PassError, PassRewriter, RuleRewriter};
 
 /// 各值的各部分换成调用约定的分类

@@ -3,6 +3,7 @@
 use crate::consts::CtxBuild;
 use mlircontext::{AttrData, Ty, TypeData, ValueId, Context};
 use mlircontext::At;
+use mlirformat::Shaped;
 use mlirformat::dialects::llvm;
 
 use crate::rewriter::{Listen, Rewriter};
@@ -34,7 +35,7 @@ pub(super) fn width_128(ctx: &Context, t: Ty) -> Option<u32> {
 /// 标量 `s` 铺满 `vt` 的各道（insertelement 进第 0 道再 shufflevector 全取第 0 道）
 pub(super) fn splat<L: Listen>(rw: &mut Rewriter<'_, '_, L>, s: ValueId, vt: Ty, at: At) -> ValueId {
     let ctx = rw.ctx();
-    if crate::layout::fixed_vector(ctx, vt).is_none() {
+    if Shaped::fixed_vector(vt, ctx).is_none() {
         return s;
     }
     let p = rw.new_value(&llvm::PoisonOp { res: vt, ..Default::default() }, at);
@@ -47,5 +48,5 @@ pub(super) fn splat<L: Listen>(rw: &mut Rewriter<'_, '_, L>, s: ValueId, vt: Ty,
 
 /// `vector<N x T>` 的 N
 pub(super) fn lanes_of(ctx: &Context, vt: Ty) -> u64 {
-    crate::layout::fixed_vector(ctx, vt).map_or(1, |(n, _)| n)
+    Shaped::fixed_vector(vt, ctx).map_or(1, |(n, _)| n)
 }

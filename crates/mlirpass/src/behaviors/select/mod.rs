@@ -17,6 +17,7 @@ mod fmath;
 mod mem;
 mod int;
 mod intr;
+mod llvm_ty;
 mod overflow;
 mod rotate;
 mod wide;
@@ -42,6 +43,7 @@ pub(crate) use cmp::{IntCmp, int_compare, cond_branch_condition, unsigned_predic
 pub(crate) use ctrl::three_way_part;
 
 pub(crate) use fmath::FRound;
+pub(crate) use llvm_ty::LlvmTy;
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, register_arith_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
@@ -339,7 +341,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
         Some(crate::consts::normalize(raw, w))
     }
     /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
-    fn layout_ty(ctx: &Context, t: Ty) -> Option<crate::layout::LlvmTy>;
+    fn layout_ty(ctx: &Context, t: Ty) -> Option<LlvmTy>;
     /// getelementptr 的一个动态下标：`acc + v·scale`（`v` 还没转换；`scale` 非 0）
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId>;
     /// `v` 是 `x - d`（`d` 为正的立即数）时的（x，d）；目标没有时 `None`

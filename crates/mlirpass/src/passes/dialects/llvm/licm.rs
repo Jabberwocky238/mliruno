@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use core::cell::LazyCell;
 
 use functable::Executor;
-use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, TypeTrait, ValueId};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -29,9 +29,8 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::LoopMemory;
 
-use crate::analysis::{block_in, loops, Cfg, Loop};
-use crate::analysis::FuncAlias;
-use crate::layout::{PtrWidth, P64};
+use crate::analysis::{block_in, Cfg, Loop};
+use crate::{PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -73,29 +72,30 @@ impl<P: PtrWidth, E: Executor + Sync> Pass<E> for LoopHoist<P> {
             // 先给缺前置块的循环插前置块：一轮插完所有循环（各自只改进自己头的入边，互不影响），改了结构就重算再查一遍
             // （每轮只插一个时，dev 档循环多的大函数要重算 CFG / 支配树几百次）
             for _ in 0..256 {
-                let Some(cfg) = Cfg::new(rw.ssa(), r) else { break };
-                if !loops(&cfg).iter().fold(false, |changed, l| ensure_preheader(rw, &cfg, l) | changed) {
+                let Some(cfg) = rw.analyses().cfg(r) else { break };
+                if !rw.analyses().loops(r).iter().fold(false, |changed, l| ensure_preheader(rw, &cfg, l) | changed) {
                     break;
                 }
             }
-            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
-            let fa = FuncAlias::<P>::new(rw.ssa(), op, r);
+            let Some(cfg) = rw.analyses().cfg(r) else { continue };
+            let fa = crate::analysis::FuncAlias::<P>::new(rw.ssa(), op, r);
             let mem = LoopMemory { ctx, fa: &fa, dialects: rw.dialects() };
-            for l in loops(&cfg) {
+            let lps = rw.analyses().loops(r);
+            for l in lps.iter() {
                 hoist(rw, r, &cfg, &l, &mem);
             }
             // 用处都在同一个后继块（它只有本块一个前驱，或它不再跳往别处）的纯运算沉到那个块（同 LLVM InstCombine 的
             // tryToSinkInstruction，默认做，不看收益）
             for _ in 0..8 {
-                let Some(cfg) = Cfg::new(rw.ssa(), r) else { break };
+                let Some(cfg) = rw.analyses().cfg(r) else { break };
                 if !sink_to_user_block(rw, r, &cfg, &mem) {
                     break;
                 }
             }
             // 只在循环外用到的纯运算沉到出口（同 LLVM LICM 的 sink）
             for _ in 0..8 {
-                let Some(cfg) = Cfg::new(rw.ssa(), r) else { break };
-                if !loops(&cfg).iter().fold(false, |ch, l| sink(rw, r, &cfg, l, &mem) | ch) {
+                let Some(cfg) = rw.analyses().cfg(r) else { break };
+                if !rw.analyses().loops(r).iter().fold(false, |ch, l| sink(rw, r, &cfg, l, &mem) | ch) {
                     break;
                 }
             }
@@ -274,12 +274,12 @@ fn sink<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, r: RegionId, cfg: &Cfg, l: &
             // 只沉标量（整数 / 指针 / 浮点）结果的运算，常量类不动：结构体 / 向量值后面还要拆开（foldhash 的
             // struct<(i8, i1)> 沉下去以后成了块参数，选指令放不进寄存器）
             let ty = ssa.value(res).ty();
-            let scalar = ctx.scalar_int_width(ty).is_some() || crate::layout::is_llvm_ptr(ctx, ty) || matches!(ctx.ty_data(ty), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = ctx.scalar_int_width(ty).is_some() || llvm::LlvmPtr::of(ty, ctx).is_some() || matches!(ctx.ty_data(ty), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             let konst = ssa.op(o).operands().is_empty();
             // 操作数也都是标量：extractvalue 从 cmpxchg 的 {i8, i1} 里取值沉下去以后，之后的化简把它改成跨块传整个结构体
             let scalar_in = ssa.op(o).operands().iter().all(|&v| {
                 let t = ssa.value(v).ty();
-                ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
+                ctx.scalar_int_width(t).is_some() || llvm::LlvmPtr::of(t, ctx).is_some() || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
             });
             if !scalar || konst || !scalar_in {
                 continue;
@@ -370,7 +370,7 @@ fn sink_to_user_block<P: PtrWidth>(rw: &mut PassRewriter<'_, '_>, r: RegionId, c
             }
             let res = ssa.op(o).results()[0];
             // 只沉标量结果、标量操作数的（同 [`sink`]：结构体 / 向量值挪动后，之后的化简可能改成跨块传整个结构体，选指令放不进寄存器）
-            let scalar = |t: Ty| ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(ctx, t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = |t: Ty| ctx.scalar_int_width(t).is_some() || llvm::LlvmPtr::of(t, ctx).is_some() || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             if !scalar(ssa.value(res).ty()) || !ssa.op(o).operands().iter().all(|&v| scalar(ssa.value(v).ty())) {
                 continue;
             }
@@ -496,7 +496,7 @@ mod tests {
         ds.declare(&mut ctx);
         let mut cfg = ds.parse((&crate::test_exec(), &ctx), src).unwrap();
         let mut ssa = StaticSingleAssignment::new(&mut cfg);
-        PassManager::new().add(LoopHoist::<crate::layout::P64>::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
+        PassManager::new().add(LoopHoist::<P64>::new()).run(&crate::test_exec(), &ds, &crate::Behaviors::upstream(&ds), &mut ssa).unwrap();
         ds.print((&crate::test_exec(), &ctx), &ssa, false)
     }
 

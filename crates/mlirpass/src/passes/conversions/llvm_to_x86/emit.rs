@@ -23,7 +23,7 @@ use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use crate::passes::conversions::Cast;
 pub(super) use crate::passes::conversions::reg_class::{Class, is_mask, is_wide, wide_const};
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use crate::RuleRewriter;
 
 /// 64 位虚拟通用寄存器

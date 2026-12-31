@@ -62,6 +62,13 @@ impl<'t> Shaped<'t> {
         Self::of_kind(t, ShapedKind::Vector, ctx)
     }
 
+    /// 定长的一维向量 `vector<N x T>`：（道数，元素类型）
+    pub fn fixed_vector(t: Ty, ctx: &Context) -> Option<(u64, Ty)> {
+        let s = Shaped::vector(t, ctx)?;
+        let [Dim::Static(n)] = s.shape? else { return None };
+        Some((u64::try_from(*n).ok()?, s.elem))
+    }
+
     /// 元素类型（没有形状的就是它自己）
     pub fn elem_of(t: Ty, ctx: &Context) -> Ty {
         ctx.elem(t)

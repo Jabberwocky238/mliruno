@@ -1,18 +1,16 @@
-//! 能算布局的 llvm 类型 [`LlvmTy`]（别名层、选指令共用）：64 位目标（LP64，RV64 与 AArch64 相同）自然对齐，同
-//! `e-m:e-p:64:64-i64:64-i128:128-n32:64-S128`。llvm 的数组 / 结构体类型在 [`TypeData::Extended`] 里存的是原文
-//! （`<4 x i32>`、`<(i32, ptr)>`），这里自己读。
+//! 能算布局的 llvm 类型 [`LlvmTy`]（选指令与调用约定用）：64 位目标（LP64，RV64 与 AArch64 相同）自然对齐，同
+//! `e-m:e-p:64:64-i64:64-i128:128-n32:64-S128`。结构体的字段排布见
+//! [`StructLayout`]。
 
-use mlircontext::TypeTrait;
-use mlirformat::dialects::llvm::LlvmStruct;
-use mlirformat::dialects::llvm::LlvmArray;
-use mlirformat::dialects::llvm::LlvmPtr;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{FloatKind, Ty, TypeData, Context};
+use mlircontext::{Context, FloatKind, Ty, TypeData, TypeTrait};
+use mlirformat::Shaped;
+use mlirformat::dialects::llvm::{LlvmArray, LlvmPtr, LlvmStruct, StructLayout};
 
-use super::{fixed_vector, struct_layout, PtrWidth, StructLayout};
+use crate::PtrWidth;
 
 /// 能算布局的 llvm 类型
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,13 +52,13 @@ impl LlvmTy {
         }
     }
 
-    /// 指针都换成 [`LlvmTy::Ptr32`]
     /// 指针 `bits` 位时的布局（32 位见 [`LlvmTy::ptr32`]）
     pub(crate) fn with_ptr_bits(self, bits: u32) -> Self {
         if bits == 32 { self.ptr32() } else { self }
     }
 
-    pub(crate) fn ptr32(self) -> Self {
+    /// 指针都换成 [`LlvmTy::Ptr32`]
+    fn ptr32(self) -> Self {
         match self {
             Self::Ptr => Self::Ptr32,
             Self::Array(n, e) => Self::Array(n, Box::new(e.ptr32())),
@@ -85,7 +83,7 @@ impl LlvmTy {
     /// 栈槽（`llvm.alloca` 一个元素）的（字节数，自然对齐）：[`LlvmTy`] 认得的类型，以及道宽是整字节的定长向量（SROA 分出、没能
     /// 提升的向量槽；对齐为整个向量的大小）。道不是整字节的（`i1` 掩码）内存里是压紧的，不认
     pub(crate) fn slot<P: PtrWidth>(ctx: &Context, t: Ty) -> Option<(u64, u64)> {
-        let Some((n, elem)) = fixed_vector(ctx, t) else {
+        let Some((n, elem)) = Shaped::fixed_vector(t, ctx) else {
             let t = Self::of_xlen::<P>(ctx, t)?;
             return Some((t.size(), t.align()));
         };
@@ -124,9 +122,9 @@ impl LlvmTy {
         Self::layout(fields, *packed)?.offsets.get(i).copied()
     }
 
-    /// 结构体的字段排布（规则在 [`struct_layout`]）
+    /// 结构体的字段排布（规则在 [`StructLayout::of`]）
     fn layout(fields: &[Self], packed: bool) -> Option<StructLayout> {
-        struct_layout(fields, packed, |f| Some((f.size(), f.align())))
+        StructLayout::of(packed, fields.iter().map(|f| Some((f.size(), f.align()))))
     }
 
     /// 聚合类型里第 `i` 个元素的类型（数组任意 `i` 都是元素类型）

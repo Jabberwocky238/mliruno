@@ -27,7 +27,7 @@ use functable::Executor;
 use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, RegionId, Traits, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Shaped, Printer};
 use mlirformat::ConstQuery;
-use mlirformat::dialects::llvm::{self, ICmpPredicate};
+use mlirformat::dialects::llvm::{self, DataLayout, ICmpPredicate};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
 
@@ -53,11 +53,11 @@ fn lane_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(u32, bool)> 
     }
 }
 use super::licm::ensure_preheader;
-use crate::analysis::{block_in, loops, Cfg, Loop};
+use crate::analysis::{block_in, Cfg, Loop};
 use crate::analysis::sext;
 use super::vec_build::{byte_gep, int_const, splat, width_128};
-use crate::analysis::{AliasResult, FuncAlias};
-use crate::layout::{gep_offset, LlvmLayout, P64};
+use crate::analysis::AliasResult;
+use crate::{PtrWidth, P64};
 use crate::behaviors::{ISelTarget, ReduceKind, Reduction, VecOp, Widens};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
@@ -164,8 +164,8 @@ fn vectorize_region<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, func: OpId, r:
     }
     let mut done: Vec<BlockId> = Vec::new();
     for _ in 0..64 {
-        let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
-        let lps = loops(&cfg);
+        let Some(cfg) = rw.analyses().cfg(r) else { return };
+        let lps = rw.analyses().loops(r);
         let mut changed = false;
         for (i, l) in lps.iter().enumerate() {
             // 最内层：别的循环都不在它里面
@@ -335,7 +335,6 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             _ => false,
         };
         // 每个块参数：归纳变量或归约
-        let layout = LlvmLayout::<P64>::new();
         let mut roles = Vec::with_capacity(args.len());
         let mut terms: Vec<Vec<ValueId>> = Vec::new();
         for (i, &a) in args.iter().enumerate() {
@@ -345,7 +344,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                 let c = sext(c, w);
                 Role::Iv(Step::Int(c))
             } else if let Some(g) = ssa.value(n).defining::<llvm::GEPOp>().filter(|g| g.base == a) {
-                Role::Iv(Step::Ptr(gep_offset(ssa, &g, &layout)?))
+                Role::Iv(Step::Ptr(g.byte_offset(ssa, &P64::LAYOUT)?))
             } else {
                 let o = ssa.value(n).defining_op()?;
                 // 累加器在循环里只给更新用；循环头的出口边把它传出循环也行（剩下的圈由原循环算完，传出的值照样对）
@@ -485,7 +484,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             plan.store(ssa, r, st, &mut lanes)?;
         }
         if !stores.is_empty() {
-            let fa = FuncAlias::<P64>::new(ssa, func, r);
+            let fa = crate::analysis::FuncAlias::<P64>::new(rw.ssa(), func, r);
             let addr = |o: OpId| ssa.op(o).get::<llvm::StoreOp>().map(|s| s.addr).or_else(|| ssa.op(o).get::<llvm::LoadOp>().map(|l| l.addr));
             let mem: Vec<OpId> = plan.order.iter().copied().filter(|&o| addr(o).is_some()).collect();
             for (i, &st) in stores.iter().enumerate() {
@@ -929,9 +928,8 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                         _ => return self.generic(ssa, r, v, o, lanes),
                     }
                 } else if let Some(g) = op.get::<llvm::GEPOp>() {
-                    let layout = LlvmLayout::<P64>::new();
                     match self.classify(ssa, r, g.base, lanes)? {
-                        Cls::Addr { gep, iv, off } => Cls::Addr { gep, iv, off: off.checked_add(gep_offset(ssa, &g, &layout)?)? },
+                        Cls::Addr { gep, iv, off } => Cls::Addr { gep, iv, off: off.checked_add(g.byte_offset(ssa, &P64::LAYOUT)?)? },
                         // base[i + c]：循环外的 base、唯一的下标是整数归纳变量加常量
                         Cls::Uniform => {
                             let AttrData::DenseArray { values, .. } = ctx.attr_data(g.raw_constant_indices) else { return None };
@@ -941,7 +939,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                             }
                             let Cls::Idx(i, c) = self.classify(ssa, r, *ix, lanes)? else { return None };
                             let AttrData::Type(et) = ctx.attr_data(g.elem_type) else { return None };
-                            let scale = i64::try_from(crate::layout::size_of(ctx, &layout, *et)?).ok()?;
+                            let scale = i64::try_from(P64::LAYOUT.size_of(ctx, *et)?).ok()?;
                             Cls::Addr { gep: Some(o), iv: i, off: c.checked_mul(scale)? }
                         }
                         _ => return None,
@@ -986,7 +984,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             (Role::Iv(Step::Ptr(s)), None) => Some(s),
             (Role::Iv(Step::Int(s)), Some(g)) => {
                 let AttrData::Type(et) = ctx.attr_data(ssa.op(g).get::<llvm::GEPOp>()?.elem_type) else { return None };
-                s.checked_mul(i64::try_from(crate::layout::size_of(ctx, &LlvmLayout::<P64>::new(), *et)?).ok()?)
+                s.checked_mul(i64::try_from(P64::LAYOUT.size_of(ctx, *et)?).ok()?)
             }
             _ => None,
         }
@@ -1943,7 +1941,7 @@ fn red_apply(rw: &mut PassRewriter<'_, '_>, kind: ReduceKind, acc: ValueId, x: V
 fn reduce(rw: &mut PassRewriter<'_, '_>, kind: ReduceKind, v: ValueId, res: Ty, at: At) -> ValueId {
     let ctx = rw.ctx();
     // 只交错时累加器本来就是标量
-    if crate::layout::fixed_vector(ctx, rw.ssa().value(v).ty()).is_none() {
+    if Shaped::fixed_vector(rw.ssa().value(v).ty(), ctx).is_none() {
         return v;
     }
     match kind {
@@ -1983,7 +1981,7 @@ pub(super) fn vector_ty(ctx: &Context, t: Ty, vf: u64) -> Ty {
 /// 各道都是 `c`（`w` 位）的 `vt` 向量：全 0 用 llvm.mlir.zero，否则铺满
 fn splat_const(rw: &mut PassRewriter<'_, '_>, ty: Ty, vt: Ty, c: u64, w: u32, at: At) -> ValueId {
     let ctx = rw.ctx();
-    if c == 0 && crate::layout::fixed_vector(ctx, vt).is_some() {
+    if c == 0 && Shaped::fixed_vector(vt, ctx).is_some() {
         return rw.new_value(&llvm::ZeroOp { res: vt, ..Default::default() }, at);
     }
     let s = int_const(rw, ty, sext(c, w), at);

@@ -18,7 +18,6 @@ use mlircontext::At;
 
 use crate::analysis::decide_by_constraints;
 
-use crate::analysis::Cfg;
 use crate::analysis::IntRanges;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
@@ -50,7 +49,7 @@ impl<E: Executor + Sync> Pass<E> for ConstraintElimination {
         }
         let rng = IntRanges::analyze(rw.behaviors(), rw.ssa(), op);
         for r in rw.ssa().op(op).regions().to_vec() {
-            let Some(cfg) = Cfg::new(rw.ssa(), r) else { continue };
+            let Some(cfg) = rw.analyses().cfg(r) else { continue };
             let decided = decide_by_constraints(rw.ssa(), &cfg, &rng);
             for (o, k) in decided {
                 let res = rw.ssa().op(o).results()[0];

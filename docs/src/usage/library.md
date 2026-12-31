@@ -25,7 +25,7 @@ dialects.add(dialect!(Arith));
 dialects.add(dialect!(Scf));
 
 let mut ctx = Context::new();
-dialects.declare_traits(&mut ctx);   // fill the trait bitmaps used by ctx.has_trait
+dialects.declare(&mut ctx);   // fill the trait bitmaps used by ctx.has_trait
 ```
 
 Registering only what you need keeps lookups small and makes unexpected ops fail loudly:

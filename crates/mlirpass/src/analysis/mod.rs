@@ -5,6 +5,8 @@
 //! - `behaviors` 不引用这里，这里不引用 `passes`；
 //! - 从 IR 算出事实的都放这里；"打算怎么改"的计划、改写过程中的状态留在那个 pass 里。
 //!
+//! 结果由 [`Analyses`] 缓存、跨 pass 复用（`rw.analyses()`），按版本号判断还作不作数。
+//!
 //! 一个分析一个文件夹：
 //!
 //! | 文件夹 | 回答 |
@@ -34,6 +36,7 @@
 //! | `call_sites`、`stack_slots` | 机器层：调用的位置、是否在调用之后、按 sp 寻址的栈槽 |
 
 mod affine_invariance;
+mod analyses;
 mod affine_loops;
 mod alias;
 mod block_freq;

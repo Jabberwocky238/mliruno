@@ -19,10 +19,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
-use crate::layout::{gep_offset_of, size_of, LlvmLayout, PtrWidth, P32, P64};
+use crate::{PtrWidth, P32, P64};
 use mlircontext::{Attr, AttrData, BlockId, IdSet, OpId, RegionId, Sym, ValueId, Context};
 use mlirformat::ApInt;
-use mlirformat::dialects::llvm;
+use mlirformat::dialects::llvm::{self, DataLayout};
 use mlircontext::{Def, StaticSingleAssignment};
 use mlirformat::{Access, AccessResource, AccessSize};
 
@@ -150,7 +150,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                     }
                 }
                 let elem = match ctx.attr_data(elem) {
-                    AttrData::Type(t) => size_of(ctx, &LlvmLayout::<P>::new(), *t),
+                    AttrData::Type(t) => P::LAYOUT.size_of(ctx, *t),
                     _ => None,
                 };
                 if let (Some(e), Some(n)) = (elem, llvm::AllocaOp::array_size_of(ssa, o).and_then(|n| ssa.const_int(n)).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
@@ -235,7 +235,7 @@ impl<P: PtrWidth> FuncAlias<P> {
             // getelementptr 按字段直接读（不转整个结构体）
             let gep = ssa.value(p).defining_op().and_then(|d| Some((d, llvm::GEPOp::base_of(ssa, d)?)));
             let (base, d) = if let Some((d, base)) = gep {
-                (base, gep_offset_of(ssa, d, &LlvmLayout::<P>::new()))
+                (base, llvm::GEPOp::byte_offset_of(ssa, d, &P::LAYOUT))
             } else if let Some((b, k)) = machine::derive(ssa, p) {
                 (b, Some(k))
             } else {
@@ -282,7 +282,7 @@ impl<P: PtrWidth> FuncAlias<P> {
     pub(crate) fn loc(&self, ssa: &StaticSingleAssignment<'_>, a: &Access) -> MemLoc {
         let ctx = ssa.ctx();
         let size = match &a.size {
-            AccessSize::Type(t) => size_of(ctx, &LlvmLayout::<P>::new(), *t),
+            AccessSize::Type(t) => P::LAYOUT.size_of(ctx, *t),
             AccessSize::Bytes(v) => ssa.const_int(*v).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok()),
             AccessSize::Fixed(n) => *n,
             AccessSize::Whole => None,
@@ -435,7 +435,7 @@ fn scoped_no_alias(ctx: &Context, a: &Access, b: &Access) -> bool {
 
 /// 指针 `a`（或由它派生的地址）除了作读写的地址、`getelementptr` 的基址以外还有别的用处：地址逃逸了
 fn escapes(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
-    uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
+    uses_of(ssa, a, &P64::LAYOUT).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
 }
 
 /// 逃逸了的 `alloca` `a` 的逃逸用处都是调用的实参，且调用点上对应的参数标了 `llvm.nocapture`。
@@ -448,7 +448,7 @@ fn only_passed(ssa: &StaticSingleAssignment<'_>, a: ValueId, through_args: bool)
         if !seen.insert(p) {
             continue;
         }
-        for u in uses_of(ssa, p, &LlvmLayout::<P64>::new()) {
+        for u in uses_of(ssa, p, &P64::LAYOUT) {
             if !matches!(u.kind, UseKind::Other) {
                 continue;
             }
@@ -500,7 +500,7 @@ impl Captures {
     /// `lifetime.start` 不能算捕获，真正的捕获只在拼 panic 参数的冷块
     pub(crate) fn of(ssa: &StaticSingleAssignment<'_>, body: &IdSet<BlockId>, p: ValueId) -> Option<Self> {
         let mut ops = Vec::new();
-        for u in uses_of(ssa, p, &LlvmLayout::<P64>::new()) {
+        for u in uses_of(ssa, p, &P64::LAYOUT) {
             if matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. })
                 || ssa.op(u.op).is::<llvm::ICmpOp>()
                 || nocapture_args(ssa, u.op, u.ptr)
@@ -632,8 +632,8 @@ pub(crate) fn underlying_objects(ssa: &StaticSingleAssignment<'_>, p: ValueId) -
 
 /// 常量下标的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）或溢出时为 `None`
 pub(crate) fn const_offset(ssa: &StaticSingleAssignment<'_>, gep: OpId) -> Option<i64> {
-    let a = gep_offset_of(ssa, gep, &LlvmLayout::<P32>::new())?;
-    (gep_offset_of(ssa, gep, &LlvmLayout::<P64>::new())? == a).then_some(a)
+    let a = llvm::GEPOp::byte_offset_of(ssa, gep, &P32::LAYOUT)?;
+    (llvm::GEPOp::byte_offset_of(ssa, gep, &P64::LAYOUT)? == a).then_some(a)
 }
 
 /// 指针 `p` 拆成基址 + 常量字节偏移：越过 [`const_offset`] 算得出的 `getelementptr`，溢出时停下

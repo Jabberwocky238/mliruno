@@ -9,6 +9,7 @@ use mlircontext::{Context, FloatKind, ShapedKind, Signedness, Ty, TypeData, Type
 use crate::{Cursor, ParseError, Printer};
 use crate::traits::LlvmTy;
 
+mod layout;
 mod llvm_array;
 mod llvm_byte;
 mod llvm_func;
@@ -21,6 +22,7 @@ mod llvm_target;
 mod llvm_void;
 mod llvm_x86_amx;
 
+pub use layout::{DataLayout, LlvmLayout, MlirDefaultLayout, StructLayout};
 pub use llvm_array::LlvmArray;
 pub use llvm_byte::LlvmByte;
 pub use llvm_func::LlvmFunc;

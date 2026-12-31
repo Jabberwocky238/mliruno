@@ -12,7 +12,7 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::{Access, AccessKind, AccessResource, Dialects};
 
 use super::{AliasResult, FuncAlias};
-use crate::layout::PtrWidth;
+use crate::PtrWidth;
 
 /// 一处写
 #[derive(Debug, Clone)]

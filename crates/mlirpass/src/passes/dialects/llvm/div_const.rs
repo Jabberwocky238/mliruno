@@ -17,7 +17,7 @@ use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{AttrData, OpId, Traits, Ty, ValueId};
-use mlirformat::ConstQuery;
+use mlirformat::{ConstQuery, Shaped};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -243,7 +243,7 @@ impl DivByConstant {
     fn vector_quotient(rw: &mut PassRewriter<'_, '_>, o: OpId, x: ValueId, d: ValueId, res: Ty, rem: bool) -> Option<ValueId> {
         let ssa = rw.ssa();
         let ctx = rw.ctx();
-        let (n, elem) = crate::layout::fixed_vector(ctx, res)?;
+        let (n, elem) = Shaped::fixed_vector(res, ctx)?;
         // 只做 vector<4xi32>（128 位，uzp2 取高半）
         let w = ctx.scalar_int_width(elem).filter(|&w| w == 32 && n == 4)?;
         let elem = elem;
@@ -453,7 +453,7 @@ impl<E: Executor + Sync> Pass<E> for DivByConstant {
             } else {
                 continue;
             };
-            if crate::layout::fixed_vector(ctx, res).is_some() {
+            if Shaped::fixed_vector(res, ctx).is_some() {
                 if let Some(out) = Self::vector_quotient(rw, o, x, d, res, rem) {
                     let r = rw.ssa().op(o).results()[0];
                     rw.replace_all_uses(r, out);

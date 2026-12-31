@@ -19,7 +19,7 @@ use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::layout::LlvmTy;
+use crate::behaviors::LlvmTy;
 use super::emit::{Class, Emit, XV, is_mask};
 use crate::{RuleRewriter, Rule, RuleTable};
 

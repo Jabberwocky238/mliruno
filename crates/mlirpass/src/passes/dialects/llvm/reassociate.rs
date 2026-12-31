@@ -22,7 +22,6 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use super::vec_build::int_const;
 
-use crate::analysis::Cfg;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassError, PassRewriter};
 
@@ -108,7 +107,7 @@ fn interior(ssa: &StaticSingleAssignment<'_>, v: ValueId, k: Kind, ty: Ty) -> Op
 
 fn reassociate_region(rw: &mut PassRewriter<'_, '_>, r: RegionId) {
     let ctx = rw.ctx();
-    let Some(cfg) = Cfg::new(rw.ssa(), r) else { return };
+    let Some(cfg) = rw.analyses().cfg(r) else { return };
     // 秩（同 LLVM BuildRankMap / getRank）：块按支配树先序给基础秩（每块隔 RANK_STEP），块参数取所在块的基础秩；不可移动的
     // 指令（读、调用、alloca、除法 / 取余、带 region 的 op）取基础秩 + 它们之间的次序；其余指令取操作数秩的最大值（至少是
     // 基础秩）+ 1（依赖的值越晚算出来秩越高：sha1 的 rotl(a) 依赖上一轮刚算出的 a，比依赖 b / c / d 的 f 高）

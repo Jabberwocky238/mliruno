@@ -22,13 +22,12 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::{AccessKind, AccessResource, ConstQuery, Shaped};
-use mlirformat::dialects::llvm;
+use mlirformat::dialects::llvm::{self, DataLayout};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::{PtrUse, UseKind};
-use crate::behaviors::MemEffects;
-use crate::layout::{LlvmLayout, P64};
-use crate::{analysis, layout};
+use crate::behaviors::{DomMemo, MemEffects};
+use crate::{analysis, PtrWidth, P64};
 use crate::{RuleRewriter, Rule, RuleTable};
 
 /// 经它（或它派生的地址）的非易变的写：store、填充、作复制的目的（调用库函数且返回值有人用的不算）
@@ -43,7 +42,7 @@ impl<'a> Rule<'a> for WriteOnlyAlloca {
     type Root = llvm::AllocaOp;
 
     fn rewrite(&self, _: &llvm::AllocaOp, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
-        let uses = analysis::uses_of(rw.ssa(), rw.ssa().op(op).results()[0], &LlvmLayout::<P64>::new());
+        let uses = analysis::uses_of(rw.ssa(), rw.ssa().op(op).results()[0], &P64::LAYOUT);
         if !uses.iter().all(|u| is_write(u) || matches!(u.kind, UseKind::Lifetime | UseKind::Gep)) {
             return false;
         }
@@ -98,7 +97,7 @@ impl<'a> Rule<'a> for HeapWriteOnly {
         let ssa = rw.ssa();
         let [p] = ssa.op(op).results() else { return false };
         let p = *p;
-        let uses = analysis::uses_of(ssa, p, &LlvmLayout::<P64>::new());
+        let uses = analysis::uses_of(ssa, p, &P64::LAYOUT);
         // 和空指针比较的 icmp：（op，结果为真的谓词是 ne）
         let mut cmps: Vec<(OpId, bool)> = Vec::new();
         let mut frees: Vec<OpId> = Vec::new();
@@ -152,7 +151,7 @@ impl<'a> Rule<'a> for HeapWriteOnly {
 /// 源对象从没写过（只被复制、`lifetime`）
 fn never_written(ssa: &StaticSingleAssignment<'_>, src: ValueId) -> bool {
     let Some(base) = analysis::root_alloca(ssa, src) else { return false };
-    analysis::uses_of(ssa, ssa.op(base).results()[0], &LlvmLayout::<P64>::new())
+    analysis::uses_of(ssa, ssa.op(base).results()[0], &P64::LAYOUT)
         .iter()
         .all(|u| matches!(u.kind, UseKind::Copy { dst: false, volatile: false, call: false, .. } | UseKind::Lifetime | UseKind::Gep))
 }
@@ -268,7 +267,7 @@ fn forward_copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, s
     }
     let Some(blk) = ssa.op(op).parent_block() else { return false };
     // T 的用处：这次复制（源）、恰好一次写满它的复制（目的）、lifetime
-    let uses = analysis::uses_of(ssa, t, &LlvmLayout::<P64>::new());
+    let uses = analysis::uses_of(ssa, t, &P64::LAYOUT);
     let mut first: Option<OpId> = None;
     for u in &uses {
         if u.op == op {
@@ -334,26 +333,15 @@ fn forward_copy(rw: &mut RuleRewriter<'_, '_>, op: OpId, CopyArgs { dst: dst0, s
         // 跨块：第一次所在块支配第二次所在块；从第一次到第二次的每条路上都不写 S（第一次之后的块尾、中间的块、第二次之前的
         // 块首）；两个块不在经过中间块的环上
         let Some(r) = ssa.block(blk).parent() else { return false };
-        // 先用驱动的支配关系缓存排掉第一次所在块不支配第二次所在块的（同下面 cfg.dominates 的判断，纯判断提前）：
-        // 免得每个跨块的 memcpy 都建一遍整个 CFG（regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）
-        // 有驱动的支配关系缓存时用它（支配、前驱后继都在里面），不必每个跨块的 memcpy 都建一遍整个 CFG
-        // （regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）；没有时照旧建 Cfg。两者给的可达性相同
-        let mid: Vec<mlircontext::BlockId> = if let Some(m) = rw.dom_memo()
-            && let Some(f) = m.get(ssa, r)
-        {
+        // 用驱动的支配关系缓存（支配、前驱后继都在里面），不必每个跨块的 memcpy 都建一遍；没有时自己算一份
+        let own = DomMemo::default();
+        let mid: Vec<mlircontext::BlockId> = {
+            let Some(f) = rw.dom_memo().unwrap_or(&own).get(ssa, r) else { return false };
             let (Some(&i1), Some(&i2)) = (f.index.get(&b1), f.index.get(&blk)) else { return false };
             if !f.dominates(b1, blk) {
                 return false;
             }
             let Some(mid) = between(&*f, i1, i2) else { return false };
-            mid
-        } else {
-            let Some(cfg) = crate::analysis::Cfg::new(ssa, r) else { return false };
-            let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
-            if !cfg.dominates(i1, i2) {
-                return false;
-            }
-            let Some(mid) = between(&cfg, i1, i2) else { return false };
             mid
         };
         if !clean(Some(c1), None, None) || !clean(None, ssa.block(blk).first_op(), Some(op)) {
@@ -389,7 +377,7 @@ fn may_write(rw: &RuleRewriter<'_, '_>, o: OpId, src: Root, guarded: bool) -> bo
     // 地址没逃逸的 alloca：只经它自己派生的地址访问，碰不到别的指针指向的内存（逃逸的判断同别名层 `analysis::escapes`：
     // 除了作读写的地址、gep 的基址以外的用处都算逃逸）
     let private = |a: OpId| {
-        analysis::uses_of(ssa, ssa.op(a).results()[0], &LlvmLayout::<P64>::new()).iter().all(|u| matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
+        analysis::uses_of(ssa, ssa.op(a).results()[0], &P64::LAYOUT).iter().all(|u| matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
     };
     let other = |p: ValueId| match (src, root_of(ssa, p)) {
         (Root::TooDeep, _) | (_, Root::TooDeep | Root::Unknown) => false,
@@ -459,7 +447,7 @@ fn noalias_unescaped(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
 
 /// 地址 `a` 不逃逸：派生出的用处只有读写的地址、gep 的基址、lifetime、不是调用的复制 / 填充
 fn unescaped(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
-    analysis::uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().all(|u| {
+    analysis::uses_of(ssa, a, &P64::LAYOUT).iter().all(|u| {
         matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. })
     })
 }
@@ -767,7 +755,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
             return false;
         }
         let ssa = rw.ssa();
-        let Some(size) = layout::size_of(ctx, &LlvmLayout::<P64>::new(), r.res) else { return false };
+        let Some(size) = P64::LAYOUT.size_of(ctx, r.res) else { return false };
         let (lb, lo) = analysis::decompose(ssa, r.addr);
         let mut at = ssa.op(op).prev();
         let mut between: Vec<OpId> = Vec::new();
@@ -897,7 +885,7 @@ fn split_addr(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> (ValueId, Option<
     let Some(g) = ssa.value(b).defining::<llvm::GEPOp>() else { return (b, None, off) };
     let (Some(&d), 1) = (g.dynamic_indices.first(), g.dynamic_indices.len()) else { return (b, None, off) };
     let size = match ctx.attr_data(g.elem_type) {
-        AttrData::Type(t) => layout::size_of(ctx, &LlvmLayout::<P64>::new(), *t),
+        AttrData::Type(t) => P64::LAYOUT.size_of(ctx, *t),
         _ => None,
     };
     let (Some(size), AttrData::DenseArray { values, .. }) = (size, ctx.attr_data(g.raw_constant_indices)) else { return (b, None, off) };
