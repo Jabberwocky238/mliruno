@@ -19,7 +19,7 @@ use mlirformat::dialects::{arith, linalg, tensor};
 use mlircontext::{At, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::passes::{ComposedApply, Ofr};
+use crate::behaviors::{ComposedApply, Ofr};
 use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// `-linalg-block-pack-matmul` 的选项

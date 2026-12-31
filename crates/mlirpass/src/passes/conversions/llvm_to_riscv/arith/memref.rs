@@ -14,7 +14,8 @@
 //! - `alloc` / `dealloc`（堆）、`copy`、原子等不在这里（规则不匹配）。
 
 use mlirformat::{Const, Shaped};
-use crate::passes::{Ofr, RvXlen};
+use crate::behaviors::Ofr;
+use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 

@@ -16,7 +16,7 @@ use mlirformat::dialects::affine;
 use mlircontext::At;
 
 use super::affine_loop_unroll::promote_if_single_iteration;
-use crate::passes::affine_apply::MapComposer;
+use crate::behaviors::MapComposer;
 use crate::{Pass, PassRewriter, PassError};
 
 /// `affine-loop-normalize`

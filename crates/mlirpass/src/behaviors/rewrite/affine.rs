@@ -14,7 +14,7 @@ use mlircontext::{Attr, OpId, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped, Const};
 use mlirformat::dialects::{affine, arith};
 
-use crate::passes::MapComposer;
+use crate::behaviors::MapComposer;
 
 use super::{RuleRewriter, Rule, RuleTable};
 

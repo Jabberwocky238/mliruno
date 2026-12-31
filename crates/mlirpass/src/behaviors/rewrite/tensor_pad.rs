@@ -11,7 +11,7 @@ use mlirformat::dialects::tensor;
 
 use super::bounds::{DYNAMIC, bound_int, preserves_static_information, tensor_shape};
 use super::{RuleRewriter, Rule, RuleTable};
-use crate::passes::{ComposedApply, Ofr};
+use crate::behaviors::{ComposedApply, Ofr};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(FoldStaticZeroPadding);

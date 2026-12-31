@@ -10,7 +10,7 @@ use mlirformat::dialects::memref;
 
 use crate::behaviors::bufferize::ViewTypes;
 use crate::behaviors::fold::cast_foldable_into_consumer;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{bound_int, DYNAMIC};
 use super::reshape_compose::ReshapeCompose;
 use super::tensor_reshape::{collapsing_groups, compose, groups, groups_attr};

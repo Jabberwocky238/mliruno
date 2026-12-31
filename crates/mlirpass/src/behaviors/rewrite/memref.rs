@@ -24,10 +24,10 @@ use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::bufferize::ViewTypes;
 use crate::behaviors::fold::cast_foldable_into_consumer;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{bound_int, fold_constants, DYNAMIC};
 use super::{RuleRewriter, Rule, RuleTable, op_rule};
-use crate::passes::SubViewParts;
+use crate::behaviors::SubViewParts;
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AllocConst);

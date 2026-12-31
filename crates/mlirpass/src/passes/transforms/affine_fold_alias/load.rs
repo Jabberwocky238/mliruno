@@ -4,7 +4,7 @@ use mlircontext::{OpId, AttrTrait};
 use mlirformat::AffineMap;
 use mlirformat::dialects::affine;
 
-use crate::passes::memref_view::AliasFolder;
+use crate::behaviors::AliasFolder;
 use crate::{RuleRewriter, Rule};
 
 pub(super) struct LoadOfAlias;

@@ -10,7 +10,7 @@ use mlirformat::{Const, Shaped};
 use mlirformat::dialects::{arith, tensor};
 use mlircontext::{At, Mapping};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{consumer_cast_source, DYNAMIC, bound_int, fold_constants, preserves_static_information, tensor_like, tensor_shape};
 use super::{RuleRewriter, Rule, RuleTable};
 

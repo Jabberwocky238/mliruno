@@ -31,7 +31,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Access;
 
-use crate::passes::conversions::case_values;
+use crate::consts::case_values;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::analysis::{clobbers, edge_operands, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, RegionDom};
 use crate::layout::{PtrWidth, P64};

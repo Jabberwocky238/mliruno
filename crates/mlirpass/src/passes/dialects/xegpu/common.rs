@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlircontext::{At, OpId, Ty, ValueId};
 use mlirformat::dialects::arith;
 
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use crate::RuleRewriter;
 
 const DYNAMIC: i64 = Shaped::DYNAMIC;

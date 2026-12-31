@@ -7,7 +7,7 @@ use mlircontext::{OpId, Ty, ValueId, Attr, Context};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, index_ptr, memref_meta, nd_desc, store_load_ok, tensor_desc, to_target_rank};
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use crate::{RuleRewriter, Rule};
 
 fn is_memref(ctx: &Context, t: Ty) -> bool {

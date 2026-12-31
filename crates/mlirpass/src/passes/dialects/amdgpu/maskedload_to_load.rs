@@ -18,8 +18,8 @@ use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::At;
 
 use crate::behaviors::strides_and_offset;
-use crate::passes::affine_apply::{ComposedApply, Ofr};
-use crate::passes::memref_view::StridedMetadata;
+use crate::behaviors::{ComposedApply, Ofr};
+use crate::behaviors::StridedMetadata;
 use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// 已改写过、必须保留掩码的 maskedload 上的标记

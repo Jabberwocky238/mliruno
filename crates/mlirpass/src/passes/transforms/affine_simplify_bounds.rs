@@ -25,7 +25,7 @@ use mlircontext::Def;
 use mlirformat::dialects::{affine, arith};
 
 use super::Canonicalize;
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 用基数乘积相等化简 delinearize / linearize 对

@@ -336,7 +336,7 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
         let c = self.ir().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
         let w = Self::width_of(ctx, c.res)?;
         let raw = ApInt::of_attr(ctx, c.value, Ty::I64)?.signed() as i64;
-        Some(crate::passes::normalize(raw, w))
+        Some(crate::consts::normalize(raw, w))
     }
     /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
     fn layout_ty(ctx: &Context, t: Ty) -> Option<crate::layout::LlvmTy>;

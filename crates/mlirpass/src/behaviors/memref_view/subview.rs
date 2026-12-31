@@ -7,7 +7,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::memref;
 use mlircontext::StaticSingleAssignment;
 
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 
 pub(crate) struct SubViewParts {
     pub(crate) offsets: Vec<Ofr>,

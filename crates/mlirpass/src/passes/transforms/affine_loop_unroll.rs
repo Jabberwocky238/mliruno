@@ -15,7 +15,7 @@ use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, func};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
-use crate::passes::affine_apply::{AffineForLoop, MapComposer};
+use crate::behaviors::{AffineForLoop, MapComposer};
 use crate::{Pass, PassRewriter, PassError};
 
 /// `affine-loop-unroll`

@@ -20,7 +20,7 @@ use mlirformat::{ApInt, Shaped, Const, Printer};
 use mlirformat::dialects::llvm;
 use mlircontext::{Def, StaticSingleAssignment};
 
-use crate::passes::conversions::case_values;
+use crate::consts::case_values;
 use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
 use crate::{RuleRewriter, Rule, RuleTable};
 

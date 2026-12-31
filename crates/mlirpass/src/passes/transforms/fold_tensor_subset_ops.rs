@@ -17,8 +17,8 @@ use mlirformat::dialects::{tensor, vector};
 use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
-use crate::passes::affine_apply::{ComposedApply, Ofr};
-use crate::passes::memref_view::SubViewParts;
+use crate::behaviors::{ComposedApply, Ofr};
+use crate::behaviors::SubViewParts;
 use crate::{Pass, PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 /// 折叠张量切片

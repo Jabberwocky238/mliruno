@@ -188,3 +188,55 @@ impl<L: Listen> Rewriter<'_, '_, L> {
         self.new_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
     }
 }
+
+/// 把 `v` 截到 `w` 位再按有符号解释（`i1` 按无符号：0 / 1）
+pub(crate) const fn normalize(v: i64, w: u32) -> i64 {
+    if w >= 64 {
+        v
+    } else if w == 1 {
+        v & 1
+    } else {
+        (v << (64 - w)) >> (64 - w)
+    }
+}
+
+/// `dense<..>` 原文里的一个整数（`42`、`-1`、`0x10`）
+fn parse_int(lit: &str) -> Option<i64> {
+    let lit = lit.trim();
+    let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
+    let v = if let Some(h) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        u64::from_str_radix(h, 16).ok()? as i64
+    } else {
+        body.parse::<u64>().ok()? as i64
+    };
+    Some(if neg { v.wrapping_neg() } else { v })
+}
+
+/// `case_values`（`dense<[1, 2]> : vector<2xi32>`；元素多时常量层写成 `dense<"0x..">`，各元素的小端字节）里的整数
+pub(crate) fn case_values(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i64>> {
+    let &Some(a) = a else { return Some(Vec::new()) };
+    // 带类型的稠密常量（十进制列表与十六进制）都由常量层读，同它写出时的约定。只读不宽于 64 位的元素：`ints` 把每个元素
+    // 截成 i64，i128 的 case 会被截错（probe switch128 回归）；宽的照旧（十进制超出 i64 时读不出，留给 `case_values_wide`）
+    let narrow = matches!(ctx.attr_data(a), AttrData::Builtin { ty: Some(t), .. } if Shaped::int_width_of(ctx.elem(*t), ctx).is_some_and(|(w, _)| w <= 64));
+    if narrow && let Some(c) = mlirformat::Const::of(ctx, a) {
+        return c.ints(ctx);
+    }
+    let body = match ctx.attr_data(a) {
+        AttrData::Builtin { body, .. } => ctx.sym_str(*body),
+        AttrData::DenseArray { values, .. } => return Some(values.to_vec()),
+        _ => return None,
+    };
+    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|s| !s.is_empty() && *s != "dense")
+        .map(parse_int)
+        .collect()
+}
+
+/// `i128` 的 `case_values`（`dense<[...]>` 里的十进制，超出 64 位）
+pub(crate) fn case_values_wide(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i128>> {
+    let Some(AttrData::Builtin { body, .. }) = a.map(|x| ctx.attr_data(x)) else { return a.is_none().then(Vec::new) };
+    ctx.sym_str(*body).split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|s| !s.is_empty() && *s != "dense")
+        .map(|s| s.parse::<i128>().ok())
+        .collect()
+}

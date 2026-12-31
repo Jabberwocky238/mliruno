@@ -18,7 +18,7 @@ use mlirformat::dialects::{affine, scf};
 use mlircontext::{At, Mapping};
 
 use super::Canonicalize;
-use crate::passes::affine_apply::{MapComposer, Ofr};
+use crate::behaviors::{MapComposer, Ofr};
 use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// 剥过的循环（两个都标）

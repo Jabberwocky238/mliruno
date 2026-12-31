@@ -22,7 +22,7 @@ use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlircontext::Def;
 
 use super::common::{addi, index, mixed, value_of};
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use super::{block_io, chip};

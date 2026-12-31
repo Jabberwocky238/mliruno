@@ -9,7 +9,7 @@ use mlirformat::{Const, Shaped, ApInt};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, scf};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors, loop_inputs};
 
 /// 常量 `i1` 的值（`BoolAttr`）

@@ -17,7 +17,7 @@ use mlircontext::{At, Def, StaticSingleAssignment};
 
 use mlirformat::AccessKind;
 use crate::behaviors::region_branch::BranchCx;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{bool_constant, bound_int};
 use super::bufferization::{DeallocUpdate, Effects};
 use super::{RuleRewriter, Rule, RuleTable};

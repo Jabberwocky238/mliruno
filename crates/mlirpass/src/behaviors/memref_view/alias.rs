@@ -9,7 +9,7 @@ use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, memref};
 
 use crate::RuleRewriter;
-use crate::passes::affine_apply::{ComposedApply, Ofr};
+use crate::behaviors::{ComposedApply, Ofr};
 use super::{Reassociation, StridedMetadata, SubViewParts};
 
 /// 在 `before`（被改写的读写 op）之前建 op

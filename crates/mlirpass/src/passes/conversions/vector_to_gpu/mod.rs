@@ -20,7 +20,7 @@ use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{scf, vector};
 
 use crate::passes::Canonicalize;
-use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
+use crate::behaviors::{ComposedApply, Ofr, minor_identity};
 use crate::{Pass, PassRewriter, PassError, RuleTable};
 
 /// vector 到 gpu 矩阵 op

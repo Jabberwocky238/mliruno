@@ -10,7 +10,7 @@ use mlircontext::OpId;
 use mlirformat::dialects::tensor;
 use mlircontext::{At, Mapping};
 
-use crate::passes::{Ofr, Reifier};
+use crate::behaviors::{Ofr, Reifier};
 use crate::{Pass, PassError, PassRewriter};
 
 /// 按推出的形状细化结果类型

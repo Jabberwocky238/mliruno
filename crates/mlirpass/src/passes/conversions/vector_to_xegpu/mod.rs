@@ -27,8 +27,8 @@ use mlirformat::dialects::{arith, memref, xegpu};
 use mlircontext::At;
 
 use crate::behaviors::{ExtractStridedMetadataConstants, ViewTypes};
-use crate::passes::affine_apply::Ofr;
-use crate::passes::memref_view::StridedMetadata;
+use crate::behaviors::Ofr;
+use crate::behaviors::StridedMetadata;
 use crate::passes::Canonicalize;
 use crate::passes::dialects::{xegpu_block_io as block_io, xegpu_chip as chip};
 use crate::{Pass, PassRewriter, PassError, RuleRewriter, RuleTable};

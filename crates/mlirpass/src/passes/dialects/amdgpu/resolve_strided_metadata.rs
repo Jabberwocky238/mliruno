@@ -10,7 +10,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::{amdgpu, memref};
 use mlircontext::At;
 
-use crate::passes::memref_view::StridedMetadata;
+use crate::behaviors::StridedMetadata;
 use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// amdgpu-resolve-strided-metadata

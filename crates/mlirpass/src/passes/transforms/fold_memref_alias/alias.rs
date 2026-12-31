@@ -7,8 +7,8 @@ use mlirformat::Shaped;
 use mlirformat::dialects::memref;
 
 use crate::RuleRewriter;
-use crate::passes::affine_apply::Ofr;
-use crate::passes::memref_view::{AliasFolder, Reassociation, SubViewParts};
+use crate::behaviors::Ofr;
+use crate::behaviors::{AliasFolder, Reassociation, SubViewParts};
 
 /// 产生 memref 的别名 op
 pub(super) enum AliasOf {

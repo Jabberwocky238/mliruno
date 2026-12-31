@@ -158,7 +158,7 @@ src/*.rs ← behaviors ← analysis ← passes
 |---|---|
 | `src/rewriter.rs`（新） | 从 `behaviors/rewrite/mod.rs` 拆出 `Rewriter`、`Change` 和 `L` 的 trait |
 | `src/consts.rs`（已有） | 加上 `passes/conversions/llvm_lower.rs` 的 `normalize`、`case_values`、`case_values_wide` |
-| `src/layout/`（已有） | 不动 |
+| `src/layout/` | 删掉（用户 2026-12-30）：大小、对齐、偏移做成 mlirformat 里类型和 `GEPOp` 自己的方法；`LlvmTy` 并进 `behaviors/select/`；`PtrWidth` / `P32` / `P64` 留在 `src/ptr_width.rs` |
 | `behaviors/` | 从 `passes` 搬来 `affine_apply/`（含 `Ofr`）、`memref_view/`、`reify.rs`，以及 `linalg_generalize.rs` 里的 `GeneralizeTable` / `NamedOps` / `upstream_named`；从 `analysis` 搬来 `affine_validity` |
 
 - `Rule`、`RuleTable`、各条规则和 `select/` 留在 `behaviors/`，不整体搬动。

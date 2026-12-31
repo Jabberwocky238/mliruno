@@ -14,7 +14,7 @@ use mlirformat::{Shaped, StridedLayout};
 use mlirformat::dialects::memref;
 
 use crate::behaviors::fold::strides_and_offset;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{bound_int, index_constant, DYNAMIC};
 use super::{RuleRewriter, Rule, RuleTable};
 

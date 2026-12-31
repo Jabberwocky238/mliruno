@@ -12,7 +12,7 @@ use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::affine;
 
 use super::Ofr;
-use crate::analysis::AffineValidity;
+use crate::behaviors::AffineValidity;
 use crate::Behaviors;
 
 /// 只读：借用 IR 算出合并、规范化后的（映射，操作数）

@@ -19,7 +19,7 @@ use mlirformat::dialects::{affine, memref, scf, tensor};
 use mlircontext::{Def, StaticSingleAssignment};
 
 use super::Canonicalize;
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 pub struct ScfForLoopCanonicalization {

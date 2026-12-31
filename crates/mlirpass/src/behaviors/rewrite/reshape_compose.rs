@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use mlircontext::OpId;
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::index_constant;
 use super::tensor_reshape::muli_nsw;
 use super::RuleRewriter;

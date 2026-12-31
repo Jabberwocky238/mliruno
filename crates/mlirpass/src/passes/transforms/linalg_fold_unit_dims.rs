@@ -11,7 +11,7 @@ use functable::Executor;
 use mlircontext::OpId;
 
 use super::Canonicalize;
-use crate::passes::Reifier;
+use crate::behaviors::Reifier;
 use crate::{Pass, PassError, PassRewriter, RuleTable};
 
 pub struct LinalgFoldUnitExtentDims {

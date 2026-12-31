@@ -6,8 +6,8 @@ use mlircontext::OpId;
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::memref;
 
-use crate::passes::affine_apply::{ComposedApply, Ofr};
-use crate::passes::memref_view::SubViewParts;
+use crate::behaviors::{ComposedApply, Ofr};
+use crate::behaviors::SubViewParts;
 use crate::{RuleRewriter, Rule};
 
 pub(super) struct SubViewOfSubView;

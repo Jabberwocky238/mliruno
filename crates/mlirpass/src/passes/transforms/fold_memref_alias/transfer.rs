@@ -6,8 +6,8 @@ use mlircontext::{Attr, Dim, OpId, Ty, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
 
-use crate::passes::affine_apply::Ofr;
-use crate::passes::memref_view::{AliasFolder, Reassociation, SubViewParts};
+use crate::behaviors::Ofr;
+use crate::behaviors::{AliasFolder, Reassociation, SubViewParts};
 use crate::{RuleRewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {

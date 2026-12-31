@@ -17,7 +17,7 @@ use mlirformat::dialects::{arith, tensor, tosa};
 use mlircontext::At;
 
 use super::Lowering;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use crate::{Pass, PassRewriter, PassError, RuleRewriter, Rule, RuleTable};
 
 /// tosa 的形状类 op → tensor

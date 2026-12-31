@@ -14,7 +14,7 @@ use mlircontext::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
 
 use crate::passes::dialects::xegpu::common::{addi, index, mixed};
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use crate::RuleRewriter;
 use crate::behaviors::{vector_combine, ViewTypes};

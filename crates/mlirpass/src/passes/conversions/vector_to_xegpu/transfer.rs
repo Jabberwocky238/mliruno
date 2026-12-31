@@ -9,7 +9,7 @@ use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, store_load_ok, tensor_desc, to_target_rank};
-use crate::passes::affine_apply::{Ofr, minor_identity};
+use crate::behaviors::{Ofr, minor_identity};
 use crate::{RuleRewriter, Rule};
 
 /// MLIR `transferPreconditions`

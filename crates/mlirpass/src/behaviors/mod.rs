@@ -7,6 +7,8 @@
 //! - 改写规则不在这张表里：[`RuleTable`] 由用规则的 pass 自带。
 //! - trait 位（`traits(..)`）只回答"有没有"，例如 `NoMemoryEffect`：带这个位的 op 不必再写实现。
 
+mod affine_apply;
+mod affine_validity;
 mod bits;
 mod branch;
 mod bufferize;
@@ -16,9 +18,11 @@ mod fold;
 mod generalize;
 mod int_range;
 mod machine;
+mod memref_view;
 mod partition;
 mod promote;
 mod region_branch;
+mod reify;
 mod rewrite;
 pub(crate) use rewrite::{rule_export_after, rule_export_before, rule_export_sink};
 mod select;
@@ -26,6 +30,10 @@ mod speculation;
 mod tracked;
 mod widen;
 
+pub(crate) use affine_apply::{AffineForLoop, ComposedApply, MapComposer, Ofr, minor_identity};
+pub(crate) use affine_validity::AffineValidity;
+pub(crate) use memref_view::{AliasFolder, Reassociation, StridedMetadata, SubViewParts};
+pub(crate) use reify::Reifier;
 pub use branch::{Branch, Branches};
 pub(crate) use bits::MachineBits;
 #[cfg(feature = "dialect-riscv")]

@@ -23,7 +23,7 @@ use mlirformat::dialects::{cf, linalg, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::behaviors::Folded;
-use crate::passes::{ComposedApply, Ofr};
+use crate::behaviors::{ComposedApply, Ofr};
 use crate::{Generalizes, Pass, PassError, PassRewriter};
 
 /// 插入运行时检查

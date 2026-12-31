@@ -30,7 +30,7 @@ use mlircontext::{At, Mapping, StaticSingleAssignment};
 use super::bounds::{DYNAMIC, preserves_static_information, tensor_like, tensor_shape};
 use super::{RuleRewriter, Rule, RuleTable};
 use crate::behaviors::generalize::{Generalizes, NamedOps, upstream_named};
-use crate::passes::{ComposedApply, Ofr, Reifier};
+use crate::behaviors::{ComposedApply, Ofr, Reifier};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(EraseSelfCopy);

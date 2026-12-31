@@ -18,7 +18,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::cmp::int_compare;
 use super::{HighBits, Dest, ISel, value_width, ISelTarget, Select, SelectRule, select_as, Test, split_root, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
-use crate::passes::{case_values, case_values_wide, normalize};
+use crate::consts::{case_values, case_values_wide, normalize};
 use crate::{RuleRewriter, RuleTable};
 
 /// 块 `b` 在布局上的下一块（选指令各目标共用）

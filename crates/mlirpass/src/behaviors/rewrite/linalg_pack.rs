@@ -16,7 +16,7 @@ use mlirformat::Const;
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{consumer_cast_source, DYNAMIC, bound_int, tensor_like, tensor_shape};
 use super::linalg::dps_init;
 use super::{RuleRewriter, Rule, RuleTable};

@@ -132,7 +132,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
             if d != i64::MIN {
                 continue;
             }
-            let mut r = crate::passes::Reifier::new(&mut self.rw, before);
+            let mut r = crate::behaviors::Reifier::new(&mut self.rw, before);
             match r.dim(ctx, v, i) {
                 Some(x) => out.push(r.value(ctx, x)),
                 None => {

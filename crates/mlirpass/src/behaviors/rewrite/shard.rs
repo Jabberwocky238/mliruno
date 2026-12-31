@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::shard;
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{fold_constants};
 use super::{RuleRewriter, Rule, RuleTable, op_rule};
 

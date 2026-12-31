@@ -16,7 +16,7 @@ use mlirformat::{AffineExpr, AffineMap, Shaped, StridedLayout};
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlircontext::{At, Mapping};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{DYNAMIC, bound_int, fold_constants, index_constant};
 use super::tensor_reshape::groups_attr;
 use super::{RuleRewriter, Rule, RuleTable};

@@ -20,7 +20,7 @@ use mlirformat::dialects::{arith, bufferization, memref, tensor};
 use crate::behaviors::bufferize::{BufferCast, MemRefCast};
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{bool_constant, bound_int};
 use super::{RuleRewriter, Rule, RuleTable};
 

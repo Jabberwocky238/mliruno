@@ -19,7 +19,8 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::{NarrowExt, normalize};
+use crate::passes::conversions::llvm_lower::NarrowExt;
+use crate::consts::normalize;
 use crate::RuleRewriter;
 
 /// 寄存器类

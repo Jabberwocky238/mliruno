@@ -19,7 +19,7 @@ use mlirformat::{AffineExpr, AffineMap, StridedLayout, Shaped};
 use mlirformat::dialects::{memref, vector};
 
 use super::Canonicalize;
-use crate::passes::affine_apply::{ComposedApply, Ofr, minor_identity};
+use crate::behaviors::{ComposedApply, Ofr, minor_identity};
 use crate::{Pass, PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 const DYNAMIC: i64 = i64::MIN;

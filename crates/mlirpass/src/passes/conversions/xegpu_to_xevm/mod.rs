@@ -32,7 +32,7 @@ use mlirformat::dialects::{arith, builtin, index, memref, vector};
 use mlircontext::At;
 
 use super::llvm_const::lanes;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use crate::{Pass, PassRewriter, PassError};
 
 /// convert-xegpu-to-xevm

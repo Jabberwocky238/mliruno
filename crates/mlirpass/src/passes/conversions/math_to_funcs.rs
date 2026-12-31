@@ -425,7 +425,7 @@ fn lower(rw: &mut PassRewriter<'_, '_>, o: OpId, name: &str, fty: &Signature) {
             pos[k] = rem % dims[k];
             rem /= dims[k];
         }
-        let (_, static_position) = crate::passes::affine_apply::Ofr::split(ctx, &pos.iter().map(|&p| crate::passes::affine_apply::Ofr::C(p)).collect::<Vec<_>>());
+        let (_, static_position) = crate::behaviors::Ofr::split(ctx, &pos.iter().map(|&p| crate::behaviors::Ofr::C(p)).collect::<Vec<_>>());
         let scalars: Vec<ValueId> = operands
             .iter()
             .zip(&fty.inputs)

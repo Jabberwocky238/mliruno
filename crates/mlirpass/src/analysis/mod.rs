@@ -29,13 +29,12 @@
 //! | `equivalence` | 两个 region / op 结构上是否相同 |
 //! | `region_captures` | region 用到哪些外面定义的值 |
 //! | `one_shot` | 张量操作数能不能原地缓冲化 |
-//! | `affine_loops`、`affine_invariance`、`affine_validity` | 仿射循环的依赖与归约；循环不变；能否作维 / 符号 |
+//! | `affine_loops`、`affine_invariance` | 仿射循环的依赖与归约；循环不变 |
 //! | `xegpu_layout` | xegpu 各值的分布布局 |
 //! | `call_sites`、`stack_slots` | 机器层：调用的位置、是否在调用之后、按 sp 寻址的栈槽 |
 
 mod affine_invariance;
 mod affine_loops;
-mod affine_validity;
 mod alias;
 mod block_freq;
 mod block_order;
@@ -69,7 +68,6 @@ mod xegpu_layout;
 
 pub(crate) use affine_invariance::AffineInvariance;
 pub(crate) use affine_loops::{AffineLoops, Reduction};
-pub(crate) use affine_validity::AffineValidity;
 pub(crate) use alias::{AliasResult, Captures, Clobber, FuncAlias, MemLoc, PtrUse, UseKind, arg_has, clobbers, decompose, libc_args, ordered, plain_store_of, reaching, root_alloca, same_gep, underlying_objects, uses_of};
 pub(crate) use block_freq::BlockFreq;
 pub(crate) use block_order::{post_order, rpo_order};

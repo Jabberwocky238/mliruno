@@ -13,7 +13,7 @@ use mlirformat::dialects::affine;
 use mlircontext::At;
 
 use crate::analysis::AffineInvariance;
-use crate::passes::affine_apply::{AffineForLoop, MapComposer};
+use crate::behaviors::{AffineForLoop, MapComposer};
 use crate::{Pass, PassRewriter, PassError};
 
 #[derive(Default)]

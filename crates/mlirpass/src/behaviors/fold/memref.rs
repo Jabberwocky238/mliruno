@@ -12,7 +12,7 @@ use mlirformat::{ApInt, Const, Shaped};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::memref;
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::arith::konst;
 use super::{Fold, Folded};
 

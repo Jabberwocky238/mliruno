@@ -11,7 +11,7 @@ use mlirformat::dialects::{scf, tensor};
 use mlircontext::Def;
 
 use super::Canonicalize;
-use crate::passes::Reifier;
+use crate::behaviors::Reifier;
 use crate::{Pass, PassError, PassRewriter, RuleRewriter, Rule, RuleTable};
 
 pub struct ResolveShapedTypeResultDims {

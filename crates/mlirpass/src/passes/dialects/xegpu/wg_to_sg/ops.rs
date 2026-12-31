@@ -13,7 +13,7 @@ use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlircontext::{At, Mapping};
 
 use crate::passes::dialects::xegpu::common::mixed;
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr, TensorDesc};
 use super::coords::{self, Bin, as_ofr};
 use super::Cx;

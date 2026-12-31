@@ -18,7 +18,7 @@ use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
 
 use crate::behaviors::groups_attr;
-use crate::passes::affine_apply::minor_identity;
+use crate::behaviors::minor_identity;
 use crate::{Canonicalize, Pass, PassError, RuleRewriter, Rule, RuleTable, PassRewriter};
 
 /// arm-sve-legalize-vector-storage

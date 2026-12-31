@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, tensor};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{consumer_cast_source, DYNAMIC, tensor_shape};
 use super::reshape_compose::ReshapeCompose;
 use super::{RuleRewriter, Rule, RuleTable, op_rule};

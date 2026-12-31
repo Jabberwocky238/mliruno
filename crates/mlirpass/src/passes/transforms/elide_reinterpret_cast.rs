@@ -18,7 +18,7 @@ use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use crate::{Pass, PassError, PassRewriter};
 
 /// 去掉 reinterpret_cast

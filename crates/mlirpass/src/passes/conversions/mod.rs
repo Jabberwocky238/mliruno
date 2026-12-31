@@ -40,7 +40,6 @@ mod func_to_llvm;
 mod index_to_llvm;
 mod llvm_const;
 mod llvm_lower;
-pub(crate) use self::llvm_lower::{case_values, case_values_wide, normalize};
 mod instruction_select;
 use functable::Executor;
 use mlircontext::TypeTrait;

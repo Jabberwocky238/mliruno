@@ -28,7 +28,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
-use crate::passes::conversions::case_values;
+use crate::consts::case_values;
 use super::vec_build::int_const;
 
 use crate::{Branches, Pass, PassError, PassRewriter};

@@ -9,7 +9,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, memref, tensor};
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, ViewTypes};
-use crate::passes::{ComposedApply, Ofr};
+use crate::behaviors::{ComposedApply, Ofr};
 
 /// `tensor.dim` → `memref.dim`；不读不写
 impl<'a> Bufferize<'a> for tensor::DimOp {

@@ -9,7 +9,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::tensor;
 
 use crate::behaviors::region_branch::trip_count;
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::RuleRewriter;
 
 /// 静态数组里表示"这一项是动态值"（MLIR 的 `ShapedType::kDynamic`）

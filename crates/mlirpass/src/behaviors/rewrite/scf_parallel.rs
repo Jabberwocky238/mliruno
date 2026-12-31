@@ -6,7 +6,7 @@ use mlircontext::{OpId, ValueId, Ty};
 use mlirformat::dialects::scf;
 use mlircontext::{At, Mapping};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::trips;
 use super::{RuleRewriter, Rule, RuleTable};
 

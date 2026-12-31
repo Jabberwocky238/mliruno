@@ -14,7 +14,7 @@ use mlirformat::Shaped;
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlircontext::{At, Mapping};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use crate::{Pass, PassRewriter, PassError};
 
 /// tensor → linalg

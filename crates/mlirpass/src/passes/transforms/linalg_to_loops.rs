@@ -121,7 +121,7 @@ impl Lower<'_, '_, '_> {
     }
 
     /// 各循环的大小（上游 `createLoopRanges`：按操作数、维的次序取第一个直接以该循环为下标的维）
-    fn loop_sizes(&mut self) -> Option<Vec<crate::passes::Ofr>> {
+    fn loop_sizes(&mut self) -> Option<Vec<crate::behaviors::Ofr>> {
         let ctx = self.rw.ctx();
         let operands: Vec<ValueId> = self.s.inputs.iter().chain(&self.s.outputs).copied().collect();
         let n = self.s.iters.len();
@@ -138,7 +138,7 @@ impl Lower<'_, '_, '_> {
         }
         // 按操作数、维的次序建出来
         // 动态维此时建 `memref.dim`，静态维先记下（同上游，常量等建循环时才建）
-        let mut built: Vec<((usize, usize), crate::passes::Ofr)> = Vec::new();
+        let mut built: Vec<((usize, usize), crate::behaviors::Ofr)> = Vec::new();
         for (k, &v) in operands.iter().enumerate() {
             let Some(shape) = Shaped::dims_of(self.rw.ssa().value(v).ty(), ctx) else { continue };
             for (i, &d) in shape.iter().enumerate() {
@@ -147,9 +147,9 @@ impl Lower<'_, '_, '_> {
                 }
                 let size = if d == i64::MIN {
                     let c = self.index(i as i64);
-                    crate::passes::Ofr::V(self.rw.create_value(&memref::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, self.op))
+                    crate::behaviors::Ofr::V(self.rw.create_value(&memref::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, self.op))
                 } else {
-                    crate::passes::Ofr::C(d)
+                    crate::behaviors::Ofr::C(d)
                 };
                 built.push(((k, i), size));
             }
@@ -164,8 +164,8 @@ impl Lower<'_, '_, '_> {
         let ubs: Vec<ValueId> = sizes
             .into_iter()
             .map(|x| match x {
-                crate::passes::Ofr::V(v) => v,
-                crate::passes::Ofr::C(k) => self.index(k),
+                crate::behaviors::Ofr::V(v) => v,
+                crate::behaviors::Ofr::C(k) => self.index(k),
             })
             .collect();
         let one = self.index(1);

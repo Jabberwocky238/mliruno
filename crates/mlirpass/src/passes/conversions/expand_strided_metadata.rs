@@ -25,8 +25,8 @@ use mlirformat::dialects::{affine, memref};
 use mlircontext::At;
 
 use super::Split;
-use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
-use crate::passes::memref_view::{Reassociation, StridedMetadata, SubViewParts};
+use crate::behaviors::{ComposedApply, MapComposer, Ofr};
+use crate::behaviors::{Reassociation, StridedMetadata, SubViewParts};
 use crate::behaviors::ExtractStridedMetadataConstants;
 use crate::behaviors::MemEffects;
 use crate::{Canonicalize, Pass, PassRewriter, PassError, RuleTable};

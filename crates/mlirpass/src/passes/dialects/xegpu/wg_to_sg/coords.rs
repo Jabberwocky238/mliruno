@@ -14,7 +14,7 @@ use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
 use crate::passes::dialects::xegpu::common::{index, value_of};
-use crate::passes::affine_apply::Ofr;
+use crate::behaviors::Ofr;
 use mlirformat::dialects::xegpu::DistributeLayout as Layout;
 use crate::RuleRewriter;
 

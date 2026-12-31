@@ -520,7 +520,7 @@ fn minus_const<'s, 'a, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, c: &IntCmp, k:
     let b = ssa.op(cmp).parent_block()?;
     let r = ssa.op(cmp).results()[0];
     let at_branch = matches!(ssa.value(r).uses(), [u] if ssa.op(u.op).parent_block() == Some(b) && cond_branch_condition(ssa, u.op) == Some(r));
-    let neg = crate::passes::normalize(k.wrapping_neg(), w);
+    let neg = crate::consts::normalize(k.wrapping_neg(), w);
     let before = |ssa: &StaticSingleAssignment<'_>, o: OpId| {
         ssa.op(o).parent_block() == Some(b) && (at_branch || ssa.block(b).ops().position(|p| p == o) < ssa.block(b).ops().position(|p| p == cmp))
     };

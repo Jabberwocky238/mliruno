@@ -8,7 +8,7 @@ use mlirformat::{Shaped, Const};
 use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
-use crate::passes::affine_apply::{ComposedApply, Ofr};
+use crate::behaviors::{ComposedApply, Ofr};
 use crate::{RuleRewriter, Rule};
 
 pub(super) struct DelinearizeAsAffine;

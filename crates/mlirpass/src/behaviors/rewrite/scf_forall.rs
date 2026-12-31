@@ -9,7 +9,7 @@ use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::{scf, tensor};
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
-use crate::passes::Ofr;
+use crate::behaviors::Ofr;
 use super::bounds::{bound_value, fold_constants, preserves_static_information, trips};
 use super::{RuleRewriter, Rule, RuleTable};
 

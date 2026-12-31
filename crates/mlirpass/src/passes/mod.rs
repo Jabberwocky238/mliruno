@@ -4,20 +4,13 @@
 //! - `conversions/`：方言转换（对应 MLIR `mlir/lib/Conversion`），一个转换一个文件，如 `arith_to_llvm.rs`；
 //! - `dialects/<方言>/`：方言专属的 pass。
 
-mod affine_apply;
 mod conversions;
 mod dialects;
 mod manager;
-mod memref_view;
-mod reify;
 #[cfg(feature = "dialect-riscv")]
 mod riscv_xlen;
-pub(crate) use conversions::{case_values, case_values_wide, normalize};
-pub(crate) use reify::Reifier;
 #[cfg(feature = "dialect-riscv")]
 pub(crate) use riscv_xlen::RvXlen;
-pub(crate) use affine_apply::{ComposedApply, MapComposer, Ofr};
-pub(crate) use memref_view::SubViewParts;
 mod transforms;
 
 pub use conversions::{AffineToScf, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, NvgpuToNvvm, NvvmToLlvm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, TosaToTensor, ConvertToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, SelectAs, ArithExpand, ArithToApFloat, MathToApFloat, BufferizationToMemRef, ComplexToLibm, MathToEmitC, LanguageTarget, TensorToLinalg, ExpandOptions, ArithEmulateWideInt, ArithToEmitC, LinalgToStandard, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions};
