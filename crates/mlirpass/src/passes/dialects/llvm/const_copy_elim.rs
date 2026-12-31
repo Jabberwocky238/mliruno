@@ -249,7 +249,7 @@ fn fold_table_compares(rw: &mut PassRewriter<'_, '_>, all: &[OpId]) {
         let Some((k, vals)) = tables.get(&t) else { continue };
         let TypeData::Integer { width: lw, .. } = ctx.ty_data(ssa.value(x).ty()) else { continue };
         let esize = match ctx.attr_data(g.elem_type) {
-            AttrData::Type(et) => P64::LAYOUT.size_of(ctx, *et),
+            AttrData::Type(et) => P64::LAYOUT.stride(ctx, *et),
             _ => None,
         };
         if *lw != *k || g.dynamic_indices.len() != 1 || esize != Some(u64::from(k / 8).max(1)) || k % 8 != 0 {

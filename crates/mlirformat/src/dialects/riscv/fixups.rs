@@ -1,7 +1,7 @@
 //! riscv 的 fixup 种类与回填（SPEC 6.9）。不是 op。
 //!
 //! 名字按 mlirtarget 预定的（`mlirtarget/src/elf/riscv.rs`）：`branch`、`jal`、`call`、`pcrel_hi20`、`pcrel_lo12_i`、
-//! `pcrel_lo12_s`、`hi20`、`lo12_i`、`lo12_s`、`got_hi20`、`rvc_branch`、`rvc_jump`。
+//! `pcrel_lo12_s`、`hi20`、`lo12_i`、`lo12_s`、`got_hi20`、`rvc_branch`、`rvc_jump`、`tprel_hi20`、`tprel_lo12_i`、`tprel_lo12_s`。
 //! 回填只用于目标是块的跳转（`branch`、`jal`、`call`、`rvc_branch`、`rvc_jump`）：PC 为本指令开头，位移以字节计、须为偶数。
 
 use alloc::format;
@@ -32,6 +32,13 @@ pub(super) const RVC_BRANCH: FixupKind = FixupKind(11);
 /// `c.j`：12 位位移
 pub(super) const RVC_JUMP: FixupKind = FixupKind(12);
 
+/// `lui` 的 `%tprel_hi(x)`
+pub(super) const TPREL_HI20: FixupKind = FixupKind(13);
+/// I 型立即数的 `%tprel_lo(x)`
+pub(super) const TPREL_LO12_I: FixupKind = FixupKind(14);
+/// S 型立即数的 `%tprel_lo(x)`
+pub(super) const TPREL_LO12_S: FixupKind = FixupKind(15);
+
 /// riscv 的 fixup 回填
 #[derive(Debug, Default)]
 pub struct RiscvFixups;
@@ -51,6 +58,9 @@ impl RiscvFixups {
     pub const GOT_HI20: FixupKind = FixupKind(10);
     pub const RVC_BRANCH: FixupKind = RVC_BRANCH;
     pub const RVC_JUMP: FixupKind = RVC_JUMP;
+    pub const TPREL_HI20: FixupKind = TPREL_HI20;
+    pub const TPREL_LO12_I: FixupKind = TPREL_LO12_I;
+    pub const TPREL_LO12_S: FixupKind = TPREL_LO12_S;
 }
 
 /// B 型位移编进位 31:25、11:7（`off` 为偶数，13 位有符号）

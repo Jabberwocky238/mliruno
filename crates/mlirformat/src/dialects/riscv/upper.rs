@@ -5,13 +5,14 @@
 //!    imm[31:12]    rd   opcode      opcode：0110111 lui，0010111 auipc
 //! ```
 //!
-//! - 立即数是 20 位无符号数，或符号（[`Hi20`]）：`lui` 写 `%hi(foo)`（fixup `hi20`），`auipc` 写 `%pcrel_hi(foo)`（`pcrel_hi20`）。
+//! - 立即数是 20 位无符号数，或符号（[`Hi20`]）：`lui` 写 `%hi(foo)`（fixup `hi20`）或 `%tprel_hi(x)`（`tprel_hi20`），`auipc` 写 `%pcrel_hi(foo)`（`pcrel_hi20`）。
 //! - IR 文字：` [imm = 74565] : -> !riscv.x<10>`；符号：` @foo : -> !riscv.x<10>`
 
 use alloc::format;
 use alloc::string::String;
 
 use super::common::{asm_gpr, name, phys, rd_of};
+use super::fixups::TPREL_HI20;
 use super::reg::Gpr;
 use super::symbol::Hi20;
 use crate::{AsmCursor, FixupKind, McCursor, McOut, ParseError, PrintError, Target};
@@ -73,12 +74,14 @@ impl Form {
         let imm = match &f.imm {
             Hi20::Imm(v) if (0..1 << 20).contains(v) => *v as u32,
             Hi20::Imm(v) => return Err(PrintError::new(format!("{}: 立即数 {v} 超出 20 位", self.op))),
-            Hi20::Symbol(_) => 0,
+            Hi20::Symbol(_) | Hi20::Tprel(_) => 0,
         };
         let rd = phys(f.rd, self.op)?;
         out.u32_le(imm << 12 | rd << 7 | self.opcode);
-        if let Hi20::Symbol(s) = &f.imm {
-            out.fixup(0, self.fixup, Target::Symbol(s.name.clone()), s.addend);
+        match &f.imm {
+            Hi20::Symbol(s) => out.fixup(0, self.fixup, Target::Symbol(s.name.clone()), s.addend),
+            Hi20::Tprel(s) => out.fixup(0, TPREL_HI20, Target::Symbol(s.name.clone()), s.addend),
+            Hi20::Imm(_) => {}
         }
         Ok(())
     }

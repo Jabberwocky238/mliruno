@@ -150,7 +150,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                     }
                 }
                 let elem = match ctx.attr_data(elem) {
-                    AttrData::Type(t) => P::LAYOUT.size_of(ctx, *t),
+                    AttrData::Type(t) => P::LAYOUT.stride(ctx, *t),
                     _ => None,
                 };
                 if let (Some(e), Some(n)) = (elem, llvm::AllocaOp::array_size_of(ssa, o).and_then(|n| ssa.const_int(n)).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {

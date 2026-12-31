@@ -6,24 +6,18 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrTrait, Context, OpId, RegionId, StaticSingleAssignment, Traits, Ty, ValueId};
 
-use crate::{AffineExpr, AffineMap, ContextConstraint, Printer, VerifyMsg};
+use crate::{AffineExpr, AffineMap, ConstQuery, ContextConstraint, Printer, VerifyMsg};
 use crate::dialects::arith;
 use crate::dialects::sparse_tensor::YieldOp;
 use crate::shaped::Shaped;
 use crate::traits::{SparseTy, Stt};
-
-/// 值由 `arith.constant` 定义时的整数（上游 `getConstantIntValue`）
-fn const_int(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
-    let c = ssa.value(v).defining::<arith::Constant>()?;
-    ssa.ctx().attr_data(c.value).as_i64()
-}
 
 /// `sparse_tensor.lvl`（`LvlOp::verify`）
 pub struct Lvl;
 
 impl ContextConstraint<(&ValueId, &ValueId)> for Lvl {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, _: OpId, (source, index): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        let (Some(l), Some(stt)) = (const_int(ssa, *index), Stt::of(ssa.ctx(), ssa.value(*source).ty())) else { return Ok(()) };
+        let (Some(l), Some(stt)) = (ssa.const_int(*index).and_then(|k| k.as_i64()), Stt::of(ssa.ctx(), ssa.value(*source).ty())) else { return Ok(()) };
         if l as u64 >= stt.lvl_rank() as u64 {
             return Err(VerifyMsg::plain(String::from("Level index exceeds the rank of the input sparse tensor")));
         }
@@ -131,7 +125,7 @@ impl ContextConstraint<(&ValueId, &ValueId, &Option<ValueId>)> for PushBack {
         if SparseTy::memref_elem(ctx, ssa.value(*in_buffer).ty()).is_some_and(|e| e != ssa.value(*value).ty()) {
             return Err(String::from("failed to verify that value type matches element type of inBuffer").into());
         }
-        if n.and_then(|n| const_int(ssa, n)).is_some_and(|n| n < 1) {
+        if n.and_then(|n| ssa.const_int(n).and_then(|k| k.as_i64())).is_some_and(|n| n < 1) {
             return Err(String::from("n must be not less than 1").into());
         }
         Ok(())
@@ -198,7 +192,7 @@ impl ContextConstraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attr, &Option<Attr>)
         if !perm_ok {
             return Err(VerifyMsg::plain(format!("Expected a permutation map, got {m}")));
         }
-        let Some(n) = const_int(ssa, *n) else { return Ok(()) };
+        let Some(n) = ssa.const_int(*n).and_then(|k| k.as_i64()) else { return Ok(()) };
         let check = |v: ValueId, min: i64, msg: &str| -> Result<(), crate::VerifyMsg> {
             let sh = Shaped::dims_of(ssa.value(v).ty(), ctx).and_then(|d| d.first().copied()).unwrap_or(Shaped::DYNAMIC);
             if sh != Shaped::DYNAMIC && sh < min {

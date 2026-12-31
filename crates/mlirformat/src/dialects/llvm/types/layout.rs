@@ -21,13 +21,18 @@ pub trait DataLayout {
             return Some(s);
         }
         if let Some(a) = LlvmArray::of(t, ctx) {
-            let (stride, align) = a.stride(ctx, self)?;
-            return Some((stride.checked_mul(a.len)?, align));
+            return Some((self.stride(ctx, a.elem)?.checked_mul(a.len)?, self.size_align(ctx, a.elem)?.1));
         }
         LlvmStruct::of(t, ctx)?.layout(ctx, self).map(|s| (s.size, s.align))
     }
 
-    /// 字节数
+    /// 同类型的元素挨着排时相隔的字节数（含尾部填充）：数组元素、`getelementptr` 的下标、`alloca` 的个数都按它走
+    fn stride(&self, ctx: &Context, t: Ty) -> Option<u64> {
+        let (size, align) = self.size_align(ctx, t)?;
+        size.checked_next_multiple_of(align.max(1))
+    }
+
+    /// 字节数（不含尾部填充：一次读写碰到的）
     fn size_of(&self, ctx: &Context, t: Ty) -> Option<u64> {
         self.size_align(ctx, t).map(|x| x.0)
     }
@@ -91,14 +96,6 @@ impl DataLayout for MlirDefaultLayout {
             }
             _ => LlvmPtr::of(t, ctx).map(|_| (8, 8)),
         }
-    }
-}
-
-impl LlvmArray {
-    /// （相邻元素相隔的字节数，含尾部填充；对齐）
-    fn stride<L: DataLayout + ?Sized>(&self, ctx: &Context, l: &L) -> Option<(u64, u64)> {
-        let (size, align) = l.size_align(ctx, self.elem)?;
-        Some((size.checked_next_multiple_of(align.max(1))?, align))
     }
 }
 
@@ -231,6 +228,7 @@ mod tests {
         assert_eq!(size_align("!llvm.array<4 x ptr>", &P32), Some((16, 4)));
         // 元素按含尾部填充的大小排
         assert_eq!(size_align("!llvm.array<4 x i24>", &MlirDefaultLayout), Some((16, 4)));
+        assert_eq!(size_align("!llvm.array<4 x vector<3xi32>>", &P64), Some((64, 16)));
     }
 
     #[test]
@@ -254,6 +252,10 @@ mod tests {
         assert_eq!(gep("1, 2, 3", "", s, &P64), Some(24 + 16 + 6));
         assert_eq!(gep("1, 2, 3", "", s, &P32), Some(16 + 8 + 6));
         assert_eq!(gep("0, 1", "", "!llvm.struct<(i32, i64)>", &MlirDefaultLayout), Some(4));
+        // 下标按含尾部填充的大小走，同数组的总大小
+        assert_eq!(gep("0, 3", "", "!llvm.array<4 x i24>", &MlirDefaultLayout), Some(12));
+        assert_eq!(gep("3", "", "i24", &MlirDefaultLayout), Some(12));
+        assert_eq!(gep("0, 3", "", "!llvm.array<4 x vector<3xi32>>", &P64), Some(48));
         // 动态下标是常量
         assert_eq!(gep("%c", ", i64", "i32", &P64), Some(12));
         assert_eq!(gep("%c, 2, %n", ", i64, i32", s, &P64), Some(3 * 24 + 16 - 2));

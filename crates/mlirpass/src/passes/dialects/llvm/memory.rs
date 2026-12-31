@@ -884,7 +884,7 @@ fn split_addr(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> (ValueId, Option<
     let Some(g) = ssa.value(b).defining::<llvm::GEPOp>() else { return (b, None, off) };
     let (Some(&d), 1) = (g.dynamic_indices.first(), g.dynamic_indices.len()) else { return (b, None, off) };
     let size = match ctx.attr_data(g.elem_type) {
-        AttrData::Type(t) => P64::LAYOUT.size_of(ctx, *t),
+        AttrData::Type(t) => P64::LAYOUT.stride(ctx, *t),
         _ => None,
     };
     let (Some(size), AttrData::DenseArray { values, .. }) = (size, ctx.attr_data(g.raw_constant_indices)) else { return (b, None, off) };

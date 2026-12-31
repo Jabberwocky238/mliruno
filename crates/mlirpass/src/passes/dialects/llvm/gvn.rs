@@ -475,7 +475,7 @@ impl<P: PtrWidth> Func<'_, P> {
                         Some(g) if !in_chain(g.base) => {
                             let hargs = rw.ssa().block(hb).args().to_vec();
                             let size = match ctx.attr_data(g.elem_type) {
-                                AttrData::Type(t) => P::LAYOUT.size_of(ctx, *t),
+                                AttrData::Type(t) => P::LAYOUT.stride(ctx, *t),
                                 _ => None,
                             };
                             let found = match (g.dynamic_indices.as_slice(), size) {
@@ -517,7 +517,7 @@ impl<P: PtrWidth> Func<'_, P> {
                                 if let Some(g2) = rw.ssa().value(a).defining::<llvm::GEPOp>()
                                     && g2.base == base
                                     && let [j] = g2.dynamic_indices.as_slice()
-                                    && matches!(ctx.attr_data(g2.elem_type), AttrData::Type(t) if P::LAYOUT.size_of(ctx, *t) == Some(sz))
+                                    && matches!(ctx.attr_data(g2.elem_type), AttrData::Type(t) if P::LAYOUT.stride(ctx, *t) == Some(sz))
                                     && (crate::analysis::offset_from(rw.ssa(), *j, v) == Some(c) || crate::analysis::offset_from(rw.ssa(), v, *j) == Some(c.wrapping_neg()))
                                 {
                                     return true;

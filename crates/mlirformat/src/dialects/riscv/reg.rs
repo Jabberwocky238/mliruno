@@ -72,6 +72,8 @@ impl Gpr {
     pub const ZERO: Self = Self::x(0);
     /// 栈指针 x2
     pub const SP: Self = Self::x(2);
+    /// 线程指针 x4
+    pub const TP: Self = Self::x(4);
     /// 返回地址 x1（`ra`）
     pub const RA: Self = Self::x(1);
 

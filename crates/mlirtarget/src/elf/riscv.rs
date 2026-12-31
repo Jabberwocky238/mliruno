@@ -103,6 +103,12 @@ pub(super) const RELOCS: &[(FixupKind, u32)] = &[
     #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::LO12_S, 28),       // R_RISCV_LO12_S
     #[cfg(feature = "dialect-riscv")]
+    (RiscvFixups::TPREL_HI20, 29),   // R_RISCV_TPREL_HI20
+    #[cfg(feature = "dialect-riscv")]
+    (RiscvFixups::TPREL_LO12_I, 30), // R_RISCV_TPREL_LO12_I
+    #[cfg(feature = "dialect-riscv")]
+    (RiscvFixups::TPREL_LO12_S, 31), // R_RISCV_TPREL_LO12_S
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::RVC_BRANCH, 44),   // R_RISCV_RVC_BRANCH
     #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::RVC_JUMP, 45),     // R_RISCV_RVC_JUMP

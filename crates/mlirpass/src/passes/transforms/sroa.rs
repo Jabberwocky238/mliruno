@@ -139,9 +139,13 @@ fn subslot_access(ctx: &Context, slot: &Slot, off: u64) -> Option<(u32, u64)> {
         return None;
     }
     if let Some(a) = LlvmArray::of(slot.elem, ctx) {
-        let es = MlirDefaultLayout.size_of(ctx, a.elem)?;
+        let (es, size) = (MlirDefaultLayout.stride(ctx, a.elem)?, MlirDefaultLayout.size_of(ctx, a.elem)?);
+        if es == 0 {
+            return None;
+        }
         let i = off / es;
-        return (i < GEP_LIMIT && i < a.len).then(|| (i as u32, off - i * es));
+        // 落在元素之间的填充里不算
+        return (i < GEP_LIMIT && i < a.len && off - i * es < size).then(|| (i as u32, off - i * es));
     }
     // 落在字段里（不在填充里）
     let s = LlvmStruct::of(slot.elem, ctx)?;

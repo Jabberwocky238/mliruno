@@ -1,11 +1,11 @@
 //! 符号引用（SPEC 6.9）：[`Symbol`]（名字 + addend），立即数字段"数或符号"的 [`Lo12`] / [`Hi20`]，
 //! 跳转目标 [`PcRel`]（符号或已知偏移），以及它们在汇编、IR 文字、属性里的读写。不是 op。
 //!
-//! - 汇编：`foo`、`foo+16`；`%lo(foo+8)`、`%hi(foo)`、`%pcrel_hi(foo)`、`%pcrel_lo(.Lpcrel_hi0)`；已知偏移就是数。
+//! - 汇编：`foo`、`foo+16`；`%lo(foo+8)`、`%hi(foo)`、`%tprel_hi(x)`、`%tprel_lo(x)`（相对线程指针 `tp`）、`%pcrel_hi(foo)`、`%pcrel_lo(.Lpcrel_hi0)`；已知偏移就是数。
 //! - `%pcrel_lo` 同 LLVM（`setPreInstrSymbol`）：引用配对的 `auipc` 这条指令（汇编里是挂在它前面的指令标签，
 //!   不开块）；IR 里是配对 `auipc` 的结果值（多一个 operand，写作 `pcrel_lo(%v)`），fixup 目标是那条 op。
-//! - IR 文字：`@foo`、`@foo+16`（operand 之后）；已知偏移是属性 `offset`。
-//! - 属性：`symbol = @foo`、`addend = 16`（为 0 时省略）；数为各 op 自己的属性（`imm`、`offset`）。
+//! - IR 文字：`@foo`、`@foo+16`（operand 之后），相对 `tp` 的写 `tprel @foo`；已知偏移是属性 `offset`。
+//! - 属性：`symbol = @foo`、`addend = 16`（为 0 时省略）；相对 `tp` 的是 `["tprel", 符号]`；数为各 op 自己的属性（`imm`、`offset`）。
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -14,7 +14,7 @@ use alloc::string::{String, ToString};
 use mlircontext::{Attr, AttrData, Context, Slot, StaticSingleAssignment, ValueId};
 
 use super::common::asm_int;
-use super::fixups::{LO12_I, LO12_S, PCREL_LO12_I, PCREL_LO12_S};
+use super::fixups::{LO12_I, LO12_S, PCREL_LO12_I, PCREL_LO12_S, TPREL_LO12_I, TPREL_LO12_S};
 use crate::{AsmCursor, AsmPrinter, Cursor, ImpliesReg, McOut, ParseError, PrintError, PropValue, Target};
 
 /// 符号 + addend
@@ -68,6 +68,19 @@ impl Symbol {
         Ok(Self { name, addend })
     }
 
+    /// 相对 `tp` 的符号的属性：`["tprel", 符号]`
+    fn tprel_to_attr(&self, ctx: &Context, spec: &Slot) -> Option<Attr> {
+        let tag = ctx.attr(AttrData::Str { text: ctx.sym(TPREL), ty: None });
+        Some(ctx.attr(AttrData::Array(Box::from([tag, self.to_attr(ctx, spec)?]))))
+    }
+
+    /// [`Self::tprel_to_attr`] 的逆；不是这种属性为 `None`
+    fn tprel_from_attr(ctx: &Context, a: Option<Attr>, spec: &Slot) -> Option<Self> {
+        let AttrData::Array(v) = ctx.attr_data(a?) else { return None };
+        let [tag, s] = **v else { return None };
+        matches!(ctx.attr_data(tag), AttrData::Str { text, .. } if ctx.sym_str(*text) == TPREL).then(|| Self::from_attr(ctx, Some(s), spec).ok())?
+    }
+
     /// 汇编里读 `%<modifier>(foo+8)`；不是这个修饰符时返回 `None`，游标不动
     pub(super) fn asm_parse_modified(p: &mut AsmCursor<'_>, modifier: &str) -> Result<Option<Self>, ParseError> {
         p.ws();
@@ -82,6 +95,9 @@ impl Symbol {
     }
 }
 
+/// IR 文字与属性里相对线程指针的符号的标记
+const TPREL: &str = "tprel";
+
 /// 低 12 位的立即数字段：数，`%lo(..)` 符号，或 `%pcrel_lo(..)`（写符号时编码填 0，登记 fixup，由 mlirtarget 回填）。
 ///
 /// 用在 `addi`、取数 / 存数的偏移、`jalr` 的偏移。机器码读回只会得到数。
@@ -91,6 +107,8 @@ pub enum Lo12 {
     Imm(i64),
     /// `%lo(foo+8)`
     Symbol(Symbol),
+    /// `%tprel_lo(x)`：线程局部量 `x` 相对线程指针的偏移的低 12 位
+    Tprel(Symbol),
     /// `%pcrel_lo(..)`：配对 `auipc` 的结果值是 op 的另一个字段 `pair`
     PcrelLo,
 }
@@ -115,6 +133,7 @@ impl Lo12 {
         Ok(match self {
             Self::Imm(v) => format!("{v}"),
             Self::Symbol(s) => format!("%lo({})", s.asm()),
+            Self::Tprel(s) => format!("%tprel_lo({})", s.asm()),
             Self::PcrelLo => format!("%pcrel_lo({})", pr.insn_label(Self::auipc(ssa, pair)?, "pcrel_hi")),
         })
     }
@@ -141,6 +160,7 @@ impl Lo12 {
         match self {
             Self::Imm(_) => {}
             Self::Symbol(s) => out.fixup(0, if store { LO12_S } else { LO12_I }, Target::Symbol(s.name.clone()), s.addend),
+            Self::Tprel(s) => out.fixup(0, if store { TPREL_LO12_S } else { TPREL_LO12_I }, Target::Symbol(s.name.clone()), s.addend),
             Self::PcrelLo => out.fixup(0, if store { PCREL_LO12_S } else { PCREL_LO12_I }, Target::Op(Self::auipc(ssa, pair)?), 0),
         }
         Ok(())
@@ -150,6 +170,9 @@ impl Lo12 {
     pub(super) fn asm_parse(ssa: &StaticSingleAssignment<'_>, p: &mut AsmCursor<'_>) -> Result<(Self, Option<ValueId>), ParseError> {
         if let Some(s) = Symbol::asm_parse_modified(p, "lo")? {
             return Ok((Self::Symbol(s), None));
+        }
+        if let Some(s) = Symbol::asm_parse_modified(p, "tprel_lo")? {
+            return Ok((Self::Tprel(s), None));
         }
         p.ws();
         if p.eat("%pcrel_lo(") {
@@ -184,6 +207,9 @@ impl ImpliesReg for Lo12 {
 /// custom 形式紧跟在 operand 之后，连分隔一起读写：` [offset = 4]`、`, @foo+16`、`, pcrel_lo`（其后是 `(%v)`）
 impl PropValue for Lo12 {
     fn from_attr(ctx: &Context, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
+        if let Some(s) = Symbol::tprel_from_attr(ctx, a, spec) {
+            return Ok(Self::Tprel(s));
+        }
         match a {
             None => Ok(Self::PcrelLo),
             Some(_) => match num(ctx, a, spec, -2048..2048)? {
@@ -197,6 +223,7 @@ impl PropValue for Lo12 {
         match self {
             Self::Imm(v) => Some(int(ctx, *v)),
             Self::Symbol(s) => s.to_attr(ctx, spec),
+            Self::Tprel(s) => s.tprel_to_attr(ctx, spec),
             Self::PcrelLo => None,
         }
     }
@@ -206,6 +233,9 @@ impl PropValue for Lo12 {
             return bracketed(p, spec.name, -2048..2048).map(Self::Imm);
         }
         p.expect(",")?;
+        if p.eat(TPREL) {
+            return Symbol::ir_parse(p).map(Self::Tprel);
+        }
         if p.eat("pcrel_lo") { Ok(Self::PcrelLo) } else { Symbol::ir_parse(p).map(Self::Symbol) }
     }
 
@@ -213,6 +243,7 @@ impl PropValue for Lo12 {
         match self {
             Self::Imm(v) => format!(" [{} = {v}]", spec.name),
             Self::Symbol(s) => format!(", {}", s.ir()),
+            Self::Tprel(s) => format!(", {TPREL} {}", s.ir()),
             Self::PcrelLo => String::from(", pcrel_lo"),
         }
     }
@@ -307,6 +338,8 @@ pub enum Hi20 {
     /// 已知的 20 位数
     Imm(i64),
     Symbol(Symbol),
+    /// `%tprel_hi(x)`：线程局部量 `x` 相对线程指针的偏移的高 20 位（只有 `lui`）
+    Tprel(Symbol),
 }
 
 impl Default for Hi20 {
@@ -321,6 +354,7 @@ impl Hi20 {
         match self {
             Self::Imm(v) => format!("{v}"),
             Self::Symbol(s) => format!("%{modifier}({})", s.asm()),
+            Self::Tprel(s) => format!("%tprel_hi({})", s.asm()),
         }
     }
 
@@ -328,6 +362,9 @@ impl Hi20 {
     pub(super) fn asm_parse(p: &mut AsmCursor<'_>, modifier: &str) -> Result<Self, ParseError> {
         if let Some(s) = Symbol::asm_parse_modified(p, modifier)? {
             return Ok(Self::Symbol(s));
+        }
+        if modifier == "hi" && let Some(s) = Symbol::asm_parse_modified(p, "tprel_hi")? {
+            return Ok(Self::Tprel(s));
         }
         let v = asm_int(p)?;
         if !(0..1 << 20).contains(&v) {
@@ -375,6 +412,9 @@ impl PcRel {
 /// 数存整数，符号存成符号属性（见 [`Symbol`]）；custom 形式为 `[imm = 4]` 或 `@foo+16`
 impl PropValue for Hi20 {
     fn from_attr(ctx: &Context, a: Option<Attr>, spec: &Slot) -> Result<Self, ()> {
+        if let Some(s) = Symbol::tprel_from_attr(ctx, a, spec) {
+            return Ok(Self::Tprel(s));
+        }
         match num(ctx, a, spec, 0..1 << 20)? {
             Some(v) => Ok(Self::Imm(v)),
             None => Symbol::from_attr(ctx, a, spec).map(Self::Symbol),
@@ -385,10 +425,14 @@ impl PropValue for Hi20 {
         match self {
             Self::Imm(v) => Some(int(ctx, *v)),
             Self::Symbol(s) => s.to_attr(ctx, spec),
+            Self::Tprel(s) => s.tprel_to_attr(ctx, spec),
         }
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        if p.eat(TPREL) {
+            return Symbol::ir_parse(p).map(Self::Tprel);
+        }
         if p.at(b'[') { bracketed(p, "imm", 0..1 << 20).map(Self::Imm) } else { Symbol::ir_parse(p).map(Self::Symbol) }
     }
 
@@ -396,6 +440,7 @@ impl PropValue for Hi20 {
         match self {
             Self::Imm(v) => format!("[imm = {v}]"),
             Self::Symbol(s) => s.ir(),
+            Self::Tprel(s) => format!("{TPREL} {}", s.ir()),
         }
     }
 
@@ -408,7 +453,7 @@ impl PropValue for Hi20 {
     }
 
     fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
-        p.at(b'[') || p.at(b'@')
+        p.at(b'[') || p.at(b'@') || p.at(b't')
     }
 }
 

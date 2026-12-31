@@ -283,10 +283,9 @@ struct Plan<'w, T> {
 
 impl<'w, T: ISelTarget> Plan<'w, T> {
     fn analyze(rw: &PassRewriter<'w, '_>, func: OpId, r: RegionId, l: &Loop, mode: Mode) -> Option<Self> {
-        let (ssa, ctx) = (rw.ssa(), rw.ctx());
+        let ssa = rw.ssa();
         let widen = rw.behaviors().widen();
         let scalar = mode == Mode::Scalar;
-        let [lb] = l.latches[..] else { return None };
         let pb = l.entering?;
         let hb = l.header;
         // 前置块只经一条 `llvm.br` 进循环头
@@ -304,115 +303,14 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         if !into_body.is_empty() || body0 == hb {
             return None;
         }
-        // 循环体：一串只有一个前驱、没有块参数、以 llvm.br 结尾的块，最后一块跳回循环头
-        let mut blocks = vec![hb];
-        let mut b = body0;
-        let next = loop {
-            if blocks.contains(&b) || !ssa.block(b).args().is_empty() || ssa.block(b).preds().len() != 1 {
-                return None;
-            }
-            blocks.push(b);
-            let br = ssa.op(ssa.block(b).last_op()?).get::<llvm::BrOp>()?;
-            if br.dest == hb {
-                (b == lb).then_some(())?;
-                break br.dest_operands;
-            }
-            b = br.dest;
-        };
-        if blocks.len() != l.body.len() {
-            return None;
-        }
+        let (blocks, next) = body_chain(ssa, l, body0)?;
         let args = ssa.block(hb).args().to_vec();
         if init.len() != args.len() || next.len() != args.len() {
             return None;
         }
-        let in_loop = |v: ValueId| match ssa.value(v).def() {
-            Def::Arg(b, _) => blocks.contains(&b),
-            Def::Result(o, _) => block_in(ssa, o, r).is_some_and(|b| blocks.contains(&b)),
-            _ => false,
-        };
-        // 每个块参数：归纳变量或归约
-        let mut roles = Vec::with_capacity(args.len());
-        let mut terms: Vec<Vec<ValueId>> = Vec::new();
-        for (i, &a) in args.iter().enumerate() {
-            let n = next[i];
-            let role = if let Some(c) = ssa.value(n).defining::<llvm::AddOp>().filter(|x| x.lhs == a || x.rhs == a).and_then(|x| ssa.const_u64(if x.lhs == a { x.rhs } else { x.lhs })) {
-                let w = wv(ssa, a)?;
-                let c = sext(c, w);
-                Role::Iv(Step::Int(c))
-            } else if let Some(g) = ssa.value(n).defining::<llvm::GEPOp>().filter(|g| g.base == a) {
-                Role::Iv(Step::Ptr(g.byte_offset(ssa, &P64::LAYOUT)?))
-            } else {
-                let o = ssa.value(n).defining_op()?;
-                // 累加器在循环里只给更新用；循环头的出口边把它传出循环也行（剩下的圈由原循环算完，传出的值照样对）
-                let exit_use = |u: &mlircontext::Use| u.op == ht && u.index > 0;
-                let a_uses_ok = ssa.value(a).uses().iter().all(|u| u.op == o || exit_use(u) || !in_loop_op(ssa, r, &blocks, u.op));
-                let n_uses_ok = ssa.value(n).uses().iter().all(|u| u.op == ssa.block(lb).last_op().unwrap_or(o) || !in_loop_op(ssa, r, &blocks, u.op));
-                if let Some((Reduction::Ordered, x, y)) = widen.reduction(ssa, o) {
-                    let other = if x == a { y } else if y == a { x } else { return None };
-                    if other == a || !a_uses_ok || !n_uses_ok || lane_of(ssa, a).is_none() {
-                        return None;
-                    }
-                    roles.push(Role::Ord(o, other));
-                    continue;
-                }
-                // 同一种可交换、可结合的整数运算串起来、最底下一环用到累加器（整数运算按模算，重排结果不变）
-                let (kind, items, bottom) = red_chain(widen, ssa, a, n)?;
-                // 累加器在循环里只给链底这一环用；更新的结果在循环里只传回循环头
-                let a_ok = ssa.value(a).uses().iter().all(|u| u.op == bottom || exit_use(u) || !in_loop_op(ssa, r, &blocks, u.op));
-                // 只交错（VF = 1）时累加器照原类型复制 IC 份，宽度不限：128 位整数的乘积归约（mul128）也打断依赖链，同 LLVM
-                let wide_ok = scalar && Shaped::int_width_of(ssa.value(a).ty(), ctx).is_some_and(|(w, _)| w == 128);
-                if !a_ok || !n_uses_ok || (wv(ssa, a).is_none() && !wide_ok) {
-                    return None;
-                }
-                terms.push(items);
-                Role::Red(kind, terms.len() - 1)
-            };
-            roles.push(role);
-        }
-        // 出口条件：icmp(归纳变量, 循环不变量)
-        let cmp = ssa.value(cb.condition).defining::<llvm::ICmpOp>()?;
-        let (mut pred, iv, bound) = match (args.iter().position(|&a| a == cmp.lhs), args.iter().position(|&a| a == cmp.rhs)) {
-            (Some(i), None) if !in_loop(cmp.rhs) => (cmp.predicate, i, cmp.rhs),
-            (None, Some(i)) if !in_loop(cmp.lhs) => (cmp.predicate.swapped(), i, cmp.lhs),
-            _ => return None,
-        };
-        if !stay_true {
-            pred = pred.inverse();
-        }
-        let Role::Iv(step) = roles[iv] else { return None };
-        let s = match step {
-            Step::Int(s) | Step::Ptr(s) => s,
-        };
-        use ICmpPredicate as P;
-        let ok = match pred {
-            P::Ne => s != 0,
-            P::Ult | P::Ule | P::Slt | P::Sle => s > 0,
-            P::Ugt | P::Uge | P::Sgt | P::Sge => s < 0,
-            P::Eq => false,
-        };
-        // 指针只认无符号比较
-        if !ok || (matches!(step, Step::Ptr(_)) && matches!(pred, P::Slt | P::Sle | P::Sgt | P::Sge)) {
-            return None;
-        }
-        // 循环里只许纯运算与只读的普通读；没有 VecOp 的纯运算（除法、ctpop、bswap…）记下来，只交错时照抄
-        let mut pure = Vec::new();
-        for &b in &blocks {
-            for o in ssa.block(b).ops() {
-                let op = ssa.op(o);
-                let plain = op.regions().is_empty() && op.results().len() == 1 && ctx.has_trait(op.data(), Traits::NO_MEMORY_EFFECT);
-                if allowed(ssa, o) {
-                    continue;
-                }
-                if !plain {
-                    return None;
-                }
-                // 登记了 Widen 但这个实例做不了向量版的（i64 除以常量等）也照抄
-                if !widen.covers(ssa, o) || widen.lanes(ssa, o).is_none() {
-                    pure.push(o);
-                }
-            }
-        }
+        let (roles, terms) = Self::roles(ssa, widen, r, &blocks, &next, scalar)?;
+        let exit = exit_of(ssa, r, &blocks, &roles, &cb, stay_true)?;
+        let pure = copied_ops(ssa, widen, &blocks)?;
         let mut plan = Self {
             widen,
             header: hb,
@@ -420,7 +318,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             blocks,
             init,
             roles,
-            exit: Exit { iv, pred, bound },
+            exit,
             order: Vec::new(),
             cls: IdMap::default(),
             pure,
@@ -437,74 +335,10 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             laned: (mode == Mode::Lanes).then(Vec::new),
             _t: PhantomData,
         };
-        // 归约的另一边：分类并排好要算的 op
         let mut lanes = Vec::new();
-        for i in 0..plan.roles.len() {
-            if let Role::Red(kind, t) = plan.roles[i] {
-                let w = wv(ssa, args[i])?;
-                // 宽于 64 位的只做单位元是 0 / 1 的（u128 的连乘、异或、加）
-                if w > 64 && !matches!(kind, ReduceKind::Add | ReduceKind::Mul | ReduceKind::Or | ReduceKind::Xor) {
-                    return None;
-                }
-                lanes.push(w);
-                if !scalar && (!T::vector_op(VecOp::Reduce(kind), w, false) || !T::vector_op(red_op(kind), w, false)) {
-                    return None;
-                }
-                // 项是各道不同的值、循环外的值，或整数归纳变量本身（`s += i`：按道建步长向量 <i, i+s, …>，见 iv_parts；
-                // 不能当循环外的值铺满——那会用到原循环头的块参数，向量化后它不支配向量循环）；地址当数据用的不做
-                for x in plan.terms[t].clone() {
-                    match plan.classify(ssa, r, x, &mut lanes)? {
-                        Cls::Varying | Cls::Uniform => {}
-                        Cls::Idx(..) => plan.iv_as_data(ssa, x, &mut lanes)?,
-                        Cls::Addr { .. } => return None,
-                    }
-                }
-            }
-            if let Role::Ord(_, other) = plan.roles[i] {
-                // 有序累加是串行的，只交错没有好处
-                if scalar {
-                    return None;
-                }
-                lanes.push(lane_of(ssa, args[i])?.0);
-                if !matches!(plan.classify(ssa, r, other, &mut lanes)?, Cls::Varying | Cls::Uniform) {
-                    return None;
-                }
-            }
-        }
-        // 写：先逐个排进去；再看向量循环里会执行的每对"写 × 其余读写"：别名层证明不重叠、或同一个地址值
-        // （同一圈先读后写）就行；否则在次数检查里加运行时检查（两边在剩下的圈里碰到的字节区间不重叠，同 LLVM memcheck）
-        let mut stores: Vec<OpId> = Vec::new();
-        for &b in &plan.blocks {
-            stores.extend(ssa.block(b).ops().filter(|&o| ssa.op(o).is::<llvm::StoreOp>()));
-        }
-        for &st in &stores {
-            plan.store(ssa, r, st, &mut lanes)?;
-        }
-        if !stores.is_empty() {
-            let fa = crate::analysis::FuncAlias::<P64>::new(rw.ssa(), func, r);
-            let addr = |o: OpId| ssa.op(o).get::<llvm::StoreOp>().map(|s| s.addr).or_else(|| ssa.op(o).get::<llvm::LoadOp>().map(|l| l.addr));
-            let mem: Vec<OpId> = plan.order.iter().copied().filter(|&o| addr(o).is_some()).collect();
-            for (i, &st) in stores.iter().enumerate() {
-                let sa = rw.dialects().mem_access(ctx, ssa, st)?;
-                for &m in &mem {
-                    // 写 × 写只看一次
-                    if m == st || (ssa.op(m).is::<llvm::StoreOp>() && stores[..i].contains(&m)) || (addr(m) == addr(st) && ssa.op(m).is::<llvm::LoadOp>()) {
-                        continue;
-                    }
-                    let ma = rw.dialects().mem_access(ctx, ssa, m)?;
-                    if sa.iter().all(|x| ma.iter().all(|y| fa.alias(ssa, x, y) == AliasResult::No)) {
-                        continue;
-                    }
-                    // 运行时检查要两边地址都随圈数单调前进
-                    let fwd = |o: OpId| plan.advance.get(&o).is_some_and(|&a| a > 0);
-                    if !fwd(st) || !fwd(m) {
-                        return None;
-                    }
-                    plan.checks.push((st, m));
-                }
-            }
-        }
-        if stores.is_empty() && !plan.roles.iter().any(|x| matches!(x, Role::Red(..) | Role::Ord(..))) {
+        plan.reductions(ssa, r, &args, &mut lanes)?;
+        let stores = plan.stores(rw, func, r, &mut lanes)?;
+        if !stores && !plan.roles.iter().any(|x| matches!(x, Role::Red(..) | Role::Ord(..))) {
             return None;
         }
         let widest = lanes.iter().copied().max()?;
@@ -522,15 +356,154 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         let max_sub = u64::from(widest / narrowest);
         plan.vf = vf;
         plan.ic = IC_VECTOR.min(MAX_ACCUMULATORS / max_sub).max(1);
-        // 逐道拼的按子向量各拼一个（每个子向量都是 128 位整向量，选指令的放道规则认得）
-        // 变宽的只做整数扩展（逐级取半再扩展一倍）、窄整数转宽浮点（先扩展再同宽转换）与 f32 → f64（取半再 fpext）；
-        // 变窄的只做 f64 → f32（两个子向量各 fptrunc 再拼）
-        for &o in &plan.order {
+        if !plan.widths_ok(ssa) {
+            return None;
+        }
+        // 有逐道拼的读时估一下划不划算（逐道拼每道一条，窄读、少运算的循环拼完反而更慢，如每圈 3 字节读 1 字节求和）
+        plan.find_pairs(ssa);
+        if !plan.gathers.is_empty() && !plan.gather_pays(ssa) {
+            return None;
+        }
+        if plan.laned.is_some() && !plan.settle_lanes(ssa, r, &lanes) {
+            return None;
+        }
+        plan.budget_ic(ssa);
+        Some(plan)
+    }
+
+    /// 每个循环头参数的角色（归纳变量或归约），与各归约的项
+    fn roles(ssa: &StaticSingleAssignment<'_>, widen: Widens<'w>, r: RegionId, blocks: &[BlockId], next: &[ValueId], scalar: bool) -> Option<(Vec<Role>, Vec<Vec<ValueId>>)> {
+        let ctx = ssa.ctx();
+        let args = ssa.block(blocks[0]).args().to_vec();
+        let ht = ssa.block(blocks[0]).last_op()?;
+        let lb = *blocks.last()?;
+        let mut roles = Vec::with_capacity(args.len());
+        let mut terms: Vec<Vec<ValueId>> = Vec::new();
+        for (i, &a) in args.iter().enumerate() {
+            let n = next[i];
+            let role = if let Some(c) = ssa.value(n).defining::<llvm::AddOp>().filter(|x| x.lhs == a || x.rhs == a).and_then(|x| ssa.const_u64(if x.lhs == a { x.rhs } else { x.lhs })) {
+                let w = wv(ssa, a)?;
+                let c = sext(c, w);
+                Role::Iv(Step::Int(c))
+            } else if let Some(g) = ssa.value(n).defining::<llvm::GEPOp>().filter(|g| g.base == a) {
+                Role::Iv(Step::Ptr(g.byte_offset(ssa, &P64::LAYOUT)?))
+            } else {
+                let o = ssa.value(n).defining_op()?;
+                // 累加器在循环里只给更新用；循环头的出口边把它传出循环也行（剩下的圈由原循环算完，传出的值照样对）
+                let exit_use = |u: &mlircontext::Use| u.op == ht && u.index > 0;
+                let a_uses_ok = ssa.value(a).uses().iter().all(|u| u.op == o || exit_use(u) || !in_loop_op(ssa, r, blocks, u.op));
+                let n_uses_ok = ssa.value(n).uses().iter().all(|u| u.op == ssa.block(lb).last_op().unwrap_or(o) || !in_loop_op(ssa, r, blocks, u.op));
+                if let Some((Reduction::Ordered, x, y)) = widen.reduction(ssa, o) {
+                    let other = if x == a { y } else if y == a { x } else { return None };
+                    if other == a || !a_uses_ok || !n_uses_ok || lane_of(ssa, a).is_none() {
+                        return None;
+                    }
+                    roles.push(Role::Ord(o, other));
+                    continue;
+                }
+                // 同一种可交换、可结合的整数运算串起来、最底下一环用到累加器（整数运算按模算，重排结果不变）
+                let (kind, items, bottom) = red_chain(widen, ssa, a, n)?;
+                // 累加器在循环里只给链底这一环用；更新的结果在循环里只传回循环头
+                let a_ok = ssa.value(a).uses().iter().all(|u| u.op == bottom || exit_use(u) || !in_loop_op(ssa, r, blocks, u.op));
+                // 只交错（VF = 1）时累加器照原类型复制 IC 份，宽度不限：128 位整数的乘积归约（mul128）也打断依赖链，同 LLVM
+                let wide_ok = scalar && Shaped::int_width_of(ssa.value(a).ty(), ctx).is_some_and(|(w, _)| w == 128);
+                if !a_ok || !n_uses_ok || (wv(ssa, a).is_none() && !wide_ok) {
+                    return None;
+                }
+                terms.push(items);
+                Role::Red(kind, terms.len() - 1)
+            };
+            roles.push(role);
+        }
+        Some((roles, terms))
+    }
+
+    /// 归约的另一边：分类并排好要算的 op
+    fn reductions(&mut self, ssa: &StaticSingleAssignment<'_>, r: RegionId, args: &[ValueId], lanes: &mut Vec<u32>) -> Option<()> {
+        for i in 0..self.roles.len() {
+            if let Role::Red(kind, t) = self.roles[i] {
+                let w = wv(ssa, args[i])?;
+                // 宽于 64 位的只做单位元是 0 / 1 的（u128 的连乘、异或、加）
+                if w > 64 && !matches!(kind, ReduceKind::Add | ReduceKind::Mul | ReduceKind::Or | ReduceKind::Xor) {
+                    return None;
+                }
+                lanes.push(w);
+                if !self.scalar && (!T::vector_op(VecOp::Reduce(kind), w, false) || !T::vector_op(red_op(kind), w, false)) {
+                    return None;
+                }
+                // 项是各道不同的值、循环外的值，或整数归纳变量本身（`s += i`：按道建步长向量 <i, i+s, …>，见 iv_parts；
+                // 不能当循环外的值铺满——那会用到原循环头的块参数，向量化后它不支配向量循环）；地址当数据用的不做
+                for x in self.terms[t].clone() {
+                    match self.classify(ssa, r, x, lanes)? {
+                        Cls::Varying | Cls::Uniform => {}
+                        Cls::Idx(..) => self.iv_as_data(ssa, x, lanes)?,
+                        Cls::Addr { .. } => return None,
+                    }
+                }
+            }
+            if let Role::Ord(_, other) = self.roles[i] {
+                // 有序累加是串行的，只交错没有好处
+                if self.scalar {
+                    return None;
+                }
+                lanes.push(lane_of(ssa, args[i])?.0);
+                if !matches!(self.classify(ssa, r, other, lanes)?, Cls::Varying | Cls::Uniform) {
+                    return None;
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// 写：先逐个排进去；再看向量循环里会执行的每对"写 × 其余读写"：别名层证明不重叠、或同一个地址值
+    /// （同一圈先读后写）就行；否则在次数检查里加运行时检查（两边在剩下的圈里碰到的字节区间不重叠，同 LLVM memcheck）
+    /// 有没有写；不能向量化时为 `None`
+    fn stores(&mut self, rw: &PassRewriter<'_, '_>, func: OpId, r: RegionId, lanes: &mut Vec<u32>) -> Option<bool> {
+        let (ssa, ctx) = (rw.ssa(), rw.ctx());
+        let mut stores: Vec<OpId> = Vec::new();
+        for &b in &self.blocks {
+            stores.extend(ssa.block(b).ops().filter(|&o| ssa.op(o).is::<llvm::StoreOp>()));
+        }
+        for &st in &stores {
+            self.store(ssa, r, st, lanes)?;
+        }
+        if !stores.is_empty() {
+            let fa = crate::analysis::FuncAlias::<P64>::new(rw.ssa(), func, r);
+            let addr = |o: OpId| ssa.op(o).get::<llvm::StoreOp>().map(|s| s.addr).or_else(|| ssa.op(o).get::<llvm::LoadOp>().map(|l| l.addr));
+            let mem: Vec<OpId> = self.order.iter().copied().filter(|&o| addr(o).is_some()).collect();
+            for (i, &st) in stores.iter().enumerate() {
+                let sa = rw.dialects().mem_access(ctx, ssa, st)?;
+                for &m in &mem {
+                    // 写 × 写只看一次
+                    if m == st || (ssa.op(m).is::<llvm::StoreOp>() && stores[..i].contains(&m)) || (addr(m) == addr(st) && ssa.op(m).is::<llvm::LoadOp>()) {
+                        continue;
+                    }
+                    let ma = rw.dialects().mem_access(ctx, ssa, m)?;
+                    if sa.iter().all(|x| ma.iter().all(|y| fa.alias(ssa, x, y) == AliasResult::No)) {
+                        continue;
+                    }
+                    // 运行时检查要两边地址都随圈数单调前进
+                    let fwd = |o: OpId| self.advance.get(&o).is_some_and(|&a| a > 0);
+                    if !fwd(st) || !fwd(m) {
+                        return None;
+                    }
+                    self.checks.push((st, m));
+                }
+            }
+        }
+        Some(!stores.is_empty())
+    }
+
+    /// 逐道拼的按子向量各拼一个（每个子向量都是 128 位整向量，选指令的放道规则认得）
+    /// 变宽的只做整数扩展（逐级取半再扩展一倍）、窄整数转宽浮点（先扩展再同宽转换）与 f32 → f64（取半再 fpext）；
+    /// 变窄的只做 f64 → f32（两个子向量各 fptrunc 再拼）
+    fn widths_ok(&self, ssa: &StaticSingleAssignment<'_>) -> bool {
+        for &o in &self.order {
             let op = ssa.op(o);
             let (Some(&res), Some(&x)) = (op.results().first(), op.operands().first()) else { continue };
             // select 的条件要来自同宽的比较（子向量一一对应），或各道相同
             if let Some(sel) = op.get::<llvm::SelectOp>() {
-                let same = match plan.cls.get(&sel.condition) {
+                let same = match self.cls.get(&sel.condition) {
                     Some(Cls::Varying) => {
                         let cmp_lane = ssa.value(sel.condition).defining::<llvm::ICmpOp>().map(|c| c.lhs).or_else(|| ssa.value(sel.condition).defining::<llvm::FCmpOp>().map(|c| c.lhs));
                         cmp_lane.is_some_and(|x| lane_of(ssa, x).map(|x| x.0) == lane_of(ssa, res).map(|x| x.0))
@@ -538,7 +511,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                     _ => true,
                 };
                 if !same {
-                    return None;
+                    return false;
                 }
                 continue;
             }
@@ -553,37 +526,28 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             if op.is::<llvm::FPExtOp>() || op.is::<llvm::FPTruncOp>() {
                 let k = if op.is::<llvm::FPExtOp>() { VecOp::FPExt } else { VecOp::FPTrunc };
                 if (wi.min(wo), wi.max(wo)) != (32, 64) || !T::vector_op(k, 32, true) {
-                    return None;
+                    return false;
                 }
                 continue;
             }
             let ext = op.is::<llvm::ZExtOp>() || op.is::<llvm::SExtOp>() || op.is::<llvm::UIToFPOp>() || op.is::<llvm::SIToFPOp>();
             if !ext || wi > wo {
-                return None;
+                return false;
             }
             let signed = op.is::<llvm::SExtOp>() || op.is::<llvm::SIToFPOp>();
             let step = if signed { VecOp::SExt } else { VecOp::ZExt };
             let mut cw = wi;
             while cw < wo {
                 if !T::vector_op(step, cw, false) {
-                    return None;
+                    return false;
                 }
                 cw *= 2;
             }
             if fo && !T::vector_op(VecOp::IToF { signed, from: wo }, wo, true) {
-                return None;
+                return false;
             }
         }
-        // 有逐道拼的读时估一下划不划算（逐道拼每道一条，窄读、少运算的循环拼完反而更慢，如每圈 3 字节读 1 字节求和）
-        plan.find_pairs(ssa);
-        if !plan.gathers.is_empty() && !plan.gather_pays(ssa) {
-            return None;
-        }
-        if plan.laned.is_some() && !plan.settle_lanes(ssa, r, &lanes) {
-            return None;
-        }
-        plan.budget_ic(ssa);
-        Some(plan)
+        true
     }
 
     /// [`Mode::Lanes`] 收尾：确实有按道做的除法、各值都是 64 位整数、没有步长读与写；给除法当操作数的读只给除法用时也按道读。
@@ -936,7 +900,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                             }
                             let Cls::Idx(i, c) = self.classify(ssa, r, *ix, lanes)? else { return None };
                             let AttrData::Type(et) = ctx.attr_data(g.elem_type) else { return None };
-                            let scale = i64::try_from(P64::LAYOUT.size_of(ctx, *et)?).ok()?;
+                            let scale = i64::try_from(P64::LAYOUT.stride(ctx, *et)?).ok()?;
                             Cls::Addr { gep: Some(o), iv: i, off: c.checked_mul(scale)? }
                         }
                         _ => return None,
@@ -981,7 +945,7 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
             (Role::Iv(Step::Ptr(s)), None) => Some(s),
             (Role::Iv(Step::Int(s)), Some(g)) => {
                 let AttrData::Type(et) = ctx.attr_data(ssa.op(g).get::<llvm::GEPOp>()?.elem_type) else { return None };
-                s.checked_mul(i64::try_from(P64::LAYOUT.size_of(ctx, *et)?).ok()?)
+                s.checked_mul(i64::try_from(P64::LAYOUT.stride(ctx, *et)?).ok()?)
             }
             _ => None,
         }
@@ -1841,6 +1805,89 @@ fn narrow_mul<T: ISelTarget>(rw: &mut PassRewriter<'_, '_>, l: &Loop) {
 /// 与常量的加：（另一个操作数，常量）
 fn add_const(ssa: &StaticSingleAssignment<'_>, x: &llvm::AddOp) -> Option<(ValueId, u64)> {
     ssa.const_u64(x.rhs).map(|k| (x.lhs, k)).or_else(|| Some((x.rhs, ssa.const_u64(x.lhs)?)))
+}
+
+/// 循环体：从 `body0` 起一串只有一个前驱、没有块参数、以 `llvm.br` 结尾的块，最后一块跳回循环头。交回循环的全部块
+/// （循环头在最前）与跳回时带的值
+fn body_chain(ssa: &StaticSingleAssignment<'_>, l: &Loop, body0: BlockId) -> Option<(Vec<BlockId>, Vec<ValueId>)> {
+    let hb = l.header;
+    let [lb] = l.latches[..] else { return None };
+    let mut blocks = vec![hb];
+    let mut b = body0;
+    let next = loop {
+        if blocks.contains(&b) || !ssa.block(b).args().is_empty() || ssa.block(b).preds().len() != 1 {
+            return None;
+        }
+        blocks.push(b);
+        let br = ssa.op(ssa.block(b).last_op()?).get::<llvm::BrOp>()?;
+        if br.dest == hb {
+            (b == lb).then_some(())?;
+            break br.dest_operands;
+        }
+        b = br.dest;
+    };
+    if blocks.len() != l.body.len() {
+        return None;
+    }
+    Some((blocks, next))
+}
+
+/// 出口条件：icmp(归纳变量, 循环不变量)，换成"成立就留在循环里"的样子
+fn exit_of(ssa: &StaticSingleAssignment<'_>, r: RegionId, blocks: &[BlockId], roles: &[Role], cb: &llvm::CondBrOp, stay_true: bool) -> Option<Exit> {
+    let args = ssa.block(blocks[0]).args();
+    let in_loop = |v: ValueId| match ssa.value(v).def() {
+        Def::Arg(b, _) => blocks.contains(&b),
+        Def::Result(o, _) => block_in(ssa, o, r).is_some_and(|b| blocks.contains(&b)),
+        _ => false,
+    };
+    let cmp = ssa.value(cb.condition).defining::<llvm::ICmpOp>()?;
+    let (mut pred, iv, bound) = match (args.iter().position(|&a| a == cmp.lhs), args.iter().position(|&a| a == cmp.rhs)) {
+        (Some(i), None) if !in_loop(cmp.rhs) => (cmp.predicate, i, cmp.rhs),
+        (None, Some(i)) if !in_loop(cmp.lhs) => (cmp.predicate.swapped(), i, cmp.lhs),
+        _ => return None,
+    };
+    if !stay_true {
+        pred = pred.inverse();
+    }
+    let Role::Iv(step) = roles[iv] else { return None };
+    let s = match step {
+        Step::Int(s) | Step::Ptr(s) => s,
+    };
+    use ICmpPredicate as P;
+    let ok = match pred {
+        P::Ne => s != 0,
+        P::Ult | P::Ule | P::Slt | P::Sle => s > 0,
+        P::Ugt | P::Uge | P::Sgt | P::Sge => s < 0,
+        P::Eq => false,
+    };
+    // 指针只认无符号比较
+    if !ok || (matches!(step, Step::Ptr(_)) && matches!(pred, P::Slt | P::Sle | P::Sgt | P::Sge)) {
+        return None;
+    }
+    Some(Exit { iv, pred, bound })
+}
+
+/// 循环里只许纯运算与只读的普通读（有别的为 `None`）；没有 VecOp 的纯运算（除法、ctpop、bswap…）交回，只交错时照抄
+fn copied_ops(ssa: &StaticSingleAssignment<'_>, widen: Widens<'_>, blocks: &[BlockId]) -> Option<Vec<OpId>> {
+    let ctx = ssa.ctx();
+    let mut pure = Vec::new();
+    for &b in blocks {
+        for o in ssa.block(b).ops() {
+            let op = ssa.op(o);
+            let plain = op.regions().is_empty() && op.results().len() == 1 && ctx.has_trait(op.data(), Traits::NO_MEMORY_EFFECT);
+            if allowed(ssa, o) {
+                continue;
+            }
+            if !plain {
+                return None;
+            }
+            // 登记了 Widen 但这个实例做不了向量版的（i64 除以常量等）也照抄
+            if !widen.covers(ssa, o) || widen.lanes(ssa, o).is_none() {
+                pure.push(o);
+            }
+        }
+    }
+    Some(pure)
 }
 
 /// `op` 在循环 `blocks` 里

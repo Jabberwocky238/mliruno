@@ -26,6 +26,7 @@ mod float;
 mod int;
 mod mem;
 mod soft;
+mod tls;
 mod atomic;
 mod intr;
 mod isel;
@@ -134,6 +135,7 @@ impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {
         agg::register::<X>(&mut rules);
         float::register::<X>(&mut rules);
         soft::register(&mut rules, cc);
+        tls::register::<X>(&mut rules);
         Self::with_rules(RiscvSelect { cc, fpu: FloatAbi::Double }, rules)
     }
 

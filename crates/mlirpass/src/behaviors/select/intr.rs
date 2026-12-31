@@ -3,7 +3,8 @@
 //! - `memcpy` / `memmove`：常量长度不超过 64 字节且是 8 的倍数的展开成 64 位读写（先全读再全写）；`memset` 常量长度、常量字节值、至多 16 次字宽写的就地展开；其余调 C 库的同名函数（同 llc）；`lifetime.*` 删掉（同 LLVM）。
 //! - `ctlz`：零扩展后 64 位前导零个数，再减去高出来的 `64 - N` 位；`cttz`：窄的先在第 N 位放一个 1（0 时得 N），
 //!   这时源不为 0（[`ISel::ctz_nonzero`]）。
-//! - `ctpop`：目标有就用 [`ISel::popcount`]（aarch64 `cnt` + `addv`），否则 SWAR（两位、四位、字节一组相加，再乘 `0x0101…` 取最高字节）。
+//! - `ctpop`：SWAR（两位、四位、字节一组相加，再乘 `0x0101…` 取最高字节）；aarch64 有自己的规则（`cnt` + `addv`，
+//!   `llvm_to_aarch64/intr.rs`），x86 只用基线指令，不假定有 `popcnt`。
 //! - `bswap` / `bitreverse`：64 位翻转（[`ISel::reverse`]），窄的再算术右移 `64 - N` 位（结果正好符号扩展好）。
 //! - `umax` / `umin` / `smax` / `smin`：比较 + 条件选择（符号扩展保持无符号大小关系，窄的也直接比）。
 //! - `uadd.sat` / `usub.sat` / `sadd.sat` / `ssub.sat`：比 64 位窄的零 / 符号扩展后在 64 位里算准，再夹到范围内；

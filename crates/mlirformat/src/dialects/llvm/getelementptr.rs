@@ -76,7 +76,7 @@ impl GEPOp {
                 if i > 0 {
                     cur = LlvmArray::of(cur, ctx)?.elem;
                 }
-                k.checked_mul(i64::try_from(l.size_of(ctx, cur)?).ok()?)?
+                k.checked_mul(i64::try_from(l.stride(ctx, cur)?).ok()?)?
             };
             off = off.checked_add(step)?;
         }

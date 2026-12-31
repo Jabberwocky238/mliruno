@@ -258,6 +258,37 @@ fn symbols() {
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), "lui a0, 0\nmv a0, a0\n");
 }
 
+/// 线程局部量相对 `tp` 的符号：汇编 / 机器码与 fixup / IR 文字往返；`%tprel_hi` 只有 `lui` 收
+#[test]
+fn tprel_symbols() {
+    let src = "lui a3, %tprel_hi(tv)\nadd a3, a3, tp\naddi a3, a3, %tprel_lo(tv+4)\nlw a1, %tprel_lo(tv)(a3)\nsw a1, %tprel_lo(tv)(a3)\n";
+    let mut ctx = Context::new();
+    let ds = dialects();
+    ds.declare(&mut ctx);
+    let mut cfg = ControlFlowGraph::new(&ctx);
+    let mut ssa = StaticSingleAssignment::new(&mut cfg);
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
+    });
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts();
+    assert_eq!(bytes, words(&[0x0000_06B7, 0x0046_86B3, 0x0006_8693, 0x0006_A583, 0x00B6_A023]));
+    let got: Vec<_> = fixups.iter().map(|f| (f.insn, f.kind, f.target.clone(), f.addend)).collect();
+    let tv = || Target::Symbol("tv".into());
+    assert_eq!(got, [(0, RiscvFixups::TPREL_HI20, tv(), 0), (8, RiscvFixups::TPREL_LO12_I, tv(), 4), (12, RiscvFixups::TPREL_LO12_I, tv(), 0), (16, RiscvFixups::TPREL_LO12_S, tv(), 0)]);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
+    let ir = ds.print((&crate::test_exec(), &ctx), &ssa, false);
+    assert!(ir.contains("riscv.lui tprel @tv") && ir.contains(", tprel @tv+4"), "{ir}");
+    let mut back = ds.parse((&crate::test_exec(), &ctx), &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let back = StaticSingleAssignment::new(&mut back);
+    assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), src, "{ir}");
+    for bad in ["auipc a0, %tprel_hi(tv)\n", "lui a0, %tprel_lo(tv)\n", "addi a0, a0, %tprel_hi(tv)\n"] {
+        let mut cfg = ControlFlowGraph::new(&ctx);
+        let mut m = StaticSingleAssignment::new(&mut cfg);
+        let r = m.create_region();
+        assert!(ds.parse_asm("riscv", &ctx, &mut m, r, bad).is_err(), "{bad}");
+    }
+}
+
 /// F / D / A 扩展：汇编 → 机器码（与 llvm-mc -mattr=+m,+a,+f,+d 逐字节一致）/ IR 文字 / 机器码读回
 #[test]
 fn fp_atomic() {

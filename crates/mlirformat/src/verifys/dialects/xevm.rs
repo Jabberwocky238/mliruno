@@ -5,7 +5,7 @@ use alloc::string::String;
 
 use mlircontext::{Attr, Context, OpId, StaticSingleAssignment, Ty, TypeData, ValueId};
 
-use crate::ContextConstraint;
+use crate::{ConstQuery, ContextConstraint};
 use crate::shaped::Shaped;
 
 /// 上游 `subgroupSize`
@@ -20,20 +20,9 @@ fn int(ctx: &Context, a: Attr) -> i64 {
     ctx.attr_data(a).as_i64().unwrap_or(0)
 }
 
-/// 常量整数操作数（`arith.constant` / `llvm.mlir.constant`）的值
-fn const_int(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
-    let op = ssa.value(v).defining_op()?;
-    let o = ssa.op(op);
-    if !matches!(o.name(), "arith.constant" | "llvm.mlir.constant") {
-        return None;
-    }
-    let ctx = ssa.ctx();
-    ctx.attr_data(o.data().prop_or_attr(ctx, "value")?).as_i64()
-}
-
 /// 上游 `verifyMatrixInput`
 fn matrix_input(ssa: &StaticSingleAssignment<'_>, width: ValueId, pitch: ValueId, elem: i64, tile_height: i64, v_blocks: Option<i64>) -> Result<(), String> {
-    if let (Some(w), Some(p)) = (const_int(ssa, width), const_int(ssa, pitch))
+    if let (Some(w), Some(p)) = (ssa.const_int(width).and_then(|k| k.as_i64()), ssa.const_int(pitch).and_then(|k| k.as_i64()))
         && p < w
     {
         return Err(String::from("4th operand (base pitch) should be >= 2nd operand (base width)"));

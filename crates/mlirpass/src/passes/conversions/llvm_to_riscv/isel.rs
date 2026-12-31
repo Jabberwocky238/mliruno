@@ -695,6 +695,13 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         self.e.lla(&name)
     }
 
+    /// 线程局部量的地址由 `threadlocal.address` 那条规则生成（见 tls.rs）
+    fn addr_of_skip(&self, op: OpId) -> bool {
+        let ssa = self.e.rw.ssa();
+        let uses = ssa.value(ssa.op(op).results()[0]).uses();
+        !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).is::<mlirformat::dialects::llvm::ThreadlocalAddressOp>())
+    }
+
     fn word_kind() -> Class {
         Class::X(X::BITS)
     }

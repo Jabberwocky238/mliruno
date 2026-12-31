@@ -43,6 +43,19 @@ fn widths_float_switch() {
     assert_eq!(lower(SAMPLE2), WANT2);
 }
 
+/// 线程局部量走 Local Exec（相对 `tp`），不留按普通全局量取址的 `auipc`；普通全局量照旧
+#[test]
+fn thread_local_address() {
+    let f = |global: &str, addr: &str| lower(&format!("module {{\nllvm.mlir.global internal {global} @t(7 : i32) : i32\nllvm.func @f() -> i32 {{\n%a = llvm.mlir.addressof @t : !llvm.ptr\n{addr}\nllvm.return %r : i32\n}}\n}}"));
+    let tls = f("thread_local", "%p = \"llvm.intr.threadlocal.address\"(%a) : (!llvm.ptr) -> !llvm.ptr\n%r = llvm.load %p : !llvm.ptr -> i32");
+    for want in ["riscv.lui tprel @t", ", tprel @t", "!riscv.x<4>"] {
+        assert!(tls.contains(want), "没有 {want}：\n{tls}");
+    }
+    assert!(!tls.contains("auipc") && !tls.contains("llvm.intr"), "{tls}");
+    let plain = f("", "%r = llvm.load %a : !llvm.ptr -> i32");
+    assert!(plain.contains("auipc") && !plain.contains("tprel"), "{plain}");
+}
+
 /// 窄整数过调用边界：传出时按属性零扩展；收进来的重新符号扩展，对方保证（`signext`）的才省
 #[test]
 fn narrow_values_across_calls() {
