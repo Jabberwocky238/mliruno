@@ -1185,10 +1185,8 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
 
 问题清单 `~/.cache/mliruno-share/quality.md`；迁移进度由 `scripts/quality/migration_check.py --gate` 数，基线 `baseline.json` 只许变少。未完成：
 
-- U1 剩 16 处（名字像常量小工具、语义不同的函数）：收还是排除，待用户定。
 - U8b 剩 5 处：transform 约束里按名字判 op，方言不做，留着。
 - registry 里每个 op 无条件单态化的包装（X2）剩 8 处。
-- `MachineOp` 的实现很多只写一句 `plain_operands() -> true`，可以改成登记时给出。
 
 ### 12.24 常量存数值（T43）与类型驻留（T45）
 

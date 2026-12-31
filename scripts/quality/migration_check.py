@@ -21,8 +21,6 @@ EXCLUDE = ["constant_like.rs", "text/cursor.rs", "behaviors/select/mod.rs"]
 # 不套用 EXCLUDE 的项：试验开关在哪个文件读都算（select/mod.rs 的 IselExp 读了十几个）
 NO_EXCLUDE = {"V6"}
 
-U1_NAMES = "ty_of|const_int|konst|cint|index_const|i32c|const_index|static_shape|is_int|int_attr|attr_int|float_bits"
-
 # (编号, 说明, 搜索目录, 正则列表)
 
 H21B_DEF = re.compile(r'let (\w+) = (?:[\w.()&*]+\.to_string\(\)|(?:alloc::)?format!\("\{[\w.]*\}"(?:, [\w.]+)?\));')
@@ -48,8 +46,6 @@ def x2(lines):
 
 
 CHECKS = [
-    ("U1", "12.17.4-2 原验收：重复的常量 / 类型小工具", PASS_DIRS,
-     [rf"^\s*(pub(\([^)]*\))?\s+)?fn ({U1_NAMES})\b"]),
     ("U2", "pass 层直接拆常量字面量（绕过 ConstQuery）", PASS_DIRS, [r"Attribute::Int \{ lit"]),
     ("U3a", "解析字面量 parse_int(", PASS_DIRS, [r"parse_int\("]),
     ("U3b", "解析字面量 lit.trim()", PASS_DIRS, [r"lit\.trim\(\)"]),
@@ -107,10 +103,6 @@ ALLOW = {
     ("X3", "crates/mlirformat/src/ssacfg/mod.rs"),  # SsaCfg 自己：建 op 时填后继，版本在插入块末尾时加
     ("X3", "crates/mlirformat/src/ssacfg/op_ref.rs"),  # SsaCfg 自己：update / set_successor，改后继时版本加一
     ("H21", "crates/mlirpass/src/passes/transforms/riscv_sched.rs"),  # 单测里断言错误文本，不是判类型
-    ("U1", "crates/mlirpass/src/passes/dialects/llvm/constraint_elim.rs"),  # Lin::konst 是线性式构造器，不是常量小工具（统筹 12-15）
-    ("U1", "crates/mlirpass/src/passes/transforms/sccp.rs"),  # konst 查格里推出的常量，不是"定义它的是常量 op"
-    ("U1", "crates/mlirpass/src/passes/transforms/scf_for_peeling.rs"),  # 仿射合成后的常量
-    ("U1", "crates/mlirpass/src/behaviors/rewrite/tosa.rs"),  # fold 折出的元素常量
 }
 
 

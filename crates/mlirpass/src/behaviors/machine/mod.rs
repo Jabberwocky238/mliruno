@@ -81,21 +81,47 @@ pub(crate) trait MachineOp<'a>: Op {
     const STORED_VALUE: Option<fn(&Self) -> Option<ValueId>> = None;
 }
 
-/// [`Roles`] 的表项：知道具体类型
+/// [`Roles`] 的表项；缺省答案是没有任何角色的指令
 pub(super) trait Role: Send + Sync {
-    fn copy_src(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId>;
-    fn tied_def(&self) -> Option<(usize, usize)>;
-    fn is_call(&self) -> bool;
-    fn is_ret(&self) -> bool;
-    fn ra_operand(&self) -> usize;
-    fn jumps_away(&self) -> bool;
-    fn fall(&self) -> Option<usize>;
-    fn invert(&self, rw: &mut RuleRewriter<'_, '_>, op: OpId) -> bool;
-    fn sp_offset(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, sp: ValueId) -> Option<i64>;
-    fn remat(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool;
-    fn adds_const(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> bool;
-    fn plain_operands(&self) -> bool;
-    fn stored_value(&self, op: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId>;
+    fn copy_src(&self, _: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId> {
+        None
+    }
+    fn tied_def(&self) -> Option<(usize, usize)> {
+        None
+    }
+    fn is_call(&self) -> bool {
+        false
+    }
+    fn is_ret(&self) -> bool {
+        false
+    }
+    fn ra_operand(&self) -> usize {
+        0
+    }
+    fn jumps_away(&self) -> bool {
+        false
+    }
+    fn fall(&self) -> Option<usize> {
+        None
+    }
+    fn invert(&self, _: &mut RuleRewriter<'_, '_>, _: OpId) -> bool {
+        false
+    }
+    fn sp_offset(&self, _: &StaticSingleAssignment<'_>, _: OpId, _: ValueId) -> Option<i64> {
+        None
+    }
+    fn remat(&self, _: OpRef<&StaticSingleAssignment<'_>>) -> bool {
+        false
+    }
+    fn adds_const(&self, _: OpRef<&StaticSingleAssignment<'_>>) -> bool {
+        false
+    }
+    fn plain_operands(&self) -> bool {
+        false
+    }
+    fn stored_value(&self, _: OpRef<&StaticSingleAssignment<'_>>) -> Option<ValueId> {
+        None
+    }
 }
 
 impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
@@ -153,6 +179,17 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
     }
 }
 
+/// 除了各 operand 的寄存器可任意换（见 [`MachineOp::plain_operands`]），没有别的角色
+#[cfg(feature = "dialect-aarch64")]
+struct Plain;
+
+#[cfg(feature = "dialect-aarch64")]
+impl Role for Plain {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
 /// 登记编进来的各机器方言
 pub(super) fn register(b: &mut Behaviors) {
     #[cfg(feature = "dialect-aarch64")]
@@ -170,6 +207,12 @@ impl<T: Op> OpRow<'_, T> {
         T: for<'a> MachineOp<'a> + 'static,
     {
         self.set(|r| r.role = Some(Box::new(Typed::<T>::new())))
+    }
+
+    /// 只有"各 operand 的寄存器可任意换"这一条的 op：不用实现 [`MachineOp`]
+    #[cfg(feature = "dialect-aarch64")]
+    fn plain(self) -> Self {
+        self.set(|r| r.role = Some(Box::new(Plain)))
     }
 }
 
