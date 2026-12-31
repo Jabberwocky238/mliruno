@@ -5,8 +5,8 @@ called on several ops **at the same time** from different threads — hence `Sen
 
 ```rust
 use functable::Executor;
-use mliruno::context::{OpId, StaticSingleAssignment};
-use mliruno::pass::{Pass, PassCx, PassError};
+use mliruno::context::OpId;
+use mliruno::pass::{Pass, PassError, PassRewriter};
 
 pub struct CountOps;
 
@@ -15,10 +15,8 @@ impl<E: Executor + Sync> Pass<E> for CountOps {
 
     fn anchor(&self) -> Option<&str> { Some("func.func") }   // None: any op
 
-    fn run(&self, _: (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId)
-        -> Result<(), PassError>
-    {
-        let n = ssa.op(op).preorder().count();
+    fn run(&self, _: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError> {
+        let n = rw.ssa().op(op).preorder().count();
         println!("{n} ops");
         Ok(())
     }
@@ -38,7 +36,8 @@ let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CountOps)
     .add(MySelect::new());
-pm.run((&exec, PassCx::new(&ctx, &dialects)), &mut ssa)?;
+let behaviors = Behaviors::upstream(&dialects);   // shared by every pass
+pm.run(&exec, &dialects, &behaviors, &mut ssa)?;
 ```
 
 `PassManager` is a `Pass` too; build nested pipelines with `nest(anchor, inner)`. The manager lends

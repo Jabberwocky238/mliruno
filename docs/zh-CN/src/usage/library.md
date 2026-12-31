@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-mliruno = { version = "=0.4.0-stage.1", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
+mliruno = { version = "=0.4.0-stage.2", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
 ```
 
 一切都经短名 `mliruno::{context, format, pass, target}` 访问。
@@ -52,7 +52,7 @@ let exec = MultiThreadExecutor::default();   // 只要一个线程：MultiThread
 ## 3. 解析、变换、打印
 
 ```rust
-use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, PassCx, PassManager};
+use mliruno::pass::{Behaviors, Canonicalize, CommonSubexpressionElimination, PassManager};
 
 let src = std::fs::read_to_string("input.mlir")?;
 let mut ssa = dialects.parse((&exec, &ctx), &src)?;          // SsaCfg 借用 `src`
@@ -60,7 +60,8 @@ let mut ssa = dialects.parse((&exec, &ctx), &src)?;          // SsaCfg 借用 `s
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run((&exec, PassCx::new(&ctx, &dialects)), &mut ssa)?;   // 各 func.func 并行
+let behaviors = Behaviors::upstream(&dialects);              // 各 pass 共用
+pm.run(&exec, &dialects, &behaviors, &mut ssa)?;             // 各 func.func 并行
 
 let text = dialects.print((&exec, &ctx), &ssa, /* generic */ false);
 ```

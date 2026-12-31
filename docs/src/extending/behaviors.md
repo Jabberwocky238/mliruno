@@ -56,28 +56,28 @@ impl MemAccess for MyOdd {
 
 ## Registering a behavior
 
-Other behaviors are traits you implement for your op struct and add to a pass's table:
+Other behaviors are traits you implement for your op struct and register in the pipeline's `Behaviors`:
 
 ```rust
-let mut canon = Canonicalize::new();
-canon.behaviors_mut().fold_mut().add::<SatAdd>();
+let mut behaviors = Behaviors::upstream(&dialects);
+behaviors.op::<SatAdd>().fold();
 ```
 
-Each pass owns its tables, so two pipelines in one program can see different sets of ops.
+The whole pipeline shares this one table: register an op once and every pass sees it. It only works with the `Dialects` it was built
+for; the pipeline reports an error otherwise.
 
 ## Available behaviors
 
-| behavior | trait | table | what it answers |
+| behavior | trait | on `Behaviors` | what it answers |
 | --- | --- | --- | --- |
-| folding | `Fold`, `Materialize` | `FoldTable` | fold to a constant / existing value; build a constant op for a dialect |
-| branches | `Branch` | `BranchTable` | which operands feed which successor's block arguments |
-| region control flow | `RegionBranch`, `RegionTerminator` | `RegionBranchTable` | how control enters, loops and leaves regions (`scf.for`, `scf.if` …) |
-| slot promotion | `Allocation`, `SlotAccess` | `PromoteTable` | which ops allocate / load / store a promotable slot (mem2reg) |
-| inlining | — | `InlineTable` | which ops are calls, callables and returns |
-| bufferization | `Bufferize` | `BufferizeTable` | how a tensor op becomes a memref op |
+| folding | `Fold`, `Materialize` | `fold()` | fold to a constant / existing value; build a constant op for a dialect |
+| branches | `Branch` | `branch()` | which operands feed which successor's block arguments |
+| region control flow | `RegionBranch`, `RegionTerminator` | `region()` | how control enters, loops and leaves regions (`scf.for`, `scf.if` …) |
+| slot promotion | `Allocation`, `SlotAccess` | `promote()` | which ops allocate / load / store a promotable slot (mem2reg) |
+| inlining | — | `InlineTable`, kept by the `Inline` pass | which ops are calls, callables and returns |
+| bufferization | `Bufferize` | `bufferize()` | how a tensor op becomes a memref op |
 
-`Behaviors` bundles the fold, branch and region-branch tables for passes that need all of them;
-`Behaviors::upstream()` registers every upstream implementation.
+`Behaviors::upstream(&dialects)` registers every upstream implementation; `Behaviors::new(&dialects)` starts empty.
 
 ## Folding
 
@@ -94,7 +94,7 @@ impl<'a> Fold<'a> for SatAdd {
         }
     }
 }
-canon.behaviors_mut().fold_mut().add::<SatAdd>();
+behaviors.op::<SatAdd>().fold();
 ```
 
 `fold` returns, per result, either an existing value or a constant attribute. Constants are turned
@@ -108,11 +108,11 @@ fn is_zero(a: &Attribute<'_>) -> bool { a.as_i64() == Some(0) }
 ## Rewrite rules
 
 A rule is a standalone unit with a root op type and a benefit. It changes IR only through the
-`Rewriter`, which records each change so the driver knows which ops to revisit.
+`RuleRewriter`, which records each change so the driver knows which ops to revisit.
 
 ```rust
 use mliruno::context::OpId;
-use mliruno::pass::{Rewriter, Rule};
+use mliruno::pass::{Rule, RuleRewriter};
 
 /// sat_add(x, 0) → x
 pub struct SatAddZero;
@@ -121,7 +121,7 @@ impl<'a> Rule<'a> for SatAddZero {
     type Root = SatAdd;
     const BENEFIT: u16 = 1;
 
-    fn rewrite(&self, r: &SatAdd, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &SatAdd, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let fold = rw.behaviors().fold();
         let Some(c) = fold.constant_attr(rw.ctx(), rw.ssa(), r.rhs) else { return false };   // no match → change nothing
         if !is_zero(&c) { return false }

@@ -11,12 +11,12 @@ pub trait Pass<E: Executor + Sync>: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // 例如 Some("func.func")
     fn per_function(&self) -> bool { false }    // 只改单个函数内部
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId)
-        -> Result<(), PassError>;
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError>;
 }
 ```
 
-- `PassCx` 是只读环境：`cx.ctx()` 与 `cx.dialects()`。
+- `rw` 是改 IR 的唯一途径：读用 `rw.ssa()`，改用它的方法（`create_at`、`replace`、`erase` 等）；`rw.ctx()`、`rw.dialects()`、
+  `rw.behaviors()` 也从它取。
 - `exec` 是入口建好、原样传下来的执行器。并行工作经 `exec.scope(|s| { s.execute(任务, None); .. })`，用法同
   `std::thread::scope`：任务可以借用调用方的东西，加入后随时可能开始跑，`scope` 返回时全部完成；任务里还可以再 `scope`（嵌套并行）。
   池线程的栈是 4 MiB：会随输入长度加深的递归改用堆上的待办表。
@@ -28,7 +28,8 @@ pub trait Pass<E: Executor + Sync>: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
+let behaviors = Behaviors::upstream(&dialects);
+pm.run(&MultiThreadExecutor::default(), &dialects, &behaviors, &mut ssa)?;
 ```
 
 - `PassManager::on(anchor)` 对每个名为 `anchor` 的顶层 op 依次运行各 pass。`nest(anchor, inner)` 对当前 op 的
@@ -43,23 +44,23 @@ pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa
 
 trait 位回答"op 有没有 X"。op **怎么**做某件事是*行为*，在 `mlirpass` 里定义和实现，按行为组织而不是按 op 组织：
 
-| 行为 | Rust trait | 表 | 使用者 |
+| 行为 | Rust trait | 在 `Behaviors` 上 | 使用者 |
 | --- | --- | --- | --- |
-| 常量折叠 | `Fold` / `Materialize` | `FoldTable` | canonicalize、转换 |
-| 跳转 operand | `Branch` | `BranchTable` | region 化简、CFG pass |
-| region 控制流 | `RegionBranch` | `RegionBranchTable` | canonicalize、数据流 |
-| 内存槽提升 | `Allocation` / `SlotAccess` | `PromoteTable` | mem2reg |
-| 缓冲化 | `Bufferize` | `BufferizeTable` | one-shot-bufferize |
+| 常量折叠 | `Fold` / `Materialize` | `fold()` | canonicalize、转换 |
+| 跳转 operand | `Branch` | `branch()` | region 化简、CFG pass |
+| region 控制流 | `RegionBranch` | `region()` | canonicalize、数据流 |
+| 内存槽提升 | `Allocation` / `SlotAccess` | `promote()` | mem2reg |
+| 缓冲化 | `Bufferize` | `bufferize()` | one-shot-bufferize |
 | 改写规则 | `Rule` | `RuleTable` | canonicalize、instcombine、各种转换 |
 | 选指令 | `Select` | （固定列表，内部用） | `convert-llvm-to-*` |
 
 模式总是一样的：
 
 - 行为是为**具体 op 结构体**实现的 Rust trait。op 结构体（在 `mlirformat`）不知道自己有哪些行为。
-- 表把完整 op 名映射到实现。注册时就知道具体类型 `T`，查询时直接调 `T` 的实现——没有向下转型。
-- 表**归使用它的 pass 实例所有**（`Canonicalize` 持有整套 `Behaviors` 加一张 `RuleTable`）。
-  扩展往 pass 的表里登记 op：`canonicalize.behaviors_mut().fold_mut().add::<MyOp>()`。
-- 实现按方言分文件；每张表的 `upstream()` 把它们全部登记进去。
+- 只有一张表 `Behaviors`：行是 op，列是行为。注册时就知道具体类型 `T`，查询时直接调 `T` 的实现——没有向下转型。
+- 表按某一份 `Dialects` 建一次，**整条流水线共用**，pass 只借用。扩展登记一次，所有 pass 都看得到：
+  `behaviors.op::<MyOp>().fold()`。改写规则例外：用规则的 pass 自带 `RuleTable`。
+- 实现按方言分文件；`Behaviors::upstream(&dialects)` 把它们全部登记进去。
 - 只有一个 op 才有的处理，写成那个 op 的方法，不做成行为。
 
 ## 访存
@@ -92,7 +93,7 @@ pub trait Rule<'a>: Send + Sync {
     type Root: Op<'a>;
     const BENEFIT: u16 = 1;
     /// 匹配不上时返回 false（且不做任何改动）
-    fn rewrite(&self, root: &Self::Root, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
+    fn rewrite(&self, root: &Self::Root, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool;
 }
 ```
 

@@ -10,7 +10,7 @@ mliruno 的设计目标是**从外部扩展**。新的指令集、厂商扩展�
 | op | 带 `#[mlir::op]` 的结构体 | `Dialect`（`register_op` / `register_asm` / `register_mc`） |
 | 方言 | 带 `#[mlir::dialect]` 的结构体 | `Dialects` 集合 |
 | op 的访存 | `traits(Reads(..))` 或 `impl MemAccess` | 不用登记，它是 op 的一部分 |
-| op 的行为（折叠、跳转……） | `impl Fold for MyOp` 等 | pass 实例里的表（`canon.behaviors_mut().fold_mut().add::<MyOp>()`） |
+| op 的行为（折叠、跳转……） | `impl Fold for MyOp` 等 | 流水线共用的 `Behaviors`（`behaviors.op::<MyOp>().fold()`） |
 | 改写规则 | `impl Rule for MyRule` | `RuleTable`（`canonicalize.rules_mut().add(MyRule)`） |
 | pass | `impl Pass for MyPass` | `PassManager`（`.add(MyPass)`） |
 | 一种输出 | `impl Target for MyFormat` | 不用登记：直接对 `OsFile` 或 `Memory` 调 `emit` |
@@ -41,7 +41,7 @@ my-isa/
 
 ```toml
 [dependencies]
-mliruno = { version = "=0.4.0-stage.1", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
+mliruno = { version = "=0.4.0-stage.2", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
 ```
 
 只需要依赖 `mliruno`。`#[mlir::op]`、`#[mlir::dialect]` 等宏生成的代码引用 `::mliruno::format::..`，

@@ -27,7 +27,7 @@ mliruno 的 IR 变换层，依赖 `mlircontext`、`mlirformat`、`moremath` 与�
 - 打算怎么改、改到哪了：留在 pass 里（计划、工作表、缓存）。
 
 一次运行：
-1. pass 结构体持有行为表（`Behaviors::upstream()`；外部扩展往这份表里登记自己的 op）。
+1. 整条流水线共用一份行为表（`Behaviors::upstream(&dialects)`；外部扩展往这一份上登记自己的 op），pass 从 `rw.behaviors()` 借用。
 2. pass 构造分析，分析需要按 op 区分时查这份表。
 3. pass 按分析的结果决定，再改 IR。
 4. IR 变了，受影响的分析由 pass 作废或增量更新。

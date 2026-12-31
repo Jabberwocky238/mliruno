@@ -31,7 +31,7 @@ Where code belongs:
 - What to change and how far it got (plans, worklists, caches): the pass.
 
 One run:
-1. The pass struct holds the behavior tables (`Behaviors::upstream()`; extensions register their own ops there).
+1. The pipeline shares one behavior table (`Behaviors::upstream(&dialects)`; extensions register their own ops there); a pass borrows it from `rw.behaviors()`.
 2. The pass builds an analysis, which queries those tables where ops differ.
 3. The pass decides from the results, then changes the IR.
 4. The pass invalidates or updates the analyses that the change affects.

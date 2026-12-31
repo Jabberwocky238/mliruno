@@ -12,12 +12,12 @@ pub trait Pass<E: Executor + Sync>: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // e.g. Some("func.func")
     fn per_function(&self) -> bool { false }    // only touches one function at a time
-    fn run(&self, (exec, cx): (&E, PassCx<'_>), ssa: &mut StaticSingleAssignment<'_>, op: OpId)
-        -> Result<(), PassError>;
+    fn run(&self, exec: &E, rw: &mut PassRewriter<'_, '_>, op: OpId) -> Result<(), PassError>;
 }
 ```
 
-- `PassCx` is the read-only environment: `cx.ctx()` and `cx.dialects()`.
+- `rw` is the only way to change IR: read through `rw.ssa()`, edit with its methods (`create_at`, `replace`, `erase` …). It also gives
+  `rw.ctx()`, `rw.dialects()` and `rw.behaviors()`.
 - `exec` is the executor the entry point made, passed down as it is. Parallel work goes through
   `exec.scope(|s| { s.execute(task, None); .. })`, which works like `std::thread::scope`: tasks may
   borrow from the caller, may start at once, and are all finished when `scope` returns; a task may
@@ -32,7 +32,8 @@ pub trait Pass<E: Executor + Sync>: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa)?;
+let behaviors = Behaviors::upstream(&dialects);
+pm.run(&MultiThreadExecutor::default(), &dialects, &behaviors, &mut ssa)?;
 ```
 
 - `PassManager::on(anchor)` runs its passes, in order, on every top-level op named `anchor`.
@@ -53,13 +54,13 @@ pm.run((&MultiThreadExecutor::default(), PassCx::new(&ctx, &dialects)), &mut ssa
 Trait bits answer "does the op have X?". **How** an op does something is a *behavior*, defined and
 implemented in `mlirpass`, organised by behavior rather than by op:
 
-| behavior | Rust trait | table | used by |
+| behavior | Rust trait | on `Behaviors` | used by |
 | --- | --- | --- | --- |
-| constant folding | `Fold` / `Materialize` | `FoldTable` | canonicalize, conversions |
-| branch operands | `Branch` | `BranchTable` | region simplification, CFG passes |
-| region control flow | `RegionBranch` | `RegionBranchTable` | canonicalize, dataflow |
-| slot promotion | `Allocation` / `SlotAccess` | `PromoteTable` | mem2reg |
-| bufferization | `Bufferize` | `BufferizeTable` | one-shot-bufferize |
+| constant folding | `Fold` / `Materialize` | `fold()` | canonicalize, conversions |
+| branch operands | `Branch` | `branch()` | region simplification, CFG passes |
+| region control flow | `RegionBranch` | `region()` | canonicalize, dataflow |
+| slot promotion | `Allocation` / `SlotAccess` | `promote()` | mem2reg |
+| bufferization | `Bufferize` | `bufferize()` | one-shot-bufferize |
 | rewrite rules | `Rule` | `RuleTable` | canonicalize, instcombine, conversions |
 | instruction selection | `Select` | (fixed list, internal) | `convert-llvm-to-*` |
 
@@ -67,12 +68,11 @@ The pattern is always the same:
 
 - A behavior is a Rust trait implemented for **concrete op structs**. The op struct (in
   `mlirformat`) does not know which behaviors it has.
-- A table maps the full op name to an implementation. The concrete type `T` is known at registration,
+- One table, `Behaviors`, has a row per op and a column per behavior. The concrete type `T` is known at registration,
   so a lookup calls `T`'s implementation directly — no downcasting.
-- The table is **owned by the pass instance** that uses it (`Canonicalize` holds a
-  whole `Behaviors` set plus a `RuleTable`). Extensions add ops to the pass's table:
-  `canonicalize.behaviors_mut().fold_mut().add::<MyOp>()`.
-- Implementations are split by dialect; `upstream()` on each table registers all of them.
+- The table is built once for a given `Dialects` and **shared by the whole pipeline**; passes borrow it. Extensions register an op
+  once and every pass sees it: `behaviors.op::<MyOp>().fold()`. Rewrite rules are the exception: a pass keeps its own `RuleTable`.
+- Implementations are split by dialect; `Behaviors::upstream(&dialects)` registers all of them.
 - What only one op does is a method on that op, not a behavior.
 
 ## Memory effects
@@ -103,7 +103,7 @@ redundant extensions, scheduling, register allocation, and on aarch64 a final cl
 ## Rewrite rules
 
 Canonicalization patterns are standalone `Rule` units with a root op type and a benefit. There are no
-callbacks: a rule edits through a `Rewriter`, which records every change, and the driver uses that
+callbacks: a rule edits through a `RuleRewriter`, which records every change, and the driver uses that
 log to decide which ops to revisit.
 
 ```rust
@@ -111,7 +111,7 @@ pub trait Rule<'a>: Send + Sync {
     type Root: Op<'a>;
     const BENEFIT: u16 = 1;
     /// Return false (and change nothing) if the rule does not match.
-    fn rewrite(&self, root: &Self::Root, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
+    fn rewrite(&self, root: &Self::Root, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool;
 }
 ```
 

@@ -4,7 +4,7 @@ Depend on the aggregate crate only:
 
 ```toml
 [dependencies]
-mliruno = { version = "=0.4.0-stage.1", features = ["dialect-riscv"] }   # name the targets you need; none by default
+mliruno = { version = "=0.4.0-stage.2", features = ["dialect-riscv"] }   # name the targets you need; none by default
 ```
 
 Everything is reachable through the short names `mliruno::{context, format, pass, target}`.
@@ -53,7 +53,7 @@ The library never picks an executor itself. Pick one at your entry point and pas
 ## 3. Parse, transform, print
 
 ```rust
-use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, PassCx, PassManager};
+use mliruno::pass::{Behaviors, Canonicalize, CommonSubexpressionElimination, PassManager};
 
 let src = std::fs::read_to_string("input.mlir")?;
 let mut ssa = dialects.parse((&exec, &ctx), &src)?;          // SsaCfg borrows `src`
@@ -61,7 +61,8 @@ let mut ssa = dialects.parse((&exec, &ctx), &src)?;          // SsaCfg borrows `
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run((&exec, PassCx::new(&ctx, &dialects)), &mut ssa)?;   // each func.func in parallel
+let behaviors = Behaviors::upstream(&dialects);              // shared by every pass
+pm.run(&exec, &dialects, &behaviors, &mut ssa)?;             // each func.func in parallel
 
 let text = dialects.print((&exec, &ctx), &ssa, /* generic */ false);
 ```

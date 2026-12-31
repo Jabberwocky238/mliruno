@@ -54,27 +54,27 @@ impl MemAccess for MyOdd {
 
 ## 登记行为
 
-其他行为是为 op 结构体实现的 trait，加进 pass 的表里：
+其他行为是为 op 结构体实现的 trait，登记进流水线的 `Behaviors`：
 
 ```rust
-let mut canon = Canonicalize::new();
-canon.behaviors_mut().fold_mut().add::<SatAdd>();
+let mut behaviors = Behaviors::upstream(&dialects);
+behaviors.op::<SatAdd>().fold();
 ```
 
-每个 pass 持有自己的表，所以同一个程序里的两条流水线可以看到不同的 op 集合。
+整条流水线共用这一张表：登记一次，所有 pass 都看得到。它只能配建表用的那份 `Dialects`，配错时流水线报错。
 
 ## 现有的行为
 
-| 行为 | trait | 表 | 回答什么 |
+| 行为 | trait | 在 `Behaviors` 上 | 回答什么 |
 | --- | --- | --- | --- |
-| 折叠 | `Fold`、`Materialize` | `FoldTable` | 折成常量 / 已有值；为方言建常量 op |
-| 跳转 | `Branch` | `BranchTable` | 哪些 operand 传给哪个 successor 的块参数 |
-| region 控制流 | `RegionBranch`、`RegionTerminator` | `RegionBranchTable` | 控制如何进入、循环、离开 region（`scf.for`、`scf.if`……） |
-| 内存槽提升 | `Allocation`、`SlotAccess` | `PromoteTable` | 哪些 op 分配 / 读 / 写可提升的槽（mem2reg） |
-| 内联 | — | `InlineTable` | 哪些 op 是调用、可调用者、返回 |
-| 缓冲化 | `Bufferize` | `BufferizeTable` | 张量 op 怎样变成 memref op |
+| 折叠 | `Fold`、`Materialize` | `fold()` | 折成常量 / 已有值；为方言建常量 op |
+| 跳转 | `Branch` | `branch()` | 哪些 operand 传给哪个 successor 的块参数 |
+| region 控制流 | `RegionBranch`、`RegionTerminator` | `region()` | 控制如何进入、循环、离开 region（`scf.for`、`scf.if`……） |
+| 内存槽提升 | `Allocation`、`SlotAccess` | `promote()` | 哪些 op 分配 / 读 / 写可提升的槽（mem2reg） |
+| 内联 | — | `InlineTable`（`Inline` 自带） | 哪些 op 是调用、可调用者、返回 |
+| 缓冲化 | `Bufferize` | `bufferize()` | 张量 op 怎样变成 memref op |
 
-`Behaviors` 把折叠、跳转、region 跳转三张表打包，给需要全部的 pass 用；`Behaviors::upstream()` 登记全部上游实现。
+`Behaviors::upstream(&dialects)` 登记全部上游实现；`Behaviors::new(&dialects)` 是空表。
 
 ## 折叠
 
@@ -91,7 +91,7 @@ impl<'a> Fold<'a> for SatAdd {
         }
     }
 }
-canon.behaviors_mut().fold_mut().add::<SatAdd>();
+behaviors.op::<SatAdd>().fold();
 ```
 
 `fold` 对每个结果返回已有的值或常量属性。常量由方言的 `Materialize` 实现变回 op。可选的 `fold_in_place` 可以改为返回修改后的
@@ -103,11 +103,11 @@ fn is_zero(a: &Attribute<'_>) -> bool { a.as_i64() == Some(0) }
 
 ## 改写规则
 
-规则是独立的单元，带根 op 类型和优先级。它只通过 `Rewriter` 修改 IR，`Rewriter` 记下每处改动，驱动据此知道要重新查看哪些 op。
+规则是独立的单元，带根 op 类型和优先级。它只通过 `RuleRewriter` 修改 IR，`RuleRewriter` 记下每处改动，驱动据此知道要重新查看哪些 op。
 
 ```rust
 use mliruno::context::OpId;
-use mliruno::pass::{Rewriter, Rule};
+use mliruno::pass::{Rule, RuleRewriter};
 
 /// sat_add(x, 0) → x
 pub struct SatAddZero;
@@ -116,7 +116,7 @@ impl<'a> Rule<'a> for SatAddZero {
     type Root = SatAdd;
     const BENEFIT: u16 = 1;
 
-    fn rewrite(&self, r: &SatAdd, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, r: &SatAdd, op: OpId, rw: &mut RuleRewriter<'_, 'a>) -> bool {
         let fold = rw.behaviors().fold();
         let Some(c) = fold.constant_attr(rw.ctx(), rw.ssa(), r.rhs) else { return false };   // 不匹配 → 什么都不改
         if !is_zero(&c) { return false }
