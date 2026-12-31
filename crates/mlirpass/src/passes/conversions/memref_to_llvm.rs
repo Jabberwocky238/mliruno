@@ -172,13 +172,13 @@ impl Layout {
                 (sl.strides.iter().map(|&n| known(n)).collect(), known(sl.offset), false)
             }
             _ => {
-                // 恒等布局：行主序，某维之后有动态大小则该维步长未知
+                // 恒等布局：行主序，某维之后有动态大小（或乘积放不进 i64）则该维步长未知
                 let mut st = alloc::vec![None; sizes.len()];
                 let mut acc = Some(1i64);
                 for i in (0..sizes.len()).rev() {
                     st[i] = acc;
                     acc = match (acc, sizes[i]) {
-                        (Some(a), Some(n)) => Some(a * n),
+                        (Some(a), Some(n)) => a.checked_mul(n),
                         _ => None,
                     };
                 }
@@ -201,15 +201,15 @@ impl Layout {
             return true;
         }
         let Some(sizes) = self.sizes.iter().copied().collect::<Option<Vec<i64>>>() else { return false };
-        if sizes.iter().product::<i64>() <= 0 {
+        if sizes.iter().any(|&n| n <= 0) {
             return false;
         }
-        let mut expect = 1i64;
+        let mut expect = Some(1i64);
         for i in (0..sizes.len()).rev() {
-            if sizes[i] != 1 && self.strides[i] != Some(expect) {
+            if sizes[i] != 1 && (expect.is_none() || self.strides[i] != expect) {
                 return false;
             }
-            expect *= sizes[i];
+            expect = expect.and_then(|e| e.checked_mul(sizes[i]));
         }
         true
     }

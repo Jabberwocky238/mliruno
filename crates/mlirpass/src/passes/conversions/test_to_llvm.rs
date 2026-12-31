@@ -186,3 +186,17 @@ fn byval_byref_arguments() {
     assert!(!out.contains("= index"), "参数属性里的类型都转掉了\n{out}");
 }
 
+/// 元素个数放不进 i64：不崩，总数是 `poison`（同上游 `@alloca_huge`）；放得下的照常是常量
+#[test]
+fn element_count_overflow_is_poison() {
+    let count = |ty: &str| {
+        let out = lower(&alloc::format!("module {{\nfunc.func @f() {{\n%0 = memref.alloca() : {ty}\nreturn\n}}\n}}"));
+        let i = out.lines().position(|l| l.contains("llvm.alloca")).unwrap_or_else(|| panic!("{out}"));
+        let n = out.lines().nth(i).unwrap().split(['(', ')']).nth(1).unwrap();
+        String::from(out.lines().find(|l| l.trim_start().starts_with(&alloc::format!("{n} ="))).unwrap())
+    };
+    let huge = count("memref<9223372036854775807x3xi32>");
+    assert!(huge.contains("llvm.mlir.poison"), "{huge}");
+    let small = count("memref<5x3xi32>");
+    assert!(small.contains("llvm.mlir.constant") && small.contains("15"), "{small}");
+}

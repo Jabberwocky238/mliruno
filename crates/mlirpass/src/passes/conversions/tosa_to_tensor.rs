@@ -135,7 +135,6 @@ fn reshape_expanded_type(ctx: &Context, input: Ty, new_shape: &[i64]) -> Ty {
     }
     let in_shape = shape_of(ctx, input);
     let is_static = !in_shape.contains(&DYNAMIC);
-    let total: i64 = in_shape.iter().product();
     let mut out: Vec<i64> = new_shape
         .iter()
         .map(|&s| {
@@ -146,7 +145,7 @@ fn reshape_expanded_type(ctx: &Context, input: Ty, new_shape: &[i64]) -> Ty {
                 return DYNAMIC;
             }
             let rest = -new_shape.iter().product::<i64>();
-            if rest == 0 { 0 } else { total / rest }
+            if rest == 0 { 0 } else { in_shape.iter().product::<i64>() / rest }
         })
         .collect();
     if !is_static && !out.contains(&DYNAMIC) {
