@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "shard.update_halo",
     format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` index_list($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)",
-    traits(Pure, FlatSymbolRefAttr(grid), AnyTypeOf<(AnyNon0RankedMemRef, AnyNon0RankedTensor)>(destination, result), I64(halo_sizes), DenseI64ArrayAttr(static_halo_sizes), TypesMatchWith<SameAsDestination>(destination, result))
+    traits(Pure, FlatSymbolRefAttr(grid), AnyTypeOf<(AnyNon0RankedMemRef, AnyNon0RankedTensor)>(destination, result), I64(halo_sizes), DenseI64ArrayAttr(static_halo_sizes), TypesMatchWith<SameAsDestination>(destination, result), DynamicMarkers(halo_sizes, static_halo_sizes))
 )]
 pub struct UpdateHaloOp {
     pub destination: ValueId,

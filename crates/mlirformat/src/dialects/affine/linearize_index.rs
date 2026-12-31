@@ -6,7 +6,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "affine.linearize_index",
     format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` index_list($dynamic_basis, $static_basis, paren) attr-dict `:` type($linear_index)",
-    traits(Pure, Elementwise, AllTypesMatch(multi_index, linear_index))
+    traits(Pure, Elementwise, AllTypesMatch(multi_index, linear_index), DynamicMarkers(dynamic_basis, static_basis))
 )]
 pub struct LinearizeIndexOp {
     pub multi_index: Vec<ValueId>,

@@ -4,7 +4,7 @@
 
 use mlircontext::{Attr, AttrTrait, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
-use crate::{AffineMap, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
+use crate::{AffineMap, Cursor, DynamicMarkers, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
 
 #[allow(unused_imports)]
 use syntax::{map_of, read_bound, read_call, read_exprs, read_grouped, show_arrow, show_bound, show_call, show_expr, show_exprs};

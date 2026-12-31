@@ -6,7 +6,7 @@ use super::pack_form::PackForm;
 
 #[mlir::op(
     "linalg.pack",
-    traits(Reads(source), Writes(dest))
+    traits(Reads(source), Writes(dest), DynamicMarkers(inner_tiles, static_inner_tiles))
 )]
 pub struct PackOp {
     pub source: ValueId,

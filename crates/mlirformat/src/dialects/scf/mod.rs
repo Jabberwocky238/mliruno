@@ -5,7 +5,7 @@
 use mlircontext::{AttrData, Context, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{Cursor, DynamicMarkers, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[mlir::dialect("scf")]
 pub struct ScfDialect;

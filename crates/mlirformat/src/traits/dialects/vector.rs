@@ -86,7 +86,7 @@ impl Constraint<(Ty, Ty)> for Broadcast {
 /// 下标位置：动态标记数、个数、范围（`ExtractOp::verify` / `InsertOp::verify` 共用）
 fn positions(dynamic: &[Ty], statics_: &[i64], dims: &[i64], dest: bool) -> Result<(), String> {
     let marks = statics_.iter().filter(|p| **p == Shaped::DYNAMIC).count();
-    if !dest && marks != dynamic.len() {
+    if marks != dynamic.len() {
         return Err(String::from("mismatch between dynamic and static positions (kDynamic marker but no corresponding dynamic position) -- this can only happen due to an incorrect fold/rewrite"));
     }
     if statics_.len() > dims.len() {
@@ -123,8 +123,8 @@ impl Constraint<(Ty, &[Ty], &Attr, Ty)> for ExtractPosition {
 /// `vector.insert`：`InsertOp::verify`
 pub struct InsertPosition;
 
-impl Constraint<(Ty, Ty, &Attr)> for InsertPosition {
-    fn check(ctx: &Context, (value, dest, &position): (Ty, Ty, &Attr)) -> Result<(), String> {
+impl Constraint<(Ty, Ty, &[Ty], &Attr)> for InsertPosition {
+    fn check(ctx: &Context, (value, dest, dynamic, &position): (Ty, Ty, &[Ty], &Attr)) -> Result<(), String> {
         let src = value;
         let sr = rank(ctx, src);
         if sr == Some(0) {
@@ -132,7 +132,7 @@ impl Constraint<(Ty, Ty, &Attr)> for InsertPosition {
         }
         let Some((dims, _)) = vector(ctx, dest) else { return Ok(()) };
         let pos = statics(ctx, position);
-        positions(&[], &pos, &dims, true)?;
+        positions(dynamic, &pos, &dims, true)?;
         match sr {
             Some(r) if r + pos.len() != dims.len() => return Err(String::from("expected position attribute rank + source rank to match dest vector rank")),
             None if pos.len() != dims.len() => return Err(String::from("expected position attribute rank to match the dest vector rank")),

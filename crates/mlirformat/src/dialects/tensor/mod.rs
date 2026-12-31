@@ -61,7 +61,7 @@ mod scatter;
 mod splat;
 mod yield_;
 
-use crate::{DynamicSizes, OffsetSizeStride};
+use crate::{DynamicMarkers, DynamicSizes, OffsetSizeStride};
 use crate::traits::{Concat, ExtractIndices, FromElementsTypes, InsertIndices, TensorBitcastCompatible, TensorCastCompatible, TensorCollapseShape, TensorExpandShape, TensorExtractSlice, TensorGather, TensorInsertSlice, TensorPad, TensorReshape, TensorScatter};
 use crate::verifys::{GenerateBody, PadBody, ParallelInsertSlice};
 pub use bitcast::BitcastOp;

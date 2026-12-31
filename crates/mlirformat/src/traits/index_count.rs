@@ -2,10 +2,10 @@
 
 use alloc::{format, string::String};
 
-use mlircontext::{Dim, Context, Ty};
+use mlircontext::{Attr, Dim, Context, Ty};
 
 use crate::shaped::Shaped;
-use crate::Constraint;
+use crate::{Const, Constraint};
 
 /// 有秩类型的动态维个数
 fn dynamic_dims(ctx: &Context, ty: Ty) -> Option<usize> {
@@ -21,6 +21,25 @@ impl Constraint<(&[Ty], Ty)> for DynamicSizes {
             Some(n) if n != sizes.len() => Err(format!("incorrect number of dynamic sizes, has {}, expected {n}", sizes.len())),
             _ => Ok(()),
         }
+    }
+}
+
+/// `DynamicMarkers(values, static_values)`：动态值的个数等于静态数组里动态标记的个数（没写的静态数组当空的）
+pub struct DynamicMarkers;
+
+impl Constraint<(&[Ty], &Attr)> for DynamicMarkers {
+    fn check(ctx: &Context, (values, statics): (&[Ty], &Attr)) -> Result<(), String> {
+        let marks = Const::ints_of(ctx, *statics).map_or(0, |v| v.iter().filter(|n| **n == Shaped::DYNAMIC).count());
+        if marks != values.len() {
+            return Err(format!("mismatch between dynamic and static values (kDynamic marker but no corresponding dynamic value): {marks} markers vs {} values", values.len()));
+        }
+        Ok(())
+    }
+}
+
+impl Constraint<(&[Ty], &Option<Attr>)> for DynamicMarkers {
+    fn check(ctx: &Context, (values, statics): (&[Ty], &Option<Attr>)) -> Result<(), String> {
+        Self::check(ctx, (values, statics.as_ref().unwrap_or(&Attr::UNIT)))
     }
 }
 

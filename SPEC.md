@@ -250,7 +250,7 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
   - 无参 trait 位（`SameOperandsAndResultType`、`SameOperandsAndResultShape`、`Elementwise` 等）：生成对 `mlirformat::OpTypes` 上
     同名检查的调用；
   - 类型 / 属性约束项 `约束名(字段, ..)`：名字与报错文字同 ODS，词汇与写法见 12.17.3；
-  - 带参数的结构约束（已有 `AllTypesMatch(a, b)`；`scf.if` 有结果须有 else、region 终结 op 的类型、subview 的偏移个数 = 秩、
+  - 带参数的结构约束（已有 `AllTypesMatch(a, b)`；动态值配静态数组的一律写 `DynamicMarkers(动态值, 静态数组)`，标记数要等于动态值数；`scf.if` 有结果须有 else、region 终结 op 的类型、subview 的偏移个数 = 秩、
     shuffle 下标、cast 位宽等写成带参数的 trait 项，通用的放 mlirformat 公共层，只一个方言用的放该方言）。
 - 分段属性（`AttrSizedOperandSegments` / `AttrSizedResultSegments`）由宏按可变组的个数自动加，不写。
 - 校验是 mlirformat `ir.rs` 里与 `IRParse` / `IRPrint` 同层的 **`IRVerify`**，`#[mlir::op]` 按这两处生成实现；没有约束的 op 不生成、不占代码。
@@ -1191,7 +1191,6 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
 - registry 里每个 op 无条件单态化的包装（X2）剩 8 处。
 - 超长函数：`memref_to_llvm` 的 `one`、`loop_vectorize` 的 `analyze`、`inline_call`。
 - 核心后端的单测仍少：`behaviors/select`、`regalloc.rs`。
-- `memref.subview` 的动态大小个数与静态数组对不上时校验器没拦住，`canonicalize` 会崩：应在 mlirformat 的 `SubViewOp` 校验里报错。
 - `passes/conversions/memref_to_llvm.rs` 的 `one` 逐个试 op 类型，还按名字前缀判断方言，应拆成规则。
 - `MachineOp` 的实现很多只写一句 `plain_operands() -> true`，可以改成登记时给出。
 - `behaviors/select/intr.rs` 开头关于 `ctpop` 的说明已过时：aarch64 的专用规则在 `llvm_to_aarch64/intr.rs`；x86 还没用 `popcnt`。

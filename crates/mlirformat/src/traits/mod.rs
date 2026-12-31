@@ -54,7 +54,7 @@ pub use attr_scalar::{
 };
 pub use complex::{AnyComplex, Complex};
 pub use float::{AnyFloat, F, F16, F32, F64, F80, F128, BF16, TF32, F8E4M3FN, F8E5M2, F8E4M3FNUZ, F8E5M2FNUZ, F8E8M0FNU, F6E2M3FN, F6E3M2FN, F4E2M1FN};
-pub use index_count::{DynamicSizes, IndexedAccess};
+pub use index_count::{DynamicMarkers, DynamicSizes, IndexedAccess};
 pub use integer::{I, I1, I8, I16, I32, I64, I128, SI, UI, AnyI, AnyInteger, AnySignlessInteger, AnySignedInteger, AnyUnsignedInteger, Index, AnySignlessIntegerOrIndex};
 pub use like::{BoolLike, FloatLike, SignlessIntegerOrIndexLike, NonZeroSignlessIntegerOrIndexLike, SignlessFixedWidthIntegerLike, IndexCastLike, BitcastLike};
 pub use llvm::{LLVM_Type, LLVM_AnyFloat, LLVM_AnyPointer, LLVM_PointerInAddressSpace, LLVM_AnyStruct, LLVM_AnyAggregate, LLVM_AnyVector, LLVM_VectorOf, LLVM_ScalarOrVectorOf};

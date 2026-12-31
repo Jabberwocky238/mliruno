@@ -6,7 +6,7 @@ use mlircontext::{Attr, Context};
 #[mlir::op(
     "affine.delinearize_index",
     format = "$linear_index `into` index_list($dynamic_basis, $static_basis, paren) attr-dict `:` type($multi_index)",
-    traits(Pure, Elementwise)
+    traits(Pure, Elementwise, DynamicMarkers(dynamic_basis, static_basis))
 )]
 pub struct DelinearizeIndexOp {
     #[dtype(map(multi_index, first))]

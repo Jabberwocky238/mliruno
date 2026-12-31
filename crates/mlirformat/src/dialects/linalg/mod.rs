@@ -5,7 +5,7 @@
 use mlircontext::{AttrData, AttrTrait, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{AffineExpr, AffineMap, Cases, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
+use crate::{AffineExpr, AffineMap, Cases, Const, Cursor, DynamicMarkers, IRParse, IRPrint, mlir, ParseError, Printer, Shaped};
 
 mod attrs;
 pub use attrs::{BinaryFn, ElementwiseKind, IteratorType, TernaryFn, TypeFn, UnaryFn};

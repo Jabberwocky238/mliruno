@@ -8,7 +8,7 @@ use crate::Const;
 #[mlir::op(
     "shard.sharding",
     format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` index_list($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` index_list($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)",
-    traits(Pure, I64(dynamic_sharded_dims_offsets, dynamic_halo_sizes), AnyTypeOf<Shard_Sharding>(result), Sharding(split_axes, static_halo_sizes, static_sharded_dims_offsets))
+    traits(Pure, I64(dynamic_sharded_dims_offsets, dynamic_halo_sizes), AnyTypeOf<Shard_Sharding>(result), Sharding(split_axes, static_halo_sizes, static_sharded_dims_offsets), DynamicMarkers(dynamic_halo_sizes, static_halo_sizes), DynamicMarkers(dynamic_sharded_dims_offsets, static_sharded_dims_offsets))
 )]
 pub struct ShardingOp {
     pub grid: Attr,

@@ -5,7 +5,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "tensor.pad",
     format = "$source (`nofold` $nofold^)? `low` `` index_list($low, $static_low) `high` `` index_list($high, $static_high) $region attr-dict `:` type($source) `to` type($result)",
-    traits(Pure, SingleBlock, TensorPad(source, static_low, static_high, result)),
+    traits(Pure, SingleBlock, TensorPad(source, static_low, static_high, result), DynamicMarkers(low, static_low), DynamicMarkers(high, static_high)),
     verify(PadBody(region, result))
 )]
 pub struct PadOp {

@@ -5,7 +5,7 @@ use mlircontext::Attr;
 #[mlir::op(
     "vector.insert",
     format = "$valueToStore `,` $dest index_list($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)",
-    traits(Pure, AllTypesMatch(dest, result), InsertPosition(value_to_store, dest, static_position))
+    traits(Pure, AllTypesMatch(dest, result), InsertPosition(value_to_store, dest, dynamic_position, static_position))
 )]
 pub struct InsertOp {
     #[name = "valueToStore"]

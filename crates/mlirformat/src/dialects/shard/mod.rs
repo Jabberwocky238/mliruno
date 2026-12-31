@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{Cursor, DynamicMarkers, IRParse, IRPrint, mlir, ParseError, Printer};
 
 use crate::traits::{Grid, SameAsDestination, Shard_Sharding, Sharding};
 mod attrs;
