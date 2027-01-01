@@ -16,8 +16,8 @@ crate-type = ["dylib"]
 
 [dependencies]
 # 后端是 dylib，分配器跟 rustc 走：不要根包缺省开的 mimalloc
-mliruno = { version = "=0.4.0", default-features = false, features = ["dialect-x86", "dialect-aarch64", "dialect-riscv"] }
-functable = { version = "=0.4.0", features = ["std"] }
+mliruno = { version = "=0.4.1", default-features = false, features = ["dialect-x86", "dialect-aarch64", "dialect-riscv"] }
+functable = { version = "=0.4.1", features = ["std"] }
 
 [workspace]
 
