@@ -1,6 +1,6 @@
 [package]
 name = "mlirpass"
-version = "0.21.0-stage.6"
+version = "0.21.0"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "Apache-2.0"
@@ -12,10 +12,10 @@ dialect-aarch64 = ["mlirformat/dialect-aarch64"]
 dialect-riscv = ["mlirformat/dialect-riscv"]
 
 [dependencies]
-mlirformat = "=0.17.0-stage.8"
-mlircontext = "=0.6.0-stage.6"
+mlirformat = "=0.17.0"
+mlircontext = "=0.6.2"
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
-unoalloc = { version = "=0.1.5-stage.1", default-features = false }
+unoalloc = { version = "=0.1.5", default-features = false }
 # 数学函数的常量折叠：纯 Rust，结果不随主机的 C 库变
 libm = { version = "0.2.16", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
