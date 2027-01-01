@@ -8,6 +8,10 @@ machine code; every target is a dialect. Includes a rustc backend for aarch64/ri
 mliruno is independent of MLIR and LLVM and does not promise to match their text, semantics or output. Parsing, printing,
 every pass and object emission run on one lock-free thread pool. It is under development and its interfaces change.
 
+**Single-threaded compile speed is not a goal.** mliruno is designed and tuned for multi-threaded compilation only; a change
+that is slower on one thread is not treated as a regression. Work is split by function, so nest function passes as
+`func.func(...)`: a pass placed directly on the module runs serially.
+
 ## Status
 
 | target | status |
