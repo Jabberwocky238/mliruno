@@ -136,21 +136,36 @@ impl<'x> SpAddrs<'x> {
         self.known.get(&base).zip(self.save).is_some_and(|(&(_, c), s)| c >= s)
     }
 
-    /// 走过一条不是"定长写一个槽"的 op 之后，`st` 里记的哪些槽还作数
-    pub(crate) fn after_write(&self, o: OpId, st: &mut Slots) {
+    /// 走过一条不是"定长写一个槽"的 op 之后，哪些槽里装着什么还作数
+    pub(crate) fn after_write(&self, o: OpId) -> Kept {
         // 访存不明的全部作废
-        let Some(acc) = self.accesses.get(o) else { return st.clear() };
+        let Some(acc) = self.accesses.get(o) else { return Kept::None };
+        let mut kept = Kept::All;
         for a in acc.iter().filter(|a| a.kind == AccessKind::Write) {
             // 地址不特定的写（调用、`dc zva` 的 `WritesAny`）、认不出偏移的 sp 派生地址可能落在任何槽上
-            let Some(p) = a.addr.filter(|p| !self.vague.contains(p)) else { return st.clear() };
+            let Some(p) = a.addr.filter(|p| !self.vague.contains(p)) else { return Kept::None };
             if self.in_object(p) || (self.leaks && self.slot(p, 0).is_none()) {
                 // 只可能写到帧对象（帧对象也直接用 `[sp, #k]` 访问，见选指令的 `address`）：溢出槽照旧作数
-                st.retain(|&((_, off, n), _)| self.save.is_some_and(|s| off + n as i64 <= s));
+                kept = Kept::Spills;
             } else if self.slot(p, 0).is_some() {
-                return st.clear();
+                return Kept::None;
             }
         }
+        kept
     }
+
+    /// 溢出槽：整个在保存区之下
+    pub(crate) fn is_spill(&self, &(_, off, n): &Slot) -> bool {
+        self.save.is_some_and(|s| off + n as i64 <= s)
+    }
+}
+
+/// 一条 op 之后哪些槽还作数，见 [`SpAddrs::after_write`]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kept {
+    All,
+    Spills,
+    None,
 }
 
 /// 栈槽（以 `sp` 为基址的固定偏移）里一定装着的值：（基址，偏移，字节数）→ 值
@@ -161,6 +176,105 @@ pub(crate) type Slot = (ValueId, i64, u64);
 
 pub(crate) fn overlaps(x: &Slot, y: &Slot) -> bool {
     x.0 == y.0 && x.1 < y.1 + y.2 as i64 && y.1 < x.1 + x.2 as i64
+}
+
+/// 一个函数里出现过的栈槽，编上号
+pub(crate) struct SlotIds {
+    /// 按（sp，偏移，字节数）排
+    slots: Vec<Slot>,
+    /// 与各槽重叠的槽（含自己）
+    overlapping: Vec<Vec<usize>>,
+}
+
+impl SlotIds {
+    pub(crate) fn new(slots: impl Iterator<Item = Slot>) -> Self {
+        let mut slots: Vec<Slot> = slots.collect();
+        slots.sort_unstable();
+        slots.dedup();
+        let mut overlapping: Vec<Vec<usize>> = (0..slots.len()).map(|i| alloc::vec![i]).collect();
+        for (i, x) in slots.iter().enumerate() {
+            let near = slots[i + 1..].iter().take_while(|y| y.0 == x.0 && y.1 < x.1 + x.2 as i64);
+            for (j, _) in (i + 1..).zip(near).filter(|(_, y)| overlaps(x, y)) {
+                overlapping[i].push(j);
+                overlapping[j].push(i);
+            }
+        }
+        Self { slots, overlapping }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// `k` 的编号；须是建的时候给过的
+    pub(crate) fn of(&self, k: &Slot) -> usize {
+        self.slots.binary_search(k).expect("建的时候给过的槽")
+    }
+
+    pub(crate) fn slot(&self, i: usize) -> Slot {
+        self.slots[i]
+    }
+
+    pub(crate) fn overlapping(&self, i: usize) -> &[usize] {
+        &self.overlapping[i]
+    }
+}
+
+/// 各槽（按 [`SlotIds`] 的编号）此刻装着的值
+pub(crate) struct SlotValues {
+    of: Vec<Option<ValueId>>,
+    /// `of` 里有值的都在内；可以有重复的、已经忘掉的
+    set: Vec<usize>,
+}
+
+impl SlotValues {
+    pub(crate) fn new(slots: usize) -> Self {
+        Self { of: alloc::vec![None; slots], set: Vec::new() }
+    }
+
+    pub(crate) fn get(&self, i: usize) -> Option<ValueId> {
+        self.of[i]
+    }
+
+    pub(crate) fn set(&mut self, i: usize, v: ValueId) {
+        if self.of[i].replace(v).is_none() {
+            self.set.push(i);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, slots: &[usize]) {
+        slots.iter().for_each(|&i| self.of[i] = None);
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl Fn(usize) -> bool) {
+        let of = &mut self.of;
+        self.set.retain(|&i| {
+            let keep = keep(i);
+            if !keep {
+                of[i] = None;
+            }
+            keep
+        });
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.retain(|_| false);
+    }
+
+    /// 换成 `values`
+    pub(crate) fn load(&mut self, values: &[(usize, ValueId)]) {
+        self.clear();
+        values.iter().for_each(|&(i, v)| self.set(i, v));
+    }
+
+    /// 取出（槽，值），按槽排；之后是空的
+    pub(crate) fn take(&mut self) -> Vec<(usize, ValueId)> {
+        self.set.sort_unstable();
+        self.set.dedup();
+        let values = self.set.iter().filter_map(|&i| Some((i, self.of[i].take()?))).collect();
+        self.set.clear();
+        values
+    }
 }
 
 /// 一个函数里出现过的各字节段 `[起, 止)` 的端点：相邻两个之间的字节总是一起被读写，一段就是连续的几格

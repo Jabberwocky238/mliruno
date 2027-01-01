@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, ValueId};
-use crate::analysis::{overlaps, Accesses, Cells, LiveBytes, Slots, SpAddrs};
+use crate::analysis::{overlaps, Accesses, Cells, Kept, LiveBytes, Slot, SlotIds, SlotValues, Slots, SpAddrs};
 use crate::behaviors::{same_kind, Roles};
 use crate::PassRewriter;
 use unoalloc::RegClass;
@@ -218,90 +218,129 @@ pub(super) fn redundant_slot_stores(
     accesses: &Accesses,
     narrow: impl Fn(Ty) -> Option<(u64, u64)>,
 ) {
+    /// 一条 op 对栈槽做什么；槽用编号
+    enum Step {
+        /// 哪个槽装着什么都不知道了
+        Forget,
+        /// 只有溢出槽还作数
+        ForgetObjects,
+        /// 读槽：结果就是槽里的值；窄着读高位为 0 的槽时也就是那个全宽的槽
+        Read(usize, ValueId, Option<usize>),
+        /// 写槽；写的是哪个值认不出时为 `None`
+        Write(OpId, usize, Option<ValueId>),
+    }
     let ssa = rw.ssa();
     let blocks = ssa.region(region).blocks().to_vec();
-    let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-    let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
     let addrs = SpAddrs::new(ssa, roles, accesses, outgoing_args(ssa, region));
-    // 高位一定是 0 的槽（基址，偏移，全宽字节数）：所有与它重叠的写都正好是这个槽的全宽写窄值
-    let mut wide: Vec<(ValueId, i64, u64)> = Vec::new();
-    let mut other: Vec<(ValueId, i64, u64)> = Vec::new();
-    for &b in &blocks {
-        for o in ssa.block(b).ops() {
-            match addrs.access(ssa, o) {
-                Some((k, false)) if roles.stored_value(ssa, o).is_some_and(|v| narrow(ssa.value(v).ty()).is_some_and(|(n, full)| n < full && k.2 == full)) => {
-                    if !wide.contains(&k) {
-                        wide.push(k);
-                    }
-                }
-                Some((k, false)) => other.push(k),
-                _ => {}
-            }
+    // 下面要反复走，认一条 op 的访存比走一步贵得多：先认一遍
+    type Found = (OpId, Option<(Slot, bool)>);
+    let found: Vec<Vec<Found>> = blocks
+        .iter()
+        .map(|&b| {
+            let ops = ssa.block(b).ops().map(|o| (o, if roles.is_call(ssa, o) { None } else { addrs.access(ssa, o) }));
+            ops.filter(|&(o, k)| k.is_some() || roles.is_call(ssa, o) || addrs.after_write(o) != Kept::All).collect()
+        })
+        .collect();
+    let known = || found.iter().flatten().filter_map(|&(o, k)| Some((o, k?)));
+    if !known().any(|(_, (_, read))| !read) {
+        return;
+    }
+    let slots = SlotIds::new(known().map(|(_, (k, _))| k));
+    // 高位一定是 0 的槽：所有与它重叠的写都正好是这个槽的全宽写窄值
+    let (mut wide, mut other) = (vec![false; slots.len()], vec![false; slots.len()]);
+    for (o, (k, read)) in known() {
+        if !read {
+            let zeroes = roles.stored_value(ssa, o).is_some_and(|v| narrow(ssa.value(v).ty()).is_some_and(|(n, full)| n < full && k.2 == full));
+            (if zeroes { &mut wide } else { &mut other })[slots.of(&k)] = true;
         }
     }
-    let all = wide.clone();
-    wide.retain(|w| !other.iter().any(|k| overlaps(k, w)) && !all.iter().any(|x| x != w && overlaps(x, w)));
-    // 读 `k` 所在的高位为 0 的槽的全宽字节数
-    let zero_upper = |k: &(ValueId, i64, u64)| wide.iter().find(|w| w.0 == k.0 && w.1 == k.1).map(|w| w.2);
-    // 一个块从入口状态走到出口；`dead` 收集多余的写
-    let walk = |ssa: &StaticSingleAssignment<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>| -> Slots {
-        for o in ssa.block(b).ops() {
-            if roles.is_call(ssa, o) {
-                st.clear();
-                continue;
-            }
-            match addrs.access(ssa, o) {
+    let zero_upper = |i: usize| wide[i] && !slots.overlapping(i).iter().any(|&j| other[j] || (j != i && wide[j]));
+    let steps: Vec<Vec<Step>> = found
+        .iter()
+        .map(|ops| {
+            let step = |&(o, k): &Found| match k {
                 Some((k, true)) => {
-                    st.retain(|(x, _)| !overlaps(x, &k));
-                    let r = ssa.op(o).results()[0];
-                    st.push((k, r));
-                    // 高位为 0 的槽窄着读：读出的寄存器（其余位清零）也就是整个槽
-                    if let Some(full) = zero_upper(&k)
-                        && k.2 < full
-                        && narrow(ssa.value(r).ty()) == Some((k.2, full))
-                    {
-                        st.push(((k.0, k.1, full), r));
-                    }
+                    let (i, r) = (slots.of(&k), ssa.op(o).results()[0]);
+                    // 读出的寄存器（其余位清零）也就是整个槽
+                    let whole = narrow(ssa.value(r).ty()).filter(|&(n, full)| n == k.2 && n < full);
+                    let whole = whole.and_then(|(_, full)| slots.overlapping(i).iter().copied().find(|&j| slots.slot(j) == (k.0, k.1, full) && zero_upper(j)));
+                    Step::Read(i, r, whole)
                 }
-                Some((k, false)) => {
-                    let Some(v) = roles.stored_value(ssa, o) else {
-                        st.retain(|(x, _)| !overlaps(x, &k));
-                        continue;
-                    };
-                    if st.iter().any(|&(x, w)| x == k && w == v) {
-                        dead.push(o);
-                        continue;
-                    }
-                    st.retain(|(x, _)| !overlaps(x, &k));
-                    st.push((k, v));
+                Some((k, false)) => Step::Write(o, slots.of(&k), roles.stored_value(ssa, o)),
+                None if !roles.is_call(ssa, o) && addrs.after_write(o) == Kept::Spills => Step::ForgetObjects,
+                None => Step::Forget,
+            };
+            ops.iter().map(step).collect()
+        })
+        .collect();
+    // 一个块从入口状态走到出口；`dead` 收集多余的写
+    let walk = |steps: &[Step], st: &mut SlotValues, dead: &mut Vec<OpId>| {
+        for s in steps {
+            match *s {
+                Step::Forget => st.clear(),
+                Step::ForgetObjects => st.retain(|i| addrs.is_spill(&slots.slot(i))),
+                Step::Read(i, r, whole) => {
+                    st.forget(slots.overlapping(i));
+                    st.set(i, r);
+                    whole.into_iter().for_each(|j| st.set(j, r));
                 }
-                None => addrs.after_write(o, &mut st),
+                Step::Write(o, i, Some(v)) if st.get(i) == Some(v) => dead.push(o),
+                Step::Write(_, i, v) => {
+                    st.forget(slots.overlapping(i));
+                    v.into_iter().for_each(|v| st.set(i, v));
+                }
             }
         }
-        st
     };
+    let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+    let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
+    // 各块出口的（槽，值），按槽排；`None` 为还没算
+    type Out = Option<Vec<(usize, ValueId)>>;
     // 入口状态：各前驱出口的交；还没算的前驱当全集（先按已算的走，下一轮再收紧），一个都没算为 `None`
-    let entry = |out: &[Option<Slots>], i: usize| -> Option<Slots> {
+    let entry = |out: &[Out], i: usize| -> Out {
         if i == 0 || preds[i].is_empty() {
             return Some(Vec::new());
         }
         let mut known = preds[i].iter().filter_map(|&p| out[p].as_ref());
-        let first = known.next()?.clone();
-        Some(known.fold(first, |mut st, o| {
-            st.retain(|e| o.contains(e));
-            st
-        }))
+        let mut st = known.next()?.clone();
+        for o in known {
+            let mut rest = o.iter().peekable();
+            st.retain(|e| {
+                while rest.next_if(|x| x.0 < e.0).is_some() {}
+                rest.peek() == Some(&e)
+            });
+        }
+        Some(st)
     };
-    // 出口状态：`None` 为还没算
-    let mut out: Vec<Option<Slots>> = vec![None; blocks.len()];
+    let mut out: Vec<Out> = vec![None; blocks.len()];
+    let mut st = SlotValues::new(slots.len());
+    // 块要重算的：有前驱的出口变了
+    let mut stale = vec![true; blocks.len()];
+    let succs: Vec<Vec<usize>> = {
+        let mut s = vec![Vec::new(); blocks.len()];
+        preds.iter().enumerate().for_each(|(i, ps)| ps.iter().for_each(|&p| s[p].push(i)));
+        s
+    };
     let mut converged = false;
     for _ in 0..64 {
         let mut changed = false;
-        for (i, &b) in blocks.iter().enumerate() {
-            let Some(st) = entry(&out, i) else { continue };
-            let st = walk(ssa, b, st, &mut Vec::new());
-            if out[i].as_ref() != Some(&st) {
-                out[i] = Some(st);
+        for i in 0..blocks.len() {
+            if !stale[i] {
+                continue;
+            }
+            let Some(at) = entry(&out, i) else { continue };
+            stale[i] = false;
+            // 全忘掉之后与入口无关
+            let from = steps[i].iter().rposition(|s| matches!(s, Step::Forget));
+            if from.is_some() && out[i].is_some() {
+                continue;
+            }
+            st.load(if from.is_some() { &[] } else { &at });
+            walk(&steps[i][from.unwrap_or(0)..], &mut st, &mut Vec::new());
+            let now = st.take();
+            if out[i].as_ref() != Some(&now) {
+                out[i] = Some(now);
+                succs[i].iter().for_each(|&s| stale[s] = true);
                 changed = true;
             }
         }
@@ -315,8 +354,12 @@ pub(super) fn redundant_slot_stores(
         return;
     }
     let mut dead = Vec::new();
-    for (i, &b) in blocks.iter().enumerate() {
-        let _ = walk(ssa, b, entry(&out, i).unwrap_or_default(), &mut dead);
+    for (i, steps) in steps.iter().enumerate() {
+        if steps.iter().any(|s| matches!(s, Step::Write(..))) {
+            st.load(&entry(&out, i).unwrap_or_default());
+            walk(steps, &mut st, &mut dead);
+            st.clear();
+        }
     }
     rw.erase_ops(&dead);
 }
@@ -407,7 +450,11 @@ pub(super) fn redundant_slot_loads(
                         st.push((k, instead.get(&v).copied().unwrap_or(v)));
                     }
                 }
-                None => addrs.after_write(o, &mut st),
+                None => match addrs.after_write(o) {
+                    Kept::All => {}
+                    Kept::Spills => st.retain(|(k, _)| addrs.is_spill(k)),
+                    Kept::None => st.clear(),
+                },
             }
             // 本 op 写的寄存器：装在里面的值作废
             let defs: Vec<(RegClass, u8)> = ssa.op(o).results().iter().filter_map(|&r| phys(ssa.value(r).ty())).collect();

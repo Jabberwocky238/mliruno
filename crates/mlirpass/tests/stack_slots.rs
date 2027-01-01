@@ -91,6 +91,59 @@ fn store_back_after_disjoint_store_removed() {
     assert!(!out.contains("str x19, [sp, #8]"), "{out}");
 }
 
+/// 写 x19 进槽、分叉（一边先做 `arm`）、汇合后再写一次、调用 @h（可能读槽）；之后回到 `back` 再来，或返回
+fn stores_around_join(arm: &str, latch: &str) -> String {
+    run_ir(&format!(
+        r#"module {{
+  func.func @f(%sp: !aarch64.x<31>, %a: !aarch64.x<19>, %b: !aarch64.x<20>, %c: !aarch64.x<21>) {{
+    aarch64.str %a, %sp [kind = x, offset = 8] : !aarch64.x<19>, !aarch64.x<31> -> ()
+    aarch64.cbz %c wide, ^join, ^arm : !aarch64.x<21>
+  ^arm:
+    {arm}
+    aarch64.b ^join
+  ^join:
+    aarch64.str %a, %sp [kind = x, offset = 8] : !aarch64.x<19>, !aarch64.x<31> -> ()
+    {latch}
+    aarch64.cbz %c wide, ^join, ^exit : !aarch64.x<21>
+  ^exit:
+    %lr = aarch64.bl @h implicit(%b) : !aarch64.x<20> -> !aarch64.x<30>
+    aarch64.ret %lr : !aarch64.x<30>
+  }}
+}}
+"#
+    ))
+}
+
+const SAME_SLOT: &str = "aarch64.str %b, %sp [kind = x, offset = 8] : !aarch64.x<20>, !aarch64.x<31> -> ()";
+const OTHER_SLOT: &str = "aarch64.str %b, %sp [kind = x, offset = 40] : !aarch64.x<20>, !aarch64.x<31> -> ()";
+const HALF_SLOT: &str = "aarch64.str %b, %sp [kind = w, offset = 12] : !aarch64.x<20>, !aarch64.x<31> -> ()";
+
+/// 正例：各前驱（含回边）都让槽装着 x19，汇合之后原样写回是多余的
+#[test]
+fn store_back_after_join_of_same_values_removed() {
+    let out = stores_around_join(OTHER_SLOT, OTHER_SLOT);
+    assert_eq!(out.matches("str x19, [sp, #8]").count(), 1, "{out}");
+}
+
+/// 反例：一个前驱改了槽（整个或一半），汇合之后写回不能删
+#[test]
+fn store_back_after_join_of_different_values_kept() {
+    for arm in [SAME_SLOT, HALF_SLOT] {
+        let out = stores_around_join(arm, OTHER_SLOT);
+        assert_eq!(out.matches("str x19, [sp, #8]").count(), 2, "{out}");
+    }
+}
+
+/// 反例：槽只在循环体末尾被改：第一遍走到循环头时还不知道，回边传回来之后写回不能删
+#[test]
+fn store_back_in_loop_kept_when_latch_changes_slot() {
+    for latch in [SAME_SLOT, HALF_SLOT] {
+        // 先调用：汇合处的写有人读，不是死写
+        let out = stores_around_join(OTHER_SLOT, &format!("%r = aarch64.bl @h implicit(%b) : !aarch64.x<20> -> !aarch64.x<30>\n    {latch}"));
+        assert_eq!(out.matches("str x19, [sp, #8]").count(), 2, "{out}");
+    }
+}
+
 // ---- 删死写（dead_slot_stores）：栈地址外泄时经别的指针的读也可能读到槽
 
 /// 反例：槽的地址交给调用（隐式实参 x0）逃逸，之后写槽、再经 x20 读：x20 可能就是那个地址，写不能删
