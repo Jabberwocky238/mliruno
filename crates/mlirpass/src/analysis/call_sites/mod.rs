@@ -33,8 +33,9 @@ impl CallSites {
         x
     }
 
+    /// 不在看过的块里为 0
     pub(crate) fn at(&self, o: OpId) -> u32 {
-        self.at[&o]
+        self.at.get(&o).copied().unwrap_or(0)
     }
 
     /// 一个调用都没有
@@ -66,7 +67,9 @@ pub(crate) struct AcrossCall<'s, 'a> {
 
 impl<'s, 'a> AcrossCall<'s, 'a> {
     pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, region: RegionId, roles: Roles<'_>) -> Self {
-        Self { ssa, sites: CallSites::new(ssa, ssa.region(region).blocks(), roles), seen: IdMap::default(), round: 0, todo: Vec::new() }
+        // 没有调用的块里次序不影响答案（[`CallSites::between`] 恒为否），不编号
+        let calling: Vec<BlockId> = ssa.region(region).blocks().iter().copied().filter(|&b| ssa.block(b).ops().any(|o| roles.is_call(ssa, o))).collect();
+        Self { ssa, sites: CallSites::new(ssa, &calling, roles), seen: IdMap::default(), round: 0, todo: Vec::new() }
     }
 
     pub(crate) fn contains(&mut self, v: ValueId) -> bool {

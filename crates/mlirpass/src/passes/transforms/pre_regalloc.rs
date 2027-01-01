@@ -50,7 +50,7 @@ impl<I: Isa> Pre<'_, '_, '_, '_, I> {
     fn run(mut self, ctx: &Context) -> Result<(), String> {
         erase_unreachable_blocks(self.rw, &[self.region], &IdSet::default());
         self.uniform_args(ctx);
-        for o in ops(self.ssa(), self.region) {
+        for o in ops(self.ssa(), self.region).collect::<Vec<_>>() {
             if self.ssa().op(o).exists() {
                 self.isa.narrow_ext_cmp(self.rw, o);
             }
@@ -633,7 +633,7 @@ impl<I: Isa> Pre<'_, '_, '_, '_, I> {
 
     /// 删掉没人用的常量（链从尾往头删）
     fn sweep_consts(&mut self) {
-        for o in ops(self.ssa(), self.region).into_iter().rev() {
+        for o in ops(self.ssa(), self.region).collect::<Vec<_>>().into_iter().rev() {
             if self.is_const(o) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
                 self.rw.erase(o);
             }

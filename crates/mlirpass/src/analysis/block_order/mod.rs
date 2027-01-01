@@ -1,6 +1,5 @@
 //! 块的遍历次序：控制流后序 [`post_order`]、逆后序 [`rpo_order`]。
 
-use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -36,9 +35,9 @@ pub(crate) fn post_order(ssa: &StaticSingleAssignment<'_>, entry: BlockId) -> Sm
 /// 块按逆后序编号（入口块第一个）：Fastalloc 按编号倒着处理块，在定义处才写溢出槽，要求用到值的块编号在定义它的块之后
 /// （布局次序做不到：后端常把循环体放在条件块之前）。入口到不了的块放在最后（分配前已删掉）
 pub(crate) fn rpo_order(ssa: &StaticSingleAssignment<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
-    let succs = |b: BlockId| -> Vec<BlockId> { ssa.block(b).ops().last().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
+    let succs = |b: BlockId| ssa.block(b).successors();
     let Some(&entry) = blocks.first() else { return Vec::new() };
-    let mut seen: BTreeSet<BlockId> = BTreeSet::new();
+    let mut seen: IdSet<BlockId> = IdSet::default();
     let mut post = Vec::with_capacity(blocks.len());
     // （块，它的后继，下一个要看的后继）
     let mut stack = vec![(entry, succs(entry), 0usize)];

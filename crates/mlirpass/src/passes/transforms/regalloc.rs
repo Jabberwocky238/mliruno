@@ -620,7 +620,7 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
         }
         // 调用时 sp 须 16 字节对齐；进入时已压了 `pushed` 字节（不调用、也没有帧内容时不动 sp）
         let pushed = self.isa.entry_pushed();
-        let calls = ops(self.ssa(), self.region).into_iter().any(|o| self.rw.behaviors().roles().is_call(self.ssa(), o));
+        let calls = ops(self.ssa(), self.region).any(|o| self.rw.behaviors().roles().is_call(self.ssa(), o));
         let frame_size = |used| if pushed != 0 && used + frame == 0 && !calls { 0 } else { (used + frame + pushed + 15) / 16 * 16 - pushed };
         // 叶函数（不调用）不建帧指针（同 LLVM）：经帧指针的访存与地址（`[x29, #-k]`）改成相对
         // 序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29；经帧指针的每个用处都能改写才做（函数体里不改 sp）。
@@ -1024,15 +1024,17 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
     fn drop_ra_save(&mut self, ctx: &Context, regs: &RegFile, entry: BlockId) {
         let (Some(lr), Some(slot), Some(store)) = (regs.lr, self.ra_slot, self.ra_store) else { return };
         let roles = self.rw.behaviors().roles();
-        let ops = ops(self.ssa(), self.region);
-        let rets: Vec<OpId> = ops.iter().copied().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
-        let calls: Vec<OpId> = ops.iter().copied().filter(|&o| roles.is_call(self.ssa(), o)).collect();
+        let rets: Vec<OpId> = ops(self.ssa(), self.region).filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         let tails: Vec<Option<OpId>> = rets.iter().map(|&r| self.tail_call_of(r).filter(|&c| self.isa.can_tail_call(self.ssa(), c))).collect();
-        if rets.is_empty() || tails.iter().any(Option::is_none) || !calls.iter().all(|c| tails.contains(&Some(*c))) {
+        if rets.is_empty() || tails.iter().any(Option::is_none) {
+            return;
+        }
+        let calls: Vec<OpId> = ops(self.ssa(), self.region).filter(|&o| roles.is_call(self.ssa(), o)).collect();
+        if !calls.iter().all(|c| tails.contains(&Some(*c))) {
             return;
         }
         // 返回地址存进栈后 x30 是可分配的：分配器把别的值放进过 x30（调用写的、返回前读回的不算，它们之后删掉）就得保留存取
-        let writes_lr = ops.iter().any(|&o| !calls.contains(&o) && !self.ra_loads.contains(&o) && self.ssa().op(o).results().iter().any(|&v| self.isa.reg_of(ctx, self.ssa().value(v).ty()) == Some((RegClass::Int, Some(lr)))));
+        let writes_lr = ops(self.ssa(), self.region).any(|o| !calls.contains(&o) && !self.ra_loads.contains(&o) && self.ssa().op(o).results().iter().any(|&v| self.isa.reg_of(ctx, self.ssa().value(v).ty()) == Some((RegClass::Int, Some(lr)))));
         if writes_lr {
             return;
         }
@@ -1056,7 +1058,7 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
     fn ret_fixups(&mut self, ctx: &Context, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>) {
         let sp1 = self.sp1;
         let roles = self.rw.behaviors().roles();
-        let rets: Vec<OpId> = ops(self.ssa(), self.region).into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
+        let rets: Vec<OpId> = ops(self.ssa(), self.region).filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         for r in rets {
             // 尾调用只在有返回地址寄存器的目标上认（x86 的返回没有返回地址 operand，void 函数的 ret 一个 operand 都没有）
             let tail = regs.lr.and_then(|_| self.tail_call_of(r));
@@ -1186,11 +1188,10 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
     fn save_return_address(&mut self, ctx: &Context, regs: &RegFile, entry: BlockId) {
         let Some(lr) = regs.lr else { return };
         let roles = self.rw.behaviors().roles();
-        let ops = ops(self.ssa(), self.region);
-        if !ops.iter().any(|&o| roles.is_call(self.ssa(), o)) {
+        if !ops(self.ssa(), self.region).any(|o| roles.is_call(self.ssa(), o)) {
             return;
         }
-        let rets: Vec<OpId> = ops.into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
+        let rets: Vec<OpId> = ops(self.ssa(), self.region).filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         let ra = match rets.first() {
             Some(&first) => self.ssa().op(first).operands()[roles.ra_operand(self.ssa(), first)],
             // 不返回的函数（以 `panic_fmt` 之类结尾）：展开时也要从栈上找到返回地址（否则展开器读到的返回地址寄存器是本函数里
@@ -1229,11 +1230,12 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
     /// （元组只被读，单元里一直是这个值）
     fn merge_tuple_inputs(&mut self, ctx: &Context, prog: &Prog, env: &MachineEnv) {
         let roles = self.rw.behaviors().roles();
+        let tuples: Vec<OpId> = ops(self.ssa(), self.region).filter(|&t| self.isa.tuple_op(self.ssa(), t) == Some(TupleOp::Make)).collect();
+        if tuples.is_empty() {
+            return;
+        }
         let virt: BTreeSet<ValueId> = prog.virtual_defs().iter().copied().collect();
-        for t in ops(self.ssa(), self.region) {
-            if self.isa.tuple_op(self.ssa(), t) != Some(TupleOp::Make) {
-                continue;
-            }
+        for t in tuples {
             for i in 0..self.ssa().op(t).operands().len() {
                 let m = self.ssa().op(t).operands()[i];
                 let Some(mv) = self.ssa().value(m).defining_op() else { continue };
@@ -1298,11 +1300,13 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
     fn drop_self_copies(&mut self, ctx: &Context) {
         let roles = self.rw.behaviors().roles();
         let mut gone = Vec::new();
-        for o in ops(self.ssa(), self.region) {
+        let sp = sp_class(ctx, self.isa);
+        let copies: Vec<OpId> = ops(self.ssa(), self.region).filter(|&o| roles.copy_src(self.ssa(), o).is_some()).collect();
+        for o in copies {
             let Some(src) = roles.copy_src(self.ssa(), o) else { continue };
             let dst = self.ssa().op(o).results()[0];
             let (Some(a), Some(b)) = (self.isa.reg_of(ctx, self.ssa().value(src).ty()), self.isa.reg_of(ctx, self.ssa().value(dst).ty())) else { continue };
-            if a == b && a.1.is_some() && (a.0, a.1) != (RegClass::Int, Some(self.isa.regs(ctx, false).sp)) {
+            if a == b && a.1.is_some() && Some(a) != sp {
                 self.rw.replace_all_uses(dst, src);
                 gone.push(o);
             }
@@ -1709,9 +1713,9 @@ fn class_of(c: u8) -> RegClass {
     RegClass::new(c)
 }
 
-/// 函数里的 op，按块的次序
-pub(super) fn ops(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Vec<OpId> {
-    ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect()
+/// 函数里的 op，按块的次序；边走边改 IR 的先收成列表
+pub(super) fn ops<'s>(ssa: &'s StaticSingleAssignment<'_>, region: RegionId) -> impl Iterator<Item = OpId> + 's {
+    ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops())
 }
 
 /// 第 2 步：多后继的跳转里，带实参的边与通往多前驱块（入口块算多一个前驱）的边拆出一个块

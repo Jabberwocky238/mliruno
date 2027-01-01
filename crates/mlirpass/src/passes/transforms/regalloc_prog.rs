@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, DominatorTree, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, DominatorTree, IdMap, OpId, RegionId, ValueId};
 use mlircontext::StaticSingleAssignment;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
@@ -62,7 +62,7 @@ struct BlockInfo {
 }
 
 
-fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors) -> BTreeMap<ValueId, PReg> {
+fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors, pos: &IdMap<BlockId, usize>) -> BTreeMap<ValueId, PReg> {
     let ctx = ssa.ctx();
     let roles = behaviors.roles();
     let mut hints = BTreeMap::new();
@@ -78,11 +78,8 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
             }
             let Some(d) = ssa.value(s).defining_op() else { continue };
             // 定义到拷贝之间的 op：同一块里
-            let path: Vec<OpId> = if let Some(j) = ops[..i].iter().position(|&x| x == d) {
-                ops[j + 1..i].to_vec()
-            } else {
-                continue;
-            };
+            let Some(j) = ops[..i].iter().position(|&x| x == d) else { continue };
+            let path = &ops[j + 1..i];
             if roles.tied_def(ssa, d).is_some() || roles.is_call(ssa, d) {
                 continue;
             }
@@ -96,8 +93,6 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
         }
     }
     // 只看回边（逆后序里往回跳的边）：循环里每圈都过的拷贝才值得把值固定在那个寄存器里
-    let order = rpo_order(ssa, ssa.region(region).blocks());
-    let pos: BTreeMap<BlockId, usize> = order.iter().enumerate().map(|(k, &x)| (x, k)).collect();
     for &b in ssa.region(region).blocks() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let Some(&t) = ops.last() else { continue };
@@ -166,7 +161,7 @@ fn def_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I
 /// 调用的过滤）。按频率加权后不再特判：入口那次拷贝按入口频率计入，环里调用的实参拷贝更热就由它定（cg-r26 epsilon_closure
 /// x2 形参在环里当 memcpy 的 x1，提示 x2 落在 x13，每次调用多 `add x1, x13`，3.96M）。
 /// 与 [`def_hints`] 不同，这只是提示：那个寄存器占着时，分配器照常选别的
-fn copy_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
+fn copy_hints<I: Isa>(ssa: &StaticSingleAssignment<'_>, region: RegionId, isa: &I, regs: &RegFile, behaviors: &Behaviors, freq: &IdMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
     let ctx = ssa.ctx();
     let roles = behaviors.roles();
     let mut votes: BTreeMap<ValueId, Vec<(PReg, f32)>> = BTreeMap::new();
@@ -220,7 +215,7 @@ pub(super) struct Prog {
     blocks: Vec<BlockInfo>,
     /// vreg 编号 → 值
     values: Vec<ValueId>,
-    vregs: BTreeMap<ValueId, VReg>,
+    vregs: IdMap<ValueId, VReg>,
     /// 各 vreg 最好放的寄存器（[`copy_hints`]）
     prefer: Vec<Option<PReg>>,
     /// 原来是虚拟寄存器的结果
@@ -235,9 +230,13 @@ impl Prog {
         let (ssa, region) = (dt.ir(), dt.region());
         let roles = behaviors.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
-        let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let hints = def_hints(ssa, region, isa, regs, behaviors);
-        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), prefer: Vec::new(), virtual_defs: Vec::new(), freq: Vec::new() };
+        let index: IdMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let hints = def_hints(ssa, region, isa, regs, behaviors, &index);
+        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: IdMap::default(), prefer: Vec::new(), virtual_defs: Vec::new(), freq: Vec::new() };
+        // 每个 op 用的小表，清空再用
+        let mut at_operand: Vec<(usize, usize)> = Vec::new();
+        let mut seen: Vec<(usize, ValueId)> = Vec::new();
+        let mut passed: Vec<ValueId> = Vec::new();
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
             let mut params = Vec::new();
@@ -273,7 +272,7 @@ impl Prog {
             for o in ops {
                 let r = ssa.op(o);
                 // 传给后继的实参走块参数，不当 operand
-                let mut passed: Vec<ValueId> = Vec::new();
+                passed.clear();
                 if o == last {
                     for (i, &s) in r.successors().iter().enumerate() {
                         succs.push(Block::new(index[&s]));
@@ -291,23 +290,25 @@ impl Prog {
                     }
                 }
                 let mut ins = InstInfo { op: Some(o), operands: Vec::new(), slots: Vec::new(), dups: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
-                let mut at_operand: BTreeMap<usize, usize> = BTreeMap::new();
-                let mut seen: Vec<(usize, ValueId)> = Vec::new();
+                at_operand.clear();
+                seen.clear();
+                // 第几个 operand 交给了 unoalloc 的第几个
+                let given = |at: &[(usize, usize)], i: usize| at.iter().find(|x| x.0 == i).map(|x| x.1);
                 for (i, &v) in r.operands().iter().enumerate() {
                     if let Some(k) = passed.iter().position(|&x| x == v) {
                         passed.swap_remove(k);
                         continue;
                     }
                     if let Some(&(first, _)) = seen.iter().find(|x| x.1 == v) {
-                        if let Some(&k) = at_operand.get(&first) {
-                            at_operand.insert(i, k);
+                        if let Some(k) = given(&at_operand, first) {
+                            at_operand.push((i, k));
                             ins.dups.push((i, first));
                         }
                         continue;
                     }
                     seen.push((i, v));
                     let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };
-                    at_operand.insert(i, ins.operands.len());
+                    at_operand.push((i, ins.operands.len()));
                     ins.operands.push(match (fixed, isa.use_limit(ssa, o, i)) {
                         (Some(pr), _) => Operand::reg_fixed_use(vr, pr),
                         (None, Some(l)) => Operand::new(vr, OperandConstraint::Limit(l), OperandKind::Use, OperandPos::Early),
@@ -316,7 +317,7 @@ impl Prog {
                     ins.slots.push(Slot::Use(i, vr));
                 }
                 // 读改写：（第几个结果，交给 unoalloc 的第几个 operand）
-                let tied: Vec<(usize, usize)> = roles.tied_def(ssa, o).into_iter().filter_map(|(r, t)| at_operand.get(&t).map(|&k| (r, k))).collect();
+                let tied: Vec<(usize, usize)> = roles.tied_def(ssa, o).into_iter().filter_map(|(r, t)| given(&at_operand, t).map(|k| (r, k))).collect();
                 let mut fixed_defs = PRegSet::empty();
                 for (i, &v) in r.results().iter().enumerate() {
                     let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };
@@ -367,7 +368,7 @@ impl Prog {
             }
         }
         p.freq = p.block_freqs(dt, roles);
-        let freq: BTreeMap<BlockId, f32> = p.blocks.iter().map(|b| b.id).zip(p.freq.iter().copied()).collect();
+        let freq: IdMap<BlockId, f32> = p.blocks.iter().map(|b| b.id).zip(p.freq.iter().copied()).collect();
         let prefer = copy_hints(ssa, region, isa, regs, behaviors, &freq);
         p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
         Ok(p)

@@ -102,7 +102,7 @@ impl<E: Executor + Sync> Pass<E> for X86RegAlloc {
 fn short_consts(rw: &mut PassRewriter<'_, '_>, op: OpId) {
     let ctx = rw.ctx();
     for region in bodies(rw.ssa(), op) {
-        for o in ops(rw.ssa(), region) {
+        for o in ops(rw.ssa(), region).collect::<Vec<_>>() {
             let Some(m) = rw.ssa().op(o).get::<x86::MovRi>() else { continue };
             if m.old.is_some() || m.rd.size != Size::Q || m.rd.num.is_none() || !(0..=i64::from(i32::MAX)).contains(&m.imm) {
                 continue;
