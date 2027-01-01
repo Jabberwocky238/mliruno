@@ -80,8 +80,9 @@ impl Step for DeadSlotElimStep {
     fn run(_: &(impl Executor + Sync), rw: &mut PassRewriter<'_, '_>, op: OpId, target: &impl Config) -> Result<(), String> {
         let ctx = rw.ctx();
         let isa = &target.isa();
+        let sp = sp_class(ctx, isa);
         for region in bodies(rw.ssa(), op) {
-            let accesses = Accesses::new(rw.ssa(), region, rw.dialects(), |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
+            let accesses = Accesses::new(rw.ssa(), region, rw.dialects(), |t| isa.reg_of(ctx, t) == sp);
             dead_slot_stores(rw, region, rw.behaviors().roles(), &accesses);
         }
         Ok(())
@@ -101,13 +102,14 @@ impl Step for PostRaForwardStep {
         let ctx = rw.ctx();
         let isa = &target.isa();
         let (roles, regs) = (rw.behaviors().roles(), isa.regs(ctx, true));
+        let sp = sp_class(ctx, isa);
         let phys = |t: Ty| isa.reg_of(ctx, t).and_then(|(c, n)| Some((c, n?)));
         for region in bodies(rw.ssa(), op) {
             let plain = |ssa: &StaticSingleAssignment<'_>, o| roles.plain_operands(ssa, o);
             let saved = |(c, n)| regs.is_callee(c, n);
             copy_prop(rw, region, roles, phys, plain, regs.sp, saved);
             // 复制传播可能换掉访存的基址，之后再查；删多余的写不影响其余 op 的
-            let accesses = Accesses::new(rw.ssa(), region, rw.dialects(), |t| isa.reg_of(ctx, t) == sp_class(ctx, isa));
+            let accesses = Accesses::new(rw.ssa(), region, rw.dialects(), |t| isa.reg_of(ctx, t) == sp);
             redundant_slot_stores(rw, region, roles, &accesses, |t| isa.narrow(ctx, t));
             redundant_slot_loads(rw, region, roles, &accesses, phys, isa.branch_scratch(), plain, saved);
         }

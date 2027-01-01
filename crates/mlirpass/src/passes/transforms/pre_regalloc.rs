@@ -18,7 +18,7 @@ use unoalloc::RegClass;
 use super::regalloc::{Config, Cursor, Isa, bodies, ops, sp_class, split_edges};
 use super::simplify_regions::erase_unreachable_blocks;
 use super::target_pass::{Step, TargetPass};
-use crate::analysis::{natural_loops, AfterCall, CallFacts, LiveBlocks};
+use crate::analysis::{AfterCall, CallFacts, LiveBlocks};
 use crate::PassRewriter;
 
 /// 寄存器分配之前的机器层优化
@@ -585,25 +585,21 @@ impl<I: Isa> Pre<'_, '_, '_, '_, I> {
     /// 不含调用的循环（同一个头的回边合并）：（块，唯一进入前驱——它只跳循环头时才有）；外层在前（一个块取包含它的最大的那个）
     fn quiet_loops(&mut self) -> Vec<QuietLoop> {
         let roles = self.rw.behaviors().roles();
-        let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-        let dt = self.rw.dominators(self.region);
-        for (h, l) in natural_loops(dt.ir().cfg(), &dt) {
-            by_head.entry(h).or_default().extend(l);
-        }
         let mut quiet = Vec::new();
-        for (h, l) in by_head {
-            if l.iter().any(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))) {
+        for l in self.rw.loops(self.region).iter() {
+            let h = l.header;
+            if l.body.iter().any(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))) {
                 continue;
             }
-            let outside: Vec<BlockId> = self.ssa().block(h).preds().iter().filter_map(|u| self.ssa().op(u.op).parent_block()).filter(|p| !l.contains(p)).collect();
+            let outside: Vec<BlockId> = self.ssa().block(h).preds().iter().filter_map(|u| self.ssa().op(u.op).parent_block()).filter(|&p| !l.contains(p)).collect();
             let pre = match outside[..] {
                 [p] if self.ssa().block(p).ops().last().is_some_and(|t| self.ssa().op(t).successors() == [h]) => Some(p),
                 _ => None,
             };
-            quiet.push((l, pre));
+            quiet.push((h, (l.body.iter().copied().collect::<BTreeSet<_>>(), pre)));
         }
-        quiet.sort_by_key(|(l, _)| core::cmp::Reverse(l.len()));
-        quiet
+        quiet.sort_by_key(|(h, (l, _))| (core::cmp::Reverse(l.len()), *h));
+        quiet.into_iter().map(|(_, q)| q).collect()
     }
 
     /// `users` 所在的块，按 `index`（块在函数里的次序）排：各重做只看这些块，不为每个定义扫一遍全函数

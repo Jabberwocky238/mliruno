@@ -315,7 +315,11 @@ impl<K: Id + Ord + fmt::Debug + Send + Sync, T: Send + Sync> Slab<K, T> {
 
     #[inline]
     fn find(&self, seg: u32) -> Result<usize, usize> {
-        self.rows.binary_search_by_key(&seg, |r| r.seg)
+        // 新建的 id 都在最后一段
+        match self.rows.last() {
+            Some(r) if r.seg == seg => Ok(self.rows.len() - 1),
+            _ => self.rows.binary_search_by_key(&seg, |r| r.seg),
+        }
     }
 
     #[inline]

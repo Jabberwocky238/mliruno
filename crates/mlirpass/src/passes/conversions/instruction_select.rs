@@ -268,7 +268,7 @@ pub(super) fn apply_rounds(rw: &mut PassRewriter<'_, '_>, f: OpId, rules: &RuleT
 fn dead_code(rw: &mut PassRewriter<'_, '_>, root: OpId, removable: impl Fn(&str) -> bool) {
     let dead = |ssa: &StaticSingleAssignment<'_>, o: OpId| {
         let o = ssa.op(o);
-        removable(o.name()) && !o.results().is_empty() && o.results().iter().all(|&r| !ssa.value(r).has_uses())
+        !o.results().is_empty() && o.results().iter().all(|&r| !ssa.value(r).has_uses()) && removable(o.name())
     };
     let mut work: Vec<OpId> = Split::ops_within(rw.ssa(), root, &[]).into_iter().filter(|&o| dead(rw.ssa(), o)).collect();
     while let Some(o) = work.pop() {

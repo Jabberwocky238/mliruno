@@ -782,15 +782,11 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
         if blocks.len() < 2 {
             return;
         }
-        let loops = {
-            let dt = self.rw.dominators(self.region);
-            natural_loops(dt.ir().cfg(), &dt)
-        };
-        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let at = |x: BlockId| index.get(&x).copied();
+        let loops = self.rw.loops(self.region);
+        let at = |x: BlockId| self.ssa().block(x).index();
         let reg = |v: ValueId| self.isa.reg_of(ctx, self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
         // 真的回边：去向是包含前驱的自然循环的头（排在前面的块不一定是循环头）
-        let back = |x: BlockId, dest: BlockId| loops.iter().any(|(h, l)| *h == dest && l.contains(&x));
+        let back = |x: BlockId, dest: BlockId| loops.iter().any(|l| l.header == dest && l.contains(x));
         let mut done: Vec<(Vec<OpId>, OpId, usize, BlockId, BlockId)> = Vec::new();
         // 各物理寄存器活进的块（头一次要用时算；挪动都在循环之后做，算好的一直有效）
         let mut live_by_reg: Option<BTreeMap<(RegClass, u8), BTreeSet<BlockId>>> = None;
@@ -801,7 +797,7 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
             let ops: Vec<OpId> = self.ssa().block(e).ops().collect();
             let Some((&j, copies)) = ops.split_last() else { continue };
             let [dest] = self.ssa().op(j).successors()[..] else { continue };
-            if copies.is_empty() || x == e || roles.fall(self.ssa(), t) == Some(i) || roles.fall(self.ssa(), j).is_some() || !self.ssa().op(j).operands().is_empty() || !at(dest).zip(at(x)).is_some_and(|(d, p)| d <= p) || !back(x, dest) {
+            if copies.is_empty() || x == e || roles.fall(self.ssa(), t) == Some(i) || roles.fall(self.ssa(), j).is_some() || !self.ssa().op(j).operands().is_empty() || at(dest) > at(x) || !back(x, dest) {
                 continue;
             }
             let others: Vec<BlockId> = self.ssa().op(t).successors().iter().enumerate().filter(|&(k, _)| k != i).map(|(_, &b)| b).collect();

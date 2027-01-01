@@ -10,7 +10,6 @@
 //! - 栈槽 8 字节，`ldr` / `str` 的偏移放不进缩放的 12 位时用 `x14` 现算地址。
 
 use mlirformat::Reg;
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -18,8 +17,10 @@ use functable::Executor;
 use mlircontext::{BlockId, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
 use mlircontext::StaticSingleAssignment;
+use smallvec::SmallVec;
 use unoalloc::{Bits, RegClass};
 
+use crate::analysis::AcrossCall;
 use crate::behaviors::Roles;
 use super::pre_regalloc::PreRegAllocStep;
 use super::regalloc::{ClassRegs, Config, Cursor, Isa, RegFile, Tuple, TupleOp};
@@ -394,57 +395,19 @@ impl Isa for Aarch64 {
         let mut regs = self.regs(ctx, with_fp);
         let wide = |t: Ty| Fpr::from_type(ctx, t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, t).is_ok();
         // v8–v15 被调用方只保存低 64 位：只有调用之后还活着的 128 位值才不能放进它们（同 LLVM 按活跃区间看）。
-        // 块级活跃分析（只看 128 位值；块参数在块头定义，跳转实参是终结符的 operand），再逐块从块末往前扫到每个调用。
-        // 不返回的调用（`bl` panic 之后 `brk`）之后什么都不活，不算
-        let blocks = ssa.region(region).blocks().to_vec();
-        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let mut live_in: Vec<BTreeSet<ValueId>> = vec![BTreeSet::new(); blocks.len()];
-        // 块 `k` 末尾活着的 128 位值（各后继块头活着的并起来）
-        let live_out = |live_in: &[BTreeSet<ValueId>], k: usize| -> BTreeSet<ValueId> {
-            let mut out = BTreeSet::new();
-            if let Some(t) = ssa.block(blocks[k]).ops().last() {
-                for s in ssa.op(t).successors() {
-                    out.extend(live_in[index[s]].iter().copied());
-                }
-            }
-            out
-        };
-        // 从块末往前扫：`at_call` 在每个调用处拿到调用之后活着的值
-        let scan = |k: usize, mut live: BTreeSet<ValueId>, at_call: &mut dyn FnMut(&BTreeSet<ValueId>)| -> BTreeSet<ValueId> {
-            let ops: Vec<OpId> = ssa.block(blocks[k]).ops().collect();
-            for &o in ops.iter().rev() {
-                for r in ssa.op(o).results() {
-                    live.remove(r);
-                }
-                if roles.is_call(ssa, o) {
-                    at_call(&live);
-                }
-                for &x in ssa.op(o).operands() {
-                    if wide(ssa.value(x).ty()) {
-                        live.insert(x);
-                    }
-                }
-            }
-            for a in ssa.block(blocks[k]).args() {
-                live.remove(a);
-            }
-            live
-        };
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for k in (0..blocks.len()).rev() {
-                let li = scan(k, live_out(&live_in, k), &mut |_| {});
-                if li != live_in[k] {
-                    live_in[k] = li;
-                    changed = true;
-                }
-            }
-        }
-        let mut has_vec = false;
-        for k in 0..blocks.len() {
-            scan(k, live_out(&live_in, k), &mut |live| has_vec |= !live.is_empty());
-        }
+        // 不返回的调用（`bl` panic 之后 `brk`）之后什么都不活，不算。类型只有几种，各认一次
+        let mut narrow: SmallVec<[Ty; 8]> = SmallVec::new();
+        let mut wides = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).flat_map(|o| ssa.op(o).operands().iter().copied()).filter(|&v| {
+            let t = ssa.value(v).ty();
+            !narrow.contains(&t) && (wide(t) || {
+                narrow.push(t);
+                false
+            })
+        });
+        let has_vec = wides.next().is_some_and(|v| {
+            let mut across = AcrossCall::new(ssa, region, roles);
+            across.contains(v) || wides.any(|v| across.contains(v))
+        });
         if has_vec {
             for k in &mut regs.classes {
                 if k.class == RegClass::Float {
