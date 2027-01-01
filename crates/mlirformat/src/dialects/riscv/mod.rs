@@ -1079,7 +1079,7 @@ impl<X: Xlen> Dialect for Riscv<X> {
     }
 }
 
-/// 预实例化：常用位宽（RV64 / RV32）的基本集与各扩展的登记在本 crate 单态化一次。工作区开了 `-Zshare-generics`
+/// 预实例化：常用位宽（RV64 / RV32）的基本集与各扩展的登记在本 crate 单态化一次。调试构建共享泛型实例（release 缺省不共享，开关 `-Zshare-generics` 只有 nightly 认）
 /// （`.cargo/config.toml`），下游按需拼接时（`Riscv::<Rv64>::default()` 再 `register_c()` …）直接链接这里的实例，不再各自
 /// 展开整套 op 登记、重做 ThinLTO。只取函数指针、从不调用；其他组合（插件方言等）照旧在下游展开
 // 不加 inline(never) 时这个小函数会被 rustc 自动当成可跨 crate 内联的，上游不生成它，预实例化就落空

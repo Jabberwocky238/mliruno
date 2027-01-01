@@ -250,7 +250,7 @@ impl<M: X86Mode> X86<M> {
 }
 
 /// 预实例化：常用机器模式（64 / 32 / 16 位）的方言构造在本 crate 单态化
-/// 一次。工作区开了 `-Zshare-generics`（`.cargo/config.toml`），下游的 `X86::<Bits64>::default()` 等直接链接这里的实例，
+/// 一次。调试构建共享泛型实例（release 缺省不共享，开关 `-Zshare-generics` 只有 nightly 认），下游的 `X86::<Bits64>::default()` 等直接链接这里的实例，
 /// 不再各自展开 4000 多个 op 的登记代码、重做 ThinLTO。只取函数指针、从不调用；其他组合照旧在下游展开
 // 不加 inline(never) 时这个小函数会被 rustc 自动当成可跨 crate 内联的，上游不生成它，预实例化就落空
 #[doc(hidden)]
