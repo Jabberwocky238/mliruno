@@ -1427,6 +1427,14 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
         // 有寄存器元组类：元组值按单元记位置（搬运已由分配器拆成逐个单元的）
         let tupled = !self.isa.tuples().is_empty();
         let mut ends: Vec<Option<State>> = vec![None; prog.num_blocks()];
+        // 每块接着哪个前驱的出口状态（先处理的头一个），各出口状态还有几块要接：最后一块拿走，不再复制
+        let mut done = vec![false; prog.num_blocks()];
+        let (mut from, mut wanted) = (vec![None; prog.num_blocks()], vec![0_u32; prog.num_blocks()]);
+        for bi in prog.rpo() {
+            from[bi] = prog.preds(bi).iter().map(|p| p.index()).find(|&p| done[p]);
+            from[bi].into_iter().for_each(|p: usize| wanted[p] += 1);
+            done[bi] = true;
+        }
         let mut saved: BTreeSet<(RegClass, u8)> = BTreeSet::new();
         let note = |l: Loc, saved: &mut BTreeSet<(RegClass, u8)>| {
             if let Loc::Reg(c, n) = l {
@@ -1441,7 +1449,9 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
             let mut st = if bi == 0 {
                 State::default()
             } else {
-                prog.preds(bi).iter().find_map(|p| ends[p.index()].clone()).ok_or_else(|| format!("块 {bi} 的前驱都还没处理"))?
+                let p = from[bi].ok_or_else(|| format!("块 {bi} 的前驱都还没处理"))?;
+                wanted[p] -= 1;
+                if wanted[p] == 0 { ends[p].take() } else { ends[p].clone() }.expect("处理完的块有出口状态")
             };
             let mut c = Cursor { at: At::Start(block) };
             for item in out.block_insts_and_edits(prog, unoalloc::Block::new(bi)) {
@@ -1563,7 +1573,7 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
                     }
                 }
             }
-            ends[bi] = Some(st);
+            ends[bi] = (wanted[bi] > 0).then_some(st);
         }
         Ok(saved)
     }

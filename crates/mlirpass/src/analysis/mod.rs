@@ -95,7 +95,7 @@ pub(crate) use reachability::Reachable;
 pub(crate) use region_captures::{region_postorder, used_values_defined_above};
 pub(crate) use slot_lifetime::{slot_lifetimes, LiveSpan};
 pub(crate) use slot_uses::SlotUses;
-pub(crate) use stack_slots::{overlaps, Accesses, LiveBytes, Slots, SpAddrs};
+pub(crate) use stack_slots::{overlaps, Accesses, Cells, LiveBytes, Slots, SpAddrs};
 pub(crate) use symbols::{attr_refs, own_refs, refs_in, SymbolLiveness};
 pub(crate) use xegpu_layout::{chunk_size, fixed_vector_dims, is_layout_anchor, tile_offsets, LayoutOps, LayoutSnapshot, XeGpuLayouts};
 

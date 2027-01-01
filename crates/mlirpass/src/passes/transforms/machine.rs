@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, ValueId};
-use crate::analysis::{overlaps, Accesses, LiveBytes, Slots, SpAddrs};
+use crate::analysis::{overlaps, Accesses, Cells, LiveBytes, Slots, SpAddrs};
 use crate::behaviors::{same_kind, Roles};
 use crate::PassRewriter;
 use unoalloc::RegClass;
@@ -458,7 +458,7 @@ pub(super) fn dead_slot_stores(rw: &mut PassRewriter<'_, '_>, region: RegionId, 
         }
         v
     };
-    // 活跃的字节段（基址，起，止）；`None` 为一切都活跃
+    // `None` 为一切都活跃
     type Live = Option<LiveBytes>;
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
@@ -536,6 +536,14 @@ pub(super) fn dead_slot_stores(rw: &mut PassRewriter<'_, '_>, region: RegionId, 
     if !uses.iter().flatten().any(|u| matches!(u, SlotUse::Write(..))) {
         return;
     }
+    // 槽都以 `sp` 为基址，只看字节段
+    let spans = uses.iter().flatten().filter_map(|u| match u {
+        SlotUse::ReadAll => None,
+        SlotUse::Read(k) | SlotUse::Write(_, k) => Some((k.1, k.2)),
+    });
+    let left: Vec<(i64, i64)> = outgoing.map(|_| call_reads().into_iter().map(|k| (k.1, k.2)).collect()).unwrap_or_default();
+    let cells = Cells::new(spans.chain(left.iter().copied()));
+    let of = |k: (ValueId, i64, i64)| cells.of((k.1, k.2));
     // 一个块从出口走到入口；`dead` 收集死写
     let walk = |i: usize, live: Live, dead: &mut Vec<OpId>| -> Live {
         let mut live = live?;
@@ -543,10 +551,9 @@ pub(super) fn dead_slot_stores(rw: &mut PassRewriter<'_, '_>, region: RegionId, 
         for u in uses[i].iter().rev() {
             match *u {
                 SlotUse::ReadAll => return None,
-                SlotUse::Read(k) => live.add(k),
-                SlotUse::Write(o, k) if !live.overlaps(k) => dead.push(o),
-                // 整个落在这次写里的活跃段作废（部分重叠的保守留着）
-                SlotUse::Write(_, k) => live.kill(k),
+                SlotUse::Read(k) => live.add(of(k)),
+                SlotUse::Write(o, k) if !live.overlaps(of(k)) => dead.push(o),
+                SlotUse::Write(_, k) => live.kill(of(k)),
             }
         }
         Some(live)
@@ -560,19 +567,21 @@ pub(super) fn dead_slot_stores(rw: &mut PassRewriter<'_, '_>, region: RegionId, 
             // 栈上实参时做），至多读出参区——栈地址没外泄、知道出参区时只把它当活（原来一律"一切都活跃"，任何能走到 panic
             // 的路径都让入口的死写活着，quicksort 入口常量的三条溢出存储因此删不掉）
             if t.is_some_and(|t| roles.is_ret(ssa, t) && !roles.jumps_away(ssa, t)) {
-                return Some(Some(LiveBytes::default()));
+                return Some(Some(cells.none()));
             }
-            return Some(outgoing.map(|_| call_reads().into_iter().collect()));
+            return Some(outgoing.map(|_| {
+                let mut live = cells.none();
+                left.iter().for_each(|&x| live.add(cells.of(x)));
+                live
+            }));
         }
-        let mut out = LiveBytes::default();
+        let mut out = cells.none();
         for &s in &succs[i] {
             match &ins[s] {
                 // 后继还没算：当什么都不活跃（乐观起点，迭代到不动点）
                 None => {}
                 Some(None) => return Some(None),
-                Some(Some(l)) => {
-                    if out.0.is_empty() { out.clone_from(l) } else { l.0.iter().for_each(|&x| out.add(x)) }
-                }
+                Some(Some(l)) => out.join(l),
             }
         }
         Some(Some(out))

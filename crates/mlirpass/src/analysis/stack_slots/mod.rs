@@ -3,6 +3,7 @@
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use mlircontext::{IdMap, IdSet, OpId, RegionId, Ty, ValueId};
 use mlircontext::StaticSingleAssignment;
@@ -162,95 +163,109 @@ pub(crate) fn overlaps(x: &Slot, y: &Slot) -> bool {
     x.0 == y.0 && x.1 < y.1 + y.2 as i64 && y.1 < x.1 + x.2 as i64
 }
 
-/// 活跃的字节段（基址，起，止），按起点排好，没有一段包住另一段：同一基址上止点因此也递增，查、加、作废都二分。
-/// 被包住的段不用记：它与一次写是否重叠由包住它的段答，那一段作废时它也作废。
-/// 溢出槽上千的函数里每条访存都要查一次，逐段扫是平方级的
-#[derive(Clone, Default, PartialEq)]
-pub(crate) struct LiveBytes(pub(crate) Vec<(ValueId, i64, i64)>);
+/// 一个函数里出现过的各字节段 `[起, 止)` 的端点：相邻两个之间的字节总是一起被读写，一段就是连续的几格
+pub(crate) struct Cells(Vec<i64>);
 
-impl LiveBytes {
-    /// 整个落在 `k` 里的那些段
-    pub(crate) fn within(&self, k: (ValueId, i64, i64)) -> core::ops::Range<usize> {
-        let from = self.0.partition_point(|x| (x.0, x.1) < (k.0, k.1));
-        let to = self.0.partition_point(|x| (x.0, x.2) <= (k.0, k.2));
-        from..to.max(from)
+impl Cells {
+    pub(crate) fn new(spans: impl Iterator<Item = (i64, i64)>) -> Self {
+        let mut ends: Vec<i64> = spans.flat_map(|(from, to)| [from, to]).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        Self(ends)
     }
 
-    pub(crate) fn add(&mut self, k: (ValueId, i64, i64)) {
-        // 起点不晚于 `k` 的段里止点最远的是最后一段
-        let before = self.0.partition_point(|x| (x.0, x.1) <= (k.0, k.1));
-        if before.checked_sub(1).is_some_and(|i| self.0[i].0 == k.0 && k.2 <= self.0[i].2) {
-            return;
-        }
-        let within = self.within(k);
-        self.0.splice(within, [k]);
+    /// `(起, 止)` 占的格；端点须是建的时候给过的
+    pub(crate) fn of(&self, (from, to): (i64, i64)) -> Range<usize> {
+        let at = |x| self.0.binary_search(&x).expect("建的时候给过的端点");
+        at(from)..at(to)
     }
 
-    pub(crate) fn overlaps(&self, k: (ValueId, i64, i64)) -> bool {
-        // 止点过了 `k` 起点的第一段
-        let i = self.0.partition_point(|x| (x.0, x.2) <= (k.0, k.1));
-        self.0.get(i).is_some_and(|x| x.0 == k.0 && x.1 < k.2)
-    }
-
-    pub(crate) fn kill(&mut self, k: (ValueId, i64, i64)) {
-        let within = self.within(k);
-        self.0.drain(within);
+    /// 什么都不活跃
+    pub(crate) fn none(&self) -> LiveBytes {
+        LiveBytes(alloc::vec![0; self.0.len().div_ceil(64)])
     }
 }
 
-impl FromIterator<(ValueId, i64, i64)> for LiveBytes {
-    fn from_iter<T: IntoIterator<Item = (ValueId, i64, i64)>>(segments: T) -> Self {
-        let mut live = Self::default();
-        segments.into_iter().for_each(|k| live.add(k));
-        live
+/// 活跃的字节：[`Cells`] 的每格一位。合并两个后继是逐字按位或；溢出槽上千的函数里逐段插入是平方级的
+#[derive(Clone, PartialEq)]
+pub(crate) struct LiveBytes(Vec<u64>);
+
+impl LiveBytes {
+    /// `cells` 落在的各个字与其中的位
+    fn masks(cells: Range<usize>) -> impl Iterator<Item = (usize, u64)> {
+        let words = if cells.is_empty() { 0..0 } else { cells.start / 64..cells.end.div_ceil(64) };
+        words.map(move |w| {
+            let (from, to) = (cells.start.saturating_sub(64 * w), (cells.end - 64 * w).min(64));
+            (w, (u64::MAX >> (64 - (to - from))) << from)
+        })
+    }
+
+    pub(crate) fn add(&mut self, cells: Range<usize>) {
+        Self::masks(cells).for_each(|(w, m)| self.0[w] |= m);
+    }
+
+    pub(crate) fn kill(&mut self, cells: Range<usize>) {
+        Self::masks(cells).for_each(|(w, m)| self.0[w] &= !m);
+    }
+
+    pub(crate) fn overlaps(&self, cells: Range<usize>) -> bool {
+        Self::masks(cells).any(|(w, m)| self.0[w] & m != 0)
+    }
+
+    pub(crate) fn join(&mut self, other: &Self) {
+        self.0.iter_mut().zip(&other.0).for_each(|(a, b)| *a |= b);
     }
 }
 
 #[cfg(test)]
 mod live_bytes_tests {
+    use alloc::collections::BTreeSet;
     use alloc::vec::Vec;
 
-    use mlircontext::ValueId;
+    use super::Cells;
 
-    use super::LiveBytes;
-
-    type Segment = (ValueId, i64, i64);
-
-    /// 每一步都与逐段扫、什么都不去掉的写法比：重叠的答案处处相同，剩下的段有序且互不包住
+    /// 每一步都与逐字节记的集合比
     #[test]
-    fn answers_as_a_plain_list_does() {
+    fn answers_as_a_set_of_bytes_does() {
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
         let mut next = |n: u64| {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            seed % n
+            (seed % n) as i64
         };
-        let bases = [ValueId::default(), ValueId::at(0, 7)];
         let (mut hits, mut misses) = (0, 0);
-        for _ in 0..200 {
-            let (mut live, mut plain) = (LiveBytes::default(), Vec::<Segment>::new());
-            for _ in 0..100 {
-                let from = next(48) as i64;
-                let k = (bases[next(2) as usize], from, from + 1 + next(12) as i64);
-                if next(3) == 0 {
-                    live.kill(k);
-                    plain.retain(|x| !(x.0 == k.0 && k.1 <= x.1 && x.2 <= k.2));
-                } else {
-                    live.add(k);
-                    plain.push(k);
-                }
-                assert!(live.0.windows(2).all(|w| w[0].0 < w[1].0 || (w[0].0 == w[1].0 && w[0].1 < w[1].1 && w[0].2 < w[1].2)), "{:?}", live.0);
-                for from in 0..60 {
-                    for (base, len) in [(bases[0], 1), (bases[1], 1), (bases[0], 8), (bases[1], 8)] {
-                        let q = (base, from, from + len);
-                        let want = plain.iter().any(|x| x.0 == q.0 && x.1 < q.2 && q.1 < x.2);
-                        assert_eq!(live.overlaps(q), want, "{q:?} in {:?}", live.0);
-                        if want { hits += 1 } else { misses += 1 }
+        for _ in 0..100 {
+            let spans: Vec<(i64, i64)> = (0..120).map(|_| (next(400), next(24))).map(|(from, n)| (from, from + n)).collect();
+            let cells = Cells::new(spans.iter().copied());
+            let (mut live, mut bytes) = (cells.none(), BTreeSet::new());
+            let (mut other, mut others) = (cells.none(), BTreeSet::new());
+            for &(from, to) in &spans {
+                assert_eq!(live.overlaps(cells.of((from, to))), (from..to).any(|x| bytes.contains(&x)));
+                if live.overlaps(cells.of((from, to))) { hits += 1 } else { misses += 1 }
+                match next(4) {
+                    0 => {
+                        live.kill(cells.of((from, to)));
+                        (from..to).for_each(|x| drop(bytes.remove(&x)));
+                    }
+                    1 => {
+                        other.add(cells.of((from, to)));
+                        others.extend(from..to);
+                    }
+                    2 => {
+                        live.join(&other);
+                        bytes.extend(&others);
+                    }
+                    _ => {
+                        live.add(cells.of((from, to)));
+                        bytes.extend(from..to);
                     }
                 }
             }
+            for &(from, to) in &spans {
+                assert_eq!(live.overlaps(cells.of((from, to))), (from..to).any(|x| bytes.contains(&x)));
+            }
         }
-        assert!(hits > 1000 && misses > 1000, "both answers come up: {hits} and {misses}");
+        assert!(hits > 1000 && misses > 1000, "{hits} {misses}");
     }
 }
