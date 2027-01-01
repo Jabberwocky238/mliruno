@@ -222,8 +222,8 @@ pub(super) trait Isa {
     fn narrow(&self, _ctx: &Context, _t: Ty) -> Option<(u64, u64)> {
         None
     }
-    /// 物理寄存器间的拷贝：寄存器 `dst` = `src`（类型同 `src`）
-    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId;
+    /// 物理寄存器间的拷贝：寄存器 `dst` = `src`，按类型 `ty` 的宽度（`src` 可能是一条边传来的较窄的值，拷的却是较宽的块参数）
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId;
     /// 从 `base + off` 读出类型为 `ty` 的值到寄存器 `rd`
     fn load(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId;
     /// 把 `v` 存到 `base + off`（槽的大小由 [`Isa::IntWidth`] / [`Isa::FloatWidth`] 推出）
@@ -233,7 +233,7 @@ pub(super) trait Isa {
     fn spill(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
         self.store(rw, c, v, base, off);
     }
-    /// 寄存器类型 `t` 的字节数：从溢出槽读回时取共用这个位置的各值里最宽的类型
+    /// 寄存器类型 `t` 的字节数：搬运时取共用这个位置的各值里最宽的类型
     fn reg_bytes(&self, _ctx: &Context, _t: Ty) -> u32 {
         8
     }
@@ -1067,7 +1067,8 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
                 let k = roles.ra_operand(self.ssa(), r);
                 let target = self.ssa().op(r).operands()[k];
                 if self.isa.reg_of(ctx, self.ssa().value(target).ty()) != Some((RegClass::Int, Some(lr_reg))) {
-                    let lr = self.isa.mv(self.rw, &mut c, target, lr_reg);
+                    let ty = self.ssa().value(target).ty();
+                    let lr = self.isa.mv(self.rw, &mut c, target, ty, lr_reg);
                     self.rw.set_operand(r, k, lr);
                 }
             }
@@ -1506,7 +1507,12 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
                                 let Loc::Reg(_, want) = u else { return Err(String::from("元组被分到了栈槽")) };
                                 let v = self.ssa().op(o).operands()[i];
                                 if self.isa.reg_of(ctx, self.ssa().value(v).ty()).and_then(|r| r.1) != Some(want) {
-                                    let m = self.isa.mv(self.rw, &mut c, v, want);
+                                    let whole = prog.slots(inst).iter().find_map(|s| match *s {
+                                        Slot::Use(k, vr) if k == i => Some(prog.value(vr)),
+                                        _ => None,
+                                    });
+                                    let ty = self.ssa().value(whole.unwrap_or(v)).ty();
+                                    let m = self.isa.mv(self.rw, &mut c, v, ty, want);
                                     self.rw.set_operand(o, i, m);
                                 }
                             }
@@ -1567,7 +1573,8 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
                         }
                         for (r, l, vr) in after {
                             let Loc::Reg(_, n) = l else { unreachable!() };
-                            let m = self.isa.mv(self.rw, &mut c, r, n);
+                            let ty = self.ssa().value(r).ty();
+                            let m = self.isa.mv(self.rw, &mut c, r, ty, n);
                             st.at.insert(l, Held { vregs: vec![vr], value: Some(m), part: None });
                         }
                     }
@@ -1592,8 +1599,17 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
             st.at.insert(from, held.clone());
         }
         let sp1 = self.sp1;
+        // 共用这个位置的值里最宽的（同宽取头一个）：块参数比跳转实参宽时按块参数搬满
+        let widest = held.vregs.iter().map(|&vr| prog.value(vr)).fold(None, |best: Option<ValueId>, v| match best {
+            Some(b) if self.isa.reg_bytes(ctx, self.ssa().value(v).ty()) <= self.isa.reg_bytes(ctx, self.ssa().value(b).ty()) => Some(b),
+            _ => Some(v),
+        });
         let value = match (from, to) {
-            (Loc::Reg(..), Loc::Reg(_, n)) => Some(self.isa.mv(self.rw, c, held.value.expect("寄存器里有值"), n)),
+            (Loc::Reg(..), Loc::Reg(_, n)) => {
+                let src = held.value.expect("寄存器里有值");
+                let ty = self.ssa().value(widest.filter(|_| held.part.is_none()).unwrap_or(src)).ty();
+                Some(self.isa.mv(self.rw, c, src, ty, n))
+            }
             (Loc::Slot(s), Loc::Reg(_, n)) if in_regs.contains_key(&s) => {
                 let ty = self.isa.assign(ctx, self.ssa().value(prog.value(held.vregs[0])).ty(), n);
                 Some(self.isa.cross_mv(self.rw, c, held.value.expect("寄存器里有值"), ty, n))
@@ -1609,11 +1625,6 @@ impl<'r, 's, 'a, 'i, I: Isa> Func<'r, 's, 'a, 'i, I> {
                 Some(self.isa.load(self.rw, c, ty, sp1, slots + 8 * s as i64, n))
             }
             (Loc::Slot(s), Loc::Reg(_, n)) => {
-                // 共用这个位置的值里最宽的（同宽取头一个）：块参数比跳转实参宽时按块参数读满
-                let widest = held.vregs.iter().map(|&vr| prog.value(vr)).fold(None, |best: Option<ValueId>, v| match best {
-                    Some(b) if self.isa.reg_bytes(ctx, self.ssa().value(v).ty()) <= self.isa.reg_bytes(ctx, self.ssa().value(b).ty()) => Some(b),
-                    _ => Some(v),
-                });
                 let v = widest.ok_or_else(|| format!("栈槽 {s} 里没有值"))?;
                 // 读回可重算的值（常量、表地址：几条不访存的指令，[`Func::remat_chain`]）时在用处重算、不读栈槽（同 LLVM
                 // InlineSpiller::reMaterializeFor；x86 div32_const 的魔数 movabs、deflate decompress_fast 的 adrp 表地址溢出进栈、

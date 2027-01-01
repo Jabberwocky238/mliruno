@@ -308,9 +308,9 @@ impl<X: RvXlen> Isa for Riscv<X> {
         }
     }
 
-    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId {
         let ctx = rw.ctx();
-        match reg_of(ctx, rw.ssa().value(src).ty()) {
+        match reg_of(ctx, ty) {
             Some((RegClass::Float, _)) if self.single => c.val(rw, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
             Some((RegClass::Float, _)) => c.val(rw, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
             _ => c.val(rw, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0), ..Default::default() }),

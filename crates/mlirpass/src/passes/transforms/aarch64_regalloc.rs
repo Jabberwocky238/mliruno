@@ -470,7 +470,7 @@ impl Isa for Aarch64 {
             if n > 17 {
                 return false;
             }
-            let rn = if n >= 16 { blr.rn } else { self.mv(rw, c, blr.rn, 16) };
+            let rn = if n >= 16 { blr.rn } else { self.mv(rw, c, blr.rn, Gpr { wide: true, num: None }.ty(ctx), 16) };
             let mut implicit_uses = blr.implicit_uses;
             implicit_uses.extend(ra);
             c.put(rw, &aarch64::TailBr { rn, implicit_uses, ..Default::default() });
@@ -502,9 +502,8 @@ impl Isa for Aarch64 {
         }
     }
 
-    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, t: Ty, dst: u8) -> ValueId {
         let ctx = rw.ctx();
-        let t = rw.ssa().value(src).ty();
         if let Ok(f) = Fpr::from_type(ctx, t) {
             if f.size == FpSize::Q {
                 return c.val(rw, &aarch64::OrrV { rn: src, rm: src, rd: aarch64::VBytes { q: true, num: Some(dst) }, ..Default::default() });
@@ -556,11 +555,11 @@ impl Isa for Aarch64 {
         c.put(rw, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
     }
 
-    /// 浮点 / SIMD 按位宽（[`Isa::spill`] 写满 128 位，按最宽的读回安全）；通用寄存器都当 8
+    /// 按位宽（[`Isa::spill`] 写满寄存器，按最宽的读回安全）。`w` 与 `x` 也要分：一条边传 `ldrh` 出来的 `w`、别的边传 `x` 时，
+    /// 按 `w` 搬会丢掉高 32 位
     fn reg_bytes(&self, ctx: &Context, t: Ty) -> u32 {
-        // 通用寄存器一律当 8（溢出写满 8 字节，读 `w` / `x` 都对；读回取头一个）
         match (Gpr::from_type(ctx, t), Fpr::from_type(ctx, t)) {
-            (Ok(_), _) => 8,
+            (Ok(g), _) => if g.wide { 8 } else { 4 },
             (_, Ok(f)) => match f.size {
                 FpSize::B => 1,
                 FpSize::H => 2,

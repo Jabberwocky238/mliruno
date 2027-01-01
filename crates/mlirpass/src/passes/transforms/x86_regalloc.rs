@@ -348,9 +348,9 @@ impl Isa for X86 {
         t
     }
 
-    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
+    fn mv(&self, rw: &mut PassRewriter<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId {
         let ctx = rw.ctx();
-        match reg_of(ctx, rw.ssa().value(src).ty()) {
+        match reg_of(ctx, ty) {
             Some((RegClass::Float, _)) => c.val(rw, &x86::MovapsRr { src1: src, dst: Vreg::new(VecWidth::X, dst), ..Default::default() }),
             _ => c.val(rw, &x86::MovRr { src, rd: Gpr::q(dst), ..Default::default() }),
         }

@@ -157,3 +157,28 @@ fn swapped_block_arguments() {
         assert!(moves(isa, &swap) >= moves(isa, &same) + 3, "{isa:?}\n{swap}\n----\n{same}");
     }
 }
+
+/// 汇合处的 64 位块参数 `%x`：一条边传 `narrow`（2 字节读出来再零扩展，在窄寄存器里），另一条边传 64 位的函数参数；之后传给 `@g`，
+/// 活过调用，同时还有 `n` 个用得更多的值活着
+fn narrow_and_wide(n: usize) -> String {
+    let mut s = String::from("module {\nllvm.func @g(i64) -> ()\nllvm.func @f(%p: !llvm.ptr, %c: i1, %wide: i64) -> i64 {\n");
+    for i in 0..n {
+        s += &format!("%q{i} = llvm.getelementptr %p[{i}] : (!llvm.ptr) -> !llvm.ptr, i64\n%v{i} = llvm.load volatile %q{i} : !llvm.ptr -> i64\n");
+    }
+    s += "llvm.cond_br %c, ^a, ^m(%wide : i64)\n^a:\n%h = llvm.load %p : !llvm.ptr -> i16\n%narrow = llvm.zext %h : i16 to i64\nllvm.br ^m(%narrow : i64)\n";
+    s += "^m(%x: i64):\nllvm.call @g(%x) : (i64) -> ()\n%s0 = llvm.mlir.constant(0 : i64) : i64\n";
+    for i in 0..3 * n {
+        s += &format!("%s{} = llvm.{} %s{i}, %v{} : i64\n", i + 1, if i < n { "sub" } else if i < 2 * n { "mul" } else { "xor" }, i % n);
+    }
+    s + &format!("%r = llvm.sub %s{}, %x : i64\nllvm.return %r : i64\n}}\n}}\n", 3 * n)
+}
+
+/// 共用一个栈槽的值有 `w` 也有 `x` 时按 `x` 读回：按先到的那条边的 `w` 读回会丢掉另一条边传来的高 32 位
+#[test]
+fn a_narrow_value_does_not_narrow_the_block_argument() {
+    for n in 0..24 {
+        let (_, asm) = allocate(Isa::Aarch64, &narrow_and_wide(n));
+        let narrow: Vec<_> = asm.lines().filter(|l| l.starts_with("ldr w") || l.starts_with("add w") || l.starts_with("mov w")).collect();
+        assert!(narrow.iter().all(|l| l.starts_with("mov w") && l.contains('#')), "{n}: {narrow:?}\n{asm}");
+    }
+}
