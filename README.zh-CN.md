@@ -48,7 +48,7 @@ cargo build --release --all-features                            # 全要，很�
 
 ```toml
 [dependencies]
-mliruno = { version = "=0.4.1", default-features = false, features = ["dialect-riscv"] }   # default-features = false：不带 mimalloc
+mliruno = { version = "=0.4.2", default-features = false, features = ["dialect-riscv"] }   # default-features = false：不带 mimalloc
 ```
 
 - 一个都不开时，其余方言（`arith`、`llvm`、`arm`、`gpu` 等）和它们的 pass 都在，`uno-ld`、`uno-readelf` 仍认所有架构。

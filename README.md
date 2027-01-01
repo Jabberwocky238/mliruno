@@ -51,7 +51,7 @@ cargo build --release --all-features                            # everything; ne
 
 ```toml
 [dependencies]
-mliruno = { version = "=0.4.1", default-features = false, features = ["dialect-riscv"] }   # default-features = false: no mimalloc
+mliruno = { version = "=0.4.2", default-features = false, features = ["dialect-riscv"] }   # default-features = false: no mimalloc
 ```
 
 - Without any of them you still get all other dialects (`arith`, `llvm`, `arm`, `gpu`, ...), their passes, and `uno-ld` /
